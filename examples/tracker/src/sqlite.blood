@@ -1,11 +1,14 @@
 namespace tracker
 
+// ASCII RWFT. Refuse files marked as belonging to a different application.
+priv const TRACKER_ID: i64 = 1381451348
+
 // Match the exact table definitions this migration writes, including constraints.
-priv const ISSUES_SQL: str = "CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','closed')))"
+priv const ISSUES_SQL: str = "CREATE TABLE issues(id INTEGER PRIMARY KEY CHECK(id>0), title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','closed')))"
 priv const EVENTS_SQL: str = "CREATE TABLE closed_events(issue_id INTEGER PRIMARY KEY REFERENCES issues(id))"
 
 priv fn check_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
-    if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(0) { fail .Unsupported }
+    if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(TRACKER_ID) { fail .Unsupported }
     let version = db.query("PRAGMA user_version")?
     if version.rows[0].vals[0].as_i64() != .Some(1) { fail .Unsupported }
     let tables = db.query("SELECT sql FROM sqlite_master WHERE type='table' ORDER BY name")?
@@ -23,9 +26,11 @@ pub fn migrate(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("BEGIN IMMEDIATE")?
     let version = db.query("PRAGMA user_version")?
     if version.rows[0].vals[0].as_i64() == .Some(0) {
+        if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(0) { fail .Unsupported }
         if !db.query("SELECT name FROM sqlite_master LIMIT 1")?.is_empty() { fail .Unsupported }
         let _ = db.exec(ISSUES_SQL)?
         let _ = db.exec(EVENTS_SQL)?
+        let _ = db.exec("PRAGMA application_id=$TRACKER_ID")?
         let _ = db.exec("PRAGMA user_version=1")?
     }
     check_schema(mut db)?
@@ -66,6 +71,7 @@ priv fn read_issues(path: str) -> Vec<Issue> needs { std.sys.Fs } fails { bsqlit
 priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_writer(path, "")?
     defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA foreign_keys=ON")?
     let _ = db.exec("BEGIN IMMEDIATE")?
     check_schema(mut db)?
     let changed = db.exec_params("UPDATE issues SET state='closed' WHERE id=? AND state='open'", [.Int(id)])?

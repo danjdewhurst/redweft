@@ -79,8 +79,10 @@ test "persistent store rejects unrelated schemas and unsupported versions withou
         migrate(future)?
         execute_sql(future, "PRAGMA user_version=42")?
         let impostor = dir.join("impostor.db")?
-        execute_sql(impostor, "CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT, state TEXT); CREATE TABLE closed_events(issue_id INTEGER); PRAGMA user_version=1")?
-        for path in [path, future, impostor] {
+        execute_sql(impostor, "CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT, state TEXT); CREATE TABLE closed_events(issue_id INTEGER); PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=1")?
+        let reserved = dir.join("reserved.db")?
+        execute_sql(reserved, "PRAGMA application_id=17")?
+        for path in [path, future, impostor, reserved] {
             let before = std.sys.Fs.read(path)?
             assert (try migrate(path)) is .Err(.Unsupported)
             assert (try seed(path)) is .Err(.Unsupported)
