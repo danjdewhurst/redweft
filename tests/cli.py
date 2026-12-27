@@ -81,6 +81,16 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self.document("request", "POST", "/issues")["status"], 405)
         self.assertIsNone(self.document("request", "HEAD", "/issues")["body"])
 
+    def test_fixture_writes_do_not_persist(self):
+        op = self.document("inspect", "issues.close")
+        self.assertEqual((op["method"], op["path"]), ("POST", "/issues/{id}/close"))
+        self.assertEqual(op["effects"], ["tracker.Store"])
+        self.assertEqual([(i["name"], i["location"]) for i in op["inputs"]], [("id", "path")])
+        for _ in range(2):
+            closed = self.document("request", "POST", "/issues/1/close")
+            self.assertEqual(closed["body"], {"id": 1, "changed": True})
+        self.assertEqual(self.document("request", "GET", "/issues")["body"][0]["state"], "open")
+
     def test_errors(self):
         for args, code in (
             (("inspect", "not-an-id"), "unknown_operation"),

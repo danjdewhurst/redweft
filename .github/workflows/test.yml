@@ -40,5 +40,7 @@ jobs:
           blood build tracker.main --frozen -o ./build/redweft
           ./build/redweft request GET '/issues?state=closed' --json
           python3 tests/cli.py
+          blood build tracker.local.main --dev --frozen -o ./build/tracker
+          python3 tests/tracker.py ./build/tracker
       - name: Verify the standalone guide against the published package
         run: python3 tests/guide.py
