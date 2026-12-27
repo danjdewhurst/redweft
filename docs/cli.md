@@ -42,3 +42,18 @@ For example, `./build/redweft request GET '/issues?state=pending' --json` exits 
 ```
 
 Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It does not accept arbitrary request headers, credentials or private bodies. The CLI is a development interface. Keep it off the network.
+
+## Keep a fixture check as a test
+
+After trying a request in the terminal, call the same fixture function from a Blood test. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.
+
+```blood
+test "the closed filter returns the handbook issue" {
+    let reply = request(.Get, "/issues?state=closed")
+    assert reply.status == 200
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes())?
+    assert rows.len() == 1 && rows[0].id == 2
+}
+```
+
+The [tracker tests](../examples/tracker/src/issues_tests.blood) reuse this pattern for several queries.
