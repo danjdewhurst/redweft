@@ -1,0 +1,162 @@
+namespace tracker
+
+priv fn event_count(path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    let result = db.query("SELECT count(*) FROM closed_events")?
+    result.rows[0].vals[0].as_i64() ?? fail .Corrupt
+}
+
+priv fn execute_sql(path: str, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec(sql)?
+}
+
+test "persistent store seeds once and records only the first transition" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        provide { Persistent(path) } {
+            assert Store.list()?.is_empty()
+            seed(path)?
+            assert (try seed(path)) is .Err(.Constraint)
+            assert Store.list()? == fixtures()
+            assert (try Store.close(3)) is .Err(.Missing)
+            assert !Store.close(2)?
+            assert event_count(path)? == 0
+            assert Store.close(1)?
+            assert !Store.close(1)?
+            migrate(path)?
+            assert (try seed(path)) is .Err(.Constraint)
+            assert Store.list()?[0].state == "closed"
+            assert event_count(path)? == 1
+        }
+    }
+}
+
+test "persistent store rolls back a close if the event insert fails" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        execute_sql(path, "CREATE TRIGGER reject_event BEFORE INSERT ON closed_events BEGIN SELECT RAISE(ABORT,'blocked'); END")?
+        provide { Persistent(path) } {
+            assert (try Store.close(1)) is .Err(.Unavailable)
+            assert Store.list()? == fixtures()
+            assert event_count(path)? == 0
+            execute_sql(path, "DROP TRIGGER reject_event")?
+            assert Store.close(1)?
+        }
+    }
+}
+
+test "persistent store and seed leave missing databases absent" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        provide { Persistent(path) } {
+            assert (try Store.list()) is .Err(.Unavailable)
+            assert (try Store.close(1)) is .Err(.Unavailable)
+            assert (try seed(path)) is .Err
+            assert !std.sys.Fs.exists(path)?
+        }
+    }
+}
+
+test "persistent store rejects unrelated schemas and unsupported versions without writes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        execute_sql(path, "CREATE TABLE other(n INTEGER); INSERT INTO other VALUES(17)")?
+        let future = dir.join("future.db")?
+        migrate(future)?
+        execute_sql(future, "PRAGMA user_version=42")?
+        let impostor = dir.join("impostor.db")?
+        execute_sql(impostor, "CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT, state TEXT); CREATE TABLE closed_events(issue_id INTEGER); PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=1")?
+        let reserved = dir.join("reserved.db")?
+        execute_sql(reserved, "PRAGMA application_id=17")?
+        for path in [path, future, impostor, reserved] {
+            let before = std.sys.Fs.read(path)?
+            assert (try migrate(path)) is .Err(.Unsupported)
+            assert (try seed(path)) is .Err(.Unsupported)
+            provide { Persistent(path) } {
+                assert (try Store.list()) is .Err(.Unavailable)
+                assert (try Store.close(1)) is .Err(.Unavailable)
+            }
+            assert std.sys.Fs.read(path)? == before
+        }
+    }
+}
+
+test "persistent seed rolls back when the second fixture fails" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        execute_sql(path, "CREATE TRIGGER reject_second BEFORE INSERT ON issues WHEN NEW.id=2 BEGIN SELECT RAISE(ABORT,'blocked'); END")?
+        assert (try seed(path)) is .Err(.Constraint)
+        provide { Persistent(path) } {
+            assert Store.list()?.is_empty()
+        }
+    }
+}
+
+test "a trigger cannot silently discard a new close event" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        execute_sql(path, "CREATE TRIGGER discard_event AFTER INSERT ON closed_events BEGIN DELETE FROM closed_events WHERE issue_id=NEW.issue_id; END")?
+        provide { Persistent(path) } {
+            assert (try Store.close(1)) is .Err(.Unavailable)
+            assert Store.list()? == fixtures()
+            assert event_count(path)? == 0
+        }
+    }
+}
+
+// Cut power before and after every write and sync during a real Store.close.
+priv layer CloseCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        migrate("/issues.db") ?? fail std.sys.io(.Invalid, "migrate")
+        seed("/issues.db") ?? fail std.sys.io(.Invalid, "seed")
+    }
+
+    fn run() fails { std.sys.IoError } {
+        provide { Persistent("/issues.db") } {
+            if !(Store.close(1) ?? false) { fail std.sys.io(.Invalid, "close") }
+        }
+    }
+
+    fn verify() -> bool {
+        provide { Persistent("/issues.db") } {
+            let rows = Store.list() ?? return false
+            let count = event_count("/issues.db") ?? return false
+            let closed = fixtures()
+            closed[0].state = "closed"
+            if !(rows == fixtures() && count == 0 || rows == closed && count == 1) { return false }
+            let changed = Store.close(1) ?? return false
+            changed == (count == 0) && (Store.list() ?? []) == closed &&
+                (event_count("/issues.db") ?? 0) == 1
+        }
+    }
+}
+
+test "closing an issue and retrying survives simulated power loss" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, CloseCrash } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}

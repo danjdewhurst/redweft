@@ -1,0 +1,191 @@
+"""Run with python3 tests/tracker.py PATH_TO_TRACKER."""
+
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import re
+import select
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HOST = "127.0.0.1"
+CLOSE = "/issues/1/close"
+ISSUES = [
+    {"id": 1, "title": "Fix keyboard navigation", "state": "open"},
+    {"id": 2, "title": "Update the handbook", "state": "closed"},
+]
+
+
+class TrackerTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="tracker-")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.db = self.root / "tracker.db"
+        self.options = dict(cwd=self.root, env={"HOME": directory.name},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+
+    def invoke(self, *args, exit_code=0):
+        result = subprocess.run([self.binary, *args], **self.options, timeout=10)
+        self.assertEqual(result.returncode, exit_code, result)
+        self.assertEqual(result.stdout, b"")
+        if exit_code:
+            self.assertTrue(result.stderr.strip(), result)
+        else:
+            self.assertEqual(result.stderr, b"")
+
+    def seed(self):
+        self.invoke("migrate", self.db)
+        self.invoke("seed", self.db)
+
+    def assert_store(self, issues=ISSUES, events=()):
+        with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as db:
+            self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(db.execute("PRAGMA application_id").fetchone(), (0x52574654,))
+            rows = db.execute("SELECT id,title,state FROM issues ORDER BY id")
+            self.assertEqual(rows.fetchall(), [(i["id"], i["title"], i["state"]) for i in issues])
+            rows = db.execute("SELECT issue_id FROM closed_events ORDER BY issue_id")
+            self.assertEqual(rows.fetchall(), [(i,) for i in events])
+
+    @contextmanager
+    def serve(self, role, *, crash=False):
+        proc = subprocess.Popen([self.binary, "serve", self.db, role], **self.options)
+        try:
+            # A partial line must not block readline indefinitely.
+            deadline = time.monotonic() + 10
+            line = b""
+            while b"\n" not in line:
+                ready, _, _ = select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))
+                self.assertTrue(ready, f"startup timed out: {line!r}")
+                chunk = os.read(proc.stdout.fileno(), 128)
+                self.assertTrue(chunk and len(line) + len(chunk) <= 128, line + chunk)
+                line += chunk
+            match = re.fullmatch(rb"http://127\.0\.0\.1:([1-9][0-9]{0,4})/\n", line)
+            self.assertIsNotNone(match, line)
+            self.port = int(match[1])
+            self.assertLessEqual(self.port, 65535)
+            self.origin = f"http://{HOST}:{self.port}"
+            yield
+            self.assertIsNone(proc.poll(), "server exited before shutdown")
+        finally:
+            if crash:
+                proc.kill()
+            else:
+                proc.terminate()
+            try:
+                stdout, stderr = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate(timeout=5)
+                self.fail("server did not stop on SIGTERM")
+        self.assertEqual(proc.returncode, -signal.SIGKILL if crash else 0, stderr)
+        self.assertEqual(stdout, b"")
+        self.assertEqual(stderr, b"")
+
+    def request(self, method, path, status=200, headers=None):
+        with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+            conn.request(method, path, headers=headers or {})
+            response = conn.getresponse()
+            body = response.read()
+            self.assertEqual(response.status, status, (method, path, body))
+            return body
+
+    def get(self, query="", status=200):
+        return json.loads(self.request("GET", "/issues" + query, status))
+
+    def close_issue(self, path=CLOSE, status=200):
+        return json.loads(self.request("POST", path, status, {"Origin": self.origin}))
+
+    def test_commands(self):
+        self.invoke("serve", self.db, "admin", exit_code=2)
+        self.invoke("migrate", exit_code=2)
+        self.invoke("serve", self.db, "reader", exit_code=1)
+        self.invoke("seed", self.db, exit_code=1)
+        self.assertFalse(self.db.exists())
+        self.invoke("migrate", self.db)
+        self.assert_store([])
+        self.invoke("seed", self.db)
+        self.invoke("seed", self.db, exit_code=1)
+        self.assert_store()
+
+    def test_reader(self):
+        self.seed()
+        with self.serve("reader"):
+            self.assertEqual(self.get(), ISSUES)
+            self.assertEqual(self.get("?state=open"), ISSUES[:1])
+            self.assertEqual(self.get("?state=closed"), ISSUES[1:])
+            self.assertEqual(self.get("?state=other", 400)["field"], "state")
+            self.request("POST", CLOSE, 403, {"Origin": self.origin, "X-Role": "editor"})
+        self.assert_store()
+
+    def test_rejected_writes(self):
+        self.seed()
+        with self.serve("editor"):
+            self.request("GET", "/issues", 403, {"Host": "other.invalid"})
+            for headers in ({}, {"Origin": "https://example.invalid"}, {"Origin": self.origin + "/"}):
+                self.request("POST", CLOSE, 403, headers)
+                self.assert_store()
+            self.assertEqual(self.close_issue("/issues/01/close", 400)["field"], "id")
+            self.close_issue("/issues/3/close", 404)
+        self.assert_store()
+
+    def test_retry_after_restart(self):
+        self.seed()
+        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
+        with self.serve("editor", crash=True):
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
+            self.assert_store(closed, (1,))
+        with self.serve("editor"):
+            self.assertEqual(self.get("?state=open"), [])
+            self.assertEqual(self.get("?state=closed"), closed)
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": False})
+        self.assert_store(closed, (1,))
+
+    def test_retry_after_lost_reply(self):
+        self.seed()
+        with self.serve("editor"):
+            with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+                conn.request("POST", CLOSE, headers={"Origin": self.origin})
+                # The client disconnects without reading the first outcome.
+            self.assertEqual(self.close_issue()["id"], 1)
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": False})
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
+
+    def test_busy_writer_can_retry(self):
+        self.seed()
+        with self.serve("editor"):
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.assertEqual(self.close_issue(status=503)["code"], "store_unavailable")
+            self.assert_store()
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
+
+    def test_failed_event_rolls_back_close(self):
+        self.seed()
+        with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
+            db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON closed_events "
+                       "BEGIN SELECT RAISE(ABORT,'blocked'); END")
+        with self.serve("editor"):
+            self.close_issue(status=503)
+            self.assertEqual(self.get(), ISSUES)
+            self.assert_store()
+            with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
+                db.execute("DROP TRIGGER reject_event")
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
+
+
+if __name__ == "__main__":
+    TrackerTest.binary = Path(sys.argv.pop(1)).resolve(strict=True)
+    unittest.main()

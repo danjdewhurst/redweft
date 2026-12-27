@@ -1,0 +1,49 @@
+# Run the tracker locally
+
+The [quick start](../README.md#quick-start) uses two in-memory fixtures. Every `redweft request` starts fresh. Use the separate `tracker` executable to keep changes between requests.
+
+## Start with a temporary database
+
+After `blood pkg fetch`, run these commands in the repository root on Linux.
+
+```sh
+blood build tracker.local.main --dev --frozen -o ./build/tracker
+dir=$(mktemp -d)
+./build/tracker migrate "$dir/issues.sqlite"
+./build/tracker seed "$dir/issues.sqlite"
+./build/tracker serve "$dir/issues.sqlite" editor
+```
+
+The last command prints a loopback URL with a free port. Leave the terminal open. Press Ctrl+C to stop the process. To restart, repeat only the last command. Use `reader` in place of `editor` to deny writes.
+
+**Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
+
+## Try the JSON endpoints
+
+In a second terminal, replace the sample URL with the printed URL. Omit the trailing slash.
+
+```sh
+origin=http://127.0.0.1:12345
+curl "$origin/issues?state=open"
+curl -X POST -H "Origin: $origin" "$origin/issues/1/close"
+curl "$origin/issues?state=closed"
+```
+
+The first request lists issue 1. The close returns `{"id":1,"changed":true}`. Both issues now appear in the closed list. A second close returns `{"id":1,"changed":false}`. Use a positive decimal ID without leading zeroes.
+
+The [local HTTP layer](../examples/tracker/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Check the state filter or issue ID. |
+| 403 | Check the process role, host and origin. A request cannot change the role. |
+| 404 | Check the route and issue ID. |
+| 503 | The store is unavailable. Check the file and retry after other writers finish. |
+
+## What persists
+
+The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsqlite` package. Migration creates the schema in an empty file. It checks the application ID, schema version and table definitions on reuse. Seeding is a separate, one-time transaction. Neither serving nor inspecting an application runs a migration.
+
+Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
+
+Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during the transaction and check that a retry always leaves one event.

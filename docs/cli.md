@@ -1,6 +1,6 @@
 # The local CLI
 
-A Redweft executable belongs to the application that builds it. The tracker’s executable uses [its own fixture entry point](../examples/tracker/src/main.blood). There is no listener or remote discovery endpoint.
+A Redweft executable belongs to the application that builds it. The tracker’s CLI uses [its own fixture entry point](../examples/tracker/src/main.blood). It starts no listener and has no remote discovery endpoint. Use the [separate local tracker](tracker.md) for persistent changes.
 
 ## Connect a service
 

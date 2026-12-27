@@ -1,0 +1,32 @@
+namespace tracker
+
+@derive(Copy, Eq, Show)
+pub enum StoreError { Missing, Unavailable }
+
+/// Only a transition from open to closed returns true.
+pub service Store {
+    fn list() -> Vec<Issue> fails { StoreError }
+    fn close(id: i64) -> bool fails { StoreError }
+}
+
+pub layer Memory: Store {
+    let rows: std.sync.Shared<std.sync.Mutex<Vec<Issue>>> = std.sync.Shared.new_mutex<Vec<Issue>>(fixtures())
+
+    fn list() -> Vec<Issue> {
+        std.sync.Shared.with_mutex(rows, { issues => issues.clone() })
+    }
+
+    fn close(id: i64) -> bool fails { StoreError } {
+        let changed: Option<bool> = std.sync.Shared.with_mutex(rows, { mut issues =>
+            for item in mut issues {
+                if item.id == id {
+                    if item.state == "closed" { return Option.Some(false) }
+                    item.state = "closed"
+                    return Option.Some(true)
+                }
+            }
+            Option.None
+        })
+        changed ?? fail StoreError.Missing
+    }
+}

@@ -8,7 +8,7 @@ priv fn issue_list(target: str) -> Vec<Issue> fails { std.Malformed, std.json.Ba
 
 test "the application declares a navigable list operation" {
     let routes = api().routes()?
-    assert routes.len() == 1
+    assert routes.len() == 2
     let op = routes[0]
     assert op.id == "issues.list" && op.handler == "tracker.Handlers"
     assert op.method == "GET" && op.path == "/issues"
@@ -37,4 +37,38 @@ test "invalid state names the constraint without echoing input" {
     assert problem.code == "invalid_field" && problem.field == "state"
     assert problem.message.contains("open") && problem.message.contains("closed")
     assert !body.contains("sensitive")
+}
+
+test "permissions apply inside operations even when called without HTTP" {
+    provide { Memory } {
+        let .Err(anonymous) = try list_issues(.Anonymous, .None) else { fail std.NotFound {} }
+        assert anonymous.answer.status == 403
+        let .Err(reader) = try close_issue(.Reader, "1") else { fail std.NotFound {} }
+        assert reader.answer.status == 403
+        assert list_issues(.Reader, .None)? == fixtures()
+        assert close_issue(.Editor, "1")?.changed
+        assert !close_issue(.Editor, "1")?.changed
+        assert list_issues(.Reader, .Some("closed"))?.len() == 2
+    }
+}
+
+test "invalid and missing IDs leave the store untouched" {
+    provide { Memory, Handlers(.Editor), Issues.Http.App } {
+        for invalid in ["0", "-1", "01", "1x", "9223372036854775808"] {
+            let result = http.call(.Post, "/issues/$invalid/close")
+            assert result.status == 400
+            assert std.json.Value.parse_bytes(result.body.as_bytes())?.get("field")?.as_str() == .Some("id")
+        }
+        assert http.call(.Post, "/issues/3/close").status == 404
+        assert Store.list()? == fixtures()
+        assert http.call(.Post, "/issues/1/close").status == 200
+        assert Store.list()?[0].state == "closed"
+    }
+}
+
+test "request headers cannot elevate a reader" {
+    provide { Memory, Handlers(.Reader), Issues.Http.App } {
+        assert http.call(.Post, "/issues/1/close", "X-Role: editor").status == 403
+        assert Store.list()? == fixtures()
+    }
 }
