@@ -18,6 +18,12 @@ The last command prints a loopback URL with a free port. Leave the terminal open
 
 **Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
 
+## Use the board
+
+Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
+
+The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. The form and JSON endpoint both call `close_issue`. A reader sees no close button and the operation rejects a direct submission.
+
 ## Try the JSON endpoints
 
 In a second terminal, replace the sample URL with the printed URL. Omit the trailing slash.
@@ -29,7 +35,7 @@ curl -X POST -H "Origin: $origin" "$origin/issues/1/close"
 curl "$origin/issues?state=closed"
 ```
 
-The first request lists issue 1. The close returns `{"id":1,"changed":true}`. Both issues now appear in the closed list. A second close returns `{"id":1,"changed":false}`. Use a positive decimal ID without leading zeroes.
+If you closed issue 1 in the browser, the first request returns `[]` and the close returns `{"id":1,"changed":false}`. With a freshly seeded database, the first request lists issue 1 and the close returns `{"id":1,"changed":true}`. In both cases the final request lists both closed issues. Use a positive decimal ID without leading zeroes.
 
 The [local HTTP layer](../examples/tracker/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
 
