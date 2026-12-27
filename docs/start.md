@@ -1,0 +1,95 @@
+# Build your first Redweft application
+
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.1) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+
+## 1. Declare the dependencies
+
+Start in an empty directory. Create a `src` subdirectory. Save this manifest as `package.blood` in the project root.
+
+The Git dependency points to the `redweft` subdirectory. The downloaded package needs `.Env` for command arguments and `.Stdio` for CLI output in addition to the HTTP capabilities. Put the transitive grants in this manifest for a standalone project. In a workspace they belong in `workspace.blood`.
+
+```blood
+Package {
+    name: "greet"
+    toolchain: "0.0.25"
+    entry: "greet.main"
+    deps: [
+        Dep {
+            name: "redweft"
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.1", path: "redweft" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+## 2. Add a typed route
+
+Save the following as `src/main.blood`. The service declares the route and its required query parameter. Blood generates both `Greetings.Http.contract()` and `Greetings.Http.App`. The callback provides the handler only when a request runs.
+
+```blood
+namespace greet
+
+@derive(http.Api)
+pub service Greetings {
+    @http.get(path: "/hello")
+    fn hello(name: str) -> str
+}
+
+pub layer Handlers: Greetings {
+    fn hello(name: str) -> str {
+        "Hello, $name!"
+    }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Handlers, Greetings.Http.App } {
+        http.call(method, target)
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let api = redweft.Api { contract: Greetings.Http.contract(), handler: "greet.Handlers", effects: .Some([]) }
+        redweft.Cli { api, fixture: .Some(request) }.run()?
+    }
+}
+
+test "greet by name" {
+    let response = request(.Get, "/hello?name=Ada")
+    assert response.status == 200
+    assert std.text.from_utf8_slice(response.body.as_bytes())? == "Hello, Ada!"
+    assert request(.Get, "/hello").status == 400
+}
+```
+
+## 3. Try it locally
+
+Resolve dependencies once with network access. Commit `package.lock`. On later checkouts, start with `blood pkg fetch` and leave the lock unchanged.
+
+```sh
+blood --version
+blood pkg lock
+blood pkg fetch
+export BLOOD_OFFLINE=1
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+blood build greet.main --frozen -o ./greet
+./greet routes
+./greet inspect greetings.hello
+./greet request GET '/hello?name=Ada'
+./greet request GET '/hello' --json
+```
+
+Expect HTTP 200 and `Hello, Ada!`. The last request omits `name` and returns HTTP 400 in the JSON result. Both requests exit 0.
+
+Try changing the path in `@http.get` and rebuilding. Inspect `greetings.hello` again. The ID stays the same and the old URL returns 404.
+
+Read the [CLI contract](cli.md#output-contract) for exit codes and the JSON schema. The [tracker example](../examples/tracker/src/issues.blood) adds an optional filter and field-specific validation.
