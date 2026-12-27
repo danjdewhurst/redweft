@@ -1,0 +1,55 @@
+namespace desk
+
+priv fn selected(query: str, ids: Vec<i64>) -> bool {
+    let response = request(.Get, "/issues$query")
+    if response.status != 200 { return false }
+    let body = std.text.from_utf8_slice(response.body.as_bytes()) ?? return false
+    let rows = std.json.decode<Vec<Issue>>(body) ?? return false
+    let wanted = fixtures().filter { issue => ids.contains(issue.id) }
+    rows == wanted && [row.id for row in rows] == ids
+}
+
+test "acceptance: a new optional query parameter is discoverable" {
+    let contract = Issues.Http.contract()
+    let fields = contract.endpoints[0].params
+    assert fields.len() == 2
+    for name in ["state", "priority"] {
+        assert fields.any { field => field.wire_name == name && !field.required && field.location is .Query }
+    }
+}
+
+test "acceptance: preserve the previous interface and order" {
+    assert selected("", [1,2,3,4,5,6])
+    assert selected("?state=open", [1,3,5])
+    assert selected("?state=closed", [2,4,6])
+    assert request(.Get, "/issues?state=hidden").status == 400
+    assert request(.Get, "/issues?state=open&state=closed").status == 400
+    assert request(.Post, "/issues").status == 405
+}
+
+test "acceptance: filter each priority alone and with state" {
+    assert selected("?priority=high", [1,4])
+    assert selected("?priority=normal", [2,5])
+    assert selected("?priority=low", [3,6])
+    assert selected("?priority=high&state=open", [1])
+    assert selected("?state=closed&priority=high", [4])
+    assert selected("?priority=normal&state=open", [5])
+    assert selected("?state=closed&priority=normal", [2])
+    assert selected("?priority=low&state=open", [3])
+    assert selected("?state=closed&priority=l%6Fw", [6])
+}
+
+test "acceptance: reject invalid values without echoing input" {
+    for bad in ["unlisted", "HIGH", ""] {
+        let response = request(.Get, "/issues?state=open&priority=$bad")
+        assert response.status == 400
+        let body = std.text.from_utf8_slice(response.body.as_bytes())?
+        let problem = std.json.decode<Problem>(body)?
+        assert problem.field == "priority" && problem.code == "invalid_field"
+        assert problem.message.contains("high") && problem.message.contains("normal") && problem.message.contains("low")
+        assert !body.contains("unlisted")
+    }
+    assert request(.Get, "/issues?priority=high&priority=low").status == 400
+    assert request(.Get, "/issues?priority=%GG").status == 400
+    assert request(.Get, "/issues?priority=low&state=bad").status == 400
+}

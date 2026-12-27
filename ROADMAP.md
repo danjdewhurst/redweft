@@ -18,11 +18,11 @@ The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views
 
 The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
-## 4. Measure the development workflow
+## 4. Measure the development workflow · first comparison complete
 
-Give fresh coding agents the same task on two equivalent checkouts, one with Blood's tools alone and one with Redweft. For example, add a priority filter after the state filter works. Keep the model, prompt, fixtures, tests and time budget fixed. Keep acceptance tests out of the task description where they would reveal the implementation.
+In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
-**Exit test** — Publish the task, number of trials, pass rate, human corrections, elapsed time and token use where available. Inspect the diffs for unrelated edits. Count failed runs. If inspection costs more than reading the handler, simplify it. Add scaffolding only for repeated work the trials reveal.
+The next comparison should use an application with several services and more than one plausible handler. Keep the model, prompt, fixtures, grading tests and time budget fixed. Count failed runs and report token use if available.
 
 ## 5. Let agents use the application
 

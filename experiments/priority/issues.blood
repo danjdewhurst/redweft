@@ -1,0 +1,65 @@
+namespace desk
+
+@derive(std.Json, Eq, Show)
+pub struct Issue {
+    id: i64,
+    title: str,
+    state: str,
+    priority: str,
+}
+
+pub fn fixtures() -> Vec<Issue> {
+    [
+        Issue { id: 1, title: "Test keyboard navigation", state: "open", priority: "high" },
+        Issue { id: 2, title: "Revise the handbook", state: "closed", priority: "normal" },
+        Issue { id: 3, title: "Reorder examples", state: "open", priority: "low" },
+        Issue { id: 4, title: "Check import", state: "closed", priority: "high" },
+        Issue { id: 5, title: "Add search", state: "open", priority: "normal" },
+        Issue { id: 6, title: "Archive notes", state: "closed", priority: "low" },
+    ]
+}
+
+@derive(std.Json)
+priv struct Problem {
+    code: str,
+    field: str,
+    message: str,
+}
+
+priv fn invalid(field: str, message: str) -> http.Answered {
+    let problem = Problem { code: "invalid_field", field: field.clone(), message: message.clone() }
+    http.Answered { answer: http.Response.json(400, problem) }
+}
+
+@derive(http.Api)
+pub service Issues {
+    /// List issues, optionally filtering by state.
+    @http.get(path: "/issues")
+    fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
+}
+
+pub layer Handlers(rows: Vec<Issue>): Issues {
+    fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered } {
+        if state is .Some(value) {
+            if value != "open" && value != "closed" {
+                fail invalid("state", "Expected open or closed.")
+            }
+            return rows.filter { issue => issue.state == value }
+        }
+        rows.clone()
+    }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Handlers(fixtures()), Issues.Http.App } {
+        http.call(method, target)
+    }
+}
+
+test "list issues and filter by state" {
+    let response = request(.Get, "/issues?state=closed")
+    assert response.status == 200
+    let body = std.text.from_utf8_slice(response.body.as_bytes())?
+    assert std.json.decode<Vec<Issue>>(body)? == fixtures().filter { issue => issue.state == "closed" }
+    assert request(.Get, "/issues?state=pending").status == 400
+}

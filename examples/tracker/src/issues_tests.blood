@@ -1,9 +1,9 @@
 namespace tracker
 
-priv fn issue_list(target: str) -> Vec<Issue> fails { std.Malformed, std.json.Bad } {
+priv fn issue_list(target: str) -> Vec<Issue> fails { std.json.Bad } {
     let response = request(.Get, target)
     assert response.status == 200
-    std.json.decode<Vec<Issue>>(std.text.from_utf8_slice(response.body.as_bytes())?)?
+    std.json.decode_bytes<Vec<Issue>>(response.body.as_bytes())?
 }
 
 test "the application declares a navigable list operation" {
