@@ -1,31 +1,16 @@
 # Redweft roadmap
 
-The first release should help a coding agent make one correct, reviewable change to an unfamiliar Blood application. We will test that before adding a generator or a second application interface.
+Redweft starts with one test. Can a coding agent make a correct, reviewable change to an unfamiliar Blood application? The [quick start](README.md#quick-start) covers the working example.
 
-## 1. Prove the route can describe itself
+## 1. Route discovery · implemented
 
-Start with a Blood 0.0.25 workspace, one example package and two issues in memory, one open and one closed. Use the [Blood HTTP package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/http) for routing and in-process requests.
+The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on a Blood 0.0.25 service. The generated `Issues.Http.contract()` supplies method, path, parameters and response metadata. The same derive supplies the app for `http.call`. Redweft adds a stable operation ID, a resolvable layer symbol and optional service information. [Design notes](docs/cli.md#connect-a-service) explain the limits of the generated metadata.
 
-1. Implement `GET /issues` with a typed response. Exercise it through `http.call` with no listening socket.
-2. Check what metadata `@derive(http.Api)` exposes. Compare it with Blood's endpoint tables. Check whether `blood map` or `blood show` can locate the handler from a stable symbol.
-3. Choose the smallest representation that drives dispatch and inspection. If derived routes hide necessary information, try an explicit typed route table before considering code generation.
-4. Rename the route. Verify that the old path returns 404 and the inspection result contains only the new path. Introduce a duplicate and require a useful diagnostic.
+[An executable test](tests/cli.py) changes the route to `/tickets` and proves the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
 
-**Exit test** — One declaration controls both the request and its description. Record which metadata Blood supplies and where Redweft must supply the rest. Stop and revisit the design if dispatch and discovery need separately maintained route lists.
+## 2. A change from the terminal · implemented
 
-## 2. Make a change from the terminal
-
-Build the smallest CLI that supports the issue tracker. These commands are proposals.
-
-| Command | Question it should answer |
-| --- | --- |
-| `redweft routes --json` | Which methods and paths exist, and what are their stable IDs? |
-| `redweft inspect issues.list --json` | Where is the handler? What inputs, outcomes and services does it declare? |
-| `redweft request GET '/issues?state=closed' --json` | What would the application return for this fixture? |
-
-Keep inspection read-only. Use a dedicated test entry point for requests. Refuse to run a request if the fixture provider is missing. Keep HTTP status separate from CLI failure so a test can assert an expected 404.
-
-**Exit test** — From a fresh checkout with dependencies cached, add an optional state filter. No filter returns both fixtures. Each valid state returns only its own fixture. An unknown state returns 400 and identifies the field. A missing route ID produces a structured diagnostic and a non-zero exit. Test the actual CLI output with a JSON parser.
+The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs requests against an explicit fixture callback. The [tests](examples/tracker/src/issues_tests.blood) cover both states, an omitted filter, invalid values and repeated parameters. A missing provider refuses the request. HTTP errors remain separate from command errors.
 
 ## 3. Build the issue tracker people can use
 

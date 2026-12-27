@@ -1,0 +1,107 @@
+namespace redweft
+
+/// Local metadata for one Blood service. The contract comes from Service.Http.contract().
+pub struct Api {
+    pub contract: http.ApiContract,
+    pub handler: str,
+    /// None means unknown. Some([]) explicitly declares no services.
+    pub effects: Option<Vec<str>> = .None,
+}
+
+@derive(std.Json)
+pub struct Input {
+    pub name: str,
+    pub location: str,
+    pub type_name: str,
+    pub required: bool,
+}
+
+@derive(std.Json)
+pub struct Operation {
+    pub id: str,
+    pub method: str,
+    pub path: str,
+    pub summary: str,
+    pub handler: str,
+    pub inputs: Vec<Input>,
+    pub status: u16,
+    pub response_type: str,
+    pub errors: Vec<str>,
+    pub effects: Option<Vec<str>>,
+}
+
+@derive(std.Json, Show)
+pub struct Diagnostic {
+    pub code: str,
+    pub message: str,
+}
+
+priv fn input(param: http.ParamContract) -> Input {
+    let location = match param.location {
+        .Path => "path",
+        .Query => "query",
+        .Header => "header",
+        .Cookie => "cookie",
+        .Body => "body",
+        .Form => "form",
+        .RawBody => "raw_body",
+    }
+    Input {
+        name: param.wire_name.clone(),
+        location,
+        type_name: param.type_name.clone(),
+        required: param.required,
+    }
+}
+
+priv fn operation_id(api: Api, endpoint: http.EndpointContract) -> str {
+    "${std.text.ascii_lower_str(api.contract.name)}.${endpoint.operation}"
+}
+
+// Blood rejects duplicates on a single derived service during expansion. Mounted
+// tables and hand-built contracts can also conflict when the router compiles.
+priv fn conflict(api: Api, error: http.RouteConflict) -> Diagnostic {
+    if error is .Duplicate { method, first, second, path } {
+        let endpoints = api.contract.endpoints.view_of()
+        let a = operation_id(api, endpoints[first])
+        let b = operation_id(api, endpoints[second])
+        return Diagnostic {
+            code: "duplicate_route",
+            message: "${http.method_name(method)} $path is declared by $a and $b. Change one method or path.",
+        }
+    }
+    Diagnostic { code: "invalid_route", message: "Check the route declarations in ${api.handler}. $error" }
+}
+
+/// Validates route patterns and produces operations in Blood declaration order.
+pub fn Api.routes(api: Api) -> Vec<Operation> fails { Diagnostic } {
+    try {
+        let _ = http.Router.compile(api.contract.to_endpoints())?
+    } catch {
+        error => fail conflict(api, error),
+    }
+    let ids = Set.new<str>()
+    let routes: Vec<Operation> = []
+    for endpoint in api.contract.endpoints {
+        let id = operation_id(api, endpoint)
+        if !ids.insert(id.clone()) {
+            fail Diagnostic {
+                code: "duplicate_operation",
+                message: "Rename one of the operations with ID $id in ${api.contract.name}.",
+            }
+        }
+        routes.push(Operation {
+            id,
+            method: http.method_name(endpoint.method),
+            path: endpoint.path.clone(),
+            summary: endpoint.summary.clone(),
+            handler: api.handler.clone(),
+            inputs: [input(param) for param in endpoint.params],
+            status: endpoint.status,
+            response_type: endpoint.response_type.clone(),
+            errors: endpoint.errors.clone(),
+            effects: api.effects.clone(),
+        })
+    }
+    routes
+}

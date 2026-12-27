@@ -1,0 +1,18 @@
+namespace tracker
+
+pub fn api() -> redweft.Api {
+    redweft.Api { contract: Issues.Http.contract(), handler: "tracker.Handlers", effects: .Some([]) }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Handlers(fixtures()), Issues.Http.App } {
+        http.call(method, target)
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let cli = redweft.Cli { api: api(), fixture: .Some(request) }
+        cli.run()?
+    }
+}

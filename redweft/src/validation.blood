@@ -1,0 +1,13 @@
+namespace redweft
+
+@derive(std.Json)
+pub struct Problem {
+    code: str,
+    field: str,
+    message: str,
+}
+
+pub fn invalid(field: str, message: str) -> http.Answered {
+    let problem = Problem { code: "invalid_field", field: field.clone(), message: message.clone() }
+    http.Answered { answer: http.Response.json(400, problem) }
+}

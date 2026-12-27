@@ -1,0 +1,42 @@
+name: Test
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.25
+        run: |
+          mkdir "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
+          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
+          tar -xzf blood.tar.gz
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Fetch locked dependencies
+        run: |
+          blood --version
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+      - name: Verify offline
+        env:
+          BLOOD_OFFLINE: "1"
+        run: |
+          blood pkg fetch --offline --frozen
+          blood check --frozen
+          blood lint --frozen
+          blood test --frozen
+          blood build tracker.main --frozen -o ./build/redweft
+          ./build/redweft request GET '/issues?state=closed' --json
+          python3 tests/cli.py

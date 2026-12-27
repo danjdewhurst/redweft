@@ -1,21 +1,66 @@
-# Redweft
+![Redweft — a web framework in Blood](docs/redweft.svg)
 
-**An agent-first web framework for [Blood](https://github.com/anomalyco/blood).**
+**Find a route. Read its inputs. Run it without starting a server.**
 
-Give a coding agent a small issue tracker and ask it to add a filter for closed issues. Can it find the route, see which inputs it accepts, change the handler and prove the behaviour without starting a server? Can you review the result in a small diff?
+Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A developer or coding agent can inspect a route and send it a request from the terminal. Blood generates the router and its description from the same declaration.
 
-That is the first test for Redweft.
+[Quick start](#quick-start) · [Framework guide](#framework-guide) · [Tests](#tests) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-**Status** — Planning. There is no installable package or CLI yet. The first prototype will target Blood 0.0.25.
+> **Early development.** The example runs locally with two issues in memory. The API is experimental. You need no account, model or running database.
 
-## Two ways to use Redweft
+## Quick start
 
-1. **Build an application.** A developer or coding agent can inspect routes, trace a failure to its source and run requests against local fixtures. The framework should work offline with no model or account.
-2. **Use an application.** Later, an application owner can choose which actions an agent may discover and call. Each action runs with the caller's permissions.
+Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
 
-The first application will be an issue tracker. We'll use it to decide which parts of the workflow belong in the framework and which Blood already handles well.
+```sh
+git clone https://github.com/danjdewhurst/redweft.git
+cd redweft
+blood pkg fetch
+blood build tracker.main --frozen -o ./build/redweft
+./build/redweft routes
+./build/redweft inspect issues.list
+./build/redweft request GET '/issues?state=closed'
+```
 
-Read the [roadmap](ROADMAP.md) for the experiments and release criteria. See [AGENTS.md](AGENTS.md) for how to work here.
+The last command runs the [issue tracker](examples/tracker/src/issues.blood) in the current process and prints the closed issue.
+
+```text
+HTTP 200
+[{"id":2,"title":"Update the handbook","state":"closed"}]
+```
+
+Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
+
+## Framework guide
+
+| Part | What it does |
+| --- | --- |
+| [Service](examples/tracker/src/issues.blood) | Declares the route, its typed inputs and its return value. The handler validates the state filter. |
+| [Inspection](redweft/src/api.blood) | Reads Blood’s generated contract. Adds a stable ID, a handler symbol and declared services. |
+| [Local requests](examples/tracker/src/main.blood) | Supplies the two fixtures to the generated router. Each request starts with fresh data. |
+| [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
+
+Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
+
+To use Redweft in another application, [connect your own service](docs/cli.md#connect-a-service). Each application builds its own executable. Inspection needs no fixture provider and cannot start the application.
+
+## Tests
+
+After the first fetch you can work offline. The CLI tests require Python 3 and use only its standard library.
+
+```sh
+export BLOOD_OFFLINE=1
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+python3 tests/cli.py
+```
+
+The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. They check the real executable’s output and exit status. See the [roadmap](ROADMAP.md) for the next experiments.
+
+## Contributing
+
+Read the [contributor guide](AGENTS.md) for the design principles and checks. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `feat(cli): inspect a route by ID`.
 
 ## Licence
 

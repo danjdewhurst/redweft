@@ -1,0 +1,40 @@
+namespace tracker
+
+priv fn issue_list(target: str) -> Vec<Issue> fails { std.Malformed, std.json.Bad } {
+    let response = request(.Get, target)
+    assert response.status == 200
+    std.json.decode<Vec<Issue>>(std.text.from_utf8_slice(response.body.as_bytes())?)?
+}
+
+test "the application declares a navigable list operation" {
+    let routes = api().routes()?
+    assert routes.len() == 1
+    let op = routes[0]
+    assert op.id == "issues.list" && op.handler == "tracker.Handlers"
+    assert op.method == "GET" && op.path == "/issues"
+    assert op.inputs.len() == 1
+    assert op.inputs[0].name == "state" && !op.inputs[0].required
+    assert op.inputs[0].location == "query"
+    assert op.response_type == "Vec<Issue>"
+}
+
+test "filter the two local issues through the generated router" {
+    let rows = fixtures()
+    assert issue_list("/issues")? == rows
+    assert issue_list("/issues?state=open")? == [rows[0].clone()]
+    assert issue_list("/issues?state=cl%6Fsed")? == [rows[1].clone()]
+    assert request(.Get, "/issues?state=closed&state=open").status == 400
+    assert request(.Get, "/issues?state=%GG").status == 400
+    assert request(.Post, "/issues").status == 405
+    assert request(.Get, "/missing").status == 404
+}
+
+test "invalid state names the constraint without echoing input" {
+    let result = request(.Get, "/issues?state=sensitive")
+    assert result.status == 400
+    let body = std.text.from_utf8_slice(result.body.as_bytes())?
+    let problem = std.json.decode<redweft.Problem>(body)?
+    assert problem.code == "invalid_field" && problem.field == "state"
+    assert problem.message.contains("open") && problem.message.contains("closed")
+    assert !body.contains("sensitive")
+}
