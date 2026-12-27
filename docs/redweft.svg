@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="246" viewBox="0 0 1080 246" role="img" aria-labelledby="title desc">
+  <title id="title">Redweft</title>
+  <desc id="desc">Crimson and coral threads weave across a midnight blue field.</desc>
+  <defs>
+    <pattern id="grid" width="54" height="54" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 54V0H54" stroke="#343046" fill="none" stroke-width="1.5"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop offset=".35" stop-color="#111422"/>
+      <stop offset=".79" stop-color="#111422" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="warp" x2="0" y2="1">
+      <stop stop-color="#ff5a62"/>
+      <stop offset="1" stop-color="#b61744"/>
+    </linearGradient>
+    <linearGradient id="weft">
+      <stop stop-color="#ff685e"/>
+      <stop offset=".65" stop-color="#ff977e"/>
+      <stop offset="1" stop-color="#ffc1a1"/>
+    </linearGradient>
+    <g id="vertical">
+      <path d="M-20 -320H20V320H-20Z" fill="url(#warp)"/>
+      <path d="M-14 -320V320M14 -320V320" stroke="#111422" stroke-width="2"/>
+    </g>
+    <g id="horizontal">
+      <path d="M-344 -20H344V20H-344Z" fill="url(#weft)"/>
+      <path d="M-344 -14H344M-344 14H344" stroke="#111422" stroke-width="2"/>
+    </g>
+    <clipPath id="over">
+      <path d="M-92 -104H-52V-40H-92Z M52 -104H92V-40H52Z M-20 -32H20V32H-20Z M-92 40H-52V104H-92Z M52 40H92V104H52Z"/>
+    </clipPath>
+    <g id="threads">
+      <use href="#vertical" x="-72"/>
+      <use href="#vertical"/>
+      <use href="#vertical" x="72"/>
+    </g>
+  </defs>
+  <rect width="1080" height="246" fill="#111422"/>
+  <rect width="1080" height="246" fill="url(#grid)"/>
+  <g transform="translate(830 123) rotate(-45)">
+    <use href="#threads"/>
+    <use href="#horizontal" y="-72"/>
+    <use href="#horizontal"/>
+    <use href="#horizontal" y="72"/>
+    <use href="#threads" clip-path="url(#over)"/>
+  </g>
+  <rect width="1080" height="246" fill="url(#fade)"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-weight="700">
+    <text x="52" y="138" fill="#faf9f6" font-size="94" letter-spacing="-4">Redweft</text>
+    <text x="58" y="183" fill="#ff9483" font-size="18" letter-spacing="4">WEB FRAMEWORK IN BLOOD</text>
+  </g>
+</svg>

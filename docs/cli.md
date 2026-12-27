@@ -1,0 +1,42 @@
+# The local CLI
+
+A Redweft executable belongs to the application that builds it. The tracker’s executable uses [its own fixture entry point](../examples/tracker/src/main.blood). There is no listener or remote discovery endpoint.
+
+## Connect a service
+
+1. Add the [redweft package](../redweft) and your application to a Blood workspace. Start from the [workspace manifest](../workspace.blood) and the [application dependencies](../examples/tracker/package.blood). Use Blood 0.0.25 and run `blood pkg lock`.
+2. Declare a Blood service with `@derive(http.Api)`. Implement it in a layer. The tracker calls these [Issues and Handlers](../examples/tracker/src/issues.blood).
+3. Pass `Issues.Http.contract()` and the layer symbol to `redweft.Api`. Supply `effects: .Some([])` only when the handler has no service dependencies. Omit it when the dependencies are unknown.
+4. Give `redweft.Cli` a callback that provides the fixture layer and `Issues.Http.App` around `http.call`. The callback takes an HTTP method and a local target. Leave it out for inspection alone. Run `cli.run()?` with environment and standard I/O providers at the program root.
+5. Build your main function. After a route edit, rebuild the executable before inspecting or testing it.
+
+Blood 0.0.25 exposes the method, path, operation name, summary, wire parameters, success status, response type and typed errors on each generated endpoint. A plain `http.Endpoint` loses the operation and type information. Redweft uses `http.ApiContract` directly. There is no source parser or second route list.
+
+The local operation ID is the lower-case service name followed by a dot and the operation name. Changing a path preserves the ID. Renaming a service or operation changes it. The handler symbol identifies a layer because `blood show` can resolve a layer and a service operation, but cannot resolve a method on a layer. For a mounted service, supply a navigable root layer and keep operation names unique in the flattened contract.
+
+## Output contract
+
+The last argument can be `--json`. Standard output then holds exactly one JSON document followed by a newline. Success has `version` and `result`. Failure has `version` and `error`, with stable `code` and human-readable `message` fields. Human command errors go to standard error.
+
+| Command | Version 1 result |
+| --- | --- |
+| `routes` | Array of operations in declaration order. |
+| `inspect ID` | One operation. Use `handler` with `blood show`. |
+| `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
+| `--help` | Usage text. |
+
+Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. Inputs carry `name`, `location`, `type_name` and `required`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
+
+| Exit | Meaning | Codes |
+| --- | --- | --- |
+| 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `binary_response`, `invalid_json` |
+| 2 | The invocation was invalid. | `usage`, `unknown_operation`, `invalid_method`, `invalid_target` |
+
+For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.
+
+```json
+{"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_field","field":"state","message":"Expected open or closed."}}}
+```
+
+Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It does not accept arbitrary request headers, credentials or private bodies. The CLI is a development interface. Keep it off the network.
