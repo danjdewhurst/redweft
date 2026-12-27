@@ -20,7 +20,10 @@ class CliTest(unittest.TestCase):
         for name in ("workspace.blood", "package.lock"):
             shutil.copyfile(ROOT / name, cls.root / name)
         for name in ("redweft", "examples"):
-            shutil.copytree(ROOT / name, cls.root / name, ignore=shutil.ignore_patterns("*.sqlite*"))
+            for source in (ROOT / name).rglob("*.blood"):
+                destination = cls.root / source.relative_to(ROOT)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
         cls.binary = cls.root / "app"
         cls.blood("build", "tracker.main", "--dev", "-o", str(cls.binary))
 

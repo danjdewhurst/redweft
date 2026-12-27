@@ -10,7 +10,7 @@ Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A de
 
 ## Quick start
 
-The tested setup is **Linux x86-64** with Git, Clang 16 or newer and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Extract the compiler and keep its `std-store` directory beside it.
+Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
 
 ```sh
 git clone https://github.com/danjdewhurst/redweft.git

@@ -54,3 +54,42 @@ test "human and JSON route conflicts use the same diagnostic" {
     assert human.stderr.contains(error.get("message")?.as_str() ?? "")
     assert human.stderr.contains("duplicate_route")
 }
+
+priv fn response_fixture(_method: http.Method, target: str) -> http.Response {
+    let raw = http.Response { status: 200, headers: "", content_type: "Application/JSON ; charset=utf-8", body: .Bytes([255]) }
+    match target {
+        "/valid" => http.Response { body: .Text(r#"{"ok":true}"#), ..raw },
+        "/invalid" => http.Response { body: .Text("invalid"), ..raw },
+        "/empty" => http.Response { status: 204, ..raw },
+        "/cached" => http.Response { status: 304, body: .Text("private"), ..raw },
+        "/text" => http.Response.text(500, "offline"),
+        _ => raw,
+    }
+}
+
+test "request recognizes JSON media types independently of case and parameters" {
+    let cli = Cli { api: sample([]), fixture: .Some(response_fixture) }
+    let valid = cli.execute(["request", "GET", "/valid", "--json"])
+    let body = std.json.Value.parse(valid.stdout)?.get("result")?.get("body")?
+    assert body.is_object()
+    let invalid = cli.execute(["request", "GET", "/invalid", "--json"])
+    assert invalid.exit == 1 && invalid.stdout.contains("invalid_json")
+    let binary = cli.execute(["request", "GET", "/binary", "--json"])
+    assert binary.exit == 1 && binary.stdout.contains("binary_response")
+    let text = cli.execute(["request", "GET", "/text", "--json"])
+    assert text.exit == 0
+    let reply = std.json.Value.parse(text.stdout)?.get("result")?
+    assert reply.get("status")?.as_u64() == .Some(500)
+    assert reply.get("body")?.as_str() == .Some("offline")
+}
+
+test "no-content and not-modified bodies are never decoded or displayed" {
+    let cli = Cli { api: sample([]), fixture: .Some(response_fixture) }
+    for path in ["/empty", "/cached"] {
+        let json = cli.execute(["request", "GET", path.clone(), "--json"])
+        assert json.exit == 0
+        assert std.json.Value.parse(json.stdout)?.get("result")?.get("body")?.is_null()
+        let human = cli.execute(["request", "GET", path.clone()])
+        assert human.exit == 0 && !human.stdout.contains("private")
+    }
+}

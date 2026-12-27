@@ -74,14 +74,15 @@ priv fn request(cli: Cli, method: str, target: str, json: bool) -> Output {
         return failure(json, 1, "missing_fixture", "Provide a fixture callback to run local requests.")
     }
     let response = call(verb, target)
-    let text = if verb is .Head { "" } else {
+    let no_body = verb is .Head || response.status == 204 || response.status == 304
+    let text = if no_body { "" } else {
         std.text.from_utf8_slice(response.body.as_bytes())
             ?? return failure(json, 1, "binary_response", "Use a UTF-8 fixture response.")
     }
-    let media = response.content_type.split(";")
-    let body = if verb is .Head || response.status == 204 || response.status == 304 {
+    let media = std.text.ascii_lower_str(response.content_type.split(";")[0].trim())
+    let body = if no_body {
         std.json.Value.Null
-    } else if media[0] == "application/json" || media[0].ends_with("+json") {
+    } else if media == "application/json" || media.ends_with("+json") {
         std.json.Value.parse(text) ?? return failure(json, 1, "invalid_json", "Check the fixture response body.")
     } else {
         std.json.Value.Str(text.clone())

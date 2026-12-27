@@ -37,4 +37,6 @@ jobs:
           blood check --frozen
           blood lint --frozen
           blood test --frozen
+          blood build tracker.main --frozen -o ./build/redweft
+          ./build/redweft request GET '/issues?state=closed' --json
           python3 tests/cli.py
