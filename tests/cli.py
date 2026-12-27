@@ -67,6 +67,19 @@ class CliTest(unittest.TestCase):
             self.assertIn(op[field], human.stdout)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_public_description(self):
+        spec = self.document("request", "GET", "/openapi.json")["body"]
+        self.assertEqual(spec["openapi"], "3.1.0")
+        self.assertEqual(list(spec["paths"]), ["/issues"])
+        op = spec["paths"]["/issues"]["get"]
+        self.assertEqual(op["operationId"], "issues.list")
+        self.assertEqual(op["parameters"], [
+            {"in": "query", "name": "state", "required": False, "schema": {"type": "string"}},
+        ])
+        self.assertIn("200", op["responses"])
+        for local in ("Handlers", "tracker.Store", "handler", "effects", "issues.board", "issues.resolve"):
+            self.assertNotIn(local, json.dumps(spec))
+
     def test_requests(self):
         for query, ids in (("", [1, 2]), ("?state=open", [1]), ("?state=closed", [2])):
             reply = self.document("request", "GET", "/issues" + query)
@@ -110,7 +123,7 @@ class CliTest(unittest.TestCase):
     def test_route_edit(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
-        declaration = '@http.get(path: "/issues")'
+        declaration = '@http.get(path: "/issues", public: true)'
         self.assertEqual(original.count(declaration), 1)
         try:
             source.write_text(original.replace(declaration, declaration.replace("/issues", "/tickets")))
@@ -122,6 +135,16 @@ class CliTest(unittest.TestCase):
             board = self.document("request", "GET", "/?state=open")["body"]
             self.assertIn('href="/tickets?state=open"', board)
             self.assertNotIn('href="/issues', board)
+            spec = self.document("request", "GET", "/openapi.json")["body"]
+            self.assertNotIn("/issues", spec["paths"])
+            self.assertEqual(spec["paths"]["/tickets"]["get"]["operationId"], "issues.list")
+            source.write_text(original.replace(declaration, '@http.get(path: "/issues")'))
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+            stale = self.document("request", "GET", "/openapi.json")
+            self.assertEqual(stale["status"], 500)
+            self.assertEqual(stale["body"]["code"], "catalog_error")
+            self.assertNotIn("issues.list", json.dumps(stale))
+            self.assertEqual(self.document("request", "GET", "/issues")["status"], 200)
             source.write_text(original.replace(declaration, declaration + "\n    fn again() -> str\n    " + declaration))
             failed = self.blood("check", "--json", check=False)
             self.assertEqual(failed.returncode, 1)

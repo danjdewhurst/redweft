@@ -24,9 +24,9 @@ In the [priority filter experiment](experiments/priority/README.md), eight fresh
 
 The next comparison should use an application with several services and more than one plausible handler. Keep the model, prompt, fixtures, grading tests and time budget fixed. Count failed runs and report token use if available.
 
-## 5. Let agents use the application
+## 5. Let agents use the application · read discovery implemented
 
-Start with an explicitly published read operation. Then expose closing an issue through a small adapter. Evaluate OpenAPI and MCP against the same operations. Keep development inspection private.
+The [action catalog](docs/actions.md) publishes the tracker’s list operation through OpenAPI. Permission checks also run inside the operation. Next, expose closing an issue to editors. Compare OpenAPI and MCP against the same operations and keep development inspection private.
 
 **Exit test** — An anonymous caller cannot discover private actions. A reader cannot close an issue even by calling the action directly. An authorised editor can close it once. A retry produces no duplicate event. Verify equivalent behaviour through the web interface and the adapter.
 

@@ -26,7 +26,7 @@ pub enum Role { Anonymous, Reader, Editor }
 @derive(http.Api)
 pub service Issues {
     /// List issues, optionally filtering by open or closed state.
-    @http.get(path: "/issues")
+    @http.get(path: "/issues", public: true)
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
 
     /// Close an issue once. Only editors can close issues.
@@ -41,6 +41,10 @@ pub service Issues {
     @http.post(path: "/board/{id}/close", status: 303)
     @http.query_params(state: "state")
     fn resolve(id: str, state: Option<str>) -> http.Response
+
+    /// Describe the public actions available to this process.
+    @http.get(path: "/openapi.json")
+    fn openapi() -> http.Response
 
     /// Return the tab icon for the tracker and its JSON views.
     @http.get(path: "/favicon.ico")
@@ -72,8 +76,21 @@ pub layer Handlers(role: Role): Issues needs { Store } {
         } catch { error => board_error(role, error.answer.status) }
     }
 
+    fn openapi() -> http.Response {
+        let visible = catalog(role) ?? return http.Response.error_json(500, "catalog_error", "Check the published operations.")
+        http.Response.json(200, visible.openapi("Redweft issue tracker", "1", true))
+    }
+
     fn icon() -> http.Response { tab_icon() }
 }
+
+pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
+    let grants: Vec<str> = []
+    if can_list(role) { grants.push("issues.list") }
+    api().catalog(grants)?
+}
+
+priv fn can_list(role: Role) -> bool { role != .Anonymous }
 
 priv fn denied() -> http.Answered {
     http.Answered { answer: http.Response.error_json(403, "forbidden", "Permission required.") }
@@ -94,7 +111,7 @@ priv fn validate_state(state: Option<str>) fails { http.Answered } {
 }
 
 priv fn load_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store } fails { http.Answered } {
-    if role is .Anonymous { fail denied() }
+    if !can_list(role) { fail denied() }
     validate_state(state)?
     try { Store.list()? } catch { error => fail store_failure(error) }
 }
