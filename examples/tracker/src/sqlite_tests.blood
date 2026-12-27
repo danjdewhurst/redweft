@@ -108,3 +108,55 @@ test "persistent seed rolls back when the second fixture fails" {
         }
     }
 }
+
+test "a trigger cannot silently discard a new close event" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        execute_sql(path, "CREATE TRIGGER discard_event AFTER INSERT ON closed_events BEGIN DELETE FROM closed_events WHERE issue_id=NEW.issue_id; END")?
+        provide { Persistent(path) } {
+            assert (try Store.close(1)) is .Err(.Unavailable)
+            assert Store.list()? == fixtures()
+            assert event_count(path)? == 0
+        }
+    }
+}
+
+// Cut power before and after every write and sync during a real Store.close.
+priv layer CloseCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        migrate("/issues.db") ?? fail std.sys.io(.Invalid, "migrate")
+        seed("/issues.db") ?? fail std.sys.io(.Invalid, "seed")
+    }
+
+    fn run() fails { std.sys.IoError } {
+        provide { Persistent("/issues.db") } {
+            if !(Store.close(1) ?? false) { fail std.sys.io(.Invalid, "close") }
+        }
+    }
+
+    fn verify() -> bool {
+        provide { Persistent("/issues.db") } {
+            let rows = Store.list() ?? return false
+            let count = event_count("/issues.db") ?? return false
+            let closed = fixtures()
+            closed[0].state = "closed"
+            if !(rows == fixtures() && count == 0 || rows == closed && count == 1) { return false }
+            let changed = Store.close(1) ?? return false
+            changed == (count == 0) && (Store.list() ?? []) == closed &&
+                (event_count("/issues.db") ?? 0) == 1
+        }
+    }
+}
+
+test "closing an issue and retrying survives simulated power loss" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, CloseCrash } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}

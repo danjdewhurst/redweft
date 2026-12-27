@@ -46,4 +46,4 @@ The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsql
 
 Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
 
-Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, interrupt the process after a write and check the rows with Python’s SQLite library.
+Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during the transaction and check that a retry always leaves one event.

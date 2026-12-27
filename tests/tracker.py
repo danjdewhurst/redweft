@@ -145,12 +145,21 @@ class TrackerTest(unittest.TestCase):
         with self.serve("editor", crash=True):
             self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
             self.assert_store(closed, (1,))
-        self.invoke("migrate", self.db)
         with self.serve("editor"):
             self.assertEqual(self.get("?state=open"), [])
             self.assertEqual(self.get("?state=closed"), closed)
             self.assertEqual(self.close_issue(), {"id": 1, "changed": False})
         self.assert_store(closed, (1,))
+
+    def test_retry_after_lost_reply(self):
+        self.seed()
+        with self.serve("editor"):
+            with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+                conn.request("POST", CLOSE, headers={"Origin": self.origin})
+                # The client disconnects without reading the first outcome.
+            self.assertEqual(self.close_issue()["id"], 1)
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": False})
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
 
     def test_busy_writer_can_retry(self):
         self.seed()

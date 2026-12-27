@@ -82,6 +82,12 @@ priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.F
         return .Some(false)
     }
     if db.exec_params("INSERT INTO closed_events(issue_id) VALUES(?)", [.Int(id)])? != 1 { fail .Constraint }
+    // Row counts exclude the effects of triggers. Check the final state before publishing it.
+    let pair = db.query_params(
+        "SELECT 1 FROM issues JOIN closed_events ON issue_id=id WHERE id=? AND state='closed'",
+        [.Int(id)],
+    )?
+    if pair.is_empty() { fail .Constraint }
     let _ = db.exec("COMMIT")?
     .Some(true)
 }
