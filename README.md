@@ -4,9 +4,9 @@
 
 Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A developer or coding agent can inspect a route and send it a request from the terminal. Blood generates the router and its description from the same declaration.
 
-[Quick start](#quick-start) · [Framework guide](#framework-guide) · [Tests](#tests) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Build an app](docs/start.md) · [Issue tracker](#issue-tracker) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-> **Early development.** The example runs locally with two issues in memory. The API is experimental. You need no account, model or running database.
+> **Early development.** The quick start needs no account, model or running database. An optional local tracker keeps changes in SQLite. The API is experimental.
 
 ## Quick start
 
@@ -31,13 +31,23 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
+## Issue tracker
+
+The [local tracker](docs/tracker.md) serves HTML and JSON from the same Blood service. Close an issue in the browser, follow **View JSON**, then restart the process. Both views read the same saved change.
+
+![Redweft showing one open issue, one closed issue and the editor’s close action](docs/tracker.png)
+
+The browser works without JavaScript. Run the tracker as a reader to try a read-only view. Its role applies to every local client. Keep this example on a trusted machine.
+
 ## Framework guide
 
 | Part | What it does |
 | --- | --- |
-| [Service](examples/tracker/src/issues.blood) | Declares the route, its typed inputs and its return value. The handler validates the state filter. |
+| [Service](examples/tracker/src/issues.blood) | Declares the routes, their inputs and return values. Shared operations validate filters and check permissions. |
 | [Inspection](redweft/src/api.blood) | Reads Blood’s generated contract. Adds a stable ID, a handler symbol and declared services. |
 | [Local requests](examples/tracker/src/main.blood) | Supplies the two fixtures to the generated router. Each request starts with fresh data. |
+| [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
+| [Storage](examples/tracker/src/sqlite.blood) | Saves an issue and its close event in one transaction. A retry leaves one event. |
 | [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
 
 Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
@@ -46,7 +56,7 @@ To use Redweft in another application, [build a greeting service from the publis
 
 ## Tests
 
-After the first fetch you can work offline. The CLI tests require Python 3 and use only its standard library.
+After the first fetch you can work offline. The CLI and tracker tests use the Python 3 standard library.
 
 ```sh
 export BLOOD_OFFLINE=1
@@ -54,9 +64,11 @@ blood check --frozen
 blood lint --frozen
 blood test --frozen
 python3 tests/cli.py
+blood build tracker.local.main --dev --frozen -o ./build/tracker
+python3 tests/tracker.py ./build/tracker
 ```
 
-The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. They check the real executable’s output and exit status. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. See the [roadmap](ROADMAP.md) for the next experiments.
 
 ## Contributing
 

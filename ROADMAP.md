@@ -12,11 +12,11 @@ The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on
 
 The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs requests against an explicit fixture callback. The [tests](examples/tracker/src/issues_tests.blood) cover both states, an omitted filter, invalid values and repeated parameters. A missing provider refuses the request. HTTP errors remain separate from command errors.
 
-## 3. Build the issue tracker people can use
+## 3. A persistent issue tracker · implemented
 
-Add a server-rendered list and a form to close an issue. Share the operation with the JSON endpoint. Start with an in-memory store. Add SQLite and a migration once the operation works.
+The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
 
-**Exit test** — Create a temporary database from scratch. Close an issue, reopen the database and confirm both views agree. Check invalid input, repeated submissions and a denied write. Confirm each failure leaves the expected state. Check keyboard use and a narrow viewport.
+The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
 ## 4. Measure the development workflow
 

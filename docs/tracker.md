@@ -18,6 +18,12 @@ The last command prints a loopback URL with a free port. Leave the terminal open
 
 **Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
 
+## Use the board
+
+Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
+
+The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. The form and JSON endpoint both call `close_issue`. A reader sees no close button and the operation rejects a direct submission.
+
 ## Try the JSON endpoints
 
 In a second terminal, replace the sample URL with the printed URL. Omit the trailing slash.
