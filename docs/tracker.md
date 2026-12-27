@@ -35,7 +35,7 @@ curl -X POST -H "Origin: $origin" "$origin/issues/1/close"
 curl "$origin/issues?state=closed"
 ```
 
-The first request lists issue 1. The close returns `{"id":1,"changed":true}`. Both issues now appear in the closed list. A second close returns `{"id":1,"changed":false}`. Use a positive decimal ID without leading zeroes.
+If you closed issue 1 in the browser, the first request returns `[]` and the close returns `{"id":1,"changed":false}`. With a freshly seeded database, the first request lists issue 1 and the close returns `{"id":1,"changed":true}`. In both cases the final request lists both closed issues. Use a positive decimal ID without leading zeroes.
 
 The [local HTTP layer](../examples/tracker/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
 

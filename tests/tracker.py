@@ -207,6 +207,9 @@ class TrackerTest(unittest.TestCase):
             with closing(sqlite3.connect(self.db)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 self.assertEqual(self.close_issue(status=503)["code"], "store_unavailable")
+                page = self.request("POST", "/board/1/close", 503, {"Origin": self.origin})
+                self.assertIn(b"Check the database and try again.", page)
+                self.assertNotIn(os.fsencode(self.db), page)
             self.assert_store()
             self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
         self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
