@@ -42,7 +42,7 @@ Try `/issues` to get both issues. Change the query to `?state=pending` to see wh
 
 Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
 
-To use Redweft in another application, [connect your own service](docs/cli.md#connect-a-service). Each application builds its own executable. Inspection needs no fixture provider and cannot start the application.
+To use Redweft in another application, [build a greeting service from the published package](docs/start.md). Each application builds its own executable. Inspection needs no fixture provider and cannot start the application.
 
 ## Tests
 

@@ -4,6 +4,8 @@ A Redweft executable belongs to the application that builds it. The tracker’s 
 
 ## Connect a service
 
+For a standalone project, start with the [installation guide](start.md). The steps below use a local workspace.
+
 1. Add the [redweft package](../redweft) and your application to a Blood workspace. Start from the [workspace manifest](../workspace.blood) and the [application dependencies](../examples/tracker/package.blood). Use Blood 0.0.25 and run `blood pkg lock`.
 2. Declare a Blood service with `@derive(http.Api)`. Implement it in a layer. The tracker calls these [Issues and Handlers](../examples/tracker/src/issues.blood).
 3. Pass `Issues.Http.contract()` and the layer symbol to `redweft.Api`. Supply `effects: .Some([])` only when the handler has no service dependencies. Omit it when the dependencies are unknown.
