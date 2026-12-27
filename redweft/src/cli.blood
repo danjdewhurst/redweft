@@ -1,0 +1,123 @@
+namespace redweft
+
+/// A fixture callback cannot require host services. It is only invoked for request.
+pub struct Cli {
+    pub api: Api,
+    pub fixture: Option<fn(http.Method, str) -> http.Response> = .None,
+}
+
+pub struct Output {
+    pub exit: u8,
+    pub stdout: str,
+    pub stderr: str = "",
+}
+
+@derive(Copy, std.Json)
+priv struct ResultDoc<T> {
+    version: u64 = 1,
+    result: T,
+}
+
+@derive(std.Json)
+priv struct ErrorDoc {
+    version: u64 = 1,
+    error: Diagnostic,
+}
+
+@derive(std.Json)
+priv struct Reply {
+    status: u16,
+    content_type: str,
+    body: std.json.Value,
+}
+
+priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft request METHOD /path [--json]"
+
+priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
+    let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
+    Output { exit: 0, stdout: "$body\n" }
+}
+
+priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
+    if json {
+        let doc = ErrorDoc { error: Diagnostic { code: code.clone(), message: message.clone() } }
+        return Output { exit, stdout: "${std.json.encode(doc)}\n" }
+    }
+    Output { exit, stdout: "", stderr: "$code  $message" }
+}
+
+priv fn describe(op: Operation) -> str {
+    let text = "${op.id}  ${op.method} ${op.path}\n${op.summary}\nHandler  ${op.handler}"
+    for field in op.inputs {
+        let required = if field.required { "required" } else { "optional" }
+        text.push("\n${field.location}  ${field.name}  ${field.type_name}  $required")
+    }
+    text.push("\nReturns  ${op.status} ${op.response_type}")
+    for error in op.errors { text.push("\nFails  $error") }
+    let services = match op.effects {
+        .None => "unknown",
+        .Some(names) if names.is_empty() => "none",
+        .Some(names) => std.text.join(names, ", "),
+    }
+    text.push("\nServices  $services")
+    text
+}
+
+priv fn request(cli: Cli, method: str, target: str, json: bool) -> Output {
+    let .Some(verb) = http.derive.method_named(method) else {
+        return failure(json, 2, "invalid_method", "Use an HTTP method such as GET.")
+    }
+    if !target.starts_with("/") || target.starts_with("//") || target.contains("#") {
+        return failure(json, 2, "invalid_target", "Use a local path, optionally with a query string.")
+    }
+    let .Some(call) = cli.fixture else {
+        return failure(json, 1, "missing_fixture", "Provide a fixture callback to run local requests.")
+    }
+    let response = call(verb, target)
+    let text = if verb is .Head { "" } else {
+        std.text.from_utf8_slice(response.body.as_bytes())
+            ?? return failure(json, 1, "binary_response", "Use a UTF-8 fixture response.")
+    }
+    let media = response.content_type.split(";")
+    let body = if verb is .Head || response.status == 204 || response.status == 304 {
+        std.json.Value.Null
+    } else if media[0] == "application/json" || media[0].ends_with("+json") {
+        std.json.Value.parse(text) ?? return failure(json, 1, "invalid_json", "Check the fixture response body.")
+    } else {
+        std.json.Value.Str(text.clone())
+    }
+    let reply = Reply { status: response.status, content_type: response.content_type.clone(), body }
+    success(json, reply, "HTTP ${response.status}\n$text")
+}
+
+/// Parse arguments without reading process state or opening application resources.
+pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
+    let json = args.contains("--json")
+    let words = [arg.clone() for arg in args if arg != "--json"]
+    if words.len() + 1 < args.len() { return failure(json, 2, "usage", HELP) }
+    if words.len() == 1 && words[0] == "--help" { return success(json, HELP, HELP) }
+    let routes = try { cli.api.routes()? } catch {
+        error => return failure(json, 1, error.code, error.message),
+    }
+    if words.len() == 1 && words[0] == "routes" {
+        let lines = ["${op.method} ${op.path}  ${op.id}" for op in routes]
+        return success(json, routes, std.text.join(lines, "\n"))
+    }
+    if words.len() == 2 && words[0] == "inspect" {
+        for op in routes {
+            if op.id == words[1] { return success(json, op, describe(op)) }
+        }
+        return failure(json, 2, "unknown_operation", "Run redweft routes to find an operation ID.")
+    }
+    if words.len() == 3 && words[0] == "request" {
+        return request(cli, words[1], words[2], json)
+    }
+    failure(json, 2, "usage", HELP)
+}
+
+pub fn Cli.run(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    let output = cli.execute(std.os.args())
+    if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
+    std.sys.Stdio.write_out(output.stdout)?
+    output.exit
+}

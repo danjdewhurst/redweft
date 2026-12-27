@@ -1,0 +1,34 @@
+namespace tracker
+
+@derive(std.Json, Eq, Show)
+pub struct Issue {
+    id: i64,
+    title: str,
+    state: str,
+}
+
+pub fn fixtures() -> Vec<Issue> {
+    [
+        Issue { id: 1, title: "Fix keyboard navigation", state: "open" },
+        Issue { id: 2, title: "Update the handbook", state: "closed" },
+    ]
+}
+
+@derive(http.Api)
+pub service Issues {
+    /// List issues, optionally filtering by open or closed state.
+    @http.get(path: "/issues")
+    fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
+}
+
+pub layer Handlers(rows: Vec<Issue>): Issues {
+    fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered } {
+        if state is .Some(value) {
+            if value != "open" && value != "closed" {
+                fail redweft.invalid("state", "Expected open or closed.")
+            }
+            return rows.filter { issue => issue.state == value }
+        }
+        rows.clone()
+    }
+}
