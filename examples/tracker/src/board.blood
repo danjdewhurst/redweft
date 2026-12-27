@@ -1,0 +1,128 @@
+namespace tracker
+
+priv fn tab(filter: Option<str>, state: Option<str>, title: str, count: u64) -> html.Html {
+    let link = Issues.Http.Url {}.board(filter)
+    let current = if filter == state { "page" } else { "false" }
+    html"<a href=\"$link\" aria-current=\"$current\">$title <span>$count</span></a>"
+}
+
+priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
+    let open = issue.state == "open"
+    let label = if open { "Open" } else { "Closed" }
+    let mark = if open {
+        html"""
+        <svg class="status open" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+        </svg>
+        """
+    } else {
+        html"""
+        <svg class="status" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/><path d="m8 12 2.7 2.7L16 9.4"/>
+        </svg>
+        """
+    }
+    let action = if open && role is .Editor {
+        let target = Issues.Http.Url {}.resolve("${issue.id}", state)
+        html"""
+        <form action="$target" method="post">
+          <button type="submit" aria-label="Close issue #${issue.id}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
+            Close issue
+          </button>
+        </form>
+        """
+    } else { html.Html.empty() }
+    html"""
+    <li id="issue-${issue.id}">
+      $mark
+      <div>
+        <h2>${issue.title}</h2>
+        <p><span>#${issue.id}</span> <span class="dot">·</span> $label</p>
+      </div>
+      $action
+    </li>
+    """
+}
+
+priv fn board_page(role: Role, issues: Vec<Issue>, state: Option<str>) -> http.Response {
+    let rows: Vec<html.Html> = []
+    let open = 0u64
+    for issue in issues {
+        if issue.state == "open" { open += 1 }
+        if matches(issue, state) { rows.push(row(role, issue, state)) }
+    }
+    let total = issues.len()
+    let filters: Vec<html.Html> = [
+        tab(.None, state, "All", total),
+        tab(.Some("open"), state, "Open", open),
+        tab(.Some("closed"), state, "Closed", total - open),
+    ]
+    let url = Issues.Http.Url {}
+    let content = if rows.is_empty() {
+        let message = match state {
+            .Some(value) => "No $value issues",
+            .None => "No issues yet",
+        }
+        let all = if state is .Some {
+            html"<a href=\"${url.board(.None)}\">View all issues</a>"
+        } else { html.Html.empty() }
+        html"<section class=\"notice\"><h2>$message</h2>$all</section>"
+    } else { html"<ul>$rows</ul>" }
+    let body = html"""
+    <div class="bar">
+      <nav aria-label="Filter issues">$filters</nav>
+      <a class="json" href="${url.list(state)}">View JSON
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
+      </a>
+    </div>
+    $content
+    """
+    document(200, role, body)
+}
+
+priv fn board_error(role: Role, status: u16) -> http.Response {
+    let message = match status {
+        400 => "Choose open or closed and use a positive issue number.",
+        403 => "You don’t have permission to do that.",
+        404 => "That issue doesn’t exist.",
+        _ => "The tracker is unavailable. Check the database and try again.",
+    }
+    let url = Issues.Http.Url {}
+    let body = html"""
+    <section class="notice">
+      <h2>$message</h2>
+      <a href="${url.board(.None)}">Return to issues</a>
+    </section>
+    """
+    document(status, role, body)
+}
+
+priv fn document(status: u16, role: Role, body: html.Html) -> http.Response {
+    let access = match role { .Editor => "Editor", .Reader => "Read only", .Anonymous => "Guest" }
+    let icon = Issues.Http.Url {}.icon()
+    let page = html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Issues · Redweft</title>
+      <link rel="icon" type="image/svg+xml" href="$icon">
+      ${styles()}
+    </head>
+    <body>
+      <header>
+        <div class="wrap">
+          ${weave()}
+          <div class="brand">Redweft <span>$access</span></div>
+          <h1>Issues</h1>
+        </div>
+      </header>
+      <main class="wrap">$body</main>
+    </body>
+    </html>
+    """
+    http.Response.html(status, move page)
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}

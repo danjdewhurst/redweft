@@ -32,6 +32,19 @@ pub service Issues {
     /// Close an issue once. Only editors can close issues.
     @http.post(path: "/issues/{id}/close")
     fn close(id: str) -> Closed fails { http.Answered }
+
+    /// Show the issue tracker in a browser.
+    @http.get(path: "/")
+    fn board(state: Option<str>) -> http.Response
+
+    /// Close an issue from the board and return to the current filter.
+    @http.post(path: "/board/{id}/close", status: 303)
+    @http.query_params(state: "state")
+    fn resolve(id: str, state: Option<str>) -> http.Response
+
+    /// Return the tab icon for the tracker and its JSON views.
+    @http.get(path: "/favicon.ico")
+    fn icon() -> http.Response
 }
 
 pub layer Handlers(role: Role): Issues needs { Store } {
@@ -42,6 +55,24 @@ pub layer Handlers(role: Role): Issues needs { Store } {
     fn close(id: str) -> Closed fails { http.Answered } {
         close_issue(role, id)?
     }
+
+    fn board(state: Option<str>) -> http.Response {
+        try {
+            let issues = load_issues(role, state)?
+            board_page(role, issues, state)
+        } catch { error => board_error(role, error.answer.status) }
+    }
+
+    fn resolve(id: str, state: Option<str>) -> http.Response {
+        try {
+            validate_state(state)?
+            let _ = close_issue(role, id)?
+            let url = Issues.Http.Url {}
+            http.Response.status(303).with_header("Location", url.board(state))
+        } catch { error => board_error(role, error.answer.status) }
+    }
+
+    fn icon() -> http.Response { tab_icon() }
 }
 
 priv fn denied() -> http.Answered {
@@ -56,14 +87,27 @@ priv fn store_failure(error: StoreError) -> http.Answered {
     http.Answered { answer }
 }
 
-pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store } fails { http.Answered } {
-    if role is .Anonymous { fail denied() }
+priv fn validate_state(state: Option<str>) fails { http.Answered } {
     if state is .Some(value) && value != "open" && value != "closed" {
         fail redweft.invalid("state", "Expected open or closed.")
     }
-    let issues = try { Store.list()? } catch { error => fail store_failure(error) }
-    if state is .Some(value) { return issues.filter { issue => issue.state == value } }
-    issues
+}
+
+priv fn load_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store } fails { http.Answered } {
+    if role is .Anonymous { fail denied() }
+    validate_state(state)?
+    try { Store.list()? } catch { error => fail store_failure(error) }
+}
+
+priv fn matches(issue: Issue, state: Option<str>) -> bool {
+    if state is .Some(value) { return issue.state == value }
+    true
+}
+
+pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store } fails { http.Answered } {
+    let issues = load_issues(role, state)?
+    if state is .None { return issues }
+    issues.filter { issue => matches(issue, state) }
 }
 
 pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {

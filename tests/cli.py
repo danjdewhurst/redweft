@@ -119,6 +119,9 @@ class CliTest(unittest.TestCase):
             self.assertNotIn("/issues", [op["path"] for op in self.document("routes")])
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 404)
             self.assertEqual(self.document("request", "GET", "/tickets")["status"], 200)
+            board = self.document("request", "GET", "/?state=open")["body"]
+            self.assertIn('href="/tickets?state=open"', board)
+            self.assertNotIn('href="/issues', board)
             source.write_text(original.replace(declaration, declaration + "\n    fn again() -> str\n    " + declaration))
             failed = self.blood("check", "--json", check=False)
             self.assertEqual(failed.returncode, 1)

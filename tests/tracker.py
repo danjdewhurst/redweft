@@ -92,12 +92,13 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(stdout, b"")
         self.assertEqual(stderr, b"")
 
-    def request(self, method, path, status=200, headers=None):
+    def request(self, method, path, status=200, headers=None, *, location=None):
         with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
             conn.request(method, path, headers=headers or {})
             response = conn.getresponse()
             body = response.read()
             self.assertEqual(response.status, status, (method, path, body))
+            self.assertEqual(response.getheader("Location"), location)
             return body
 
     def get(self, query="", status=200):
@@ -126,7 +127,46 @@ class TrackerTest(unittest.TestCase):
             self.assertEqual(self.get("?state=closed"), ISSUES[1:])
             self.assertEqual(self.get("?state=other", 400)["field"], "state")
             self.request("POST", CLOSE, 403, {"Origin": self.origin, "X-Role": "editor"})
+            self.assertNotIn(b"<form", self.request("GET", "/"))
+            self.request("POST", "/board/1/close", 403, {"Origin": self.origin})
         self.assert_store()
+
+    def test_board_and_api_share_persistent_state(self):
+        self.seed()
+        with self.serve("editor"):
+            page = self.request("GET", "/?state=open").decode()
+            self.assertIn(ISSUES[0]["title"], page)
+            self.assertNotIn(ISSUES[1]["title"], page)
+            self.assertIn('action="/board/1/close?state=open"', page)
+            headers = {"Origin": self.origin}
+            for path, status in (("/board/1/close?state=wrong", 400),
+                                 ("/board/01/close", 400), ("/board/42/close", 404)):
+                self.request("POST", path, status, headers)
+                self.assert_store()
+            for _ in range(2):
+                self.request("POST", "/board/1/close?state=open", 303, headers,
+                             location="/?state=open")
+            self.assertIn(b"No open issues", self.request("GET", "/?state=open"))
+        with self.serve("editor"):
+            closed = self.get("?state=closed")
+            self.assertEqual(closed, [dict(ISSUES[0], state="closed"), ISSUES[1]])
+            page = self.request("GET", "/?state=closed").decode()
+            for issue in closed:
+                self.assertIn(issue["title"], page)
+            self.assertNotIn("<form", page)
+            self.assertFalse(self.close_issue()["changed"])
+        self.assert_store(closed, (1,))
+
+    def test_board_escapes_stored_titles(self):
+        self.seed()
+        title = "Check <strong>titles</strong> & descriptions"
+        with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
+            db.execute("UPDATE issues SET title=? WHERE id=1", (title,))
+        with self.serve("reader"):
+            self.assertEqual(self.get()[0]["title"], title)
+            page = self.request("GET", "/").decode()
+            self.assertIn("Check &lt;strong&gt;titles&lt;/strong&gt; &amp; descriptions", page)
+            self.assertNotIn("<strong>", page)
 
     def test_rejected_writes(self):
         self.seed()
