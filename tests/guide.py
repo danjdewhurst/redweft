@@ -31,6 +31,7 @@ def verify(root):
         return proc.stdout
 
     output = []
+    locked = None
     for line in commands.splitlines():
         if line == "export BLOOD_OFFLINE=1":
             env["BLOOD_OFFLINE"] = "1"
@@ -42,12 +43,16 @@ def verify(root):
         if args == ["blood", "pkg", "lock"]:
             # Exercise fetch as a new checkout with only the sources and lock.
             copy = root / "checkout"
-            shutil.copytree(project, copy)
+            shutil.copytree(project / "src", copy / "src")
+            for name in ("package.blood", "package.lock"):
+                shutil.copyfile(project / name, copy / name)
+            locked = (project / "package.lock").read_bytes()
             project = copy
             env["BLOOD_PKG_CACHE"] = str(root / "empty-cache")
         if args[0] == "./greet":
             output.append(result)
 
+    assert locked and (project / "package.lock").read_bytes() == locked
     routes, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "name" in inspect
