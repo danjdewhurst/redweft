@@ -2,9 +2,15 @@ namespace tracker
 
 @derive(std.Json, Eq, Show)
 pub struct Issue {
-    id: i64,
-    title: str,
-    state: str,
+    pub id: i64,
+    pub title: str,
+    pub state: str,
+}
+
+@derive(Copy, std.Json, Eq, Show)
+pub struct Closed {
+    pub id: i64,
+    pub changed: bool,
 }
 
 pub fn fixtures() -> Vec<Issue> {
@@ -14,21 +20,58 @@ pub fn fixtures() -> Vec<Issue> {
     ]
 }
 
+@derive(Copy, Eq, Show)
+pub enum Role { Anonymous, Reader, Editor }
+
 @derive(http.Api)
 pub service Issues {
     /// List issues, optionally filtering by open or closed state.
     @http.get(path: "/issues")
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
+
+    /// Close an issue once. Only editors can close issues.
+    @http.post(path: "/issues/{id}/close")
+    fn close(id: str) -> Closed fails { http.Answered }
 }
 
-pub layer Handlers(rows: Vec<Issue>): Issues {
+pub layer Handlers(role: Role): Issues needs { Store } {
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered } {
-        if state is .Some(value) {
-            if value != "open" && value != "closed" {
-                fail redweft.invalid("state", "Expected open or closed.")
-            }
-            return rows.filter { issue => issue.state == value }
-        }
-        rows.clone()
+        list_issues(role, state)?
     }
+
+    fn close(id: str) -> Closed fails { http.Answered } {
+        close_issue(role, id)?
+    }
+}
+
+priv fn denied() -> http.Answered {
+    http.Answered { answer: http.Response.error_json(403, "forbidden", "Permission required.") }
+}
+
+priv fn store_failure(error: StoreError) -> http.Answered {
+    let answer = match error {
+        .Missing => http.Response.error_json(404, "issue_not_found", "Check the issue ID."),
+        .Unavailable => http.Response.error_json(503, "store_unavailable", "Check the store and retry."),
+    }
+    http.Answered { answer }
+}
+
+pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store } fails { http.Answered } {
+    if role is .Anonymous { fail denied() }
+    if state is .Some(value) && value != "open" && value != "closed" {
+        fail redweft.invalid("state", "Expected open or closed.")
+    }
+    let issues = try { Store.list()? } catch { error => fail store_failure(error) }
+    if state is .Some(value) { return issues.filter { issue => issue.state == value } }
+    issues
+}
+
+pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {
+    if role != .Editor { fail denied() }
+    let number = std.num.parse_i64(id) ?? 0
+    if number <= 0 || "$number" != id {
+        fail redweft.invalid("id", "Expected a positive decimal issue ID.")
+    }
+    let changed = try { Store.close(number)? } catch { error => fail store_failure(error) }
+    Closed { id: number, changed }
 }

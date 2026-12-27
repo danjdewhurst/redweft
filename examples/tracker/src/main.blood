@@ -1,11 +1,11 @@
 namespace tracker
 
 pub fn api() -> redweft.Api {
-    redweft.Api { contract: Issues.Http.contract(), handler: "tracker.Handlers", effects: .Some([]) }
+    redweft.Api { contract: Issues.Http.contract(), handler: "tracker.Handlers", effects: .Some(["tracker.Store"]) }
 }
 
 pub fn request(method: http.Method, target: str) -> http.Response {
-    provide { Handlers(fixtures()), Issues.Http.App } {
+    provide { Memory, Handlers(.Editor), Issues.Http.App } {
         http.call(method, target)
     }
 }
