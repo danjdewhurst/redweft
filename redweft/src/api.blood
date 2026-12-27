@@ -73,10 +73,11 @@ priv fn conflict(api: Api, error: http.RouteConflict) -> Diagnostic {
     Diagnostic { code: "invalid_route", message: "Check the route declarations in ${api.handler}. $error" }
 }
 
-/// Validates route patterns and produces operations in Blood declaration order.
-pub fn Api.routes(api: Api) -> Vec<Operation> fails { Diagnostic } {
-    try {
-        let _ = http.Router.compile(api.contract.to_endpoints())?
+// Blood assigns route IDs by declaration index. Retain the router so publication
+// can check parameter names against the same captures used for dispatch.
+priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diagnostic } {
+    let router = try {
+        http.Router.compile(api.contract.to_endpoints())?
     } catch {
         error => fail conflict(api, error),
     }
@@ -103,5 +104,11 @@ pub fn Api.routes(api: Api) -> Vec<Operation> fails { Diagnostic } {
             effects: api.effects.clone(),
         })
     }
+    (router, routes)
+}
+
+/// Validates route patterns and produces operations in Blood declaration order.
+pub fn Api.routes(api: Api) -> Vec<Operation> fails { Diagnostic } {
+    let (_router, routes) = validated_routes(api)?
     routes
 }

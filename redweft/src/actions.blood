@@ -1,0 +1,83 @@
+namespace redweft
+
+/// A public action never carries the local handler name, service list or Blood types.
+pub struct Action {
+    pub id: str,
+    pub summary: str,
+    pub method: str,
+    pub path: str,
+    pub status: u16,
+    pub arguments: Vec<Argument>,
+}
+
+/// The first adapter accepts flat string arguments from path and query parameters.
+pub struct Argument {
+    pub name: str,
+    pub location: str,
+    pub required: bool,
+}
+
+pub struct Catalog {
+    pub actions: Vec<Action>,
+}
+
+priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Router, index: u64) -> Action fails { Diagnostic } {
+    if (op.method != "GET" && op.method != "POST") || endpoint.route_kind != .Reply ||
+        op.status < 100 || op.status > 599 {
+        fail Diagnostic { code: "unsupported_action", message: "Check the GET or POST response and status for ${op.id}." }
+    }
+    if op.path.contains("/*") || (endpoint.params.any { param => param.wildcard }) {
+        fail Diagnostic { code: "unsupported_input", message: "Replace the wildcard path in ${op.id}." }
+    }
+    let captures = Set.new<str>()
+    let slot: u64 = 0
+    loop {
+        let name = router.param_name(index, slot)
+        if name.is_empty() { break }
+        let _ = captures.insert(name.clone())
+        slot += 1
+    }
+    let names = Set.new<str>()
+    let arguments: Vec<Argument> = []
+    for value in op.inputs {
+        if (value.location != "path" && value.location != "query") ||
+            (value.type_name != "str" && value.type_name != "Option<str>") ||
+            value.name.is_empty() || !names.insert(value.name.clone()) ||
+            (value.location == "path" && (!value.required || !captures.remove(value.name))) {
+            fail Diagnostic {
+                code: "unsupported_input",
+                message: "Use distinct string path or query parameters for ${op.id}. Check ${value.name}.",
+            }
+        }
+        arguments.push(Argument { name: value.name.clone(), location: value.location.clone(), required: value.required })
+    }
+    if !captures.is_empty() {
+        fail Diagnostic { code: "unsupported_input", message: "Declare all path parameters for ${op.id}." }
+    }
+    Action {
+        id: op.id.clone(), summary: op.summary.clone(), method: op.method.clone(),
+        path: op.path.clone(), status: op.status, arguments,
+    }
+}
+
+/// Each grant must match one explicitly public route. Ordering follows the service declaration.
+/// A catalog describes what a client may discover. Operations must still authorize every call.
+pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
+    let (router, operations) = validated_routes(api)?
+    let remaining = Set.new<str>()
+    for id in grants { let _ = remaining.insert(id.clone()) }
+    let actions: Vec<Action> = []
+    for index in 0..operations.len() {
+        let op = operations[index]
+        let endpoint = api.contract.endpoints[index]
+        if endpoint.is_public && remaining.remove(op.id) {
+            actions.push(action(op, endpoint, router, index)?)
+        }
+    }
+    for id in grants {
+        if remaining.contains(id) {
+            fail Diagnostic { code: "unpublished_action", message: "Check the public route and operation ID $id." }
+        }
+    }
+    Catalog { actions }
+}

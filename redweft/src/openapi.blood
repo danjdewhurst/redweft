@@ -1,0 +1,60 @@
+namespace redweft
+
+priv fn string_schema() -> std.json.Value {
+    let schema = std.json.object()
+    schema.push("type", .Str("string"))
+    std.json.ObjectBuilder.finish(move schema)
+}
+
+priv fn parameter(name: str, location: str, required: bool) -> std.json.Value {
+    let param = std.json.object()
+    param.push("name", .Str(name.clone()))
+    param.push("in", .Str(location.clone()))
+    param.push("required", .Bool(required))
+    param.push("schema", string_schema())
+    std.json.ObjectBuilder.finish(move param)
+}
+
+priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value {
+    let params = std.buf.new<std.json.Value>()
+    for input in action.arguments {
+        params.push(parameter(input.name, input.location, input.required))
+    }
+    if require_origin && action.method == "POST" {
+        params.push(parameter("Origin", "header", true))
+    }
+    let success = std.json.object()
+    success.push("description", .Str("Success"))
+    let responses = std.json.object()
+    responses.push("${action.status}", std.json.ObjectBuilder.finish(move success))
+    let operation = std.json.object()
+    operation.push("operationId", .Str(action.id.clone()))
+    operation.push("summary", .Str(action.summary.clone()))
+    operation.push("parameters", .List(params))
+    operation.push("responses", std.json.ObjectBuilder.finish(move responses))
+    std.json.ObjectBuilder.finish(move operation)
+}
+
+/// Emit only the catalog's granted operations. Use a relative server URL.
+pub fn Catalog.openapi(catalog: Catalog, title: str, version: str, require_origin: bool = false) -> std.json.Value {
+    let paths = std.json.object()
+    let seen = Set.new<str>()
+    for first in catalog.actions {
+        if !seen.insert(first.path.clone()) { continue }
+        let verbs = std.json.object()
+        for action in catalog.actions {
+            if action.path == first.path {
+                verbs.push(std.text.ascii_lower_str(action.method), describe_action(action, require_origin))
+            }
+        }
+        paths.push(first.path, std.json.ObjectBuilder.finish(move verbs))
+    }
+    let info = std.json.object()
+    info.push("title", .Str(title.clone()))
+    info.push("version", .Str(version.clone()))
+    let doc = std.json.object()
+    doc.push("openapi", .Str("3.1.0"))
+    doc.push("info", std.json.ObjectBuilder.finish(move info))
+    doc.push("paths", std.json.ObjectBuilder.finish(move paths))
+    std.json.ObjectBuilder.finish(move doc)
+}
