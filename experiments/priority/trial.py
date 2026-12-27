@@ -83,7 +83,11 @@ def grade(root):
         for name in ("package.blood", "package.lock"):
             shutil.copyfile(root / name, check / name)
         shutil.copytree(root / "src", check / "src")
-        shutil.copyfile(HERE / "acceptance.blood", check / "src/acceptance_tests.blood")
+        # Keep all submitted tests even when their names match the grader's.
+        with tempfile.NamedTemporaryFile(
+            dir=check / "src", prefix="acceptance_", suffix="_tests.blood", delete=False,
+        ) as hidden:
+            hidden.write((HERE / "acceptance.blood").read_bytes())
         for command in ("check", "lint", "test"):
             blood(check, command, "--frozen")
 
@@ -93,7 +97,10 @@ if __name__ == "__main__":
     parser.add_argument("command", choices=["blood", "redweft", "grade"])
     parser.add_argument("directory", type=Path)
     args = parser.parse_args()
-    if args.command == "grade":
-        grade(args.directory)
-    else:
-        prepare(args.directory, args.command == "redweft")
+    try:
+        if args.command == "grade":
+            grade(args.directory)
+        else:
+            prepare(args.directory, args.command == "redweft")
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(error.returncode)

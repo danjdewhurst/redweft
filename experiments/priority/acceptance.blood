@@ -6,7 +6,7 @@ priv fn selected(query: str, ids: Vec<i64>) -> bool {
     let body = std.text.from_utf8_slice(response.body.as_bytes()) ?? return false
     let rows = std.json.decode<Vec<Issue>>(body) ?? return false
     let wanted = fixtures().filter { issue => ids.contains(issue.id) }
-    rows == wanted && rows.len() == ids.len()
+    rows == wanted && [row.id for row in rows] == ids
 }
 
 test "acceptance: a new optional query parameter is discoverable" {

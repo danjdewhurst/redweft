@@ -21,14 +21,15 @@ Each row is one fresh Codex session using GPT-6.3 Astra at medium reasoning. We 
 
 There were no failed runs, timeouts, human corrections or unrelated edits. Every diff changed only the list declaration, its description, the handler and tests in one source file. Each project kept its original dependencies. The runner reported start and completion times but no per-run token counts.
 
+Review found two gaps in the original grader. A submitted test could share the hidden test’s filename, and changing the fixture order could change the expected order. We reproduced both cases, fixed the grader and reran all eight unchanged submissions. Their results stayed the same.
+
 We measured wall time from agent start through final response on the same shared Linux x86-64 machine. The five-minute limit included investigation, editing and the agent’s own tests. Package setup, initial builds and independent grading were outside the clock. Each project had a warm cache, Blood 0.0.25 and identical application source. The Redweft projects used [v0.1.0-alpha.2](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.2). This was a single small task, with variable model latency and background load. The agents chose different amounts of verification.
 
 ## What changed as a result
 
 On the untouched app, `routes` and `inspect issues.list` printed 192 bytes of human-readable output together. `blood show desk.Handlers` printed 468 bytes. Inspection identified the handler and inputs. The implementation still had to be read to change it. Output size measures neither token cost nor time saved.
 
-Every agent converted response bytes to text before decoding JSON, following the starter test. We shortened the [tracker test](../../examples/tracker/src/issues_tests.blood) and added an [example using Blood’s existing byte decoder](../../docs/cli.md#keep-a-fixture-check-as-a-test). The starter below retains its original code so the task can be repeated.
-
+Every agent converted response bytes to text before decoding JSON, following the starter test. We shortened the [tracker test](../../examples/tracker/src/issues_tests.blood) and added an [example using Blood’s existing byte decoder](../../docs/cli.md#keep-a-fixture-check-as-a-test). The starter retains its original code so the task can be repeated.
 
 ## How to repeat the comparison
 
