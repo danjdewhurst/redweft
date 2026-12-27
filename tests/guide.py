@@ -1,38 +1,61 @@
-"""Build the published package example directly from its Markdown code blocks."""
+"""Build and exercise the published package directly from the installation guide."""
 
 import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import subprocess
 import tempfile
 
 
-def verify(project):
+def verify(root):
     guide = Path(__file__).resolve().parents[1] / "docs" / "start.md"
-    manifest, source = re.findall(r"^```blood\n(.*?)^```$", guide.read_text(), re.M | re.S)
+    markdown = guide.read_text()
+    manifest, source = re.findall(r"^```blood\n(.*?)^```$", markdown, re.M | re.S)
+    commands, = re.findall(r"^```sh\n(.*?)^```$", markdown, re.M | re.S)
+    project = root / "project"
+    (project / "src").mkdir(parents=True)
     (project / "package.blood").write_text(manifest)
-    (project / "src").mkdir()
     (project / "src/main.blood").write_text(source)
-    subprocess.run(["blood", "pkg", "lock"], cwd=project, check=True)
-    env = {**os.environ, "BLOOD_OFFLINE": "1"}
-    for command in (["check"], ["lint"], ["test"], ["build", "greet.main", "-o", "./greet"]):
-        subprocess.run(["blood", "--frozen", *command], cwd=project, env=env, check=True)
+    env = os.environ.copy()
 
-    def run(*args):
+    def run(args):
         proc = subprocess.run(
-            ["./greet", *args, "--json"], cwd=project, env=env,
-            capture_output=True, text=True, check=True, timeout=10,
+            args, cwd=project, env=env, text=True, capture_output=True, timeout=180,
         )
-        assert not proc.stderr, proc.stderr
-        return json.loads(proc.stdout)["result"]
+        assert proc.returncode == 0, (args, proc.stdout, proc.stderr)
+        if args[0] == "./greet":
+            assert not proc.stderr, proc.stderr
+        return proc.stdout
 
-    route, = run("routes")
+    output = []
+    for line in commands.splitlines():
+        if line == "export BLOOD_OFFLINE=1":
+            env["BLOOD_OFFLINE"] = "1"
+            continue
+        args = shlex.split(line)
+        if args[0] not in ("blood", "./greet"):
+            raise ValueError("Unexpected guide command")
+        result = run(args)
+        if args == ["blood", "pkg", "lock"]:
+            # Exercise fetch as a new checkout with only the sources and lock.
+            copy = root / "checkout"
+            shutil.copytree(project, copy)
+            project = copy
+            env["BLOOD_PKG_CACHE"] = str(root / "empty-cache")
+        if args[0] == "./greet":
+            output.append(result)
+
+    routes, inspect, greeting, missing = output
+    assert "GET /hello" in routes and "greetings.hello" in routes
+    assert "greet.Handlers" in inspect and "name" in inspect
+    assert greeting == "HTTP 200\nHello, Ada!\n"
+    assert json.loads(missing)["result"]["status"] == 400
+    route, = json.loads(run(["./greet", "routes", "--json"]))["result"]
     assert route["id"] == "greetings.hello"
-    assert run("inspect", route["id"]) == route
-    reply = run("request", "GET", "/hello?name=Ada")
-    assert reply["status"] == 200 and reply["body"] == "Hello, Ada!"
-    assert run("request", "GET", "/hello")["status"] == 400
+    assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
 
 
 if __name__ == "__main__":
