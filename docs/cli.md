@@ -474,7 +474,7 @@ A handler could return 409 and still overwrite the title. The final `saved-title
 
 ### Check the close form
 
-The tracker can redirect back to **Open** even if it forgets to close the issue. Check the form and both filtered pages in memory.
+Use the tracker from alpha.25 or later. A form can redirect back to **Open** even if the handler forgets to close the issue. Check the form and both filtered pages in memory.
 
 ```sh
 ./build/redweft verify --all --operation issues.resolve
@@ -550,7 +550,7 @@ Either list can be empty. If both are empty, the command exits 1 with `no_checks
 
 ### Find routes without checks
 
-A successful `verify --all` can leave a new handler untested. Build the tracker from this checkout and list the operations that have no registered example or scenario step.
+A successful `verify --all` can leave a new handler untested. With alpha.25 or later, list the operations that have no registered example or scenario step.
 
 ```sh
 ./build/redweft routes --unchecked
@@ -646,7 +646,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_route`, `unknown_operation` | `["routes","--json"]` |
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
-| `invalid_example`, `invalid_scenario` | In this checkout, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
+| `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
 For example, if you move the close route and an example still uses the old path, follow `["inspect","issues.close","--json"]`. Compare the declared path with the target at the position in the error message. Use a generated URL to keep them in sync. The report omits the target. A duplicate example name or an invalid status has no route suggestion.
