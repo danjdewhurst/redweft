@@ -2,11 +2,11 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.11](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.11). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.12](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.12). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
-From the root of a fresh Redweft checkout, copy the starter to an unused directory beside the checkout. If you already have a copy, start in its directory and skip these two commands.
+From the root of a current Redweft checkout, copy the starter to an unused directory beside the checkout. If you already have a copy, skip these commands and check its version below.
 
 ```sh
 cp -R starter ../greet
@@ -15,10 +15,18 @@ cd ../greet
 
 ## Run the app
 
-Fetch the locked dependencies once with network access. Keep the lock file in your project. You can now build and test offline.
+Fetch the locked dependencies in your copy and check the Redweft version.
 
 ```sh
 blood pkg fetch
+blood pkg info redweft --frozen --json
+```
+
+The `--operation` option below needs alpha.12 or later. The starter in the alpha.12 release tag still pins alpha.11. If `version` shows an older package, [upgrade your copy](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.12/docs/versions.md#upgrade-a-standalone-application) before continuing.
+
+Keep the lock file in your project. You can now build and test offline.
+
+```sh
 export BLOOD_OFFLINE=1
 blood check --frozen
 blood lint --frozen
@@ -42,12 +50,12 @@ blood show greet.Handlers
 ./build/greet request GET '/hello?name=Ada' --json
 ./build/greet request GET /hello --json
 ./build/greet verify
-./build/greet verify card --json
+./build/greet verify --operation greetings.card --json
 ```
 
 The match identifies `greetings.hello` in `greet.Handlers`. Blood maps the layer to [src/main.blood](src/main.blood). The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `card` example checks the escaped name, the input’s query key and the link to the plain text. If a check fails, the command exits 1. Use `./build/greet example card` to read the HTML.
+`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `card` example checks the escaped name, the input’s query key and the link to the plain text. The last command checks only the card operation. If a check fails, the command exits 1. Use `./build/greet example card` to read the HTML.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
 
