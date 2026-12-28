@@ -134,21 +134,21 @@ def verify(root):
         assert error["next_args"] == ["example", name, "--json"]
         assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual
 
-    # Keep both HTTP statuses at 200 but break the greeting in both views.
+    # Break all three card checks, then fix them in order. HTTP stays at 200.
+    # A data attribute contains the same text but cannot submit a name or open a link.
+    page = app / "src/page.blood"
+    broken_link = page.read_text().replace('href="${url.hello(display)}"', 'data-href="${url.hello(display)}"')
+    page.write_text(broken_link.replace('name="$field"', 'data-name="$field"'))
     original = service.read_text()
     service.write_text(original.replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
     build_cli()
     mismatch("hello", None, "Welcome,")
     mismatch("card", "escaped-greeting", "Welcome,")
-    service.write_text(original)
 
-    page = app / "src/page.blood"
-    template = page.read_text()
-    # A data attribute contains the same text but cannot submit a name or open a link.
-    page.write_text(template.replace('name="$field"', 'data-name="$field"'))
+    service.write_text(original)
     build_cli()
     mismatch("card", "input-name", 'data-name="display-name"')
-    page.write_text(template.replace('href="${url.hello(display)}"', 'data-href="${url.hello(display)}"'))
+    page.write_text(broken_link)
     build_cli()
     mismatch("card", "plain-text-link", 'data-href="/welcome?')
     assert (app / "package.lock").read_bytes() == locked
