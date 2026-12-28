@@ -238,7 +238,7 @@ class CliTest(ApplicationTest):
             covered.update(step["operation"] for step in group["steps"])
         self.assertIn("issues.rename", covered)
         expected = [op for op in operations if op["id"] not in covered]
-        self.assertIn("issues.board", [op["id"] for op in expected])
+        self.assertIn("issues.icon", [op["id"] for op in expected])
         self.assertEqual(self.document("routes", "--unchecked"), expected)
         text = self.invoke("routes", "--unchecked")
         self.assertEqual(text.stderr, "")
@@ -665,6 +665,12 @@ priv struct GenericDraft<Tag> { pub title: str, }
                 ("stale-form", "issues.rename", 409, True),
                 ("read", "issues.list", 200, True),
             ],
+            "close-form": [
+                ("open", "issues.board", 200, True),
+                ("close", "issues.resolve", 303, True),
+                ("read-open", "issues.board", 200, True),
+                ("read-closed", "issues.board", 200, True),
+            ],
         }
         help_text = self.invoke("--help").stdout
         self.assertIn("verify --scenario NAME", help_text)
@@ -676,8 +682,10 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document("scenarios"), catalog)
         form_id = self.document("match", "POST", "/board/issues")["id"]
         self.assertEqual(self.document("scenarios", "--operation", form_id), [catalog[1]])
-        self.assertEqual(self.document("scenarios", "--operation", "issues.list"), catalog)
-        self.assertEqual(self.document("scenarios", "--operation", "issues.board"), [])
+        self.assertEqual(self.document("scenarios", "--operation", "issues.list"), catalog[:3])
+        for operation in ("issues.board", "issues.resolve"):
+            self.assertEqual(self.document("scenarios", "--operation", operation), [catalog[3]])
+        self.assertEqual(self.document("scenarios", "--operation", "issues.icon"), [])
         self.assertEqual(self.invoke("scenarios").stdout, "".join(
             name + "\n" + "".join(f"  {step}  {op}\n" for step, op, *_ in steps)
             for name, steps in scenarios.items()
@@ -724,6 +732,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
             ("issues.list", ["close-retry", "create-retry", "edit-conflict"]),
             ("issues.edit", ["edit-conflict"]),
             ("issues.rename", ["edit-conflict"]),
+            ("issues.board", ["close-form"]),
+            ("issues.resolve", ["close-form"]),
         ):
             with self.subTest(operation=operation):
                 args = ("verify", "--operation", operation)
@@ -761,12 +771,39 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual((saved["id"], saved["title"]), (1, "Fix tab order"))
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_close_form_replays_filtered_boards(self):
+        args = ("scenario", "close-form", "--step")
+        opened = self.document(*args, "open")["body"]
+        self.assertIn('action="/board/1/close?state=open"', opened)
+        self.assertNotIn('id="issue-2"', opened)
+        self.assertIn("No open issues", self.document(*args, "read-open")["body"])
+        closed = self.document(*args, "read-closed")["body"]
+        for issue in (1, 2):
+            self.assertIn(f'id="issue-{issue}"', closed)
+        self.assertIn('href="/issues?state=closed"', closed)
+
     def replay_failure(self, error):
         args = error["replay_args"]
         self.assertEqual(args, ["scenario", error["scenario"], "--step", error["name"], "--json"])
         reply = self.parse_document(self.invoke(*args))
         self.assertEqual(reply["status"], error["status"])
         return reply["body"]
+
+    def test_close_form_detects_a_missing_write_despite_the_redirect(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        write = 'item.state = "closed"'
+        self.assertEqual(original.count(write), 1)
+        source.write_text(original.replace(write, ""))
+        self.binary = self.root / "missing-close"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        error = self.document("verify", "--all", "--operation", "issues.resolve", exit_code=1)
+        self.assertEqual(error["code"], "unexpected_response")
+        self.assertEqual((error["scenario"], error["name"], error["operation"]),
+                         ("close-form", "read-open", "issues.board"))
+        self.assertEqual((error["status"], error["expectation"]), (200, "empty-open-board"))
+        self.assertIn('action="/board/1/close?state=open"', self.replay_failure(error))
 
     def test_edit_conflict_detects_a_write_despite_the_409(self):
         source = self.root / "examples/tracker/src/store.blood"
@@ -887,7 +924,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         missing = self.document("verify", "--operation", "issues.board", exit_code=1)
         self.assertEqual(missing["code"], "no_examples")
         self.assertNotIn("next_args", missing)
-        missing = self.document("verify", "--all", "--operation", "issues.board", exit_code=1)
+        missing = self.document("verify", "--all", "--operation", "issues.icon", exit_code=1)
         self.assertEqual(missing["code"], "no_checks")
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 

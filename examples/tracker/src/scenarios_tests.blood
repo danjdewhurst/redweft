@@ -57,3 +57,37 @@ test "a read-only field elsewhere cannot stand in for the stale draft" {
     let page = "<input readonly><textarea id=\"draft\">$STALE_DRAFT</textarea>"
     assert !kept_draft(http.Response.text(409, page))
 }
+
+test "close form checks the active filter and exact redirect on every run" {
+    let cli = redweft.Cli { api: api(), scenarios: [close_form()] }
+    for _attempt in 0..2 {
+        assert cli.execute(["verify", "--scenario", "close-form"]).exit == 0
+    }
+    let url = Issues.Http.Url {}
+    let all = url.board(.None, .None)
+    assert !shows_close_form(request(.Get, all))
+    assert !shows_close_form(query(fixtures(), url.board(.Some("open"), .None)))
+    assert !redirected_to_open(http.Response.status(303).with_header("Location", all))
+    assert !empty_open_board(request(.Get, url.board(.Some("open"), .None)))
+}
+
+test "close form rejects a missing, duplicated or renamed issue on the closed board" {
+    let target = Issues.Http.Url {}.board(.Some("closed"), .None)
+    let rows = fixtures()
+    assert !closed_board(query(rows, target))
+    rows[0].state = "closed"
+    assert closed_board(query(rows, target))
+    assert !closed_board(query([rows[0].clone(), rows[0].clone()], target))
+    rows[0].title = "Changed during close"
+    assert !closed_board(query(rows, target))
+}
+
+test "close form requires a working submit button" {
+    let reply = request(.Get, Issues.Http.Url {}.board(.Some("open"), .None))
+    assert shows_close_form(reply)
+    let page = std.text.from_utf8_slice(reply.body.as_bytes())?
+    for broken in ["type=\"button\"", "type=\"submit\" disabled"] {
+        let altered = page.replace("type=\"submit\"", broken)
+        assert !shows_close_form(http.Response.text(200, altered))
+    }
+}

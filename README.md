@@ -37,7 +37,7 @@ To try a write, run `./build/redweft example close-first` twice. Each [example](
 
 Now run `./build/redweft scenario close-retry --step retry`. This [replays both requests](docs/cli.md#replay-one-step) in one in-memory store. The second returns `"changed":false` because issue 1 is already closed.
 
-Run `./build/redweft verify --all` to [check six examples and three scenarios](docs/cli.md#run-all-checks). You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
+Run `./build/redweft verify --all` to [check six examples and four scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
 After editing the list handler, use `blood run` to build the current source and [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios) in one command.
 

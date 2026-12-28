@@ -472,6 +472,26 @@ The first command runs the whole `edit-conflict` scenario once. The form handler
 
 A handler could return 409 and still overwrite the title. The final `saved-title` check catches that mistake. The second command replays the requests in a fresh store and shows the rows. To try the conflict in a browser, [edit in two tabs](tracker.md#edit-in-two-tabs).
 
+### Check the close form
+
+The tracker can redirect back to **Open** even if it forgets to close the issue. Check the form and both filtered pages in memory.
+
+```sh
+./build/redweft verify --all --operation issues.resolve
+./build/redweft scenario close-form --step read-open
+```
+
+The first command runs the `close-form` scenario once. Selecting `issues.board` runs the same four steps.
+
+| Step | HTTP | What the tracker checks |
+| --- | --- | --- |
+| `open` | 200 | **Open** shows issue 1 and its close form. |
+| `close` | 303 | The form redirects to **Open**. |
+| `read-open` | 200 | The board says “No open issues” and has no issue rows. |
+| `read-closed` | 200 | **Closed** shows both issues with their original titles. |
+
+If the close did nothing, `empty-open-board` fails at `read-open`. The second command repeats the first three steps and prints the HTML from that read. To try the same sequence in a browser, [use the board](tracker.md#use-the-board).
+
 ### Replay one step
 
 Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. Alpha.24 and later also give you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
@@ -522,7 +542,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs six examples and three scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs six examples and four scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -537,7 +557,7 @@ A successful `verify --all` can leave a new handler untested. Build the tracker 
 ./build/redweft routes --unchecked --json
 ```
 
-For example, the tracker lists `issues.board`. It leaves out `issues.rename` because the [competing edit scenario](#check-a-competing-title-edit) uses that operation. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
+For example, the tracker lists `issues.editor`. It leaves out `issues.board` because the [close form scenario](#check-the-close-form) uses that operation. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
 
 The command keeps route declaration order. When every operation has a check, it prints no text or an empty JSON array in `result` and exits 0. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
 
