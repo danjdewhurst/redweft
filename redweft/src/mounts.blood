@@ -11,7 +11,7 @@ pub struct Mount {
     pub effects: Option<Vec<str>> = .None,
 }
 
-priv fn valid_scope(name: str) -> bool {
+priv fn valid_name(name: str) -> bool {
     if name.is_empty() { return false }
     for index in 0..name.len() {
         let b = name.byte(index)
@@ -65,7 +65,7 @@ priv fn mount_owners(api: Api, router: http.Router) -> Map<u64, u64> fails { Dia
     for index in 0..api.mounts.len() {
         let mount = api.mounts[index]
         let scope = mount.scope.clone() ?? mount.contract.name.clone()
-        if !valid_scope(scope) || mount.handler.trim().is_empty() || mount.contract.endpoints.is_empty() {
+        if !valid_name(scope) || mount.handler.trim().is_empty() || mount.contract.endpoints.is_empty() {
             fail Diagnostic {
                 code: "invalid_mount",
                 message: "Check the endpoints, handler and scope for ${mount.contract.name} in ${api.handler}.",

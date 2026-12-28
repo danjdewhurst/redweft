@@ -22,7 +22,7 @@ blood build tracker.main --frozen -o ./build/redweft
 ./build/redweft request GET '/issues?state=closed'
 ```
 
-`match` finds `issues.list` and its handler, [tracker.Handlers](examples/tracker/src/issues.blood). If you already know the ID, use `./build/redweft inspect issues.list`. Only `request` runs the handler. It prints the closed issue from the local fixture.
+`match` finds `issues.list` and its handler, [tracker.Handlers](examples/tracker/src/issues.blood). If you already know the ID, use `./build/redweft inspect issues.list`. The `request` command runs the handler and prints the closed issue.
 
 ```text
 HTTP 200
@@ -30,6 +30,8 @@ HTTP 200
 ```
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
+
+To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues.
 
 To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter includes a greeting card, an HTML form and a plain-text view. The same routes work from the terminal.
 

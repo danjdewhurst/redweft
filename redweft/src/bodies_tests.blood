@@ -53,9 +53,9 @@ priv fn notes() -> Api {
     }
 }
 
-priv fn post_note(body: str) -> http.Response {
+priv fn post_note(body: str, method: http.Method = .Post, target: str = "/notes") -> http.Response {
     provide { NoteHandlers, Notes.Http.App } {
-        http.call(.Post, "/notes", "Content-Type: application/json", body)
+        http.call(method, target, "Content-Type: application/json", body)
     }
 }
 

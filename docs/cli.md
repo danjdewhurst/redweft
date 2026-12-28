@@ -118,6 +118,35 @@ Matching needs no fixture. It checks the HTTP target and uses Blood's router to 
 
 Use a local path with an optional query string. Blood checks syntax with the default HTTP/1.1 head limit and a synthetic `Host: localhost` header. Absolute URLs, fragments, `OPTIONS *` and CONNECT targets are outside this command's scope. Parameter parsing and authorization happen later. For example, `/api/projects/abc` matches `projects.show` but the fixture returns 404 because `abc` is not a `u64`. Use `request` to check the response.
 
+## Run a named example
+
+Use a named example to repeat a request with known inputs. The application supplies a local target and a fixture. The CLI takes the HTTP method from the declared operation. No request body goes into your shell history.
+
+After the [quick start](../README.md#quick-start), try the tracker’s editor fixture.
+
+```sh
+./build/redweft examples
+./build/redweft example close-first --json
+./build/redweft request GET '/issues?state=open'
+```
+
+The example closes issue 1 and returns `{"id":1,"changed":true}` in `result.body`. The next command starts with the original two issues, so issue 1 is open again. Applications without examples list an empty array in JSON.
+
+The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example.
+
+```blood
+redweft.Example {
+    name: "close-first", operation: "issues.close",
+    target: Issues.Http.Url {}.close("1"), fixture: request,
+}
+```
+
+Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Method` and a target string and returns an `http.Response`. The ordinary `request` callback is optional. Give an example its own callback to supply a JSON body, as in the [notes tests](../redweft/src/examples_tests.blood).
+
+Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. Both commands validate every declaration before running any fixture. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
+
+Listing never calls a fixture. Execution calls only the selected fixture. The router cannot check how the callback uses its arguments. Pass them through to `http.call`, provide fresh in-memory state and keep permission checks in the operation. Use synthetic data throughout. The CLI prints the fixture response, which can include echoed inputs. Keep secrets out of names, targets, bodies and headers.
+
 ## Output contract
 
 The last argument can be `--json`. Standard output then holds exactly one JSON document followed by a newline. Success has `version` and `result`. Failure has `version` and `error`, with stable `code` and human-readable `message` fields. Human command errors go to standard error.
@@ -128,6 +157,8 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
+| `examples` | Array of `name` and `operation` pairs in declaration order. |
+| `example NAME` | Same HTTP result as `request`. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
@@ -139,8 +170,8 @@ A [described JSON body](actions.md#describe-a-json-request-body) also has a `fie
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
-| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `binary_response`, `invalid_json` |
-| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `binary_response`, `invalid_json` |
+| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 
 For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 

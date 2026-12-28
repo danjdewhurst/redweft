@@ -1,9 +1,24 @@
 namespace redweft
 
-/// A fixture callback cannot require host services. It is only invoked for request.
+/// A local request with synthetic inputs supplied by its own fixture.
+pub struct Example {
+    pub name: str,
+    pub operation: str,
+    pub target: str,
+    pub fixture: fn(http.Method, str) -> http.Response,
+}
+
+@derive(std.Json)
+priv struct ExampleInfo {
+    name: str,
+    operation: str,
+}
+
+/// Fixture callbacks cannot require host services.
 pub struct Cli {
     pub api: Api,
     pub fixture: Option<fn(http.Method, str) -> http.Response> = .None,
+    pub examples: Vec<Example> = [],
 }
 
 pub struct Output {
@@ -31,7 +46,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft match METHOD /path [--json]\nredweft request METHOD /path [--json]"
+priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft match METHOD /path [--json]\nredweft request METHOD /path [--json]\nredweft examples [--json]\nredweft example NAME [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -75,7 +90,10 @@ priv fn request(cli: Cli, verb: http.Method, target: str, json: bool) -> Output 
     let .Some(call) = cli.fixture else {
         return failure(json, 1, "missing_fixture", "Provide a fixture callback to run local requests.")
     }
-    let response = call(verb, target)
+    reply(verb, call(verb, target), json)
+}
+
+priv fn reply(verb: http.Method, response: http.Response, json: bool) -> Output {
     let no_body = verb is .Head || response.status == 204 || response.status == 304
     let text = if no_body { "" } else {
         std.text.from_utf8_slice(response.body.as_bytes())
@@ -93,6 +111,40 @@ priv fn request(cli: Cli, verb: http.Method, target: str, json: bool) -> Output 
     success(json, reply, "HTTP ${response.status}\n$text")
 }
 
+priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
+    let rows = Map.new<str, u64>()
+    for row in 0..routes.len() { rows.insert(routes[row].id.clone(), row) }
+    let names = Set.new<str>()
+    let selected: Option<(u64, http.Method)> = .None
+    for i in 0..cli.examples.len() {
+        let item = cli.examples[i]
+        let position = i + 1
+        if !valid_name(item.name) || item.name.starts_with("-") || !names.insert(item.name.clone()) {
+            return failure(json, 1, "invalid_example", "Check the name and uniqueness of example $position.")
+        }
+        let row = rows.get_cloned(item.operation) ??
+            return failure(json, 1, "invalid_example", "Check the operation ID of example $position against redweft routes.")
+        let method = cli.api.contract.endpoints[row].method
+        if (try route_index(router, method, item.target)) is .Ok(found) && found == row {
+            if words.len() == 2 && item.name == words[1] { selected = .Some((i, method)) }
+        } else {
+            return failure(json, 1, "invalid_example", "Check the local target of example $position against its operation.")
+        }
+    }
+    // Delay dispatch until every declaration has passed validation.
+    if words.len() == 1 {
+        let entries = [ExampleInfo { name: e.name.clone(), operation: e.operation.clone() } for e in cli.examples]
+        let lines = ["${e.name}  ${e.operation}" for e in entries]
+        return success(json, entries, std.text.join(lines, "\n"))
+    }
+    let .Some((index, verb)) = selected else {
+        return failure(json, 2, "unknown_example", "Run redweft examples to find an example name.")
+    }
+    let item = cli.examples[index]
+    let call = item.fixture
+    reply(verb, call(verb, item.target), json)
+}
+
 /// Parse arguments without reading process state or opening application resources.
 pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     let json = args.contains("--json")
@@ -101,6 +153,9 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     if words.len() == 1 && words[0] == "--help" { return success(json, HELP, HELP) }
     let (router, routes) = try { validated_routes(cli.api)? } catch {
         error => return failure(json, 1, error.code, error.message),
+    }
+    if (words.len() == 1 && words[0] == "examples") || (words.len() == 2 && words[0] == "example") {
+        return examples(cli, router, routes, words, json)
     }
     if words.len() == 1 && words[0] == "routes" {
         let lines = ["${op.method} ${op.path}  ${op.id}" for op in routes]
