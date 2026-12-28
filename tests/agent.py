@@ -23,6 +23,10 @@ def call(number, name, arguments):
     return request(number, "tools/call", name=name, arguments=arguments)
 
 
+EDIT_BODY = {"expected_title": ISSUES[0]["title"], "title": 'Fix "Tab" in café'}
+EDIT = dict(EDIT_BODY, id="1")
+EDITED = [dict(ISSUES[0], title=EDIT["title"]), ISSUES[1]]
+
 INITIALIZE = request(0, "initialize", protocolVersion="2025-11-25", capabilities={},
                      clientInfo={"name": "acceptance", "version": "1"})
 READY = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
@@ -71,6 +75,7 @@ class AgentTest(TrackerFixture):
         if editor:
             expected["issues.create"] = ["request_id", "title"]
             expected["issues.close"] = ["id"]
+            expected["issues.edit"] = ["id", "expected_title", "title"]
         self.assertEqual([tool["name"] for tool in tools], list(expected))
         self.assertNotRegex(json.dumps(reply), r'tracker\.(Handlers|Issues)|\.blood|"handler"|"source"')
         for tool in tools:
@@ -80,6 +85,8 @@ class AgentTest(TrackerFixture):
             self.assertEqual(schema["type"], "object")
             self.assertIs(schema["additionalProperties"], False)
             self.assertIs(tool["annotations"]["readOnlyHint"], read)
+            self.assertIs(tool["annotations"]["idempotentHint"], True)
+            self.assertIs(tool["annotations"]["openWorldHint"], False)
             self.assertEqual(list(schema["properties"]), fields)
             for field in fields:
                 self.assertEqual(schema["properties"][field]["type"], "string")
@@ -111,7 +118,7 @@ class AgentTest(TrackerFixture):
     def test_anonymous(self):
         replies = self.session("anonymous", request(1, "tools/list"),
                                call(2, "issues.list", {}), call(3, "issues.close", {"id": "1"}),
-                               call(4, "issues.create", CREATE))
+                               call(4, "issues.create", CREATE), call(5, "issues.edit", EDIT))
         for reply in replies:
             self.assertEqual(reply["error"]["code"], -32601)
 
@@ -165,11 +172,12 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(after), {"issues": ISSUES})
 
     def assert_unavailable_store(self):
-        tools, read, write, create = self.session(
+        tools, read, write, create, edit = self.session(
             "editor", request(1, "tools/list"), call(2, "issues.list", {}),
-            call(3, "issues.close", {"id": "1"}), call(4, "issues.create", CREATE), persistent=True)
+            call(3, "issues.close", {"id": "1"}), call(4, "issues.create", CREATE),
+            call(5, "issues.edit", EDIT), persistent=True)
         self.catalog(tools, editor=True)
-        for reply in read, write, create:
+        for reply in read, write, create, edit:
             self.assertEqual(self.content(reply, error=True)["code"], "store_unavailable")
             self.assertNotIn(str(self.db), json.dumps(reply))
 
@@ -222,6 +230,38 @@ class AgentTest(TrackerFixture):
             self.assertEqual(problem["field"], field)
         self.assert_store()
 
+    def test_edit_rejections_leave_sqlite_unchanged(self):
+        self.seed()
+        denied, = self.session("reader", call(1, "issues.edit", EDIT), persistent=True)
+        self.assertEqual(denied["error"]["code"], -32602)
+        malformed = [EDIT_BODY, {"id": "1", "title": "A"}, {"id": "1", "expected_title": "A"},
+                     dict(EDIT, id=1), dict(EDIT, title=None), dict(EDIT, expected_title=False),
+                     dict(EDIT, extra="A"), {"id": "1", "expected-title": "A", "title": "B"}]
+        calls = [call(i, "issues.edit", args) for i, args in enumerate(malformed, 1)]
+        calls.append(call(len(calls) + 1, "issues.edit", EDIT).replace('"id": "1"', '"id": "1", "id": "1"'))
+        for reply in self.session("editor", *calls, persistent=True):
+            self.assertEqual(reply["error"]["code"], -32602, reply["id"])
+        invalid, blank, missing = self.session(
+            "editor", call(1, "issues.edit", dict(EDIT, id="01")),
+            call(2, "issues.edit", dict(EDIT, title=" ")),
+            call(3, "issues.edit", dict(EDIT, id="42")), persistent=True)
+        for reply, field in [(invalid, "id"), (blank, "title")]:
+            problem = self.content(reply, error=True)
+            self.assertEqual(problem["code"], "invalid_field")
+            self.assertEqual(problem["field"], field)
+        self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
+        self.assert_store()
+
+    def test_edit_retry_and_stale_title(self):
+        first, retry, stale, after = self.session(
+            "editor", call(1, "issues.edit", dict(EDIT, title=" " + EDIT["title"] + " ")),
+            call(2, "issues.edit", EDIT), call(3, "issues.edit", dict(EDIT, title="Other")),
+            call(4, "issues.list", {}))
+        self.assertEqual(self.content(first), {"id": 1, "changed": True})
+        self.assertEqual(self.content(retry), {"id": 1, "changed": False})
+        self.assertEqual(self.content(stale, error=True)["code"], "title_conflict")
+        self.assertEqual(self.content(after), {"issues": EDITED})
+
     def broken_output(self, name, arguments):
         # A handshake-free call can commit before the first response detects the disconnect.
         frame = request(1, "tools/call", _meta=META, name=name, arguments=arguments)
@@ -259,6 +299,36 @@ class AgentTest(TrackerFixture):
                          headers={"Origin": self.origin, "Content-Type": media})
             # Disconnect once the reply is available, without consuming it.
             self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+
+    def test_edit_broken_output_then_http(self):
+        self.seed()
+        self.broken_output("issues.edit", EDIT)
+        self.assert_store(EDITED)
+        with self.serve("editor"):
+            headers = {"Origin": self.origin, "Content-Type": "application/json"}
+            retry = self.request("POST", "/issues/1/title", headers=headers, body=json.dumps(EDIT_BODY))
+            self.assertEqual(json.loads(retry), {"id": 1, "changed": False})
+        self.assert_store(EDITED)
+
+    def test_edit_lost_http_reply_then_agent_and_create_replay(self):
+        self.seed()
+        body = dict(expected_title=CREATE["title"], title="Add state filters")
+        edited = ISSUES + [dict(id=3, title=body["title"], state="open")]
+        receipts = [(CREATE["request_id"], 3, CREATE["title"])]
+        with self.serve("editor"):
+            self.assertEqual(self.create_issue(), {"id": 3})
+            self.lose_reply("/issues/3/title", "application/json", json.dumps(body))
+        self.assert_store(edited, receipts=receipts)
+        retry, stale, replay, conflict = self.session(
+            "editor", call(1, "issues.edit", dict(body, id="3")),
+            call(2, "issues.edit", dict(body, id="3", title="Other")),
+            call(3, "issues.create", CREATE),
+            call(4, "issues.create", dict(CREATE, title=body["title"])), persistent=True)
+        self.assertEqual(self.content(retry), {"id": 3, "changed": False})
+        self.assertEqual(self.content(stale, error=True)["code"], "title_conflict")
+        self.assertEqual(self.content(replay), {"id": 3})
+        self.assertEqual(self.content(conflict, error=True)["code"], "request_conflict")
+        self.assert_store(edited, receipts=receipts)
 
     def test_lost_board_redirect_then_agent(self):
         self.seed()
