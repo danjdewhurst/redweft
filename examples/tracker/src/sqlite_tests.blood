@@ -308,6 +308,36 @@ test "a failed receipt rolls back the new issue and allows retry" {
     }
 }
 
+priv fn commit_without_space(path: str) needs { std.sys.Fs, std.sim.Disk } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA foreign_keys=ON")?
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    check_schema(mut db)?
+    assert insert_issue_and_receipt(mut db, "key", "Title")? == 1
+    // Fail journal growth only after both inserts have succeeded.
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 1 })
+    let result = try db.exec("COMMIT")
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space: 0 })
+    assert result is .Err(.Full)
+}
+
+test "disk full during commit permits a retry after reopening" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let path = "/issues.db"
+        migrate(path)?
+        commit_without_space(path)?
+        provide { Persistent(path) } {
+            assert Store.list()?.is_empty()
+            assert receipt_count(path)? == 0
+            assert Store.create("key", "Title")? == 1
+            assert Store.create("key", "Title")? == 1
+            assert Store.list()?.len() == 1
+            assert receipt_count(path)? == 1
+        }
+    }
+}
+
 priv layer CreateCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
     fn setup() fails { std.sys.IoError } {
         migrate("/issues.db") ?? fail std.sys.io(.Invalid, "migrate")

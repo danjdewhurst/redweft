@@ -219,7 +219,7 @@ class TrackerTest(TrackerFixture):
         with self.serve("editor"):
             with closing(sqlite3.connect(self.db)) as db:
                 if reader:
-                    # A shared lock permits BEGIN IMMEDIATE but prevents COMMIT.
+                    # Blood's rollback journal needs an exclusive lock at BEGIN IMMEDIATE.
                     db.execute("BEGIN")
                     db.execute("SELECT * FROM issues").fetchall()
                 else:
@@ -233,7 +233,7 @@ class TrackerTest(TrackerFixture):
     def test_create_busy_writer(self):
         self.check_busy_create(reader=False)
 
-    def test_create_busy_commit(self):
+    def test_create_busy_reader(self):
         self.check_busy_create(reader=True)
 
     def test_board_and_api_share_persistent_state(self):

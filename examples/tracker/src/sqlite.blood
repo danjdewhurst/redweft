@@ -98,6 +98,12 @@ priv fn create_stored_issue(path: str, request_id: str, title: str) -> Option<i6
         if db.query_params("SELECT id FROM issues WHERE id=?", [.Int(id)])?.is_empty() { fail .Corrupt }
         return .Some(id)
     }
+    let id = insert_issue_and_receipt(mut db, request_id, title)?
+    let _ = db.exec("COMMIT")?
+    .Some(id)
+}
+
+priv fn insert_issue_and_receipt(mut db: bsqlite.Database, request_id: str, title: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
     if db.exec_params("INSERT INTO issues(title,state) VALUES(?,'open')", [bsqlite.OwnedVal.text(title)])? != 1 {
         fail .Constraint
     }
@@ -110,8 +116,7 @@ priv fn create_stored_issue(path: str, request_id: str, title: str) -> Option<i6
         [.Int(id), bsqlite.OwnedVal.text(title), bsqlite.OwnedVal.text(request_id)],
     )?
     if pair.is_empty() { fail .Constraint }
-    let _ = db.exec("COMMIT")?
-    .Some(id)
+    id
 }
 
 priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.Fs } fails { bsqlite.Error } {

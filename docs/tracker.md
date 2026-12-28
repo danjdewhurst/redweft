@@ -85,6 +85,8 @@ The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsql
 
 Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
 
-The [store](../examples/tracker/src/store.blood) writes each new issue and its receipt together. The same request ID and normalized title return the original issue ID, even after a restart or close. Reusing the ID for a different title leaves both records unchanged. The tests check that a failed commit leaves neither a new issue nor a receipt.
+The [store](../examples/tracker/src/store.blood) writes each new issue and its receipt together. The same request ID and normalized title return the original issue ID, even after a restart or close. Reusing the ID for a different title leaves both records unchanged.
 
-Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during migration, creation and closing. They check the resulting rows after a retry.
+A busy reader or writer can prevent the transaction from starting. An interrupted commit may already have saved both records. After a storage error, retry with the same request ID and title.
+
+Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation and closing. They check the resulting rows after reopening the store and retrying.
