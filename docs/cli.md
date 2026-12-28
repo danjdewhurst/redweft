@@ -203,7 +203,9 @@ priv fn fixture(method: http.Method, target: str, headers: str, body: str) -> ht
 }
 ```
 
-Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Blood’s in-memory `http.call` skips the server’s body limit. Use the [same body checks](request-checks.md) in both processes. Keep permission checks in the operation.
+Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Blood’s in-memory `http.call` skips the server’s body limit.
+
+Use the [same body checks](request-checks.md) in both processes. For standard HTTP errors, install [`redweft.CheckedBodies(checks)`](request-checks.md#choose-how-to-answer) after the generated app in the `provide` block. The tracker uses `Requests` for role checks and custom errors. Keep permission checks in the operation.
 
 The ordinary `fixture` and `body_fixture` callbacks work independently. A missing callback gives `missing_fixture`. Only a valid body command with a configured callback can read stdin. It requires a syntactically valid local HTTP target. Matching and dispatch stay with the fixture.
 
