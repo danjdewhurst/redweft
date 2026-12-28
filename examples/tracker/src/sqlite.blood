@@ -3,7 +3,7 @@ namespace tracker
 // ASCII RWFT. Refuse files marked as belonging to a different application.
 priv const TRACKER_ID: i64 = 1381451348
 
-// Match the exact table definitions this migration writes, including constraints.
+// Match the exact schema this migration writes, including constraints.
 priv const ISSUES_SQL: str = "CREATE TABLE issues(id INTEGER PRIMARY KEY CHECK(id>0), title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','closed')))"
 priv const EVENTS_SQL: str = "CREATE TABLE closed_events(issue_id INTEGER PRIMARY KEY REFERENCES issues(id))"
 priv const RECEIPTS_SQL: str = "CREATE TABLE create_receipts(request_id TEXT NOT NULL PRIMARY KEY, issue_id INTEGER NOT NULL UNIQUE REFERENCES issues(id), title TEXT NOT NULL)"
@@ -12,14 +12,13 @@ priv fn check_schema(mut db: bsqlite.Database, expected: i64 = 2) needs { std.sy
     if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(TRACKER_ID) { fail .Unsupported }
     let version = db.query("PRAGMA user_version")?
     if version.rows[0].vals[0].as_i64() != .Some(expected) { fail .Unsupported }
-    let tables = db.query("SELECT sql FROM sqlite_master WHERE type='table' ORDER BY name")?
+    // SQLite's implicit indexes have no SQL. Reject all extra definitions,
+    // including triggers that could break receipts during a later close.
+    let objects = db.query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")?
     let definitions: Vec<str> = if expected == 1 { [EVENTS_SQL, ISSUES_SQL] } else { [EVENTS_SQL, RECEIPTS_SQL, ISSUES_SQL] }
-    if tables.rows.len() != definitions.len() { fail .Unsupported }
+    if objects.rows.len() != definitions.len() { fail .Unsupported }
     for index in 0..definitions.len() {
-        if tables.rows[index].vals[0].as_str() != .Some(definitions[index].clone()) { fail .Unsupported }
-    }
-    if expected == 1 && !db.query("SELECT name FROM sqlite_master WHERE type!='table' LIMIT 1")?.is_empty() {
-        fail .Unsupported
+        if objects.rows[index].vals[0].as_str() != .Some(definitions[index].clone()) { fail .Unsupported }
     }
 }
 
@@ -47,6 +46,10 @@ pub fn migrate(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
 }
 
 pub fn seed(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    seed_issues(path, fixtures())?
+}
+
+priv fn seed_issues(path: str, issues: Vec<Issue>) needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_writer(path, "")?
     defer bsqlite.Database.close(move db)
     let _ = db.exec("BEGIN IMMEDIATE")?
@@ -56,7 +59,7 @@ pub fn seed(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
         !db.query("SELECT issue_id FROM create_receipts LIMIT 1")?.is_empty() {
         fail .Constraint
     }
-    for issue in fixtures() {
+    for issue in issues {
         if db.exec_params("INSERT INTO issues(id,title,state) VALUES(?,?,?)", [
             .Int(issue.id), bsqlite.OwnedVal.text(issue.title), bsqlite.OwnedVal.text(issue.state)
         ])? != 1 { fail .Constraint }
@@ -125,7 +128,7 @@ priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.F
         return .Some(false)
     }
     if db.exec_params("INSERT INTO closed_events(issue_id) VALUES(?)", [.Int(id)])? != 1 { fail .Constraint }
-    // Row counts exclude the effects of triggers. Check the final state before publishing it.
+    // Check the final state before publishing it.
     let pair = db.query_params(
         "SELECT 1 FROM issues JOIN closed_events ON issue_id=id WHERE id=? AND state='closed'",
         [.Int(id)],

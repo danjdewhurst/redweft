@@ -26,7 +26,7 @@ If your file came from alpha.8 or earlier, stop all tracker and MCP processes th
 ./build/tracker migrate /path/to/issues.sqlite
 ```
 
-The migration accepts the original Redweft version 1 schema. It keeps the issue IDs, titles, states and close events, adds an empty `create_receipts` table and sets the database version to 2. A version 1 file with extra tables, indexes, views or triggers needs a separate migration. If the command is interrupted, run it again. Leave out the seed step.
+The migration accepts the original Redweft version 1 schema. It keeps the issue IDs, titles, states and close events, adds an empty `create_receipts` table and sets the database version to 2. Both versions require the original schema. The tracker refuses files with custom tables, indexes, views or triggers. If the command is interrupted, run it again. Leave out the seed step.
 
 Start the upgraded programs together. The old tracker cannot use a version 2 file. Neither HTTP nor MCP upgrades a database automatically. MCP can still list tools before the upgrade, but a call that needs the old store returns `store_unavailable`.
 

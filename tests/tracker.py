@@ -108,6 +108,9 @@ class TrackerTest(TrackerFixture):
         before = self.db.read_bytes()
         self.invoke("seed", self.db, exit_code=1)
         self.invoke("serve", self.db, "editor", exit_code=1)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.invoke("migrate", self.db, exit_code=1)
         self.assertEqual(self.db.read_bytes(), before)
         self.invoke("migrate", self.db)
         self.invoke("migrate", self.db)
@@ -254,14 +257,13 @@ class TrackerTest(TrackerFixture):
     def test_failed_event_rolls_back_close(self):
         self.seed()
         with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
-            db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON closed_events "
-                       "BEGIN SELECT RAISE(ABORT,'blocked'); END")
+            db.execute("INSERT INTO closed_events VALUES(1)")
         with self.serve("editor"):
             self.close_issue(status=503)
             self.assertEqual(self.get(), ISSUES)
-            self.assert_store()
+            self.assert_store(events=(1,))
             with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
-                db.execute("DROP TRIGGER reject_event")
+                db.execute("DELETE FROM closed_events")
             self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
         self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
 

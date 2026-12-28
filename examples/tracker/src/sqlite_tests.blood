@@ -44,12 +44,13 @@ test "persistent store rolls back a close if the event insert fails" {
         let path = dir.join("tracker.db")?
         migrate(path)?
         seed(path)?
-        execute_sql(path, "CREATE TRIGGER reject_event BEFORE INSERT ON closed_events BEGIN SELECT RAISE(ABORT,'blocked'); END")?
+        // Force a primary key conflict after the issue update.
+        execute_sql(path, "INSERT INTO closed_events VALUES(1)")?
         provide { Persistent(path) } {
             assert (try Store.close(1)) is .Err(.Unavailable)
             assert Store.list()? == fixtures()
-            assert event_count(path)? == 0
-            execute_sql(path, "DROP TRIGGER reject_event")?
+            assert event_count(path)? == 1
+            execute_sql(path, "DELETE FROM closed_events")?
             assert Store.close(1)?
         }
     }
@@ -107,8 +108,9 @@ test "persistent seed rolls back when the second fixture fails" {
         defer std.r#test.TempDir.close(move dir)?
         let path = dir.join("tracker.db")?
         migrate(path)?
-        execute_sql(path, "CREATE TRIGGER reject_second BEFORE INSERT ON issues WHEN NEW.id=2 BEGIN SELECT RAISE(ABORT,'blocked'); END")?
-        assert (try seed(path)) is .Err(.Constraint)
+        let duplicate = fixtures()
+        duplicate[1].id = 1
+        assert (try seed_issues(path, duplicate)) is .Err(.Constraint)
         provide { Persistent(path) } {
             assert Store.list()?.is_empty()
         }
@@ -125,6 +127,7 @@ test "a trigger cannot silently discard a new close event" {
         execute_sql(path, "CREATE TRIGGER discard_event AFTER INSERT ON closed_events BEGIN DELETE FROM closed_events WHERE issue_id=NEW.issue_id; END")?
         provide { Persistent(path) } {
             assert (try Store.close(1)) is .Err(.Unavailable)
+            execute_sql(path, "DROP TRIGGER discard_event")?
             assert Store.list()? == fixtures()
             assert event_count(path)? == 0
         }
@@ -203,6 +206,57 @@ priv fn receipt_count(path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Err
     result.rows[0].vals[0].as_i64() ?? fail .Corrupt
 }
 
+test "a trigger on close cannot erase a create receipt" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        provide { Persistent(path) } {
+            assert Store.create("a", "One")? == 1
+            execute_sql(path, "CREATE TRIGGER erase AFTER UPDATE ON issues BEGIN DELETE FROM create_receipts WHERE issue_id=NEW.id; END")?
+            let before = std.sys.Fs.read(path)?
+            assert (try Store.close(1)) is .Err(.Unavailable)
+            assert (try Store.create("b", "Two")) is .Err(.Unavailable)
+            assert (try migrate(path)) is .Err(.Unsupported)
+            assert std.sys.Fs.read(path)? == before
+            execute_sql(path, "DROP TRIGGER erase")?
+            assert Store.close(1)?
+            assert Store.create("a", "One")? == 1
+            assert Store.list()?.len() == 1
+            assert receipt_count(path)? == 1 && event_count(path)? == 1
+        }
+    }
+}
+
+test "a busy writer blocks the upgrade and create until retry" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        legacy_tracker(path)?
+        let other = bsqlite.Database.open_writer(path, "")?
+        defer bsqlite.Database.close(move other)
+        let before = std.sys.Fs.read(path)?
+        let _ = other.exec("BEGIN IMMEDIATE")?
+        assert (try migrate(path)) is .Err(.Busy)
+        let _ = other.exec("ROLLBACK")?
+        assert std.sys.Fs.read(path)? == before
+        migrate(path)?
+        provide { Persistent(path) } {
+            let upgraded = std.sys.Fs.read(path)?
+            let _ = other.exec("BEGIN IMMEDIATE")?
+            assert (try Store.create("key", "Two")) is .Err(.Unavailable)
+            let _ = other.exec("ROLLBACK")?
+            assert std.sys.Fs.read(path)? == upgraded
+            assert Store.create("key", "Two")? == 8
+            assert Store.create("key", "Two")? == 8
+            assert Store.list()?.len() == 2
+            assert receipt_count(path)? == 1
+        }
+    }
+}
+
 priv layer UpgradeCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
     fn setup() fails { std.sys.IoError } {
         legacy_tracker("/issues.db") ?? fail std.sys.io(.Invalid, "v1")
@@ -234,25 +288,19 @@ test "a v1 upgrade can be retried after simulated power loss" {
     assert sweep.passed()
 }
 
-test "a failed or altered receipt rolls back both inserts and allows retry" {
+test "a failed receipt rolls back the new issue and allows retry" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move dir)?
         let path = dir.join("tracker.db")?
         migrate(path)?
         provide { Persistent(path) } {
-            for sql in [
-                "CREATE TRIGGER sabotage BEFORE INSERT ON create_receipts BEGIN SELECT RAISE(ABORT,'blocked'); END",
-                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN DELETE FROM create_receipts; END",
-                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN UPDATE create_receipts SET title='changed'; END",
-                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN UPDATE issues SET state='closed'; END",
-            ] {
-                execute_sql(path, sql)?
-                assert (try Store.create("key", "Title")) is .Err(.Unavailable)
-                assert Store.list()?.is_empty()
-                assert receipt_count(path)? == 0
-                execute_sql(path, "DROP TRIGGER sabotage")?
-            }
+            // Occupy the next issue ID in the receipt table to fail the second insert.
+            execute_sql(path, "PRAGMA foreign_keys=OFF; INSERT INTO create_receipts VALUES('reserved',1,'Other')")?
+            assert (try Store.create("key", "Title")) is .Err(.Unavailable)
+            assert Store.list()?.is_empty()
+            assert receipt_count(path)? == 1
+            execute_sql(path, "DELETE FROM create_receipts")?
             assert Store.create("key", "Title")? == 1
             assert Store.create("key", "Title")? == 1
             assert receipt_count(path)? == 1
