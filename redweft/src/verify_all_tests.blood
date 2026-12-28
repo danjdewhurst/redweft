@@ -1,0 +1,122 @@
+namespace redweft
+
+priv fn save_example() -> Example {
+    Example { name: "save", operation: "notes.add", target: "/notes?source=sample", fixture: add_note }
+}
+
+priv fn retry_session(plan: ScenarioPlan) -> ScenarioReport {
+    assert plan.name == "retry" && plan.steps.len() == 2
+    note_session(plan)
+}
+
+test "verify all returns examples and complete scenarios once in declaration order" {
+    let empty = ScenarioStep {
+        name: "empty", body: "{}", expected_status: .Some(422), check: .None, ..note_step()
+    }
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [
+            save_example(),
+            Example {
+                name: "again", operation: "notes.add", target: "/notes?source=private",
+                fixture: private_reply, expected_status: .Some(200), check: .Some(has_sample),
+            },
+        ],
+        scenarios: [
+            Scenario { name: "retry", steps: [empty, note_step()], fixture: retry_session },
+            Scenario { name: "demo", steps: [note_step()], fixture: note_session },
+        ],
+    }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 0 && report.stderr.is_empty()
+    assert std.json.Value.parse(report.stdout)? == std.json.Value.parse(r#"{"version":1,"result":{
+        "examples":[
+            {"name":"save","operation":"notes.add","status":201,"response_checked":false},
+            {"name":"again","operation":"notes.add","status":200,"response_checked":true}
+        ],
+        "scenarios":[
+            {"name":"retry","steps":[
+                {"name":"empty","operation":"notes.add","status":422,"response_checked":false},
+                {"name":"create","operation":"notes.add","status":201,"response_checked":true}
+            ]},
+            {"name":"demo","steps":[{"name":"create","operation":"notes.add","status":201,"response_checked":true}]}
+        ]
+    }}"#)?
+}
+
+test "verify all validates both registries before running any fixture" {
+    let first = unused_example("first", "notes.add", "/notes")
+    let bad = unused_example("bad", "notes.edit", "/notes?source=private")
+    let run = unused_scenario("run", [save_step()])
+    let invalid = ScenarioStep { name: "bad", operation: "notes.edit", ..save_step() }
+    let examples = Cli { api: notes(), examples: [first.clone(), bad], scenarios: [run.clone()] }
+    let scenarios = Cli {
+        api: notes(), examples: [first],
+        scenarios: [run, unused_scenario("later", [save_step(), invalid])],
+    }
+    let bad_example = examples.execute(["verify", "--all", "--json"])
+    assert bad_example.exit == 1 && bad_example.stderr.is_empty() && !bad_example.stdout.contains("private")
+    assert bad_example.stdout == examples.execute(["examples", "--json"]).stdout
+    let bad_scenario = scenarios.execute(["verify", "--all", "--json"])
+    assert bad_scenario.exit == 1 && bad_scenario.stderr.is_empty() && !bad_scenario.stdout.contains("private")
+    assert bad_scenario.stdout == scenarios.execute(["scenarios", "--json"]).stdout
+}
+
+test "verify all stops on an example failure before later examples or scenarios" {
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [
+            save_example(),
+            Example { name: "wrong", operation: "notes.add", target: "/notes?source=private", fixture: private_reply },
+            unused_example("later", "notes.add", "/notes"),
+        ],
+        scenarios: [unused_scenario("run", [save_step()])],
+    }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("private")
+    assert report.stdout == cli.execute(["verify", "wrong", "--json"]).stdout
+}
+
+test "verify all stops on a scenario failure without returning earlier successes" {
+    let wrong = ScenarioStep { name: "wrong", check: .Some(reject_response), ..note_step() }
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture), examples: [save_example()],
+        scenarios: [
+            Scenario { name: "run", steps: [note_step()], fixture: note_session },
+            Scenario { name: "broken", steps: [note_step(), wrong, save_step()], fixture: note_session },
+            unused_scenario("later", [save_step()]),
+        ],
+    }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("private")
+    assert report.stdout == cli.execute(["verify", "--scenario", "broken", "--json"]).stdout
+}
+
+test "verify all permits either registry to be empty and keeps ordinary verification independent" {
+    let examples = Cli { api: notes(), examples: [save_example()] }
+    let scenarios = note_cli([note_step()])
+    let ordinary = Cli { scenarios: [unused_scenario("bad", [])], ..examples.clone() }
+    let named = Cli { examples: [unused_example("bad", "notes.edit", "/notes")], ..scenarios.clone() }
+    let plain = ordinary.execute(["verify", "--json"])
+    let report = named.execute(["verify", "--scenario", "demo", "--json"])
+    assert plain.exit == 0 && report.exit == 0
+    let only_examples = examples.execute(["verify", "--all", "--json"])
+    let only_scenarios = scenarios.execute(["verify", "--all", "--json"])
+    assert only_examples.exit == 0 && only_examples.stderr.is_empty()
+    assert only_scenarios.exit == 0 && only_scenarios.stderr.is_empty()
+    let first = std.json.Value.parse(only_examples.stdout)?.get("result")?
+    let second = std.json.Value.parse(only_scenarios.stdout)?.get("result")?
+    assert first.get("scenarios")? == std.json.Value.parse("[]")?
+    assert second.get("examples")? == std.json.Value.parse("[]")?
+    assert first.get("examples")? == std.json.Value.parse(plain.stdout)?.get("result")?
+    assert second.get("scenarios")?.at(0)? == std.json.Value.parse(report.stdout)?.get("result")?
+}
+
+test "verify all fails with no checks when both registries are empty" {
+    let cli = Cli { api: notes(), fixture: .Some(forbidden_fixture) }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty()
+    assert std.json.Value.parse(report.stdout)?.get("error")?.get("code")?.as_str() == .Some("no_checks")
+    let human = cli.execute(["verify", "--all"])
+    assert human.exit == 1 && human.stdout.is_empty() && human.stderr.contains("no_checks")
+}
