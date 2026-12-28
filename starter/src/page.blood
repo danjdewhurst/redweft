@@ -1,18 +1,37 @@
 namespace greet
 
-priv fn page(display: str, name: str) -> http.Response {
+priv fn page(name: str, invalid_link: bool = false) -> http.Response {
     let url = Greetings.Http.Url {}
     let field = api().query_name("greetings.card", "name") ??
         return http.Response.error_json(500, "unknown_input", "Check the greeting form.")
     let home = url.card(.None)
     let icon = url.icon()
+    let display = recipient(name)
+    let title = if invalid_link { "Invalid card link" } else { "$HELLO $display!" }
+    let plain = if invalid_link { html.Html.empty() } else {
+        html"""
+          <a href="${url.hello(display)}">Plain text
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="2" fill="none"/>
+            </svg>
+          </a>
+        """
+    }
+    let content = if invalid_link {
+        html"""
+        <div class="problem">
+          <h1><span>Try</span> again</h1>
+          <p>This card link is invalid. Enter a name to make a new card.</p>
+        </div>
+        """
+    } else { html"<h1><span>$HELLO</span> $display!</h1>" }
     let document = html"""
     <!doctype html>
     <html lang="en">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>$HELLO $display! · Redweft</title>
+      <title>$title · Redweft</title>
       <link rel="icon" type="image/svg+xml" href="$icon">
       ${styles()}
     </head>
@@ -23,14 +42,10 @@ priv fn page(display: str, name: str) -> http.Response {
             <img src="$icon" width="32" height="32" alt="">
             Redweft
           </a>
-          <a href="${url.hello(display)}">Plain text
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="2" fill="none"/>
-            </svg>
-          </a>
+          $plain
         </header>
         <section aria-label="Greeting card">
-          <h1><span>$HELLO</span> $display!</h1>
+          $content
           ${landscape()}
         </section>
         <form method="get" action="$home">
@@ -42,6 +57,25 @@ priv fn page(display: str, name: str) -> http.Response {
     </body>
     </html>
     """
-    http.Response.html(200, move document)
+    http.Response.html(if invalid_link { 400 } else { 200 }, move document)
         .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
+
+priv fn card_queries() -> Option<redweft.QueryChecks> {
+    .Some(api().query_checks(["greetings.card"]) ?? return .None)
+}
+
+/// Check the card field before Blood treats an unrecognized name as absent.
+pub layer CardQueries: http.App needs { http.App } {
+    let prepared: Option<redweft.QueryChecks> = card_queries()
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let .Some(checks) = prepared else { return http.Response.status(500) }
+        if (try checks.check(req)) is .Err(_) { return page("", true) }
+        http.App.handle(mut req)
+    }
 }

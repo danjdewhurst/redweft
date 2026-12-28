@@ -25,8 +25,7 @@ priv fn recipient(name: str) -> str {
 
 pub layer Handlers: Greetings {
     fn card(name: Option<str>) -> http.Response {
-        let value = name ?? ""
-        page(recipient(value), value)
+        page(name ?? "")
     }
 
     fn hello(name: str) -> str { "$HELLO ${recipient(name)}!" }
@@ -35,7 +34,7 @@ pub layer Handlers: Greetings {
 }
 
 pub fn request(method: http.Method, target: str) -> http.Response {
-    provide { Handlers, Greetings.Http.App } {
+    provide { Handlers, Greetings.Http.App, CardQueries } {
         http.call(method, target)
     }
 }
