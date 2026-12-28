@@ -1,0 +1,69 @@
+namespace redweft
+
+priv fn draft_returned(reply: http.Response) -> bool {
+    reply.body is .Text("demo/private")
+}
+
+priv fn note_step() -> ScenarioStep {
+    ScenarioStep {
+        name: "create", operation: "notes.add", target: "/notes?origin=private",
+        headers: "Content-Type: application/json", body: r#"{"request-id":"demo","title":"private"}"#,
+        check: .Some(draft_returned),
+    }
+}
+
+priv fn note_cli(steps: Vec<ScenarioStep>) -> Cli {
+    Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        scenarios: [Scenario { name: "demo", steps: steps.clone(), fixture: note_session }],
+    }
+}
+
+test "scenario checks accept a body and a negative status without returning fixture data" {
+    let empty = ScenarioStep {
+        name: "empty", body: "{}", check: .None, expected_status: .Some(422), ..note_step()
+    }
+    let cli = note_cli([note_step(), empty])
+    let report = cli.execute(["verify", "--json", "--scenario", "demo"])
+    assert report.exit == 0 && report.stderr.is_empty()
+    let group = std.json.Value.parse(report.stdout)?.get("result")?
+    assert group == std.json.Value.parse(
+        r#"{"name":"demo","steps":[{"name":"create","operation":"notes.add","status":201,"response_checked":true},{"name":"empty","operation":"notes.add","status":422,"response_checked":false}]}"#)?
+    assert cli.execute(["verify", "--scenario", "demo"]).stdout ==
+        "demo\ncreate  notes.add  HTTP 201  status and response\nempty  notes.add  HTTP 422  status only\n"
+}
+
+test "scenario failure stops later steps, checks status first and reports only the failed check" {
+    let last = ScenarioStep { name: "later", check: .Some(forbidden_check), ..note_step() }
+    let bad_status = ScenarioStep { name: "wrong", expected_status: .Some(202), ..last.clone() }
+    let wrong_body = ScenarioStep {
+        check: .None, expectations: [
+            Expectation { name: "draft", check: draft_returned },
+            Expectation { name: "saved", check: reject_response },
+            Expectation { name: "later", check: forbidden_check },
+        ], expected_status: .None, ..bad_status.clone()
+    }
+    for broken in [bad_status, wrong_body] {
+        let cli = note_cli([note_step(), broken.clone(), last.clone()])
+        let report = cli.execute(["verify", "--scenario", "demo", "--json"])
+        assert report.exit == 1 && report.stderr.is_empty()
+        assert !report.stdout.contains("private") && !report.stdout.contains("later") && !report.stdout.contains("create")
+        let error = std.json.Value.parse(report.stdout)?.get("error")?
+        assert error.get("name")?.as_str() == .Some("wrong")
+        assert error.get("scenario")?.as_str() == .Some("demo")
+        assert error.get("operation")?.as_str() == .Some("notes.add")
+        assert error.get("status")?.as_u64() == .Some(201)
+        assert error.get("next_args")? == std.json.Value.parse(r#"["inspect","notes.add","--json"]"#)?
+        if broken.expected_status is .Some {
+            assert error.get("code")?.as_str() == .Some("unexpected_status")
+            assert error.get("expected_status")?.as_u64() == .Some(202)
+            assert !report.stdout.contains("expectation")
+        } else {
+            assert error.get("code")?.as_str() == .Some("unexpected_response")
+            assert error.get("expectation")?.as_str() == .Some("saved")
+        }
+        let human = cli.execute(["verify", "--scenario", "demo"])
+        let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+        assert human.exit == 1 && human.stdout.is_empty() && human.stderr.contains(message)
+    }
+}

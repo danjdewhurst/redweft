@@ -1,0 +1,112 @@
+namespace redweft
+
+/// A synthetic request. Its operation supplies the method and default success status.
+pub struct ScenarioStep {
+    pub name: str,
+    pub operation: str,
+    pub target: str,
+    pub headers: str = "",
+    pub body: str = "",
+    pub expected_status: Option<u16> = .None,
+    pub check: Option<fn(http.Response) -> bool> = .None,
+    pub expectations: Vec<Expectation> = [],
+}
+
+/// The fixture installs fresh providers once and calls plan.run() inside that scope.
+pub struct Scenario {
+    pub name: str,
+    pub steps: Vec<ScenarioStep>,
+    pub fixture: fn(ScenarioPlan) -> ScenarioReport,
+}
+
+/// A complete, validated sequence. Only Redweft constructs plans and reports.
+pub struct ScenarioPlan {
+    name: str,
+    steps: Vec<ScenarioStep>,
+    calls: Vec<CheckedCall>,
+}
+
+pub struct ScenarioReport {
+    outcome: Result<Sequence<Verified>, Mismatch>,
+}
+
+@derive(std.Json)
+priv struct Sequence<T> {
+    name: str,
+    steps: Vec<T>,
+}
+
+/// Stop at the first failed step. Later steps may depend on its result.
+pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App } {
+    let results: Vec<Verified> = []
+    let scenario: Option<str> = .Some(plan.name.clone())
+    for call in plan.calls {
+        let step = plan.steps[call.index]
+        let response = http.call(call.method, step.target, step.headers, step.body)
+        let result = try {
+            assess(step.name, step.operation, call.expected, response, step.check, step.expectations, scenario)?
+        } catch {
+            error => return ScenarioReport { outcome: .Err(error) },
+        }
+        results.push(result)
+    }
+    let group = Sequence { name: plan.name.clone(), steps: results }
+    ScenarioReport { outcome: .Ok(group) }
+}
+
+priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
+    let rows = check_routes(cli.api, routes)
+    let listing = words[0] == "scenarios"
+    let names = Set.new<str>()
+    let entries: Vec<Sequence<ExampleInfo>> = []
+    let selected: Option<u64> = .None
+    let calls: Vec<CheckedCall> = []
+    for i in 0..cli.scenarios.len() {
+        let item = cli.scenarios[i]
+        let position = i + 1
+        if !register_name(mut names, item.name) {
+            return failure(json, 1, "invalid_scenario", "Check the name and uniqueness of scenario $position.")
+        }
+        if item.steps.is_empty() {
+            return failure(json, 1, "invalid_scenario", "Add at least one step to scenario $position.")
+        }
+        let chosen = !listing && item.name == words[2]
+        if chosen { selected = .Some(i) }
+        let steps = Set.new<str>()
+        let descriptions: Vec<ExampleInfo> = []
+        for j in 0..item.steps.len() {
+            let step = item.steps[j]
+            let location = "scenario $position step ${j + 1}"
+            let call = try {
+                check_names(mut steps, step.name, step.check is .Some, step.expectations, location)?
+                checked_call(router, rows, j, step.operation, step.target, step.expected_status, location)?
+            } catch {
+                error => return failure(json, 1, "invalid_scenario", error.message),
+            }
+            if chosen { calls.push(call) }
+            if listing { descriptions.push(ExampleInfo { name: step.name.clone(), operation: step.operation.clone() }) }
+        }
+        if listing { entries.push(Sequence { name: item.name.clone(), steps: descriptions }) }
+    }
+    if listing {
+        let lines: Vec<str> = []
+        if !json {
+            for entry in entries {
+                lines.push(entry.name.clone())
+                for step in entry.steps { lines.push("  ${step.name}  ${step.operation}") }
+            }
+        }
+        return success(json, entries, std.text.join(lines, "\n"))
+    }
+    let index = selected ?? return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.")
+    let item = cli.scenarios[index]
+    let fixture = item.fixture
+    let plan = ScenarioPlan { name: item.name.clone(), steps: item.steps.clone(), calls }
+    match fixture(plan).outcome {
+        .Err(error) => failed_check(error, json),
+        .Ok(group) => {
+            let text = if json { "" } else { "${group.name}\n${verified_lines(group.steps)}" }
+            success(json, group, text)
+        },
+    }
+}

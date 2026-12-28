@@ -1,0 +1,39 @@
+namespace tracker
+
+priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        plan.run()
+    }
+}
+
+priv fn already_closed(reply: http.Response) -> bool {
+    let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
+    result.id == 1 && !result.changed
+}
+
+priv fn both_closed(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.len() == 2 && rows[0].id == 1 && rows[0].state == "closed" &&
+        rows[1].id == 2 && rows[1].state == "closed"
+}
+
+priv fn close_retry() -> redweft.Scenario {
+    let url = Issues.Http.Url {}
+    redweft.Scenario {
+        name: "close-retry", fixture: run_scenario,
+        steps: [
+            redweft.ScenarioStep {
+                name: "close", operation: "issues.close", target: url.close("1"),
+                expectations: [redweft.Expectation { name: "changed", check: closed_first }],
+            },
+            redweft.ScenarioStep {
+                name: "retry", operation: "issues.close", target: url.close("1"),
+                expectations: [redweft.Expectation { name: "unchanged", check: already_closed }],
+            },
+            redweft.ScenarioStep {
+                name: "read", operation: "issues.list", target: url.list(.None),
+                expectations: [redweft.Expectation { name: "both-closed", check: both_closed }],
+            },
+        ],
+    }
+}

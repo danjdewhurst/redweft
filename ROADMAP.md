@@ -14,6 +14,8 @@ The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs r
 
 Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result after an edit. A [regression test](tests/cli.py) changes the filter to return both issues. The request still returns HTTP 200. Verification reports `unexpected_response` and exits 1.
 
+The [close-retry scenario](docs/cli.md#verify-a-retry) runs three local requests in one fixture. The first close must change the issue. Repeating it must leave the issue unchanged. A final read checks both rows. A [CLI test](tests/cli.py) makes a repeated close report a second change. The single example still passes, and the scenario names the failing retry.
+
 ## 3. A persistent issue tracker · implemented
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.

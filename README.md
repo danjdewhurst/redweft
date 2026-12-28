@@ -33,7 +33,9 @@ Try `/issues` to get both issues. Change the query to `?state=pending` to see wh
 
 Run `./build/redweft verify --operation issues.list` to [check both filter cases](docs/cli.md#check-one-operation). If the closed filter returns both issues with HTTP 200, the command exits 1 and names the [failed expectation](docs/cli.md#name-the-check-that-failed), `only-closed-issues`. Use `verify closed-only` for that case or `verify` for all six examples.
 
-To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues. To try your own inputs, [send JSON or a form from stdin](docs/cli.md#send-json-or-a-form-from-stdin).
+To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues.
+
+Run `./build/redweft verify --scenario close-retry` to [check a retry](docs/cli.md#verify-a-retry) in one in-memory store. The first request changes issue 1. The second leaves it alone. The last reads both closed issues. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
 To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter includes a greeting card, an HTML form and a plain-text view. The same routes work from the terminal.
 
