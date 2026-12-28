@@ -37,6 +37,10 @@ priv fn submissions() -> Api {
     }
 }
 
+priv fn submit_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { SubmissionHandlers, Submissions.Http.App } { plan.run() }
+}
+
 priv fn checked_post(checks: BodyChecks, path: str, media: str, value: str) -> http.Response {
     provide { SubmissionHandlers, Submissions.Http.App, CheckedSubmissions(checks) } {
         http.call(.Post, path, media, value)

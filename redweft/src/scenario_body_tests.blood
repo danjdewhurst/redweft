@@ -1,0 +1,117 @@
+namespace redweft
+
+priv fn update_draft(reply: http.Response) -> Option<ScenarioBody> {
+    let .Text(body) = reply.body else { return .None }
+    .Some(ScenarioBody.json(Draft { request_id: "second", title: "edit $body" }))
+}
+
+test "a request body follows a checked response with a fixed or derived target" {
+    let edit = ScenarioStep {
+        name: "edit", operation: "notes.edit", target: "/notes/fixed", body_from: .Some(update_draft),
+    }
+    let next = ScenarioStep { target: "", target_from: .Some(edit_target), ..edit.clone() }
+    let fixed = note_cli([note_step(), edit])
+    let derived = note_cli([note_step(), next])
+    let args: Vec<str> = ["scenario", "demo", "--step", "edit"]
+    assert fixed.execute(args).stdout == "HTTP 200\nfixed/edit demo/private\n"
+    assert derived.execute(args).stdout == "HTTP 200\ndemo/edit demo/private\n"
+}
+
+priv fn post_reply(reply: http.Response) -> Option<ScenarioBody> {
+    let .Text(body) = reply.body else { return .None }
+    .Some(ScenarioBody.form(Submission { request_id: "a+b", title: "$body & more" }))
+}
+
+priv fn posted_twice(reply: http.Response) -> bool {
+    reply.body is .Text("a+b/a+b/one/private & more & more")
+}
+
+test "a request body uses the last reply and never carries over to a fixed step" {
+    let first = ScenarioStep {
+        name: "save", operation: "submissions.create", target: "/api",
+    }.with_json(Submission { request_id: "one", title: "private" })
+    let second = ScenarioStep {
+        name: "first-form", operation: "submissions.submit", target: "/submit", body_from: .Some(post_reply),
+    }
+    let third = ScenarioStep { name: "second-form", check: .Some(posted_twice), ..second.clone() }
+    let last = ScenarioStep { name: "last", ..first.clone() }
+    let cli = Cli {
+        api: submissions(),
+        scenarios: [Scenario { name: "forms", steps: [first, second, third, last], fixture: submit_session }],
+    }
+    let report = cli.verify(.Operation("submissions.submit"))?
+    assert report.scenarios[0].steps.len() == 4 && report.scenarios[0].steps[2].response_checked
+    let all = cli.execute(["verify", "--all", "--handler", "redweft.SubmissionHandlers", "--json"])
+    assert all.exit == 0 && !all.stdout.contains("private") && !all.stdout.contains("a+b")
+    assert std.json.Value.parse(all.stdout)?.get("result")? == std.json.Value.parse(std.json.encode(report))?
+    assert cli.execute(["scenario", "forms", "--step", "last"]).stdout == "HTTP 200\none/private\n"
+}
+
+priv fn forbidden_body(_reply: http.Response) -> Option<ScenarioBody> {
+    assert false
+    .None
+}
+
+priv fn delayed_body() -> ScenarioStep {
+    ScenarioStep {
+        name: "edit", operation: "notes.edit", target: "/notes/fixed", body_from: .Some(forbidden_body),
+    }
+}
+
+test "a request body callback needs an earlier step and no fixed headers or body" {
+    let edit = delayed_body()
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [edit.clone()],
+        [save_step(), ScenarioStep { headers: JSON_HEADER, ..edit.clone() }],
+        [save_step(), ScenarioStep { body: "private", ..edit.clone() }],
+        [save_step(), edit.clone().with_json(Draft { request_id: "one", title: "private" })],
+    ]
+    for steps in invalid {
+        let cli = Cli {
+            api: notes(), scenarios: [unused_scenario("idle", [save_step()]), unused_scenario("bad", steps)],
+        }
+        let error = cli.execute(["verify", "--scenario", "idle"])
+        assert error.exit == 1 && error.stderr.contains("invalid_scenario") && error.stderr.contains("scenario 2 step")
+        assert error.stderr.contains("body_from") && !error.stderr.contains("private")
+        assert cli.execute(["scenarios"]).stderr == error.stderr
+    }
+    let examples = Cli { api: notes(), examples: [save_example()], request_examples: [edit] }
+    let invalid_example = examples.execute(["verify", "--operation", "notes.add"])
+    assert invalid_example.exit == 1 && invalid_example.stderr.contains("invalid_example") && invalid_example.stderr.contains("example 2")
+}
+
+test "a request body callback skips listing, earlier replay, failed checks, keys and invalid targets" {
+    let edit = delayed_body()
+    let idle = Cli { api: notes(), scenarios: [unused_scenario("idle", [save_step(), edit.clone()])] }
+    assert idle.execute(["scenarios", "--operation", "notes.edit"]).exit == 0
+    assert idle.execute(["routes", "--unchecked"]).exit == 0
+    let cli = note_cli([note_step(), edit.clone()])
+    assert cli.execute(["scenario", "demo", "--step", "create"]).exit == 0
+    let bad = ScenarioStep { check: .Some(reject_response), ..note_step() }
+    let rejected = note_cli([bad, edit.clone()]).execute(["verify", "--all"])
+    assert rejected.exit == 1 && rejected.stderr.contains("unexpected_response")
+    let keyed = note_cli([key_step("first", "a"), key_step("other", "b"), edit.clone()])
+    assert keyed.execute(["verify", "--all"]).stderr.contains("note-id")
+    let wrong = ScenarioStep { target: "", target_from: .Some(wrong_target), ..edit }
+    let blocked = note_cli([note_step(), wrong]).execute(["scenario", "demo", "--step", "edit"])
+    assert blocked.exit == 1 && blocked.stderr.contains("unexpected_target")
+}
+
+priv fn missing_body(_reply: http.Response) -> Option<ScenarioBody> { .None }
+
+test "a request body error suggests replay of the preceding reply without reporting its contents" {
+    let edit = ScenarioStep { body_from: .Some(missing_body), check: .Some(forbidden_check), ..delayed_body() }
+    let cli = note_cli([note_step(), edit, save_step()])
+    let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unresolved_body" && error.name == .Some("edit")
+    assert error.scenario == .Some("demo") && error.operation == .Some("notes.edit")
+    assert error.next_args == ["scenario", "demo", "--step", "create", "--json"]
+    let doc = cli.execute(["verify", "--scenario", "demo", "--json"])
+    assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private") && !doc.stdout.contains("status")
+    assert std.json.Value.parse(doc.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+    assert cli.execute(["scenario", "demo", "--step", "edit", "--json"]).stdout == doc.stdout
+    assert cli.execute(["verify", "--all", "--operation", "notes.edit", "--json"]).stdout == doc.stdout
+    let human = cli.execute(["verify", "--all"])
+    assert human.exit == 1 && human.stdout.is_empty() && human.stderr == "${error.code}  ${error.message}"
+    assert cli.execute(error.next_args).exit == 0
+}
