@@ -1,0 +1,39 @@
+namespace redweft
+
+/// Bind a label, its form control and an error description in an HTML template.
+pub struct FormControl {
+    pub name: str,
+    pub id: str,
+    pub error_id: str,
+    pub aria_invalid: str,
+    pub message: str,
+}
+
+/// Supply a unique element ID. Pass the same validation error to each control.
+pub fn Operation.form_control(op: Operation, member: str, id: str, error: Option<InvalidMember> = .None)
+    -> FormControl fails { Diagnostic } {
+    let name = op.form_name(member)?
+    if !control_id(id) {
+        fail Diagnostic { code: "invalid_control_id", message: "Use a nonempty ID without spaces or control characters." }
+    }
+    let control = FormControl {
+        name, id: id.clone(), error_id: "$id-error", aria_invalid: "false", message: "",
+    }
+    if error is .Some(issue) {
+        if issue.member == member {
+            return FormControl { aria_invalid: "true", message: issue.message.clone(), ..control }
+        }
+        // A stale validator must not silently turn every control valid.
+        let _ = op.form_name(issue.member)?
+    }
+    control
+}
+
+priv fn control_id(id: str) -> bool {
+    if id.is_empty() { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if b <= 32 || b == 127 { return false }
+    }
+    true
+}

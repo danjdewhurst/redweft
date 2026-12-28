@@ -1,0 +1,59 @@
+namespace redweft
+
+test "form controls keep DOM IDs separate from wire names before validation" {
+    let form = submissions().operation("submissions.submit")?
+    let request = form.form_control("request_id", "edit:réf-1")?
+    assert request.name == "ticket"
+    assert request.id == "edit:réf-1" && request.error_id == "edit:réf-1-error"
+    assert request.aria_invalid == "false" && request.message == ""
+    let title = form.form_control("title", "edit-title")?
+    assert title.name == "title"
+    assert title.id == "edit-title" && title.error_id == "edit-title-error"
+    assert title.aria_invalid == "false" && title.message == ""
+}
+
+test "only the control for the invalid Blood member displays its error" {
+    let form = submissions().operation("submissions.submit")?
+    let missing_id = InvalidMember { member: "request_id", message: "Enter an ID." }
+    let missing_title = InvalidMember { member: "title", message: "Enter a title." }
+
+    let request = form.form_control("request_id", "ref", .Some(missing_id.clone()))?
+    let title = form.form_control("title", "subject", .Some(missing_id))?
+    assert request.name == "ticket" && request.error_id == "ref-error"
+    assert request.aria_invalid == "true" && request.message == "Enter an ID."
+    assert title.aria_invalid == "false" && title.message == ""
+
+    let valid = form.form_control("request_id", "ref", .Some(missing_title.clone()))?
+    let invalid = form.form_control("title", "subject", .Some(missing_title))?
+    assert valid.aria_invalid == "false" && valid.message == ""
+    assert invalid.aria_invalid == "true" && invalid.message == "Enter a title."
+}
+
+test "form controls require bound form members for both the target and the error" {
+    let api = submissions()
+    let form = api.operation("submissions.submit")?
+    let json = api.operation("submissions.create")?
+    let issue = InvalidMember { member: "ticket", message: "Enter an ID." }
+    let .Err(target) = try form.form_control("ticket", "ref") else { fail std.NotFound {} }
+    let .Err(stale) = try form.form_control("title", "subject", .Some(issue)) else { fail std.NotFound {} }
+    let .Err(body) = try json.form_control("request_id", "ref") else { fail std.NotFound {} }
+    assert target.code == "unknown_input"
+    assert stale.code == "unknown_input"
+    assert body.code == "unknown_input"
+}
+
+test "control IDs reject empty strings, ASCII space, C0 controls and DEL" {
+    let form = submissions().operation("submissions.submit")?
+    let .Err(empty) = try form.form_control("title", "") else { fail std.NotFound {} }
+    assert empty.code == "invalid_control_id"
+    let forbidden: Vec<u8> = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 127,
+    ]
+    for byte in forbidden {
+        let bytes: Vec<u8> = [97, byte, 98]
+        let id = std.text.from_utf8_slice(bytes.view_of())?
+        let .Err(error) = try form.form_control("title", id) else { fail std.NotFound {} }
+        assert error.code == "invalid_control_id"
+    }
+}

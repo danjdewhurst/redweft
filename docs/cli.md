@@ -709,6 +709,36 @@ Use `field_problem` with a selected operation to get the field name and message 
 
 The [tracker](../examples/tracker/src/create.blood) checks permission before validating the draft. Its [form handler](../examples/tracker/src/issues.blood) keeps the title for correction. If the hidden request ID is invalid, it asks the user to open a fresh form. Neither case writes to the store.
 
+### Connect an error to a form control
+
+Build from this checkout. An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
+
+In the [two-field example](#inspect-a-post-form), the browser sends `ticket` for the member `request_id`. The label and description use IDs you choose for the page. They stay the same if the form key changes.
+
+```blood
+let error = redweft.InvalidMember { member: "title", message: "Enter a title." }
+let ticket = form.form_control("request_id", "draft-ticket", .Some(error.clone()))?
+let title = form.form_control("title", "draft-title", .Some(error))?
+assert ticket.name == "ticket" && ticket.aria_invalid == "false"
+assert ticket.message == ""
+assert title.aria_invalid == "true" && title.message == "Enter a title."
+```
+
+Use the returned values in a Blood HTML template. Keep the user's draft in the application and interpolate it as text.
+
+```blood
+priv fn text_input(field: redweft.FormControl, label: str, draft: str) -> html.Html {
+    html"""
+    <label for="${field.id}">$label</label>
+    <input id="${field.id}" name="${field.name}" value="$draft"
+           aria-invalid="${field.aria_invalid}" aria-describedby="${field.error_id}">
+    <p id="${field.error_id}" role="alert">${field.message}</p>
+    """
+}
+```
+
+Reserve both `draft-title` and `draft-title-error` for that control. Empty IDs, ASCII spaces, control bytes and DEL give `invalid_control_id`. A missing member, a stale error member or a JSON operation gives `unknown_input`. Handle hidden fields and storage errors separately. If the store is busy, the [tracker](../examples/tracker/src/forms.blood) keeps the title valid and offers a retry.
+
 ### Read a checkbox
 
 Use alpha.20 or later for [optional form fields](../redweft/src/optional_form_tests.blood). The form parameter itself stays required. A shared record can use different names for [optional JSON fields](actions.md#omit-a-json-field).
