@@ -7,7 +7,7 @@ test "title edits check the caller before validation, lookup or replay" {
             let .Err(invalid) = try edit_issue(role, "0", EditIssue { expected_title: "", title: "" }) else {
                 fail std.NotFound {}
             }
-            let .Err(denied) = try edit_issue(role, "1", input.clone()) else { fail std.NotFound {} }
+            let .Err(denied) = try edit_issue(role, "1", input) else { fail std.NotFound {} }
             assert invalid.answer.status == 403 && denied.answer.status == 403
         }
         assert Store.list()? == fixtures()
