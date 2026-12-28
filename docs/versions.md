@@ -42,6 +42,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Verify a retry](cli.md#verify-a-retry) with several requests in one offline fixture | alpha.17 |
 | [Find scenarios by operation ID](cli.md#find-scenarios-for-a-handler) | alpha.18 |
 | [Publish Boolean parameters](actions.md#supported-shape) and describe required Boolean fields in [JSON](actions.md#describe-a-json-request-body) and [forms](cli.md#inspect-a-post-form) | alpha.18 |
+| [Run all checks](cli.md#run-all-checks) and [replay a scenario up to one step](cli.md#replay-one-step) | alpha.19 |
 
 ## Upgrade a standalone application
 
@@ -83,6 +84,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples`. With `--operation ID`, the selected operation needs an example of its own. |
 | `verify --scenario NAME` returns `usage` or `unknown_scenario` and exits 2 | For `usage`, check for alpha.17 or later and supply one name. For `unknown_scenario`, run `scenarios` with the same executable. Each application [registers its own scenarios](cli.md#share-a-fixture-across-steps). |
 | `scenarios --operation ID` returns `usage` and exits 2 | Check for alpha.18 or later and supply one operation ID from `routes`. A known ID without a scenario gives an empty list. |
+| `verify --all` returns `usage` or `no_checks` | For `usage` (exit 2), check for alpha.19 or later and remove any other selector. For `no_checks` (exit 1), register at least one example or scenario. |
+| `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
 | A body request returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
@@ -92,4 +95,4 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.18 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.19 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
