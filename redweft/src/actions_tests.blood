@@ -80,6 +80,24 @@ test "request streams with no contract parameters cannot be published" {
     }
 }
 
+test "advertised paths must be usable request targets" {
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    for path in ["/reports/100%", "/reports/%2F", "/reports/%2f", "/reports/%zz", "/reports/#x"] {
+        let api = sample([published("report", path)])
+        let router = http.Router.compile(api.contract.to_endpoints())?
+        assert router.match_target_bytes(.Get, path, mut spans) is .BadTarget
+        let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    for path in ["/reports?x", "//reports", "/reports/has space"] {
+        let api = sample([published("report", path)])
+        let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    let api = sample([published("report", "/reports/100%25")])
+    assert api.catalog(["tasks.report"])?.actions[0].path == "/reports/100%25"
+}
+
 test "path inputs must match the router captures" {
     let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
     let optional = http.ParamContract { required: false, type_name: "Option<str>", ..id.clone() }

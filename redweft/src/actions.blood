@@ -21,6 +21,27 @@ pub struct Catalog {
     pub actions: Vec<Action>,
 }
 
+// Route compilation accepts some literal strings that the HTTP target parser
+// rejects. A placeholder such as {id} can stand for its own capture here.
+priv fn path_captures(endpoint: http.EndpointContract, router: http.Router, index: u64)
+    -> Set<str> fails { Diagnostic } {
+    let path = endpoint.path
+    let invalid = Diagnostic { code: "unsupported_input", message: "Check the HTTP path and escapes for ${endpoint.operation}." }
+    if path.starts_with("//") || path.contains("\\") { fail invalid }
+    for i in 0..path.len() {
+        if path.byte(i) <= 32 || path.byte(i) >= 127 { fail invalid }
+    }
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    let .Found { index: found, param_count, has_query: false, .. } =
+        router.match_target_bytes(endpoint.method, path, mut spans) else { fail invalid }
+    if found != index { fail invalid }
+    let captures = Set.new<str>()
+    for slot in 0..param_count.to_u64() {
+        let _ = captures.insert(router.param_name(index, slot))
+    }
+    captures
+}
+
 priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Router, index: u64) -> Action fails { Diagnostic } {
     if (op.method != "GET" && op.method != "POST") || endpoint.route_kind != .Reply ||
         op.status < 200 || op.status > 599 {
@@ -32,14 +53,7 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
     if op.path.contains("/*") || (endpoint.params.any { param => param.wildcard }) {
         fail Diagnostic { code: "unsupported_input", message: "Replace the wildcard path in ${op.id}." }
     }
-    let captures = Set.new<str>()
-    let slot: u64 = 0
-    loop {
-        let name = router.param_name(index, slot)
-        if name.is_empty() { break }
-        let _ = captures.insert(name.clone())
-        slot += 1
-    }
+    let captures = path_captures(endpoint, router, index)?
     let names = Set.new<str>()
     let arguments: Vec<Argument> = []
     for value in op.inputs {
