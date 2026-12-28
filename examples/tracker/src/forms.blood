@@ -22,21 +22,34 @@ priv layer FixtureIds: RequestIds {
     }
 }
 
-priv fn issue_form(input: CreateIssue, status: u16 = 200, message: str = "") -> html.Html fails { redweft.Diagnostic } {
+priv enum TitleForm { Ready, Rejected(redweft.InvalidMember), Busy }
+
+priv fn title_form_status(form: TitleForm) -> u16 {
+    match form { .Ready => 200, .Rejected(_) => 400, .Busy => 503 }
+}
+
+priv fn title_control(form: TitleForm, op: redweft.Operation) -> redweft.FormControl fails { redweft.Diagnostic } {
+    let error: Option<redweft.InvalidMember> = if form is .Rejected(issue) { .Some(issue.clone()) } else { .None }
+    op.form_control("title", "issue-title", error)?
+}
+
+priv fn issue_form(input: CreateIssue, form: TitleForm = .Ready) -> html.Html fails { redweft.Diagnostic } {
     let submit = api().operation("issues.submit")?
     let key = submit.form_name("request_id")?
-    let title = submit.form_name("title")?
+    let title = title_control(form, submit)?
     let action = Issues.Http.Url {}.submit()
-    let invalid = if status == 400 { "true" } else { "false" }
-    let label = if status == 503 { "Retry" } else { "Create issue" }
+    let message = if form is .Busy {
+        "The store is unavailable. Retry with the same title to recover the issue."
+    } else { title.message.clone() }
+    let label = if form is .Busy { "Retry" } else { "Create issue" }
     html"""
     <form class="create" method="post" action="$action" aria-label="New issue">
       <input type="hidden" name="$key" value="${input.request_id}">
-      <label for="issue-title">Issue title</label>
-      <p id="issue-error" role="alert">$message</p>
+      <label for="${title.id}">Issue title</label>
+      <p id="${title.error_id}" role="alert">$message</p>
       <div>
-        <input type="text" id="issue-title" name="$title" value="${input.title}" required
-               placeholder="What needs attention?" aria-invalid="$invalid" aria-describedby="issue-error">
+        <input type="text" id="${title.id}" name="${title.name}" value="${input.title}" required
+               placeholder="What needs attention?" aria-invalid="${title.aria_invalid}" aria-describedby="${title.error_id}">
         <button type="submit">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           $label
@@ -51,15 +64,15 @@ priv fn submission_error(role: Role, input: CreateIssue, status: u16) -> http.Re
         return notice(role, status, "This form already created another issue. Use a new form to create a different issue.")
     }
     if status == 503 {
-        return submission_page(role, input, 503, "The store is unavailable. Retry with the same title to recover the issue.")
+        return submission_page(role, input, .Busy)
     }
     board_error(role, status)
 }
 
-priv fn submission_page(role: Role, input: CreateIssue, status: u16, message: str) -> http.Response {
-    let form = issue_form(input, status, message) ?? return board_error(role, 500)
+priv fn submission_page(role: Role, input: CreateIssue, state: TitleForm) -> http.Response {
+    let form = issue_form(input, state) ?? return board_error(role, 500)
     let board = Issues.Http.Url {}.board(.None, .None)
-    document(status, role, html"""
+    document(title_form_status(state), role, html"""
     $form
     <a class="back" href="$board">Return to issues</a>
     """)

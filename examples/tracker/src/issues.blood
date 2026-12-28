@@ -116,8 +116,10 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
             http.Response.status(303).with_header("Location", "$board#issue-${created.id}")
         } catch {
             http.Answered { answer } => submission_error(role, input, answer.status),
-            redweft.InvalidMember { member: "title", message } => submission_page(role, input, 400, message),
-            redweft.InvalidMember { .. } => bad_form(role),
+            error => {
+                if error.member != "title" { return bad_form(role) }
+                submission_page(role, input, .Rejected(error))
+            },
         }
     }
 
@@ -140,7 +142,10 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
             http.Response.status(303).with_header("Location", issue_link("${edited.id}", state))
         } catch {
             http.Answered { answer } => edit_error(role, id, state, input, answer.status),
-            redweft.InvalidMember { message, .. } => edit_page(role, id, state, input, 400, message),
+            error => {
+                if error.member != "title" { return bad_form(role) }
+                edit_page(role, id, state, input, .Rejected(error))
+            },
         }
     }
 

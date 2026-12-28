@@ -1075,6 +1075,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             ("issues.blood", '@http.get(path: "/board/{id}/edit")', '@http.get(path: "/read/{id}")'),
             ("issues.blood", '@http.post(path: "/board/{id}/edit"', '@http.post(path: "/write/{id}"'),
             ("edit.blood", '@http.Query(name: "expected-title")', '@http.Query(name: "previous")'),
+            ("edit.blood", "pub title: str,", '@http.Query(name: "subject") pub title: str,'),
         ]:
             path = src / filename
             original = path.read_text()
@@ -1089,12 +1090,23 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertIn('action="/write/1?state=open"', form)
         self.assertIn('name="previous"', form)
         self.assertNotIn('name="expected-title"', form)
+        self.assertIn('name="subject"', form)
+        self.assertNotIn('name="title"', form)
         for method in ("GET", "POST"):
             self.assertEqual(self.document("request", method, "/board/1/edit")["status"], 404)
         op = self.document("match", "POST", "/write/1")
         self.assertEqual(op, self.document("inspect", "issues.rename"))
         fields = next(p["fields"] for p in op["inputs"] if p["location"] == "form")
-        self.assertEqual([f["name"] for f in fields], ["previous", "title"])
+        self.assertEqual([f["name"] for f in fields], ["previous", "subject"])
+        args = ("request", "POST", "/write/1?state=open", "--body-stdin", "form")
+        previous = b"previous=Fix+keyboard+navigation&"
+        invalid = self.document(*args, body=previous + b"subject=++")
+        self.assertEqual(invalid["status"], 400)
+        self.assertIn('name="subject" value="  "', invalid["body"])
+        self.assertIn('aria-invalid="true" aria-describedby="issue-title-error"', invalid["body"])
+        self.assertIn('id="issue-title-error" role="alert">Use 1 to 160', invalid["body"])
+        self.assertEqual(self.document(*args, body=previous + b"title=New")["status"], 400)
+        self.assertEqual(self.document(*args, body=previous + b"subject=New")["status"], 303)
         self.assertEqual(self.document("example", "edit-title")["body"], {"id": 1, "changed": True})
         paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
         self.assertNotIn("/read/{id}", paths)

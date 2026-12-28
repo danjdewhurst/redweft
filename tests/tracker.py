@@ -513,9 +513,10 @@ class TrackerTest(TrackerFixture):
         self.assertEqual(problem["code"], "invalid_field")
         self.assertEqual(problem["field"], "title")
         self.assertEqual(problem["message"], "Use 1 to 160 UTF-8 bytes after trimming spaces.")
-        self.assertIn(problem["message"].encode(), page)
-        self.assertIn(b'aria-invalid="true"', page)
-        self.assertIn(b'aria-describedby="issue-error"', page)
+        self.assertEqual(page.count(b'aria-invalid="true"'), 1)
+        self.assertIn(b'aria-describedby="issue-title-error"', page)
+        self.assertEqual(page.count(b'id="issue-title-error"'), 1)
+        self.assertIn(b'<p id="issue-title-error" role="alert">' + problem["message"].encode() + b'</p>', page)
         self.assertNotIn(b"<em>", page)
 
     def test_board_edit_correction_and_busy_retry(self):
@@ -532,6 +533,7 @@ class TrackerTest(TrackerFixture):
             with closing(sqlite3.connect(self.db)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 page = self.board_edit(BOARD_EDIT, fields, 503)
+                self.assertIn(b'aria-invalid="false"', page)
                 self.assertIn(b"Retry", page)
                 retry = self.edit_fields(page, BOARD_EDIT, original, fields["title"])
             self.assert_store()

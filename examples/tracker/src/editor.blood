@@ -8,23 +8,23 @@ priv fn issue_link(id: str, state: Option<str>) -> str {
 }
 
 priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
-    status: u16 = 200, message: str = "") -> http.Response {
+    form: TitleForm = .Ready) -> http.Response {
     let rename = api().operation("issues.rename") ?? return board_error(role, 500)
     let expected = rename.form_name("expected_title") ?? return board_error(role, 500)
-    let key = rename.form_name("title") ?? return board_error(role, 500)
+    let title = title_control(form, rename) ?? return board_error(role, 500)
     let url = Issues.Http.Url {}
     let action = url.rename(id, state)
     let cancel = issue_link(id, state)
-    let invalid = if status == 400 { "true" } else { "false" }
-    let label = if status == 503 { "Retry" } else { "Save title" }
-    document(status, role, html"""
+    let message = if form is .Busy { "The store is unavailable. Retry with the same title." } else { title.message.clone() }
+    let label = if form is .Busy { "Retry" } else { "Save title" }
+    document(title_form_status(form), role, html"""
     <form class="create editor" method="post" action="$action" aria-label="Edit title">
       <input type="hidden" name="$expected" value="${input.expected_title}">
-      <label for="issue-title">Title for issue #$id</label>
-      <p id="issue-error" role="alert">$message</p>
+      <label for="${title.id}">Title for issue #$id</label>
+      <p id="${title.error_id}" role="alert">$message</p>
       <div>
-        <input type="text" id="issue-title" name="$key" value="${input.title}" required
-               aria-invalid="$invalid" aria-describedby="issue-error">
+        <input type="text" id="${title.id}" name="${title.name}" value="${input.title}" required
+               aria-invalid="${title.aria_invalid}" aria-describedby="${title.error_id}">
         <button type="submit">$label</button>
       </div>
     </form>
@@ -51,7 +51,7 @@ priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, st
         """, "Edit title")
     }
     if status == 503 {
-        return edit_page(role, id, state, input, 503, "The store is unavailable. Retry with the same title.")
+        return edit_page(role, id, state, input, .Busy)
     }
     board_error(role, status)
 }
