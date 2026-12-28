@@ -44,7 +44,7 @@ redweft.Api {
 }
 ```
 
-Each field takes its service from the operation's `http.At` type and its path from the mount declaration. Renaming the mount operation forces you to update the field. The child ID still comes from the service. [This test](../examples/desk/src/bindings_tests.blood) grants access to one of two services with identical endpoint metadata and checks which path it selects.
+Each field takes its service from the operation's `http.At` type and its path from the mount declaration. Renaming the mount operation forces you to update the field. The child ID still comes from the service. [This test](../examples/desk/src/bindings_tests.blood) publishes one of two services with identical endpoint metadata in the catalog and checks which path it selects.
 
 Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. The generated record describes direct children. Ordinary routes on the parent keep the parent ID prefix and handler.
 
@@ -52,7 +52,7 @@ The layer name and dependencies are application declarations. Verify the layer w
 
 ### Manual bindings
 
-To identify only selected children, supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
+Use manual bindings with `v0.1.0-alpha.4` or to identify only selected children. Supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
 
 ```blood
 redweft.Mount {
