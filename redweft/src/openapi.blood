@@ -28,7 +28,7 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
     operation.push("parameters", .List(params))
     if action.arguments.any({ input => input.location == "body" }) {
         let media = std.json.object()
-        media.push("schema", action.input_schema())
+        media.push("schema", object_schema(action, true))
         let content = std.json.object()
         content.push("application/json", std.json.ObjectBuilder.finish(move media))
         let body = std.json.object()

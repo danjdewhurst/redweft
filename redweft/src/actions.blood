@@ -84,11 +84,10 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                     message: "Describe the @http.body parameter on ${op.id} with JsonBodies.",
                 }
             }
-            if op.method != "POST" || !(endpoint.body_plan is .Buffer { .. }) ||
-                op.inputs.len() != 1 || !captures.is_empty() {
+            if op.method != "POST" || !(endpoint.body_plan is .Buffer { .. }) {
                 fail Diagnostic {
                     code: "unsupported_input",
-                    message: "Use a buffered JSON body as the only input to a POST for ${op.id}.",
+                    message: "Use a buffered JSON POST for ${op.id}.",
                 }
             }
             if endpoint.body_plan.effective_max_body(endpoint.max_body) is .Some(limit) {
@@ -103,6 +102,9 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                 }
             }
             for key in value.fields {
+                if !names.insert(key.name.clone()) {
+                    fail Diagnostic { code: "unsupported_input", message: "Use distinct argument names for ${op.id}. Check ${key.name}." }
+                }
                 arguments.push(Argument { name: key.name.clone(), location: "body", required: true })
             }
             continue
@@ -112,7 +114,7 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
             (value.location == "path" && (!value.required || !captures.remove(value.name))) {
             fail Diagnostic {
                 code: "unsupported_input",
-                message: "Use distinct path or query parameters for ${op.id}. Check ${value.name}.",
+                message: "Use distinct argument names for ${op.id}. Check ${value.name}.",
             }
         }
         let kind: ArgumentKind = match value.type_name {
@@ -141,18 +143,26 @@ pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
     let (router, operations) = validated_routes(api)?
     let remaining = Set.new<str>()
     for id in grants { let _ = remaining.insert(id.clone()) }
-    // Blood omits @http.request arguments from the contract's parameter list.
-    let mixed = Set.new<str>()
-    for body in api.json_bodies {
-        if !body.sole_input { let _ = mixed.insert(body.operation.clone()) }
+    let bodies = Map.new<str, u64>()
+    for i in 0..api.json_bodies.len() {
+        bodies.insert(api.json_bodies[i].operation.clone(), i)
     }
     let actions: Vec<Action> = []
     for index in 0..operations.len() {
         let op = operations[index]
         let endpoint = api.contract.endpoints[index]
         if endpoint.is_public && remaining.remove(op.id) {
-            if mixed.contains(op.id) {
-                fail Diagnostic { code: "unsupported_input", message: "Use the JSON body as the only parameter for ${op.id}." }
+            if bodies.get_cloned(op.id) is .Some(i) {
+                // bind_body verified the body. Check the full signature too, since
+                // Blood omits Request and RequestHead from the HTTP parameters.
+                let body = api.json_bodies[i]
+                let alone = body.sole_input && endpoint.params.len() == 1
+                let paired = !body.sole_input && !body.other_parameter.is_empty() && endpoint.params.len() == 2 &&
+                    router.param_name(index, 1).is_empty() &&
+                    (endpoint.params.any { p => p.location == .Path && p.name == body.other_parameter })
+                if !alone && !paired {
+                    fail Diagnostic { code: "unsupported_input", message: "Use a JSON body alone or with one path parameter for ${op.id}." }
+                }
             }
             actions.push(action(op, endpoint, router, index)?)
         }

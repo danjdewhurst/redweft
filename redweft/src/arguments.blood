@@ -12,9 +12,14 @@ priv fn argument_schema(kind: ArgumentKind) -> std.json.Value {
 
 /// Project the published wire names into a flat JSON Schema for tool clients.
 pub fn Action.input_schema(action: Action) -> std.json.Value {
+    object_schema(action, false)
+}
+
+priv fn object_schema(action: Action, body_only: bool) -> std.json.Value {
     let properties = std.json.object()
     let required = std.buf.new<std.json.Value>()
     for argument in action.arguments {
+        if body_only && argument.location != "body" { continue }
         properties.push(argument.name, argument_schema(argument.kind))
         if argument.required { required.push(.Str(argument.name.clone())) }
     }

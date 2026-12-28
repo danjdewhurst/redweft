@@ -35,6 +35,8 @@ pub struct JsonBody {
     /// The full signature includes request parameters omitted by Http.contract().
     pub sole_input: bool,
     pub fields: Vec<JsonField>,
+    /// Blood name of the sole other parameter, empty for unknown or different arity.
+    pub other_parameter: str = "",
 }
 
 /// Local metadata for one direct form endpoint.
@@ -160,6 +162,11 @@ priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails {
                 if !form {
                     let sole_input = std.meta.bool_lit(mut b, op.sig.params.len() == 1)
                     values.push(std.meta.FieldInit { name: "sole_input", value: sole_input })
+                    if op.sig.params.len() == 2 {
+                        let other = if op.sig.params[0].name == param.name { 1 } else { 0 }
+                        let name = std.meta.str_lit(mut b, op.sig.params[other].name)
+                        values.push(std.meta.FieldInit { name: "other_parameter", value: name })
+                    }
                 }
                 let value = std.meta.push_expr(mut b, .StructInit { ty: body, type_args: [], fields: values })
                 entries.push(.Value { expr: value })
