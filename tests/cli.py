@@ -34,16 +34,25 @@ class ApplicationTest(unittest.TestCase):
             env={**os.environ, "BLOOD_OFFLINE": "1"}, stdout=subprocess.PIPE,
         )
 
-    def invoke(self, *args, exit_code=0):
+    def unwritten_pipe(self):
+        # Keep the writer open so a read would block until invoke times out.
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        return reader
+
+    def invoke(self, *args, exit_code=0, body=None, stdin=None):
         proc = subprocess.run(
-            [self.binary, *args], cwd=self.root, text=True, capture_output=True,
-            env={"HOME": str(self.root)}, timeout=10,
+            [self.binary, *args], cwd=self.root, input=body, stdin=stdin, capture_output=True,
+            env={"HOME": str(self.root)}, timeout=2 if stdin is not None else 10,
         )
+        proc.stdout = proc.stdout.decode()
+        proc.stderr = proc.stderr.decode()
         self.assertEqual(proc.returncode, exit_code, proc)
         return proc
 
-    def document(self, *args, exit_code=0):
-        proc = self.invoke(*args, "--json", exit_code=exit_code)
+    def document(self, *args, exit_code=0, body=None, stdin=None):
+        proc = self.invoke(*args, "--json", exit_code=exit_code, body=body, stdin=stdin)
         self.assertEqual(proc.stderr, "")
         self.assertEqual(len(proc.stdout.splitlines()), 1)
         doc = json.loads(proc.stdout)
@@ -52,9 +61,23 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(set(doc), {"version", key})
         return doc[key]
 
+    def assert_body_error(self, args, code, *, exit_code=2, body=None, stdin=None):
+        if body is None and stdin is None:
+            stdin = self.unwritten_pipe()
+        error = self.document(*args, exit_code=exit_code, body=body, stdin=stdin)
+        self.assertEqual(error["code"], code)
+        self.assertNotIn("sample-value", str(error))
+        human = self.invoke(*args, exit_code=exit_code, body=body, stdin=stdin)
+        self.assertEqual(human.stdout, "")
+        self.assertEqual(human.stderr, f"{code}  {error['message']}\n")
+
 
 class DeskTest(ApplicationTest):
     entry = "desk.main"
+
+    def test_body_requires_an_opted_in_fixture_before_reading(self):
+        args = ("request", "POST", "/api/issues/7", "--body-stdin", "json")
+        self.assert_body_error(args, "missing_fixture", exit_code=1)
 
     def test_handler_symbol_follows_a_file_move(self):
         op = self.document("match", "GET", "/api/projects/7")
@@ -267,6 +290,96 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("request", "PUT", "/issues")["status"], 405)
         self.assertEqual(self.document("request", "POST", "/issues")["status"], 415)
         self.assertIsNone(self.document("request", "HEAD", "/issues")["body"])
+
+    def test_stdin_writes_use_fresh_editor_fixtures(self):
+        original = self.document("request", "GET", "/issues")
+        create = ("request", "POST", "/issues", "--body-stdin", "json")
+        draft = (ROOT / "examples/tracker/issue.json").read_bytes()
+        created = self.document(*create, body=draft.ljust(8192))
+        self.assertEqual((created["status"], created["body"]), (201, {"id": 3}))
+        human = self.invoke(*create, body=draft)
+        self.assertEqual(human.stderr, "")
+        status, payload = human.stdout.splitlines()
+        self.assertEqual(status, "HTTP 201")
+        self.assertEqual(json.loads(payload), created["body"])
+
+        edit = json.dumps({"expected_title": original["body"][0]["title"], "title": "New label"})
+        edited = self.document("request", "POST", "/issues/1/title", "--body-stdin", "json",
+                               body=edit.encode())
+        self.assertEqual((edited["status"], edited["body"]), (200, {"id": 1, "changed": True}))
+        submitted = self.document("request", "POST", "/board/issues", "--body-stdin", "form",
+                                  body=b"request-id=cli%2D8&title=Tea+%26+coffee")
+        self.assertEqual(submitted["status"], 303)
+        self.assertEqual(self.document("request", "GET", "/issues"), original)
+
+    def test_stdin_http_errors_remain_replies(self):
+        draft = b'{"request_id":"cli-7","title":"sample-value"}'
+        form = b"request-id=cli-8&title=sample-value"
+        for method, path, mode, body, status in [
+            ("POST", "/issues", "json", b"{", 422),
+            ("POST", "/issues", "json", draft[:-1] + b',"extra":true}', 422),
+            ("POST", "/board/issues", "form", form + b"%GG", 400),
+            ("POST", "/board/issues", "form", form + b"&extra=x", 400),
+            ("POST", "/issues", "json", draft.ljust(8193), 413),
+            ("POST", "/issues", "json", draft.ljust(65536), 413),
+            ("POST", "/issues", "form", draft, 415),
+            ("POST", "/board/issues", "json", form, 415),
+            ("POST", "/gone", "json", b"{", 404),
+            ("PUT", "/issues", "json", b"{", 405),
+        ]:
+            with self.subTest(path=path, mode=mode, status=status, size=len(body)):
+                reply = self.document("request", method, path, "--body-stdin", mode, body=body)
+                self.assertEqual(reply["status"], status)
+                self.assertNotIn("sample-value", str(reply))
+
+    def test_stdin_byte_limit_and_encoding(self):
+        args = ("request", "POST", "/issues", "--body-stdin", "json")
+        oversized = "sample-value-é".encode().ljust(65537)
+        self.assert_body_error(args, "body_too_large", body=oversized)
+        self.assert_body_error(args, "invalid_body_encoding", body=b"sample-value\xff")
+        # Keep a second writer open after communicate finishes sending. An
+        # implementation that reads until EOF before checking size will hang.
+        with subprocess.Popen(
+            [self.binary, *args, "--json"], cwd=self.root, env={"HOME": str(self.root)},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as proc:
+            with os.fdopen(os.dup(proc.stdin.fileno()), "wb"):
+                out, err = proc.communicate(oversized, timeout=3)
+            self.assertEqual((proc.returncode, err), (2, b""))
+            self.assertEqual(json.loads(out)["error"]["code"], "body_too_large")
+
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_body_input_refuses_a_terminal_and_reports_io_failures(self):
+        args = ("request", "POST", "/issues", "--body-stdin", "json")
+        master, terminal = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
+        self.assert_body_error(args, "stdin_required", stdin=terminal)
+        # A directory can be opened on POSIX but reading it as a stream fails.
+        directory = os.open(self.root, os.O_RDONLY)
+        self.addCleanup(os.close, directory)
+        self.assert_body_error(args, "stdin_read_failed", stdin=directory, exit_code=1)
+
+    def test_only_valid_body_commands_read_stdin(self):
+        request = ("request", "POST", "/issues", "--body-stdin")
+        for args, code in [
+            (request, "usage"),
+            ((*request, "sample-value"), "usage"),
+            ((*request, "json", "extra"), "usage"),
+            ((*request, "form", "--body-stdin", "json"), "usage"),
+            (("match", "POST", "/issues", "--body-stdin", "json"), "usage"),
+            (("request", "sample-value", "/issues", "--body-stdin", "json"), "invalid_method"),
+        ]:
+            with self.subTest(args=args):
+                self.assert_body_error(args, code)
+        for target in ["https://sample-value.test/", "//sample-value", "/sample-value#part",
+                       "/sample-value x", "/sample-value/%GG", "/issues?q=sample-value%"]:
+            with self.subTest(target=target):
+                args = ("request", "POST", target, "--body-stdin", "form")
+                self.assert_body_error(args, "invalid_target")
+        stdin = self.unwritten_pipe()
+        self.assertEqual(self.document("request", "POST", "/issues", stdin=stdin)["status"], 415)
+        self.assertEqual(self.document("inspect", "issues.list", stdin=stdin)["id"], "issues.list")
 
     def test_fixture_writes_do_not_persist(self):
         op = self.document("inspect", "issues.close")
@@ -550,6 +663,9 @@ class CliTest(ApplicationTest):
         self.assertNotIn('name="request-id"', page)
         self.assertNotIn("/board/issues", page)
         self.assertEqual(self.document("request", "POST", "/board/issues")["status"], 404)
+        args = ("request", "POST", "/new-issue", "--body-stdin", "form")
+        self.assertEqual(self.document(*args, body=b"ticket=k&title=Tea")["status"], 303)
+        self.assertEqual(self.document(*args, body=b"request-id=k&title=Tea")["status"], 400)
         self.assertEqual(self.document("example", "submit-issue")["status"], 303)
         self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
         spec = self.document("request", "GET", "/openapi.json")["body"]
@@ -609,6 +725,9 @@ class CliTest(ApplicationTest):
         body = spec["paths"]["/issues"]["post"]["requestBody"]
         schema = body["content"]["application/json"]["schema"]
         self.assertEqual(schema["required"], ["client-key", "title"])
+        args = ("request", "POST", "/issues", "--body-stdin", "json")
+        self.assertEqual(self.document(*args, body=b'{"client-key":"k","title":"Tea"}')["status"], 201)
+        self.assertEqual(self.document(*args, body=b'{"request_id":"k","title":"Tea"}')["status"], 422)
         listing, stale, invalid, created = self.tool_examples(
             "editor", "issues.create", {"request_id": "demo", "title": "Old key"},
             {"client-key": "!", "title": "Incorrect"}, {"client-key": "demo", "title": "New key"})

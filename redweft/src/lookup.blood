@@ -42,10 +42,10 @@ priv fn missing_operation() -> Diagnostic {
     Diagnostic { code: "unknown_operation", message: "Use the same executable with `routes` to find an operation ID." }
 }
 
+priv const INVALID_TARGET: str = "Use a local HTTP path. Check percent escapes and the query string."
+
 priv fn route_index(router: http.Router, method: http.Method, target: str) -> u64 fails { Diagnostic } {
-    let invalid = Diagnostic {
-        code: "invalid_target", message: "Use a local HTTP path. Check percent escapes and the query string.",
-    }
+    let invalid = Diagnostic { code: "invalid_target", message: INVALID_TARGET }
     if !valid_target(method, target) { fail invalid }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     match router.match_target_bytes(method, target, mut spans) {

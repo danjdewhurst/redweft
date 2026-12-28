@@ -30,6 +30,8 @@ pub struct Cli {
     pub api: Api,
     pub fixture: Option<fn(http.Method, str) -> http.Response> = .None,
     pub examples: Vec<Example> = [],
+    /// Separate opt-in for a method, local target, Content-Type header and UTF-8 body.
+    pub body_fixture: Option<fn(http.Method, str, str, str) -> http.Response> = .None,
 }
 
 pub struct Output {
@@ -64,7 +66,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -192,15 +194,31 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
     reply(verb, call(verb, item.target), json)
 }
 
-/// Parse arguments without reading process state or opening application resources.
-pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
+priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
     let json = args.contains("--json")
     let words = [arg.clone() for arg in args if arg != "--json"]
-    if words.len() + 1 < args.len() { return failure(json, 2, "usage", HELP) }
-    if words.len() == 1 && words[0] == "--help" { return success(json, HELP, HELP) }
+    if words.len() + 1 < args.len() { return .Done(failure(json, 2, "usage", HELP)) }
+    if words.len() == 1 && words[0] == "--help" { return .Done(success(json, HELP, HELP)) }
     let (router, routes) = try { validated_routes(cli.api)? } catch {
-        error => return failure(json, 1, error.code, error.message),
+        error => return .Done(failure(json, 1, error.code, error.message)),
     }
+    let body = words.len() == 5 && words[0] == "request" && words[3] == "--body-stdin"
+    if body || (words.len() == 3 && (words[0] == "match" || words[0] == "request")) {
+        let .Some(verb) = http.derive.method_named(words[1]) else {
+            return .Done(failure(json, 2, "invalid_method", "Use an HTTP method such as GET."))
+        }
+        if body { return prepare_body(cli, verb, words[2], words[4], json) }
+        if words[0] == "request" { return .Done(request(cli, verb, words[2], json)) }
+        let index = try { route_index(router, verb, words[2])? } catch {
+            error => return .Done(failure(json, 2, error.code, error.message)),
+        }
+        let op = routes[index]
+        return .Done(success(json, op, describe(op)))
+    }
+    .Done(inspect_or_example(cli, router, routes, words, json))
+}
+
+priv fn inspect_or_example(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let scoped = words.len() == 3 && words[1] == "--operation" && words[2] != "--operation"
     if (words.len() == 2 && words[0] == "example") ||
         (words.len() == 2 && words[0] == "verify" && words[1] != "--operation") ||
@@ -215,22 +233,30 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
         let op = find_operation(routes, words[1]) ?? return unknown_operation(json)
         return success(json, op, describe(op))
     }
-    if words.len() == 3 && (words[0] == "match" || words[0] == "request") {
-        let .Some(verb) = http.derive.method_named(words[1]) else {
-            return failure(json, 2, "invalid_method", "Use an HTTP method such as GET.")
-        }
-        if words[0] == "request" { return request(cli, verb, words[2], json) }
-        let index = try { route_index(router, verb, words[2])? } catch {
-            error => return failure(json, 2, error.code, error.message),
-        }
-        let op = routes[index]
-        return success(json, op, describe(op))
-    }
     failure(json, 2, "usage", HELP)
 }
 
+/// Execute without reading process state. Requests with --body-stdin require explicit input.
+pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
+    match prepare(cli, args) {
+        .Done(output) => output,
+        .Body(body) => stdin_required(body.json),
+    }
+}
+
+/// Execute without host services, using the supplied bytes only for --body-stdin.
+pub fn Cli.execute_with_input(cli: Cli, args: Vec<str>, input: [u8]) -> Output {
+    match prepare(cli, args) {
+        .Done(output) => output,
+        .Body(body) => dispatch_body(body, input),
+    }
+}
+
 pub fn Cli.run(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
-    let output = cli.execute(std.os.args())
+    let output = match prepare(cli, std.os.args()) {
+        .Done(done) => done,
+        .Body(body) => read_body(body),
+    }
     if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
     std.sys.Stdio.write_out(output.stdout)?
     output.exit
