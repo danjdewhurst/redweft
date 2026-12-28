@@ -67,17 +67,29 @@ priv fn seed_issues(path: str, issues: Vec<Issue>) needs { std.sys.Fs } fails { 
     let _ = db.exec("COMMIT")?
 }
 
+priv fn decode_issue(row: bsqlite.OutRow) -> Issue fails { bsqlite.Error } {
+    let id = row.vals[0].as_i64() ?? fail .Corrupt
+    let title = row.vals[1].as_str() ?? fail .Corrupt
+    let state = row.vals[2].as_str() ?? fail .Corrupt
+    Issue { id, title, state }
+}
+
+priv fn read_issue(path: str, id: i64) -> Option<Issue> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    check_schema(mut db)?
+    let result = db.query_params("SELECT id,title,state FROM issues WHERE id=?", [.Int(id)])?
+    if result.is_empty() { return .None }
+    .Some(decode_issue(result.rows[0])?)
+}
+
 priv fn read_issues(path: str) -> Vec<Issue> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open(path)?
     defer bsqlite.Database.close(move db)
     check_schema(mut db)?
     let result = db.query("SELECT id,title,state FROM issues ORDER BY id")?
     let issues: Vec<Issue> = []
-    for row in result.rows {
-        if row.vals[0].as_i64() is .Some(id) && row.vals[1].as_str() is .Some(title) && row.vals[2].as_str() is .Some(state) {
-            issues.push(Issue { id, title, state })
-        } else { fail .Corrupt }
-    }
+    for row in result.rows { issues.push(decode_issue(row)?) }
     issues
 }
 
@@ -164,6 +176,11 @@ priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.F
 pub layer Persistent(path: str): Store needs { std.sys.Fs } {
     fn list() -> Vec<Issue> fails { StoreError } {
         read_issues(path) ?? fail .Unavailable
+    }
+
+    fn get(id: i64) -> Issue fails { StoreError } {
+        let issue = read_issue(path, id) ?? fail .Unavailable
+        issue ?? fail .Missing
     }
 
     fn create(request_id: str, title: str) -> i64 fails { StoreError } {

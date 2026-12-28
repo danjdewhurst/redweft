@@ -43,6 +43,8 @@ test "persistent create receipts survive close and a fresh provider" {
 }
 
 priv fn check_edits() needs { Store } fails { StoreError } {
+    for issue in fixtures() { assert Store.get(issue.id)? == issue }
+    assert (try Store.get(99)) is .Err(.Missing)
     let original = "Original"
     let title = "Don't drop 'issues' – café?"
     let id = Store.create("key", original)?
@@ -58,6 +60,7 @@ priv fn check_edits() needs { Store } fails { StoreError } {
     assert (try Store.edit(id, original, "Competing edit")) is .Err(.TitleConflict)
     assert !Store.edit(id, original, title)?
     expected[2].title = title.clone()
+    assert Store.get(id)? == expected[2]
     assert Store.list()? == expected
 
     assert Store.close(id)?
@@ -69,6 +72,7 @@ priv fn check_edits() needs { Store } fails { StoreError } {
     assert (try Store.create("key", "Final")) is .Err(.Conflict)
     expected[2].state = "closed"
     expected[2].title = "Final"
+    assert Store.get(id)? == expected[2]
     assert Store.list()? == expected
 }
 
