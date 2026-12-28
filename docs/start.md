@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.11) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.12) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 For a ready-made application with a browser form and a CLI, [copy the starter](../starter/README.md).
 
@@ -18,7 +18,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.11", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.12", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -115,7 +115,7 @@ blood build greet.main --frozen -o ./greet
 ./greet inspect greetings.hello
 ./greet request GET '/hello?name=Ada'
 ./greet request GET '/hello' --json
-./greet verify hello --json
+./greet verify --operation greetings.hello --json
 ```
 
 Check `version` and `source.tag` in the package information. The tag should be the version with a leading `v`. The `source.commit` field identifies the exact revision from the lock file.
@@ -124,7 +124,7 @@ Check `version` and `source.tag` in the package information. The tag should be t
 
 The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `name`. The route still matches, then Blood rejects the missing input with HTTP 400 in the JSON result. Both requests exit 0.
 
-`verify hello` checks HTTP 200 and calls `greeted` to check the text. Look for `"response_checked":true`. A wrong greeting makes the command exit 1 even if the status is 200. Run `./greet example hello` to see the actual response.
+The final command uses the ID from `match` to [check every example for the operation](cli.md#check-one-operation). Here it runs `hello`, expects HTTP 200 and calls `greeted` to check the text. Look for `"response_checked":true`. A wrong greeting makes the command exit 1 even if the status is 200. Run `./greet example hello` to see the actual response.
 
 To try the service over HTTP, save the starter’s [web entry point](../starter/src/web.blood) as `src/web.blood`. Run `blood build greet.web.main --dev --frozen -o ./build/web` and then `./build/web`. Append `hello?name=Ada` to the printed URL. This example defines only `/hello`. Press Ctrl+C to stop the [local server](cli.md#serve-the-same-routes-locally).
 
@@ -138,6 +138,6 @@ Next, add `@http.query_params(name: "display-name")` directly below `@http.get`.
 
 Run `./greet match GET /welcome --json`. The input now has `"name":"display-name"` and `"parameter":"name"`. Try `./greet request GET '/welcome?display-name=Ada'` to get the same greeting. Using only the old key now returns HTTP 400.
 
-Repeat `./greet verify hello --json`. Blood generates the example’s URL from the service, so the check follows both edits.
+Repeat `./greet verify --operation greetings.hello --json`. The operation ID stays the same. Blood generates the example’s URL from the service, so the check follows both edits.
 
 Read the [CLI contract](cli.md#output-contract) for exit codes and the JSON schema. The [desk example](cli.md#inspect-mounted-services) shows how to find handlers on two mounted services. The [tracker example](../examples/tracker/src/issues.blood) adds an optional filter and field-specific validation. The [action guide](actions.md) shows how to supply role grants and connect an HTTP or MCP client.

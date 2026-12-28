@@ -33,6 +33,8 @@ def check_wrong_greeting(run, path, entry, binary, example, template):
     error = json.loads(run([binary, "verify", example, "--json"], exit_code=1))["error"]
     assert error["code"] == "unexpected_response" and error["name"] == example
     assert error["status"] == 200 and "body" not in error
+    assert error["next_args"] == ["example", example, "--json"]
+    assert json.loads(run([binary, *error["next_args"]]))["result"] == reply
 
 
 def check_preview(run, project, guide, name):
@@ -189,10 +191,13 @@ def verify(root):
     assert moved["result"] == dict(route, path="/welcome")
     gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
     assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
+    assert gone["error"]["next_args"] == ["routes", "--json"]
+    assert json.loads(run(["./greet", *gone["error"]["next_args"]]))["result"] == [moved["result"]]
     assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
     assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
     assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
     assert run(["./greet", "verify", "hello", "--json"]) == report
+    assert run(["./greet", "verify", "--operation", moved["result"]["id"], "--json"]) == report
 
     declaration = '@http.get(path: "/welcome", public: true)'
     aliased = renamed.replace(declaration, declaration + '\n    @http.query_params(name: "display-name")')
@@ -201,7 +206,7 @@ def verify(root):
     update = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert update["result"] == dict(moved["result"], inputs=[dict(field, name="display-name", parameter="name")])
     assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
-    assert run(["./greet", "verify", "hello", "--json"]) == report
+    assert run(["./greet", "verify", "--operation", update["result"]["id"], "--json"]) == report
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
     check_wrong_greeting(run, project / "src/main.blood", "greet.main", "./greet", "hello", "Hello, $name!")
     assert (project / "package.lock").read_bytes() == locked

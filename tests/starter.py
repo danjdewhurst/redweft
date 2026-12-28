@@ -69,8 +69,11 @@ def verify(root):
         assert cli("examples")["result"] == examples
         checks = [dict(item, status=200, response_checked=True) for item in examples]
         assert cli("verify")["result"] == checks
-        for check in checks:
+        for item, check in zip(examples, checks):
             assert cli("verify", check["name"])["result"] == [check]
+            assert cli("examples", "--operation", item["operation"])["result"] == [item]
+            assert cli("verify", "--operation", item["operation"])["result"] == [check]
+        assert cli("verify", "--operation", "greetings.icon", code=1)["error"]["code"] == "no_examples"
         assert cli("verify", "missing", code=2)["error"]["code"] == "unknown_example"
         assert cli("example", "hello")["result"]["body"] == "Hello, Ada & Lin!"
         html = cli("example", "card")["result"]["body"]
@@ -124,6 +127,8 @@ def verify(root):
         error = cli("verify", name, code=1)["error"]
         assert error["code"] == "unexpected_response" and error["name"] == name
         assert error["status"] == 200 and "body" not in error
+        assert error["next_args"] == ["example", name, "--json"]
+        assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual
 
 
 if __name__ == "__main__":
