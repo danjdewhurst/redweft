@@ -43,15 +43,17 @@ The generator holds all pages and assets in memory until you write them.
 
 For a site you can regenerate, `site.write_staged("stage/output")?` writes
 directly to a new directory under an existing private staging directory.
-It skips the disk syncs that `write` performs for every file. Check the
-finished tree before swapping it into place. After a power loss, rebuild
-from source.
+It skips the disk syncs that `write` performs for every file. The staging
+parent keeps the unfinished build private. Files use mode `0644` subject
+to your umask. Check that your web server can read the finished tree before
+swapping it into place. After a power loss, rebuild from source.
 
 ## Check a build
 
-- `invalid_static_response` means a page did not return HTTP 200 with
-  `text/html`. Only body bytes are saved. Set response headers, redirects and
-  the 404 status on the host.
+- `invalid_static_response` means a page needs an HTTP 200 `text/html`
+  response with the full body. Use GET. A HEAD response can declare a
+  length without supplying the bytes. Set headers, redirects and the 404
+  status on the host.
 - `invalid_static_path` means the URL must start with a slash and use ASCII
   letters, digits, dots, hyphens, underscores or tildes in each segment.
   Empty segments, `.`, `..`, queries, fragments and percent escapes are rejected.

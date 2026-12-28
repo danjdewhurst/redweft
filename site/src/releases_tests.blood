@@ -43,6 +43,7 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             std.sys.Fs.make_dir_all(std.path.parent("$root/$file")?)?
             std.sys.write_text("$root/$file", text)?
             let _ = run("git", ["-C", root.clone(), "add", file.clone()])?
+            assert std.sys.Fs.exists("$root/.git/index")?
             let _ = run("git", ["-C", root.clone(), "-c", "user.name=Test", "-c", "user.email=test@example.org",
                 "-c", "commit.gpgSign=false", "commit", "-qm", "Test guide"])?
             let _ = run("git", ["-C", root.clone(), "tag", "v0.1.0-alpha.$alpha"])?

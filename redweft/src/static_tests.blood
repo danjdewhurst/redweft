@@ -51,6 +51,18 @@ test "static pages reject errors redirects and non HTML responses" {
     site.page("/", document())?
 }
 
+test "a header-only response cannot reserve the page for a missing body" {
+    let site = StaticSite.new()
+    let reply = document()
+    reply.body = .SizedEmpty(10u64)
+    let .Err(error) = try site.page("/guide", move reply) else { assert false; return }
+    assert error.code == "invalid_static_response" && error.message.contains("/guide")
+    site.page("/guide", document())?
+    let empty = document()
+    empty.body = .SizedEmpty(0u64)
+    site.page("/empty", move empty)?
+}
+
 test "staged output preserves bytes and refuses to reuse a tree" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
@@ -66,5 +78,10 @@ test "staged output preserves bytes and refuses to reuse a tree" {
         }
         assert std.sys.Fs.read_text("$root/index.html")? == "<p>Hello</p>"
         assert std.sys.Fs.read("$root/media/data.bin")? == [0u8, 255u8, 10u8]
+        // The umask applies to the output directory and files alike.
+        let readers = std.sys.Fs.stat(root)?.mode & 0o444
+        for path in ["index.html", "media/data.bin"] {
+            assert (std.sys.Fs.stat("$root/$path")?.mode & 0o444) == readers
+        }
     }
 }
