@@ -171,7 +171,7 @@ Listing never calls a fixture. The `example` command calls only the selected fix
 
 ## Send JSON or a form from stdin
 
-Build the tracker from this checkout with the [quick start](../README.md#quick-start). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
+Use alpha.15 or later for `--body-stdin`. Build the tracker from this checkout with the [quick start](../README.md#quick-start). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
 
 ```sh
 ./build/redweft request POST /issues --body-stdin json --json \
