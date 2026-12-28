@@ -70,6 +70,21 @@ On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board
 - The [create operation](../examples/tracker/src/create.blood) removes leading and trailing spaces from `title`. The result must contain 1 to 160 UTF-8 bytes. ASCII control characters are invalid anywhere in the submitted title.
 - Send both keys exactly once as strings. The JSON endpoint uses `request_id`. The browser posts `request-id` and `title` to `/board/issues`. Redweft [derives the form names](cli.md#inspect-a-post-form) from the same record. The [request layer](../examples/tracker/src/requests.blood) checks the media type and keeps unrecognized keys out of error messages. Both routes limit the entire body to 8192 bytes.
 
+### Edit a title
+
+Use the ID and exact title from `GET /issues`. For the issue created above, send this request twice as an editor.
+
+```sh
+curl -H "Origin: $origin" -H 'Content-Type: application/json' \
+  --data '{"expected_title":"Add filters","title":"Add state filters"}' "$origin/issues/3/title"
+```
+
+The first response is `{"id":3,"changed":true}`. The retry returns `{"id":3,"changed":false}` because the saved title already matches the replacement. Both return HTTP 200. Reload the board to see the title. You can edit a closed issue without reopening it.
+
+The [edit operation](../examples/tracker/src/edit.blood) compares `expected_title` exactly, including spaces. The replacement uses the same rules as [creation](#create-an-issue). Send just these two strings in the JSON body, up to 8192 bytes in total. The ID belongs in the path.
+
+If another editor saved a different title, the tracker returns HTTP 409 with `title_conflict`. Read the issue again before deciding whether to replace that title. The tracker compares values only. If the title changes from A to B and back to A, a request expecting A can still succeed.
+
 ### HTTP errors
 
 | Status | Meaning |
@@ -77,7 +92,7 @@ On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board
 | 400 | Check the field and constraint in the response. |
 | 403 | Check the process role, host and origin. A request cannot change the role. |
 | 404 | Check the route and issue ID. |
-| 409 | The request ID already belongs to a different title. Start a new form or choose a new ID. |
+| 409 | For `request_conflict`, choose a new request ID. For `title_conflict`, read the issue again. |
 | 413 | Reduce the size of the request body. |
 | 415 | Supply one Content-Type header. Use `application/json` for JSON or `application/x-www-form-urlencoded` for the form. |
 | 422 | `invalid_body` means the JSON is malformed or has the wrong fields or types. Check `field` when the decoder identifies a declared key. |
@@ -89,8 +104,8 @@ The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsql
 
 Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
 
-The [store](../examples/tracker/src/store.blood) writes each new issue and its receipt together. The same request ID and normalized title return the original issue ID, even after a restart or close. Reusing the ID for a different title leaves both records unchanged.
+The [store](../examples/tracker/src/store.blood) writes each new issue and its receipt together. Retry creation with the original request ID and title to recover the issue ID, even after an edit or close. Reusing the request ID for a different title leaves both records unchanged.
 
-A busy reader or writer can prevent the transaction from starting. An interrupted commit may already have saved both records. After a storage error, retry with the same request ID and title.
+An edit compares and updates the title in one transaction. It preserves the create receipt, state and close events. A busy database can block a write. An interrupted commit may have succeeded. Retry with the same inputs, including the original `expected_title` for an edit.
 
-Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation and closing. They check the resulting rows after reopening the store and retrying.
+Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) race two writers, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation, editing and closing. They check the resulting rows after reopening the store and retrying.

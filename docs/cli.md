@@ -132,11 +132,14 @@ After the [quick start](../README.md#quick-start), try the tracker’s editor fi
 ./build/redweft request GET '/issues?state=open'
 ./build/redweft example create-issue --json
 ./build/redweft example submit-issue --json
+./build/redweft example edit-title --json
 ```
 
 `close-first` closes issue 1 and returns `{"id":1,"changed":true}` in `result.body`. The next command starts with the original two issues, so issue 1 is open again.
 
-`create-issue` posts a JSON record to `issues.create` and returns HTTP 201 with `{"id":3}`. `submit-issue` encodes the same record as a [browser form](tracker.md#use-the-board) for `issues.submit`. The CLI reports HTTP 303 without following the redirect. Applications without examples list an empty array in JSON.
+`create-issue` posts a JSON record to `issues.create` and returns HTTP 201 with `{"id":3}`. `submit-issue` encodes the same record as a [browser form](tracker.md#use-the-board) for `issues.submit`. The CLI reports HTTP 303 without following the redirect.
+
+`edit-title` sends the ID of issue 1 in the path and its [old and new titles](tracker.md#edit-a-title) in JSON. It expects HTTP 200 and `{"id":1,"changed":true}`. Run `./build/redweft verify --operation issues.edit` to check both. Applications without examples list an empty array in JSON.
 
 The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example. Here is the minimal declaration without a response check.
 
