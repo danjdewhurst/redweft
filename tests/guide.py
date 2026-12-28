@@ -81,6 +81,25 @@ def check_preview(run, project, guide, name):
     path.unlink()
 
 
+def check_body_guide(run, project, docs):
+    section = (docs / "cli.md").read_text().split("### Inspect a POST form\n", 1)[1]
+    declaration = blocks(section, "blood")[0]
+    handlers, layer, test = blocks((docs / "request-checks.md").read_text(), "blood")
+    path = project / "src/checks.blood"
+    source = "\n".join(["namespace greet.checks\n", declaration, handlers, layer, test])
+    command = ["blood", "test", "--frozen"]
+    path.write_text(source)
+    run(command)
+
+    renamed = source.replace('@http.Query(name: "ticket")', '@http.Query(name: "claim")')
+    path.write_text(renamed)
+    run(command, exit_code=1, expected_stderr="400 != 200")
+    assert renamed.count("ticket=42&") == 2
+    path.write_text(renamed.replace("ticket=42&", "claim=42&"))
+    run(command)
+    path.unlink()
+
+
 def check_session(run, sample, key, rejected):
     request = json.loads(sample.splitlines()[-1])
     request["id"] = 4
@@ -107,11 +126,13 @@ def verify(root):
     (project / "src/main.blood").write_text(source)
     env = os.environ.copy()
 
-    def run(args, exit_code=0, *, stdin=None):
+    def run(args, exit_code=0, *, stdin=None, expected_stderr=None):
         proc = subprocess.run(
             args, cwd=project, env=env, input=stdin, text=True, capture_output=True, timeout=180,
         )
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
+        if expected_stderr is not None:
+            assert expected_stderr in proc.stderr, proc.stderr
         if args[0] in ("./greet", "./cards", "./forms", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
@@ -179,6 +200,9 @@ def verify(root):
     for name, guide in [("cards", "json-example.md"), ("forms", "form-example.md")]:
         check_preview(run, project, (docs / guide).read_text(), name)
         assert (project / "package.lock").read_bytes() == locked
+
+    check_body_guide(run, project, docs)
+    assert (project / "package.lock").read_bytes() == locked
 
     def rebuild(contents):
         (project / "src/main.blood").write_text(contents)
