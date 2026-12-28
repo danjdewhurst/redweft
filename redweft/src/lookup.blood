@@ -1,0 +1,60 @@
+namespace redweft
+
+// Use a contract row as the route ID even when generated dispatch numbers
+// mounted operations after the parent's own routes. Unlike to_endpoints(),
+// RoutePolicy preserves encoded path parameters and implicit HEAD behavior.
+priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http.RouteConflict } {
+    let builder = http.RouterBuilder.new()
+    for index in 0..contract.endpoints.len() {
+        let row = contract.endpoints[index]
+        if index >= http.NO_ROUTE.to_u64() {
+            fail http.RouteConflict.InvalidPattern { index, path: row.path.clone(), reason: "too many routes" }
+        }
+        let policy = http.RoutePolicy {
+            route_kind: row.route_kind, encoding: row.encoding, max_body: row.max_body, body_plan: row.body_plan,
+        }
+        builder.add(row.method, row.path, index.to_u32(), policy)?
+    }
+    builder.compile()?
+}
+
+priv fn local_target(target: str) -> bool {
+    target.starts_with("/") && !target.starts_with("//") && !target.contains("#")
+}
+
+// The path matcher ignores query syntax. Let Blood check the complete target
+// with a synthetic head before looking up the path. No bytes leave the process.
+priv fn valid_target(method: http.Method, target: str) -> bool {
+    if !local_target(target) || target.len() > http.MAX_HEAD { return false }
+    for index in 0..target.len() {
+        let byte = target.byte(index)
+        if byte < 33 || byte > 126 { return false }
+    }
+    let request = "${http.method_name(method)} $target HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    (try http.parse_head(request, request.len())) is .Ok(_)
+}
+
+priv fn route_index(router: http.Router, method: http.Method, target: str) -> u64 fails { Diagnostic } {
+    let invalid = Diagnostic {
+        code: "invalid_target", message: "Use a local HTTP path. Check percent escapes and the query string.",
+    }
+    if !valid_target(method, target) { fail invalid }
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    match router.match_target_bytes(method, target, mut spans) {
+        .Found { index, .. } => index,
+        .WrongMethod { allow } => fail Diagnostic {
+            code: "wrong_method", message: "Choose a method allowed for this path. Allowed methods are $allow.",
+        },
+        .NotFound => fail Diagnostic {
+            code: "unknown_route", message: "Run redweft routes to find a declared path.",
+        },
+        .BadTarget | .OptionsStar { .. } => fail invalid,
+    }
+}
+
+/// Resolve a local HTTP target to its operation without extracting values or invoking a handler.
+pub fn Api.lookup(api: Api, method: http.Method, target: str) -> Operation fails { Diagnostic } {
+    let (router, routes) = validated_routes(api)?
+    let index = route_index(router, method, target)?
+    routes[index].clone()
+}

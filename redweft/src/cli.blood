@@ -31,7 +31,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft request METHOD /path [--json]"
+priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft match METHOD /path [--json]\nredweft request METHOD /path [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -63,11 +63,8 @@ priv fn describe(op: Operation) -> str {
     text
 }
 
-priv fn request(cli: Cli, method: str, target: str, json: bool) -> Output {
-    let .Some(verb) = http.derive.method_named(method) else {
-        return failure(json, 2, "invalid_method", "Use an HTTP method such as GET.")
-    }
-    if !target.starts_with("/") || target.starts_with("//") || target.contains("#") {
+priv fn request(cli: Cli, verb: http.Method, target: str, json: bool) -> Output {
+    if !local_target(target) {
         return failure(json, 2, "invalid_target", "Use a local path, optionally with a query string.")
     }
     let .Some(call) = cli.fixture else {
@@ -97,7 +94,7 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     let words = [arg.clone() for arg in args if arg != "--json"]
     if words.len() + 1 < args.len() { return failure(json, 2, "usage", HELP) }
     if words.len() == 1 && words[0] == "--help" { return success(json, HELP, HELP) }
-    let routes = try { cli.api.routes()? } catch {
+    let (router, routes) = try { validated_routes(cli.api)? } catch {
         error => return failure(json, 1, error.code, error.message),
     }
     if words.len() == 1 && words[0] == "routes" {
@@ -110,8 +107,16 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
         }
         return failure(json, 2, "unknown_operation", "Run redweft routes to find an operation ID.")
     }
-    if words.len() == 3 && words[0] == "request" {
-        return request(cli, words[1], words[2], json)
+    if words.len() == 3 && (words[0] == "match" || words[0] == "request") {
+        let .Some(verb) = http.derive.method_named(words[1]) else {
+            return failure(json, 2, "invalid_method", "Use an HTTP method such as GET.")
+        }
+        if words[0] == "request" { return request(cli, verb, words[2], json) }
+        let index = try { route_index(router, verb, words[2])? } catch {
+            error => return failure(json, 2, error.code, error.message),
+        }
+        let op = routes[index]
+        return success(json, op, describe(op))
     }
     failure(json, 2, "usage", HELP)
 }

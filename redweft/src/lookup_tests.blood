@@ -1,0 +1,65 @@
+namespace redweft
+
+priv fn expect_lookup_error(api: Api, method: http.Method, target: str, code: str) {
+    let .Err(error) = try api.lookup(method, target) else { assert false; return }
+    assert error.code == code
+}
+
+test "matching follows Blood's path priority before method selection" {
+    let write = http.EndpointContract { method: .Post, ..get("write", "/tasks/{id}") }
+    let api = sample([write, get("new", "/tasks/new"), get("file", "/files/*rest")])
+    assert api.lookup(.Get, "/tasks/new?id=2")?.id == "tasks.new"
+    assert api.lookup(.Post, "/tasks/abc?x=1")?.id == "tasks.write"
+    expect_lookup_error(api, .Post, "/tasks/new", "wrong_method")
+    expect_lookup_error(api, .Get, "/other", "unknown_route")
+    for target in ["/files/", "/files/a/b", "/files//name"] {
+        assert api.lookup(.Get, target)?.id == "tasks.file"
+    }
+}
+
+test "HEAD uses an explicit route or an eligible GET" {
+    let head = http.EndpointContract { method: .Head, ..get("detail", "/tasks") }
+    let live = http.EndpointContract { route_kind: .Sse, ..get("stream", "/events") }
+    let api = sample([get("list", "/tasks"), head, live, get("other", "/")])
+    assert api.lookup(.Head, "/tasks")?.id == "tasks.detail"
+    assert api.lookup(.Head, "/")?.id == "tasks.other"
+    expect_lookup_error(api, .Head, "/events", "wrong_method")
+    expect_lookup_error(api, .Options, "/tasks", "wrong_method")
+    expect_lookup_error(api, .Options, "*", "invalid_target")
+    expect_lookup_error(api, .Connect, "/tasks", "invalid_target")
+}
+
+test "encoded parameters and invalid local targets follow Blood policies" {
+    let encoded = http.EndpointContract { encoding: .Encoded, ..get("item", "/items/{name}") }
+    let api = sample([encoded.clone()])
+    assert api.lookup(.Get, "/items/a%2Fb")?.id == "tasks.item"
+    assert api.lookup(.Get, "/items/a?")?.id == "tasks.item"
+    assert api.lookup(.Get, "/items/a?f[]=a%20b")?.id == "tasks.item"
+    let strict = sample([get("strict", "/items/{name}")])
+    expect_lookup_error(strict, .Get, "/items/a%2Fb", "invalid_target")
+    for target in ["", "//example.test/items/a", "https://example.test/", "/items/a#b",
+        "/items/a b", "/items/%", "/items/a?x=%", "/items/x\r\n", "/items/é"] {
+        expect_lookup_error(api, .Get, target, "invalid_target")
+    }
+    let other = http.EndpointContract { method: .Post, ..get("add", "/items/{name}") }
+    expect_lookup_error(sample([encoded, other]), .Get, "/items/a", "invalid_route")
+}
+
+priv fn forbidden_fixture(_verb: http.Method, _target: str) -> http.Response {
+    assert false
+    http.Response.text(500, "the matcher called a fixture")
+}
+
+test "match works without a fixture and never calls an installed one" {
+    let api = sample([get("show", "/tasks/{id}")])
+    let plain = Cli { api: api.clone() }
+    let wired = Cli { api, fixture: .Some(forbidden_fixture) }
+    let expected = plain.execute(["inspect", "tasks.show", "--json"])
+    let args: Vec<str> = ["match", "GET", "/tasks/7?filter=example", "--json"]
+    assert expected.exit == 0
+    assert plain.execute(args).stdout == expected.stdout
+    assert wired.execute(args).stdout == expected.stdout
+    let failure = wired.execute(["match", "POST", "/tasks/7?filter=example"])
+    assert failure.exit == 2 && failure.stdout.is_empty()
+    assert failure.stderr.contains("GET, HEAD") && !failure.stderr.contains("example")
+}

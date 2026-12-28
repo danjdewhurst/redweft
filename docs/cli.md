@@ -23,6 +23,7 @@ The [desk example](../examples/desk/src/main.blood) mounts [Issues](../examples/
 ```sh
 blood build desk.main --dev --frozen -o ./build/desk
 ./build/desk routes
+./build/desk match GET /api/issues/7
 ./build/desk inspect issues.show --json
 blood show desk.IssuesLive
 ./build/desk request GET /api/issues/7
@@ -48,6 +49,14 @@ Use the generated mount URL helper for `at`. Redweft checks each method, path an
 
 Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. Unbound endpoints keep the root service name and handler. Update any [action grants](actions.md) that use an old ID.
 
+## Find a handler from a URL
+
+Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`. For example, `./build/desk match GET /api/projects/7` returns `projects.show`, the template `/api/projects/{id}` and the layer `desk.ProjectsLive`. Open it with `blood show desk.ProjectsLive`. Blood applications can call `api.lookup(.Get, "/api/projects/7")?` directly.
+
+Matching needs no fixture. It checks the HTTP target and uses Blood's router to select a declaration. It never calls the layer or prints the supplied path values or query string. An explicit HEAD route takes precedence. If Blood handles HEAD with GET, the result describes that GET operation.
+
+Use a local path with an optional query string. Blood checks syntax with the default HTTP/1.1 head limit and a synthetic `Host: localhost` header. Absolute URLs, fragments, `OPTIONS *` and CONNECT targets are outside this command's scope. Parameter parsing and authorization happen later. For example, `/api/projects/abc` matches `projects.show` but the fixture returns 404 because `abc` is not a `u64`. Use `request` to check the response.
+
 ## Output contract
 
 The last argument can be `--json`. Standard output then holds exactly one JSON document followed by a newline. Success has `version` and `result`. Failure has `version` and `error`, with stable `code` and human-readable `message` fields. Human command errors go to standard error.
@@ -56,6 +65,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | --- | --- |
 | `routes` | Array of operations in declaration order. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
+| `match METHOD /path` | The operation selected by Blood's router. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `--help` | Usage text. |
 
@@ -65,7 +75,7 @@ Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, 
 | --- | --- | --- |
 | 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `binary_response`, `invalid_json` |
-| 2 | The invocation was invalid. | `usage`, `unknown_operation`, `invalid_method`, `invalid_target` |
+| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 
 For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 

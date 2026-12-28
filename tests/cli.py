@@ -56,6 +56,11 @@ class ApplicationTest(unittest.TestCase):
 class DeskTest(ApplicationTest):
     entry = "desk.main"
 
+    def test_match_precedes_typed_argument_extraction(self):
+        target = "/api/projects/not-a-number"
+        self.assertEqual(self.document("match", "GET", target), self.document("inspect", "projects.show"))
+        self.assertEqual(self.document("request", "GET", target)["status"], 404)
+
     def test_moving_a_mount_preserves_child_ids_and_handlers(self):
         issues = self.document("inspect", "issues.show")
         projects = self.document("inspect", "projects.show")
@@ -66,8 +71,9 @@ class DeskTest(ApplicationTest):
             self.assertEqual(op["effects"], [])
             self.assertIn("fn show(", self.blood("show", handler).stdout)
             self.assertEqual(op["path"], "/api/" + name + "s/{id}")
-            self.assertEqual(self.document("request", "GET", op["path"].replace("{id}", "7"))["body"],
-                             name + "-7")
+            target = op["path"].replace("{id}", "7")
+            self.assertEqual(self.document("match", "GET", target), op)
+            self.assertEqual(self.document("request", "GET", target)["body"], name + "-7")
         self.assertEqual(self.document("inspect", "root.show", exit_code=2)["code"], "unknown_operation")
         source = self.root / "examples/desk/src/main.blood"
         original = source.read_text()
@@ -80,6 +86,9 @@ class DeskTest(ApplicationTest):
         updated = dict(issues, path="/api/tickets/{id}")
         self.assertEqual(self.document("inspect", issues["id"]), updated)
         self.assertEqual(self.document("routes"), [updated, projects])
+        self.assertEqual(self.document("match", "GET", "/api/issues/7", exit_code=2)["code"], "unknown_route")
+        self.assertEqual(self.document("match", "GET", "/api/tickets/7"), updated)
+        self.assertEqual(self.document("match", "GET", "/api/projects/7"), projects)
         self.assertEqual(self.document("request", "GET", "/api/issues/7")["status"], 404)
         self.assertEqual(self.document("request", "GET", "/api/tickets/7")["body"], "issue-7")
         self.assertEqual(self.document("request", "GET", "/api/projects/7")["body"], "project-7")
@@ -87,6 +96,31 @@ class DeskTest(ApplicationTest):
 
 class CliTest(ApplicationTest):
     entry = "tracker.main"
+
+    def test_match_returns_only_declaration_data(self):
+        op = self.document("inspect", "issues.list")
+        target = "/issues?state=example-value"
+        self.assertEqual(self.document("match", "GET", target), op)
+        self.assertEqual(self.document("match", "head", target), op)
+        self.assertEqual(self.invoke("match", "GET", target).stdout,
+                         self.invoke("inspect", op["id"]).stdout)
+        self.assertEqual(self.document("match", "POST", "/issues/7/close"),
+                         self.document("inspect", "issues.close"))
+        for verb, path, code in [
+            ("POST", target, "wrong_method"),
+            ("GET", "/example-value", "unknown_route"),
+            ("GET", "/issues?example-value=%", "invalid_target"),
+            ("GET", "https://example-value.test/", "invalid_target"),
+            ("INVALID", target, "invalid_method"),
+        ]:
+            error = self.document("match", verb, path, exit_code=2)
+            self.assertEqual(error["code"], code)
+            self.assertNotIn("example-value", str(error))
+            human = self.invoke("match", verb, path, exit_code=2)
+            self.assertEqual(human.stdout, "")
+            self.assertEqual(human.stderr.strip(), code + "  " + error["message"])
+        self.assertIn("match METHOD", self.invoke("--help").stdout)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
     def test_inspect(self):
         routes = self.document("routes")

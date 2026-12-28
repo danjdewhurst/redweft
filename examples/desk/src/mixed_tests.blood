@@ -1,0 +1,36 @@
+namespace desk
+
+@derive(http.Api)
+pub service Mixed {
+    @http.mount(path: "/reports")
+    fn reports(mut r: http.At<Issues.Http.Routes>) -> http.Response
+
+    @http.get(path: "/files/{name}", encoding: .Encoded)
+    fn file(name: str) -> str
+}
+
+priv layer MixedHandlers: Mixed {
+    fn reports(mut r: http.At<Issues.Http.Routes>) -> http.Response {
+        provide { IssuesLive } { Issues.Http.handle(mut r) }
+    }
+
+    fn file(name: str) -> str { name.clone() }
+}
+
+test "lookup agrees with generated dispatch when a local route follows a mount" {
+    let mixed = redweft.Api {
+        contract: Mixed.Http.contract(), handler: "desk.MixedHandlers",
+        mounts: [redweft.Mount {
+            contract: Issues.Http.contract(), handler: "desk.IssuesLive",
+            at: { path => Mixed.Http.Url {}.reports(path) },
+        }],
+    }
+    let encoded = "/files/guide%2Fstart.txt"
+    let issue = "/reports/9"
+    assert mixed.lookup(.Get, encoded)?.id == "mixed.file"
+    assert mixed.lookup(.Get, issue)?.id == "issues.show"
+    provide { MixedHandlers, Mixed.Http.App } {
+        assert http.call_req(http.TestReq.get(encoded)).body_text()? == "guide/start.txt"
+        assert http.call_req(http.TestReq.get(issue)).body_text()? == "issue-9"
+    }
+}
