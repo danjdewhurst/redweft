@@ -1,0 +1,73 @@
+namespace tracker
+
+test "title edits check the caller before validation, lookup or replay" {
+    let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Use arrow keys" }
+    provide { Memory } {
+        for role in [Role.Anonymous, Role.Reader] {
+            let .Err(invalid) = try edit_issue(role, "0", EditIssue { expected_title: "", title: "" }) else {
+                fail std.NotFound {}
+            }
+            let .Err(denied) = try edit_issue(role, "1", input.clone()) else { fail std.NotFound {} }
+            assert invalid.answer.status == 403 && denied.answer.status == 403
+        }
+        assert Store.list()? == fixtures()
+        let approved = edit_issue(.Editor, "1", input)?
+        assert approved.id == 1 && approved.changed
+        let .Err(retry) = try edit_issue(.Reader, "1", input) else { fail std.NotFound {} }
+        assert retry.answer.status == 403
+    }
+}
+
+test "only the new title is normalized and subject to current limits" {
+    provide { Memory } {
+        let old = "  Legacy\tissue "
+        assert Store.create("legacy", old)? == 3
+        let limit = std.text.repeat("é", 80)
+        let input = EditIssue { expected_title: old.clone(), title: " $limit  " }
+        let .Err(stale) = try edit_issue(.Editor, "3", EditIssue { expected_title: old.trim(), ..input.clone() }) else {
+            fail std.NotFound {}
+        }
+        assert stale.answer.status == 409
+        for title in ["  ", "bad\nline", "bad\tline", "$limit!"] {
+            let invalid = EditIssue { title: title.clone(), expected_title: old.clone() }
+            let .Err(error) = try edit_issue(.Editor, "3", invalid) else { fail std.NotFound {} }
+            assert error.answer.status == 400
+            let problem = std.json.decode_bytes<redweft.Problem>(error.answer.body.as_bytes())?
+            assert problem.code == "invalid_field" && problem.field == "title"
+        }
+        assert Store.list()?[2].title == old
+        assert edit_issue(.Editor, "3", input)?.changed
+        assert !edit_issue(.Editor, "3", input)?.changed
+        assert Store.list()?[2].title == limit
+    }
+}
+
+test "an edit uses its path ID and the declared JSON fields only" {
+    let route = Issues.Http.Url {}.edit("2")
+    let media = "Content-Type: application/json"
+    let input = EditIssue { expected_title: fixtures()[1].title.clone(), title: "Rewrite the handbook" }
+    let draft = std.json.encode(input)
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        for invalid in ["0", "-1", "01", "1x", "9223372036854775808"] {
+            let result = http.call(.Post, Issues.Http.Url {}.edit(invalid), media, draft)
+            assert result.status == 400
+            assert std.json.decode_bytes<redweft.Problem>(result.body.as_bytes())?.field == "id"
+        }
+        assert http.call(.Post, Issues.Http.Url {}.edit("3"), media, draft).status == 404
+        for body in [
+            r#"{"expected_title":"Old","title":"New","id":"1"}"#,
+            r#"{"expected_title":"Old","title":"New","title":"Other"}"#,
+            r#"{"expected_title":null,"title":"New"}"#,
+            r#"{"title":"New"}"#,
+        ] {
+            assert http.call(.Post, route, media, body).status == 422
+        }
+        assert Store.list()? == fixtures()
+        let result = http.call(.Post, route, media, draft)
+        assert result.status == 200
+        assert std.json.decode_bytes<Edited>(result.body.as_bytes())? == Edited { id: 2, changed: true }
+        let expected = fixtures()
+        expected[1].title = input.title.clone()
+        assert Store.list()? == expected
+    }
+}
