@@ -263,7 +263,9 @@ A missing member or the wrong helper gives `unknown_input`.
 
 The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
 
-Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or binding to a child identified in `Api.mounts` returns `invalid_form_body`. Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
+Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or binding to a child identified in `Api.mounts` returns `invalid_form_body`. As with JSON, invalid bindings stop inspection and catalog construction before Redweft selects grants. A valid form left out of the grants has no effect on other actions.
+
+Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 
 These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Check those separately when the application requires an exact form.
 

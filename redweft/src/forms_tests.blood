@@ -109,7 +109,7 @@ test "a body binding for a mounted form fails explicitly" {
     assert mounted.code == "invalid_form_body"
 }
 
-test "stale or ambiguous form bindings fail before inspection" {
+test "invalid form bindings fail before inspection or grant selection" {
     let entry = Submissions.form_bodies()[0].clone()
     let field = entry.fields[0].clone()
     let variants: Vec<Vec<FormBody>> = [
@@ -129,6 +129,9 @@ test "stale or ambiguous form bindings fail before inspection" {
         let api = Api { form_bodies: bodies.clone(), ..submissions() }
         let .Err(error) = try api.form_name("submissions.submit", "request_id") else { fail std.NotFound {} }
         assert error.code == "invalid_form_body"
+        let .Err(empty) = try api.catalog([]) else { fail std.NotFound {} }
+        let .Err(other) = try api.catalog(["submissions.create"]) else { fail std.NotFound {} }
+        assert empty.code == "invalid_form_body" && other.code == "invalid_form_body"
         let result = (Cli { api }).execute(["routes", "--json"])
         assert result.exit == 1 && result.stderr.is_empty()
         assert std.json.Value.parse(result.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_form_body")
