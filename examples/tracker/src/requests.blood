@@ -13,16 +13,9 @@ priv fn has_media(req: http.Request, expected: str) -> bool {
     !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
 }
 
-// The router already matched this declaration. Api.lookup expects a client
-// URL and can reject literal braces in patterns such as /issues/{id}/title.
 priv fn record_input(endpoint: http.EndpointContract, location: str) -> Option<redweft.Input> {
-    let routes = api().routes() ?? return .None
-    for op in routes {
-        if op.path == endpoint.path && op.method == http.method_name(endpoint.method) {
-            return op.inputs.find({ p => p.location == location })
-        }
-    }
-    .None
+    let op = api().declared(endpoint.method, endpoint.path) ?? return .None
+    op.inputs.find({ p => p.location == location })
 }
 
 priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> http.Response {

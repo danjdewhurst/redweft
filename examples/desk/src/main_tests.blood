@@ -8,6 +8,11 @@ test "same leaf name reaches each child" {
     let b = root.projects(projects.show(7u64))
     assert a == "/api/issues/7"
     assert b == "/api/projects/7"
+    let desk = api()
+    let project = desk.operation("projects.show")?
+    assert desk.lookup(.Get, b)?.id == project.id
+    assert desk.declared(.Get, "/api/projects/{id}")?.id == project.id
+    assert project.handler == "desk.ProjectsLive"
     provide { RootLive, Root.Http.App } {
         assert http.call_req(http.TestReq.get(a)).body_text()? == "issue-7"
         assert http.call_req(http.TestReq.get(b)).body_text()? == "project-7"

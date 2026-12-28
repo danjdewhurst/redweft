@@ -67,25 +67,37 @@ pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> htt
 
 /// Resolve a record member on a direct JSON body to the key accepted by the decoder.
 pub fn Api.json_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
-    body_name(api, id, member, "body")?
+    let op = find_operation(api.routes()?, id) ?? fail missing_member(id, member, "body")
+    op.json_name(member)?
 }
 
 /// Resolve a record member to the key accepted by the form decoder.
 pub fn Api.form_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
-    body_name(api, id, member, "form")?
+    let op = find_operation(api.routes()?, id) ?? fail missing_member(id, member, "form")
+    op.form_name(member)?
 }
 
-priv fn body_name(api: Api, id: str, member: str, location: str) -> str fails { Diagnostic } {
-    let routes = api.routes()?
-    for op in routes {
-        if op.id != id { continue }
-        for input in op.inputs {
-            if input.location != location { continue }
-            for key in input.fields {
-                if key.member == member { return key.name.clone() }
-            }
+/// Read one JSON key from this operation's local metadata.
+pub fn Operation.json_name(op: Operation, member: str) -> str fails { Diagnostic } {
+    body_name(op, member, "body")?
+}
+
+/// Read one form key from this operation's local metadata.
+pub fn Operation.form_name(op: Operation, member: str) -> str fails { Diagnostic } {
+    body_name(op, member, "form")?
+}
+
+priv fn missing_member(id: str, member: str, location: str) -> Diagnostic {
+    let kind = if location == "body" { "JSON" } else { "form" }
+    Diagnostic { code: "unknown_input", message: "Check the $kind member $member on $id." }
+}
+
+priv fn body_name(op: Operation, member: str, location: str) -> str fails { Diagnostic } {
+    for input in op.inputs {
+        if input.location != location { continue }
+        for key in input.fields {
+            if key.member == member { return key.name.clone() }
         }
     }
-    let kind = if location == "body" { "JSON" } else { "form" }
-    fail Diagnostic { code: "unknown_input", message: "Check the $kind member $member on $id." }
+    fail missing_member(op.id, member, location)
 }

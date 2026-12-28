@@ -64,6 +64,8 @@ test "a repeated mount needs its own stable scope" {
     let special = Mount { scope: .Some("Audiobooks"), ..second }
     let named = library([books(), special])
     assert named.routes()?[2].id == "audiobooks.list"
+    assert named.operation("audiobooks.list")?.path == "/music/all"
+    assert named.declared(.Get, "/music/all")?.id == "audiobooks.list"
     assert named.catalog(["audiobooks.list"])?.actions[0].path == "/music/all"
 }
 

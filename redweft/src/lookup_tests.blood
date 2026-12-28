@@ -17,10 +17,42 @@ test "matching follows Blood's path priority before method selection" {
     }
 }
 
+test "a declaration takes the exact method and pattern without matching a request" {
+    let write = http.EndpointContract { method: .Post, ..get("replace", "/tasks/{id}") }
+    let api = sample([get("read", "/tasks/{id}"), write, get("files", "/files/*rest")])
+    let read = api.declared(.Get, "/tasks/{id}")?
+    assert read.id == "tasks.read"
+    assert std.json.encode(read) == std.json.encode(api.lookup(.Get, "/tasks/7?x=1")?)
+    assert api.declared(.Post, read.path)?.id == "tasks.replace"
+    assert api.declared(.Get, "/files/*rest")?.id == "tasks.files"
+    for path in ["/tasks/7", "/tasks/{other}", "/tasks/{id}?x=private", "/files/name"] {
+        let .Err(miss) = try api.declared(.Get, path) else { fail std.NotFound {} }
+        assert miss.code == "unknown_route" && !miss.message.contains(path)
+    }
+    assert api.lookup(.Head, "/tasks/7")?.id == read.id
+    let .Err(head) = try api.declared(.Head, read.path) else { fail std.NotFound {} }
+    assert head.code == "unknown_route"
+}
+
+test "selection follows declaration changes and validates every operation" {
+    let api = sample([get("show", "/tasks/{id}"), get("list", "/")])
+    let saved = api.operation("tasks.show")?
+    api.contract.endpoints[0] = get("view", "/tickets/{id}")
+    assert api.operation("tasks.view")?.path == "/tickets/{id}"
+    let .Err(old) = try api.operation(saved.id) else { fail std.NotFound {} }
+    assert old.code == "unknown_operation" && !old.message.contains(saved.id)
+    assert (try api.declared(.Get, saved.path)) is .Err
+    api.contract.endpoints.push(get("list", "/other"))
+    let .Err(id) = try api.operation("tasks.view") else { fail std.NotFound {} }
+    let .Err(pattern) = try api.declared(.Get, "/tickets/{id}") else { fail std.NotFound {} }
+    assert id.code == "duplicate_operation" && pattern.message == id.message
+}
+
 test "HEAD uses an explicit route or an eligible GET" {
     let head = http.EndpointContract { method: .Head, ..get("detail", "/tasks") }
     let live = http.EndpointContract { route_kind: .Sse, ..get("stream", "/events") }
     let api = sample([get("list", "/tasks"), head, live, get("other", "/")])
+    assert api.declared(.Head, "/tasks")?.id == "tasks.detail"
     assert api.lookup(.Head, "/tasks")?.id == "tasks.detail"
     assert api.lookup(.Head, "/")?.id == "tasks.other"
     expect_lookup_error(api, .Head, "/events", "wrong_method")

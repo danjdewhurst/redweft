@@ -85,7 +85,8 @@ priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
 }
 
 priv fn unknown_operation(json: bool) -> Output {
-    failure(json, 2, "unknown_operation", "Use the same executable with `routes` to find an operation ID.")
+    let error = missing_operation()
+    failure(json, 2, error.code, error.message)
 }
 
 priv fn describe(op: Operation) -> str {
@@ -211,10 +212,8 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
         return success(json, routes, std.text.join(lines, "\n"))
     }
     if words.len() == 2 && words[0] == "inspect" {
-        for op in routes {
-            if op.id == words[1] { return success(json, op, describe(op)) }
-        }
-        return unknown_operation(json)
+        let op = find_operation(routes, words[1]) ?? return unknown_operation(json)
+        return success(json, op, describe(op))
     }
     if words.len() == 3 && (words[0] == "match" || words[0] == "request") {
         let .Some(verb) = http.derive.method_named(words[1]) else {
