@@ -52,3 +52,8 @@ test "a stale edit must leave the winning title and every other issue intact" {
     rows[1].state = "open"
     assert !saved_title(http.Response.json(200, rows))
 }
+
+test "a read-only field elsewhere cannot stand in for the stale draft" {
+    let page = "<input readonly><textarea id=\"draft\">$STALE_DRAFT</textarea>"
+    assert !kept_draft(http.Response.text(409, page))
+}

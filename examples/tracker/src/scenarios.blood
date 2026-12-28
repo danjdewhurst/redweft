@@ -80,8 +80,8 @@ priv fn redirected_to_first(reply: http.Response) -> bool {
 
 priv fn kept_draft(reply: http.Response) -> bool {
     let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
-    page.contains("<textarea ") && page.contains(" readonly") &&
-        page.contains(">$STALE_DRAFT</textarea>") && !page.contains("<form ")
+    page.contains("<textarea ") && page.contains(" readonly>$STALE_DRAFT</textarea>") &&
+        !page.contains("<form")
 }
 
 priv fn saved_title(reply: http.Response) -> bool {
