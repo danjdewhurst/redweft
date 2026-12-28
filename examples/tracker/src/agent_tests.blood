@@ -5,9 +5,7 @@ priv fn supports(action: redweft.Action) -> bool {
     (try bind(visible, action.id)) is .Ok
 }
 
-test "an unhandled grant stops the session before publication" {
-    let catalog = tracker.catalog(.Editor)?
-    catalog.actions[0].id = "issues.other"
+priv fn expect_unsupported(catalog: redweft.Catalog) fails { std.NotFound } {
     let _ = try { tools(catalog)? } catch {
         redweft.Diagnostic { code, .. } => {
             assert code == "unsupported_tool"
@@ -16,6 +14,22 @@ test "an unhandled grant stops the session before publication" {
         mcp.Error { .. } => fail std.NotFound {},
     }
     fail std.NotFound {}
+}
+
+test "an unhandled grant stops the session before publication" {
+    let catalog = tracker.catalog(.Editor)?
+    catalog.actions[0].id = "issues.other"
+    expect_unsupported(catalog)?
+}
+
+test "a write without a JSON object result stops the session" {
+    let catalog = tracker.catalog(.Editor)?
+    let create = catalog.actions.find_index({ action => action.id == "issues.create" }) ?? fail std.NotFound {}
+    let list = catalog.actions.find({ action => action.id == "issues.list" }) ?? fail std.NotFound {}
+    catalog.actions[create].response_schema = list.response_schema.clone()
+    expect_unsupported(catalog)?
+    catalog.actions[create].response_schema = .None
+    expect_unsupported(catalog)?
 }
 
 test "tracker tools require the text arguments accepted by the shared operations" {

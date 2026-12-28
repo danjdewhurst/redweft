@@ -2,8 +2,34 @@ namespace tracker.agent
 
 priv const HELP: str = "tracker-agent memory anonymous|reader|editor\ntracker-agent sqlite FILE anonymous|reader|editor"
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 priv struct Listed { issues: Vec<tracker.Issue> }
+
+// Both http.ErrorEnvelope and redweft.Problem reach structuredContent.
+@derive(std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct ToolProblem { code: str, message: str, field: Option<str> }
+
+priv fn output_schema(action: redweft.Action, binding: Bound) -> mcp.Schema fails { redweft.Diagnostic, mcp.Error } {
+    // Only the list changes shape. The write results are the HTTP records.
+    let success = if binding is .List {
+        std.JsonSchema.json_schema<Listed>()
+    } else {
+        let invalid = redweft.Diagnostic {
+            code: "unsupported_tool", message: "Expected a JSON response object for ${action.id}.",
+        }
+        let record = action.response_schema.clone() ?? fail invalid
+        if (record.get("type") ?? .Null).as_str() != .Some("object") { fail invalid }
+        move record
+    }
+    let variants = std.buf.new<std.json.Value>()
+    variants.push(move success)
+    variants.push(std.JsonSchema.json_schema<ToolProblem>())
+    let schema = std.json.object()
+    schema.push("type", .Str("object"))
+    schema.push("anyOf", .List(variants))
+    mcp.Schema.from_value(std.json.ObjectBuilder.finish(move schema))?
+}
 
 // Build the session from the caller's grants. An incompatible adapter stops setup.
 priv enum Bound {
@@ -27,8 +53,9 @@ priv fn tools(visible: redweft.Catalog) -> (mcp.Catalog, Map<str, Bound>) fails 
     let entries: Vec<mcp.Tool> = []
     let bindings = Map.new<str, Bound>()
     for action in visible.actions {
-        bindings.insert(action.id.clone(), bind(visible, action.id)?)
-        let tool = redweft.mcp.tool(action)?
+        let binding = bind(visible, action.id)?
+        let tool = redweft.mcp.tool(action)?.with_output_schema(output_schema(action, binding)?)
+        bindings.insert(action.id.clone(), move binding)
         entries.push(tool.with_annotations(mcp.Tool.Annotations {
             read_only_hint: .Some(action.id == "issues.list"),
             idempotent_hint: .Some(true),

@@ -92,6 +92,20 @@ class AgentTest(TrackerFixture):
             for field in fields:
                 self.assertEqual(schema["properties"][field]["type"], "string")
             self.assertEqual(schema.get("required", []), [] if read else fields)
+            output = tool["outputSchema"]
+            self.assertEqual(output["type"], "object")
+            success, problem = output["anyOf"]
+            self.assertEqual(success["type"], "object")
+            self.assertEqual(problem["type"], "object")
+            self.assertEqual(problem["required"], ["code", "message"])
+            self.assertEqual(problem["properties"], {
+                "code": {"type": "string"}, "message": {"type": "string"},
+                "field": {"type": ["string", "null"]},
+            })
+            self.assertIs(problem["additionalProperties"], False)
+            if read:
+                self.assertEqual(success["required"], ["issues"])
+                self.assertEqual(success["properties"]["issues"]["type"], "array")
 
     def content(self, reply, *, error=False):
         self.assertIn("result", reply)
@@ -389,6 +403,14 @@ class AgentTest(TrackerFixture):
             self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                              [op["operationId"] for path in spec["paths"].values() for op in path.values()])
             self.catalog(tools, editor=True)
+            for path in spec["paths"].values():
+                for op in path.values():
+                    tool = next(item for item in tools["result"]["tools"] if item["name"] == op["operationId"])
+                    success = tool["outputSchema"]["anyOf"][0]
+                    if tool["name"] == "issues.list":
+                        success = success["properties"]["issues"]
+                    response, = op["responses"].values()
+                    self.assertEqual(success, response["content"]["application/json"]["schema"])
             create = spec["paths"]["/issues"]["post"]
             self.assertEqual(create["operationId"], "issues.create")
             self.assertIn("201", create["responses"])

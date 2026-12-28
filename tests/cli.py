@@ -1247,6 +1247,11 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertEqual(item["properties"]["progress"], {"type": "string"})
             rows = self.document("request", "GET", "/tickets?state=closed")["body"]
             self.assertEqual(rows, [{"id": 2, "title": "Update the handbook", "progress": "closed"}])
+            tools, result = self.tool_examples("reader", "issues.list", {"state": "closed"})
+            tool, = tools["result"]["tools"]
+            success = tool["outputSchema"]["anyOf"][0]
+            self.assertEqual(success["properties"]["issues"]["items"], item)
+            self.assertEqual(result["result"]["structuredContent"], {"issues": rows})
             source.write_text(original.replace(declaration, '@http.get(path: "/issues")'))
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             stale = self.document("request", "GET", "/openapi.json")
