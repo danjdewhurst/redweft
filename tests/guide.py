@@ -70,6 +70,8 @@ def check_preview_request(run, binary, command, key):
         request(sample, stale)
     if media == "form":
         request(body + "&extra=x", 400)
+    else:
+        request(json.dumps({key: "Lea"}), 422)
 
 
 def check_preview(run, project, guide, name):
@@ -105,6 +107,7 @@ def check_preview(run, project, guide, name):
             assert f'<input id="guest" name="{key}" required' in page
             greeting = "Welcome, Ada & Sam!"
         assert f"field  {key}  str  required  member display_name" in inspection
+        assert "max 256 bytes" in inspection
         result = json.loads(reply)["result"]
         assert result["status"] == 200 and result["body"] == greeting
         check_preview_request(run, binary, pipeline, key)
@@ -120,9 +123,9 @@ def check_preview(run, project, guide, name):
 def check_body_guide(run, project, docs):
     section = (docs / "cli.md").read_text().split("### Inspect a POST form\n", 1)[1]
     declaration = blocks(section, "blood")[0]
-    handlers, layer, test = blocks((docs / "request-checks.md").read_text(), "blood")
+    handlers, test = blocks((docs / "request-checks.md").read_text(), "blood")
     path = project / "src/checks.blood"
-    source = "\n".join(["namespace greet.checks\n", declaration, handlers, layer, test])
+    source = "\n".join(["namespace greet.checks\n", declaration, handlers, test])
     command = ["blood", "test", "--frozen"]
     path.write_text(source)
     run(command)

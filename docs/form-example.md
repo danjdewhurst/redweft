@@ -1,6 +1,6 @@
 # Test a POST form without a server
 
-Complete steps 1 to 3 of the [greeting application](start.md). Keep the manifest, lock file and `src/main.blood`. You’ll add a second executable that renders a form and previews a greeting in memory. Both routes stay out of the public catalog.
+Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.16 or later. Keep the manifest, lock file and `src/main.blood`. You’ll add a second executable that renders a form and previews a greeting in memory. Both routes stay out of the public catalog.
 
 ## Connect the form to its handler
 
@@ -20,7 +20,7 @@ pub service Invitations {
     @http.get(path: "/")
     fn page() -> http.Response
 
-    @http.post(path: "/preview")
+    @http.post(path: "/preview", max_body: 256)
     @http.form(input)
     fn preview(input: Guest) -> str
 }
@@ -50,17 +50,20 @@ pub layer Handlers: Invitations {
     fn preview(input: Guest) -> str { "Welcome, ${input.display_name}!" }
 }
 
-priv fn request(method: http.Method, target: str) -> http.Response {
-    provide { Handlers, Invitations.Http.App } {
-        http.call(method, target)
+priv fn send(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    let checks = api().body_checks() ?? return http.Response.status(500)
+    provide { Handlers, Invitations.Http.App, redweft.CheckedBodies(checks) } {
+        http.call(method, target, headers, body)
     }
+}
+
+priv fn request(method: http.Method, target: str) -> http.Response {
+    send(method, target, "", "")
 }
 
 priv fn sample(method: http.Method, target: str) -> http.Response {
     let guest = Guest { display_name: "Ada & Sam" }
-    provide { Handlers, Invitations.Http.App } {
-        http.call(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(guest))
-    }
+    send(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(guest))
 }
 
 priv fn welcomed(reply: http.Response) -> bool {
@@ -74,7 +77,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         target: Invitations.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
     }
     provide { std.sys.Host } {
-        redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }.run()?
+        redweft.Cli {
+            api: api(), fixture: .Some(request), body_fixture: .Some(send), examples: [example],
+        }.run()?
     }
 }
 
@@ -105,20 +110,30 @@ The GET prints a form with `action="/preview"` and `name="display-name"`. Inspec
 
 `example guests` shows status 200 and the body `"Welcome, Ada & Sam!"`. The final command checks both values. If the ampersand splits the name into two fields, the check fails even if the handler returns 200.
 
+## Send your own form
+
+Use `+` for a space and `%26` for an ampersand inside the name. The `form` argument sets the request media type. The `--json` option selects the output format.
+
+```sh
+printf '%s' 'display-name=Lea+%26+Bo' | ./forms request POST /preview --body-stdin form --json
+```
+
+Expect HTTP 200 and `"Welcome, Lea & Bo!"` in `result.body`. Add `&extra=x` to the form to get HTTP 400. Change `form` to `json` in the original command to get HTTP 415.
+
+The sample and custom requests both call `send`. The [request layer](request-checks.md#choose-how-to-answer) checks the 256-byte limit on the encoded body, the media type and the exact set of form keys. A larger body gets HTTP 413. Each CLI invocation prepares checks for one request. In a server, prepare them once at startup.
+
 ## Rename the field
 
 Change `@http.Query(name: "display-name")` to `@http.Query(name: "recipient")`. Add this test to `src/forms.blood`.
 
 ```blood
 test "a stale form omits the required recipient" {
-    provide { Handlers, Invitations.Http.App } {
-        let path = Invitations.Http.Url {}.preview()
-        let media = "Content-Type: application/x-www-form-urlencoded"
-        assert http.call(.Post, path, media, "display-name=Ada").status == 400
-    }
+    let path = Invitations.Http.Url {}.preview()
+    let media = "Content-Type: application/x-www-form-urlencoded"
+    assert send(.Post, path, media, "display-name=Ada").status == 400
 }
 ```
 
-Run the same commands again. The rendered input and inspection now show `recipient`. The typed example still returns the same greeting because the encoder follows the alias. A form opened before the rename sends only the old key and receives HTTP 400.
+Run the build and example commands again. The rendered input and inspection now show `recipient`. The typed example still returns the same greeting because the encoder follows the alias. The old `printf` command sends `display-name` and gets HTTP 400. Change the key to `recipient` to get HTTP 200.
 
-Blood ignores extra form keys. In the current checkout, you can [check the media type and reject extra keys](request-checks.md) before the handler runs. The [tracker’s request layer](../examples/tracker/src/requests.blood) also checks the editor role. For a record with separate form and JSON names, see the [CLI guide](cli.md#inspect-a-post-form).
+For an application that writes data, check permissions in the operation. The [tracker’s request layer](../examples/tracker/src/requests.blood) also checks the editor role before it reads the input. For a record with separate form and JSON names, see the [CLI guide](cli.md#inspect-a-post-form).
