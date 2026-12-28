@@ -27,18 +27,15 @@ priv fn example_edit() -> EditIssue {
 }
 
 priv fn closed_first(reply: http.Response) -> bool {
-    let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
-    result.id == 1 && result.changed
+    redweft.check_json<Closed>(reply) { result => result.id == 1 && result.changed }
 }
 
 priv fn edited_first(reply: http.Response) -> bool {
-    let result = std.json.decode_bytes<Edited>(reply.body.as_bytes()) ?? return false
-    result.id == 1 && result.changed
+    redweft.check_json<Edited>(reply) { result => result.id == 1 && result.changed }
 }
 
 priv fn created_issue(reply: http.Response) -> bool {
-    let result = std.json.decode_bytes<Created>(reply.body.as_bytes()) ?? return false
-    result.id == 3
+    redweft.check_json<Created>(reply) { result => result.id == 3 }
 }
 
 priv fn redirected_to_issue(reply: http.Response) -> bool {
@@ -47,24 +44,22 @@ priv fn redirected_to_issue(reply: http.Response) -> bool {
 }
 
 priv fn only_closed_issues(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.all { issue => issue.state == "closed" }
+    redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "closed" } }
 }
 
 priv fn issue_two_only(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.len() == 1 && rows[0].id == 2
+    redweft.check_json<Vec<Issue>>(reply) { rows => rows.len() == 1 && rows[0].id == 2 }
 }
 
 priv fn issue_count(reply: http.Response) -> Option<u64> {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
-    .Some(rows.len())
+    redweft.json_count<Issue>(reply)
 }
 
 priv fn invalid_state(reply: http.Response) -> bool {
-    let problem = std.json.decode_bytes<redweft.Problem>(reply.body.as_bytes()) ?? return false
     let key = api().query_name("issues.list", "state") ?? return false
-    problem.code == "invalid_field" && problem.field == key
+    redweft.check_json<redweft.Problem>(reply) { problem =>
+        problem.code == "invalid_field" && problem.field == key
+    }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
