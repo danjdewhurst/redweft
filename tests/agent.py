@@ -249,8 +249,22 @@ class AgentTest(TrackerFixture):
         self.broken_output("issues.create", dict(CREATE, title=" Add filters "))
         self.assert_created()
         with self.serve("editor"):
+            self.board_create()
             self.assertEqual(self.create_issue(), {"id": 3})
         self.assert_created()
+
+    def test_board_create_then_agent(self):
+        self.seed()
+        with self.serve("editor"):
+            draft = dict(CREATE, request_id=self.form_key(self.request("GET", "/")))
+            self.board_create(draft)
+        self.assert_created(draft)
+        retry, conflict = self.session(
+            "editor", call(1, "issues.create", draft),
+            call(2, "issues.create", dict(draft, title="Other")), persistent=True)
+        self.assertEqual(self.content(retry), {"id": 3})
+        self.assertEqual(self.content(conflict, error=True)["code"], "request_conflict")
+        self.assert_created(draft)
 
     def test_create_lost_http_reply_then_agent(self):
         self.seed()
