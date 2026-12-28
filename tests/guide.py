@@ -77,9 +77,13 @@ def verify(root):
     assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
 
-    (project / "src/main.blood").write_text(source.replace("/hello", "/welcome"))
-    run(["blood", "test", "--frozen"])
-    run(["blood", "build", "greet.main", "--frozen", "-o", "./greet"])
+    def rebuild(contents):
+        (project / "src/main.blood").write_text(contents)
+        run(["blood", "test", "--frozen"])
+        run(["blood", "build", "greet.main", "--frozen", "-o", "./greet"])
+
+    renamed = source.replace("/hello", "/welcome")
+    rebuild(renamed)
     moved = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert moved["result"] == dict(route, path="/welcome")
     gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
@@ -87,6 +91,15 @@ def verify(root):
     assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
     assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
     assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
+
+    declaration = '@http.get(path: "/welcome", public: true)'
+    aliased = renamed.replace(declaration, declaration + '\n    @http.query_params(name: "display-name")')
+    aliased = aliased.replace("?name=Ada", "?display-name=Ada").replace('"name"', '"display-name"')
+    rebuild(aliased)
+    update = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
+    assert update["result"] == dict(moved["result"], inputs=[dict(field, name="display-name", parameter="name")])
+    assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
+    assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
     assert (project / "package.lock").read_bytes() == locked
 
 
