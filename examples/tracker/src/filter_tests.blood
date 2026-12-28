@@ -46,6 +46,19 @@ test "a filter selects exact records in store order" {
     expect_rows([], "/issues", [])?
 }
 
+test "closed-only expectations distinguish record identity from state" {
+    let second = Issue { id: 2, title: "Second", state: "closed" }
+    let other = Issue { id: 7, title: "Another", state: "closed" }
+    let wrong = query([other.clone()], "/issues")
+    assert only_closed_issues(wrong) && !issue_two_only(wrong)
+    let extra = query([second.clone(), other], "/issues")
+    assert only_closed_issues(extra) && !issue_two_only(extra)
+    let open = query([Issue { state: "open", ..second }], "/issues")
+    assert !only_closed_issues(open) && issue_two_only(open)
+    let malformed = http.Response.text(200, "missing list")
+    assert !only_closed_issues(malformed) && !issue_two_only(malformed)
+}
+
 test "the board uses the same state constraint" {
     let rows: Vec<Issue> = [
         Issue { id: 10, title: "A note", state: "closed" },
