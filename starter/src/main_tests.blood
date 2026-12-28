@@ -20,6 +20,7 @@ test "a client sees only granted operations" {
 
 test "the card and its text link agree on the name" {
     let url = Greetings.Http.Url {}
+    let key = api().query_name("greetings.card", "name")?
     for name in ["", "   ", "  Ada  "] {
         let expected = if name.trim().is_empty() { "world" } else { "Ada" }
         let card = request(.Get, url.card(.Some(name.clone())))
@@ -29,7 +30,7 @@ test "the card and its text link agree on the name" {
         let text = request(.Get, url.hello(name))
         assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $expected!"
     }
-    assert request(.Get, "/?name=Ada&name=Tim").status == 400
+    assert request(.Get, "/?$key=Ada&$key=Tim").status == 400
 }
 
 test "templates escape names and links encode query values" {

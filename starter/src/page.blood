@@ -2,6 +2,8 @@ namespace greet
 
 priv fn page(display: str, name: str) -> http.Response {
     let url = Greetings.Http.Url {}
+    let field = api().query_name("greetings.card", "name") ??
+        return http.Response.error_json(500, "unknown_input", "Check the greeting form.")
     let home = url.card(.None)
     let icon = url.icon()
     let document = html"""
@@ -33,7 +35,7 @@ priv fn page(display: str, name: str) -> http.Response {
         </section>
         <form method="get" action="$home">
           <label for="name">Your name</label>
-          <input id="name" name="name" value="$name" placeholder="Ada" autocomplete="off" required>
+          <input id="name" name="$field" value="$name" placeholder="Ada" autocomplete="off" required>
           <button type="submit">Say hello <span aria-hidden="true">→</span></button>
         </form>
       </main>
