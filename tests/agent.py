@@ -92,6 +92,20 @@ class AgentTest(TrackerFixture):
             for field in fields:
                 self.assertEqual(schema["properties"][field]["type"], "string")
             self.assertEqual(schema.get("required", []), [] if read else fields)
+            output = tool["outputSchema"]
+            self.assertEqual(output["type"], "object")
+            success, problem = output["anyOf"]
+            self.assertEqual(success["type"], "object")
+            self.assertEqual(problem["type"], "object")
+            self.assertEqual(problem["required"], ["code", "message"])
+            self.assertEqual(problem["properties"], {
+                "code": {"type": "string"}, "message": {"type": "string"},
+                "field": {"type": ["string", "null"]},
+            })
+            self.assertIs(problem["additionalProperties"], False)
+            if read:
+                self.assertEqual(success["required"], ["issues"])
+                self.assertEqual(success["properties"]["issues"]["type"], "array")
 
     def content(self, reply, *, error=False):
         self.assertIn("result", reply)
@@ -99,8 +113,15 @@ class AgentTest(TrackerFixture):
         self.assertIs(result.get("isError", False), error)
         item, = result["content"]
         self.assertEqual(item["type"], "text")
-        self.assertEqual(json.loads(item["text"]), result["structuredContent"])
-        return result["structuredContent"]
+        content = result["structuredContent"]
+        self.assertEqual(json.loads(item["text"]), content)
+        if error:
+            self.assertIsInstance(content["code"], str)
+            self.assertIsInstance(content["message"], str)
+            self.assertLessEqual(set(content), {"code", "message", "field"})
+            if "field" in content:
+                self.assertIsInstance(content["field"], str)
+        return content
 
     def test_usage(self):
         for args in [(), ("memory",), ("unknown", "reader"), ("memory", "admin"),
@@ -389,6 +410,14 @@ class AgentTest(TrackerFixture):
             self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                              [op["operationId"] for path in spec["paths"].values() for op in path.values()])
             self.catalog(tools, editor=True)
+            for path in spec["paths"].values():
+                for op in path.values():
+                    tool = next(item for item in tools["result"]["tools"] if item["name"] == op["operationId"])
+                    success = tool["outputSchema"]["anyOf"][0]
+                    if tool["name"] == "issues.list":
+                        success = success["properties"]["issues"]
+                    response, = op["responses"].values()
+                    self.assertEqual(success, response["content"]["application/json"]["schema"])
             create = spec["paths"]["/issues"]["post"]
             self.assertEqual(create["operationId"], "issues.create")
             self.assertIn("201", create["responses"])

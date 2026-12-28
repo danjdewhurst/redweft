@@ -33,6 +33,8 @@ blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
 
 The [sample input](../examples/tracker/reader.jsonl) sends one JSON-RPC message per line. The process replies to initialization, tool discovery and the list call. The initialized notification gets no reply. The final `result.structuredContent.issues` array contains only issue 2. End of input stops the process.
 
+Compare the last two replies. In the `tools/list` reply, find `issues.list` and look at `outputSchema`. Its first `anyOf` entry describes an object with an `issues` array. Each item has the same fields as an issue from `GET /issues`. The last reply shows the object that matches that description.
+
 To connect an MCP client, use the absolute path to `build/tracker-agent` as its stdio command. Pass `memory` and `reader` as two separate arguments. Let the client manage standard input. Memory starts fresh for each process and keeps changes between calls in that process.
 
 To try a write on disposable data, run the following session.
@@ -60,6 +62,17 @@ To share state with the board, [migrate and seed a temporary database](tracker.m
 If you already have a version 1 tracker file, [upgrade it](tracker.md#upgrade-an-existing-tracker) before calling a tool that uses the file.
 
 ### Inputs and errors
+
+The tracker includes two possible results in each tool’s `outputSchema`. Use `result.isError` to choose how to read `structuredContent`.
+
+| Result | Fields |
+| --- | --- |
+| List | `issues`, an array of issue records |
+| Create | `id`, the issue number |
+| Close or edit | `id` and `changed`, a Boolean |
+| Tool error | `code`, `message` and an optional `field` |
+
+The [tracker adapter](../examples/tracker/src/agent.blood) attaches the schema with `with_output_schema`. It uses the published [JSON response](#describe-a-json-response) for each write and derives the schema for the list wrapper from its Blood type. The basic `redweft.mcp.tool(action)` leaves the output schema to the application.
 
 - `issues.list` accepts an optional string `state` of `open` or `closed`. Omit the key to get all issues.
 - `issues.create` requires strings `request_id` and `title`. Use a fresh ID for a new issue. Follow the [same rules as HTTP](tracker.md#create-an-issue). A different title for the same ID returns `request_conflict`.
