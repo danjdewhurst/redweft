@@ -117,3 +117,68 @@ priv fn edit_conflict() -> redweft.Scenario {
         ],
     }
 }
+
+priv fn filtered_board(reply: http.Response, state: str) -> Option<str> {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None
+    let target = Issues.Http.Url {}.board(.Some(state.clone()), .None)
+    if !page.contains("href=\"$target\" aria-current=\"page\"") { return .None }
+    .Some(page)
+}
+
+priv fn shows_close_form(reply: http.Response) -> bool {
+    let page = filtered_board(reply, "open") ?? return false
+    let target = Issues.Http.Url {}.resolve("1", .Some("open"))
+    let parts = page.split("<form action=\"$target\" method=\"post\">")
+    page.split("<li ").len() == 2 && page.contains("id=\"issue-1\"") &&
+        parts.len() == 2 && parts[1].split("</form>")[0].contains("aria-label=\"Close issue #1\"")
+}
+
+priv fn redirected_to_open(reply: http.Response) -> bool {
+    reply.header("Location") == .Some(Issues.Http.Url {}.board(.Some("open"), .None))
+}
+
+priv fn empty_open_board(reply: http.Response) -> bool {
+    let page = filtered_board(reply, "open") ?? return false
+    page.contains("No open issues") && !page.contains("<li ")
+}
+
+priv fn closed_board(reply: http.Response) -> bool {
+    let page = filtered_board(reply, "closed") ?? return false
+    let rows = page.split("<li ")
+    let issues = fixtures()
+    if rows.len() != issues.len() + 1 { return false }
+    for index in 0..issues.len() {
+        let issue = issues[index]
+        let row = rows[index + 1].split("</li>")[0]
+        if !row.contains("id=\"issue-${issue.id}\"") ||
+            !row.contains("<h2>${issue.title}</h2>") || !row.contains(" Closed</p>") {
+            return false
+        }
+    }
+    true
+}
+
+priv fn close_form() -> redweft.Scenario {
+    let url = Issues.Http.Url {}
+    redweft.Scenario {
+        name: "close-form", fixture: run_scenario,
+        steps: [
+            redweft.ScenarioStep {
+                name: "open", operation: "issues.board", target: url.board(.Some("open"), .None),
+                expectations: [redweft.Expectation { name: "close-form-for-issue-1", check: shows_close_form }],
+            },
+            redweft.ScenarioStep {
+                name: "close", operation: "issues.resolve", target: url.resolve("1", .Some("open")),
+                expectations: [redweft.Expectation { name: "redirect-to-open", check: redirected_to_open }],
+            },
+            redweft.ScenarioStep {
+                name: "read-open", operation: "issues.board", target: url.board(.Some("open"), .None),
+                expectations: [redweft.Expectation { name: "empty-open-board", check: empty_open_board }],
+            },
+            redweft.ScenarioStep {
+                name: "read-closed", operation: "issues.board", target: url.board(.Some("closed"), .None),
+                expectations: [redweft.Expectation { name: "both-issues-closed", check: closed_board }],
+            },
+        ],
+    }
+}

@@ -72,7 +72,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let draft = example_draft()
         let cli = redweft.Cli {
             api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
-            scenarios: [close_retry(), create_retry(), edit_conflict()],
+            scenarios: [close_retry(), create_retry(), edit_conflict(), close_form()],
             request_examples: [
                 redweft.ScenarioStep {
                     name: "close-first", operation: "issues.close",

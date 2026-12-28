@@ -34,6 +34,8 @@ Start the upgraded programs together. The old tracker cannot use a version 2 fil
 
 Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
 
+To check the same sequence without a database, build the [quick start](../README.md#quick-start) executable and run [`./build/redweft verify --scenario close-form`](cli.md#check-the-close-form).
+
 The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. Readers can filter and inspect issues. Only editors see the write controls. Every write checks the role even on a direct call.
 
 To add an issue, type a title and choose **Create issue**. The browser follows an HTTP 303 redirect to **All** and highlights the saved row. Refreshing that page repeats the read. Try this after the curl examples below if you want the same issue counts.
