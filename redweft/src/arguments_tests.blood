@@ -7,6 +7,11 @@ test "the advertised object schema and argument decoder use the same wire names"
     let inputs = api.lookup(.Get, "/tasks/3")?.inputs
     assert inputs[0].name == "id" && inputs[0].parameter == .None
     assert inputs[1].name == "q" && inputs[1].parameter == .Some("search")
+    assert api.query_name("tasks.get", "search")? == "q"
+    for name in ["id", "q", "obsolete", ""] {
+        let .Err(error) = try api.query_name("tasks.get", name) else { fail std.NotFound {} }
+        assert error.code == "unknown_input" && error.message.contains("tasks.get") && error.message.contains(name)
+    }
     let failure = api.invalid_field("tasks.get", "search", "Provide a search term.")
     let problem = std.json.Value.parse_bytes(failure.answer.body.as_bytes())?
     assert failure.answer.status == 400 && problem.get("field")?.as_str() == .Some("q")
@@ -33,4 +38,58 @@ test "the advertised object schema and argument decoder use the same wire names"
         assert error.code == "invalid_arguments"
         assert !error.message.contains("private")
     }
+}
+
+test "a form follows a query rename without publishing the operation" {
+    for key in ["name", "display-name"] {
+        let param = http.ParamContract {
+            name: "name", wire_name: key.clone(), location: .Query, type_name: "Option<str>", required: false,
+        }
+        let api = sample([http.EndpointContract { params: [param], ..get("card", "/") }])
+        let field = api.query_name("tasks.card", "name")?
+        assert field == key
+        assert api.lookup(.Get, "/")?.inputs[0].name == field
+        assert api.catalog([])?.actions.is_empty()
+        let .Err(hidden) = try api.catalog(["tasks.card"]) else { fail std.NotFound {} }
+        assert hidden.code == "unpublished_action"
+        let failure = api.invalid_field("tasks.card", "name", "Give a name.")
+        assert std.json.Value.parse_bytes(failure.answer.body.as_bytes())?.get("field")?.as_str() == .Some(field)
+        let .Err(stale) = try api.query_name("tasks.old", "name") else { fail std.NotFound {} }
+        assert stale.code == "unknown_input"
+    }
+}
+
+test "ambiguous form declarations have no field name" {
+    let name = http.ParamContract { name: "term", wire_name: "q", location: .Query, type_name: "str", required: true }
+    let base = published("list", "/", [name.clone()])
+    assert sample([base.clone()]).query_name("tasks.list", "term")? == "q"
+    for api in [
+        sample([base.clone(), published("list", "/other", [name.clone()])]),
+        sample([published("list", "/", [name.clone(), name.clone()])]),
+        sample([published("list", "/", [http.ParamContract { wire_name: "", ..name.clone() }])]),
+    ] {
+        let .Err(error) = try api.query_name("tasks.list", "term") else { fail std.NotFound {} }
+        assert error.code == "unknown_input"
+        assert api.invalid_field("tasks.list", "term", "Try again.").answer.status == 500
+    }
+}
+
+@derive(http.Query)
+priv struct PageFilter {
+    term: Option<str>,
+}
+
+@derive(http.Api)
+priv service SearchForm {
+    @http.get(path: "/find")
+    @http.query_struct(page)
+    @http.query_params(tags: "tag")
+    fn find(page: PageFilter, tags: Vec<str>) -> str
+}
+
+test "a generated query record is not a single form field" {
+    let api = Api { contract: SearchForm.Http.contract(), handler: "redweft.Example" }
+    assert api.query_name("searchform.find", "tags")? == "tag"
+    let .Err(error) = try api.query_name("searchform.find", "page") else { fail std.NotFound {} }
+    assert error.code == "unknown_input"
 }

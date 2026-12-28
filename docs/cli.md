@@ -166,6 +166,22 @@ The original exercise pins alpha.4, which reports only the HTTP name. With the c
 query  assigned-to  Option<str>  optional  parameter assigned_to
 ```
 
+### Keep a form in sync
+
+In a GET form the browser uses the input’s `name` as the query key. Use the operation ID and the Blood parameter to look up that key. This example uses the card route from the [starter](../starter/src/main.blood) with the current workspace package.
+
+```blood
+let field = api().query_name("greetings.card", "name") ??
+    return http.Response.error_json(500, "unknown_input", "Check the greeting form.")
+let input = html"""
+<input id="name" name="$field" value="$name">
+"""
+```
+
+Add `@http.query_params(name: "display-name")` to `card` and rebuild. The input now submits `display-name`. Its `id` can stay `name` so the label still works. For a field error, `api().invalid_field("greetings.card", "name", "Enter a name.")` uses that same query key.
+
+`query_name` looks up a direct query parameter, including an optional or repeated value. Blood 0.0.25 reports a query record as one input and omits its individual keys. Use direct parameters for these forms. A missing or ambiguous declaration, a record or a non-query input returns an `unknown_input` diagnostic. Handle that as a configuration error. Form rendering does not require a public action or grant.
+
 ## Keep a fixture check as a test
 
 After trying a request in the terminal, call the same fixture function from a Blood test. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.
