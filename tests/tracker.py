@@ -21,6 +21,7 @@ from server import HOST, running
 
 TITLE = "/issues/1/title"
 CLOSE = "/issues/1/close"
+BOARD_EDIT = "/board/1/edit"
 BOARD_CREATE = "/board/issues"
 FORM_TYPE = "application/x-www-form-urlencoded"
 CREATE = {"request_id": "Draft_1-a", "title": "Add filters"}
@@ -35,9 +36,10 @@ def form_body(draft):
     return urlencode({"request-id": draft["request_id"], "title": draft["title"]})
 
 
-class CreateForm(HTMLParser):
-    def __init__(self):
+class BoardForm(HTMLParser):
+    def __init__(self, action):
         super().__init__()
+        self.action = action
         self.methods = []
         self.inputs = []
         self.active = False
@@ -45,7 +47,7 @@ class CreateForm(HTMLParser):
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "form":
-            self.active = attrs.get("action") == BOARD_CREATE
+            self.active = attrs.get("action") == self.action
             if self.active:
                 self.methods.append(attrs.get("method", "").lower())
         elif self.active and tag == "input" and "name" in attrs and "disabled" not in attrs:
@@ -137,19 +139,32 @@ class TrackerFixture(unittest.TestCase):
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         return json.loads(self.request("POST", "/issues", status, headers, body=json.dumps(draft)))
 
-    def form_key(self, page, title=""):
-        form = CreateForm()
+    def form_fields(self, page, action, hidden, title):
+        form = BoardForm(action)
         form.feed(page.decode())
         form.close()
         self.assertEqual(form.methods, ["post"])
-        self.assertCountEqual([i["name"] for i in form.inputs], ["request-id", "title"])
+        self.assertCountEqual([i["name"] for i in form.inputs], [hidden, "title"])
         fields = {i["name"]: i for i in form.inputs}
         self.assertEqual(fields["title"].get("type", "text").lower(), "text")
         self.assertEqual(fields["title"].get("value", ""), title)
-        self.assertEqual(fields["request-id"]["type"].lower(), "hidden")
-        key = fields["request-id"]["value"]
+        self.assertEqual(fields[hidden]["type"].lower(), "hidden")
+        return {name: field.get("value", "") for name, field in fields.items()}
+
+    def form_key(self, page, title=""):
+        key = self.form_fields(page, BOARD_CREATE, "request-id", title)["request-id"]
         self.assertRegex(key, r"^[0-9a-f]{32}\Z")
         return key
+
+    def edit_fields(self, page, path, expected, title=None):
+        fields = self.form_fields(page, path, "expected-title", expected if title is None else title)
+        self.assertEqual(fields["expected-title"], expected)
+        return fields
+
+    def board_edit(self, path, fields, status=303, *, location=None):
+        headers = {"Origin": self.origin, "Content-Type": FORM_TYPE}
+        return self.request("POST", path, status, headers, body=urlencode(fields), location=location,
+                            content_type="text/html" if status != 303 else None)
 
     def board_create(self, draft=CREATE, status=303):
         headers = {"Origin": self.origin, "Content-Type": FORM_TYPE}
@@ -208,7 +223,13 @@ class TrackerTest(TrackerFixture):
             self.request("POST", CLOSE, 403, {"Origin": self.origin, "X-Role": "editor"})
             headers = {"Origin": self.origin, "X-Role": "editor", "Content-Type": "application/json"}
             self.request("POST", TITLE, 403, headers, body=json.dumps(EDIT))
-            self.assertNotIn(b"<form", self.request("GET", "/"))
+            board = self.request("GET", "/")
+            self.assertNotIn(b"<form", board)
+            self.assertNotIn(b"/edit", board)
+            denied = self.request("GET", BOARD_EDIT, 403, {"X-Role": "editor"})
+            self.assertNotIn(ISSUES[0]["title"].encode(), denied)
+            fields = {"expected-title": EDIT["expected_title"], "title": EDIT["title"]}
+            self.board_edit(BOARD_EDIT, fields, 403)
             self.board_create(status=403)
             self.request("POST", "/board/1/close", 403, {"Origin": self.origin})
         self.assert_store()
@@ -259,7 +280,13 @@ class TrackerTest(TrackerFixture):
         receipts = [(CREATE["request_id"], 3, CREATE["title"])]
         with self.serve("editor", stop=signal.SIGKILL):
             paths = json.loads(self.request("GET", "/openapi.json"))["paths"]
-            self.assertEqual(paths["/issues/{id}/title"]["post"]["operationId"], "issues.edit")
+            actions = {(path, method): op["operationId"]
+                       for path, methods in paths.items() for method, op in methods.items()}
+            self.assertEqual(actions, {
+                ("/issues", "get"): "issues.list", ("/issues", "post"): "issues.create",
+                ("/issues/{id}/close", "post"): "issues.close",
+                ("/issues/{id}/title", "post"): "issues.edit",
+            })
             self.assertEqual(self.create_issue(), {"id": 3})
             self.assertTrue(self.close_issue("/issues/3/close")["changed"])
             self.assertEqual(self.edit_issue(edit, path=path), {"id": 3, "changed": True})
@@ -414,6 +441,87 @@ class TrackerTest(TrackerFixture):
 
     def test_create_busy_reader(self):
         self.check_busy_create(reader=True)
+
+    def test_board_edit_closed_title(self):
+        self.seed()
+        original = '  Café + "tea" & <em>50%</em>  '
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE issues SET title=? WHERE id=2", (original,))
+        path = "/board/2/edit?state=closed"
+        with self.serve("editor"):
+            board = self.request("GET", "/?state=closed")
+            self.assertIn(f'href="{path}"'.encode(), board)
+            page = self.request("GET", path, content_type="text/html")
+            self.assertIn(b'href="/?state=closed#issue-2"', page)
+            self.assertNotIn(b"<em>", page)
+            fields = self.edit_fields(page, path, original)
+            fields["title"] = 'Fix "A" + <B> & café'
+            self.board_edit(path, fields, location="/?state=closed#issue-2")
+            self.edit_fields(self.request("GET", path), path, fields["title"])
+        self.assert_store([ISSUES[0], dict(ISSUES[1], title=fields["title"])])
+
+    def test_board_edit_rejections(self):
+        self.seed()
+        with self.serve("editor"):
+            page = self.request("GET", BOARD_EDIT)
+            fields = self.edit_fields(page, BOARD_EDIT, EDIT["expected_title"])
+            fields["title"] = EDIT["title"]
+            for path, status in (("/board/01/edit", 400), ("/board/42/edit", 404),
+                                 (BOARD_EDIT + "?state=wrong", 400)):
+                self.request("GET", path, status)
+                self.board_edit(path, fields, status)
+            body = urlencode(fields)
+            media = {"Content-Type": FORM_TYPE}
+            headers = dict(media, Origin=self.origin)
+            self.request("POST", BOARD_EDIT, 403, media, body=body)
+            self.request("POST", BOARD_EDIT, 415, {"Origin": self.origin}, body=body)
+            self.request("POST", BOARD_EDIT, 413, headers, body=body.ljust(8193, "+"))
+            for bad in ["title=Test", "expected-title=Old", body.replace("expected-", "expected_"),
+                        body + "%ZZ", body + "&extra=x", body + "&title=B",
+                        body + "&expected-title=B"]:
+                with self.subTest(body=bad):
+                    page = self.request("POST", BOARD_EDIT, 400, headers, body=bad,
+                                        content_type="text/html")
+                    self.assertNotIn(b"<form", page)
+        self.assert_store()
+
+    def test_board_edit_correction_and_busy_retry(self):
+        self.seed()
+        with self.serve("editor"):
+            original = EDIT["expected_title"]
+            fields = self.edit_fields(self.request("GET", BOARD_EDIT), BOARD_EDIT, original)
+            invalid = '"><em>draft</em>' + "é" * 80
+            page = self.board_edit(BOARD_EDIT, dict(fields, title=invalid), 400)
+            self.assertIn(b'aria-invalid="true"', page)
+            self.assertIn(b"160 UTF-8 bytes", page)
+            self.assertNotIn(b"<em>", page)
+            fields = self.edit_fields(page, BOARD_EDIT, original, invalid)
+            self.assert_store()
+            fields["title"] = EDIT["title"]
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                page = self.board_edit(BOARD_EDIT, fields, 503)
+                self.assertIn(b"Retry", page)
+                retry = self.edit_fields(page, BOARD_EDIT, original, fields["title"])
+            self.assert_store()
+            self.board_edit(BOARD_EDIT, retry, location="/#issue-1")
+        self.assert_store([dict(ISSUES[0], title=EDIT["title"]), ISSUES[1]])
+
+    def test_board_edit_stale_draft(self):
+        self.seed()
+        path = BOARD_EDIT + "?state=open"
+        with self.serve("editor"):
+            fields = self.edit_fields(self.request("GET", path), path, EDIT["expected_title"])
+            self.edit_issue()
+            fields["title"] = "  Draft & </textarea><em>copy</em>  "
+            page = self.board_edit(path, fields, 409)
+            self.assertNotIn(b"<form", page)
+            self.assertRegex(page, rb"<textarea [^>]*readonly[^>]*>  Draft &amp; &lt;/textarea&gt;"
+                                   rb"&lt;em&gt;copy&lt;/em&gt;  </textarea>")
+            self.assertIn(f'href="{path}"'.encode(), page)
+            self.assertIn(b'href="/?state=open#issue-1"', page)
+            self.edit_fields(self.request("GET", path), path, EDIT["title"])
+        self.assert_store([dict(ISSUES[0], title=EDIT["title"]), ISSUES[1]])
 
     def test_board_create_and_retry(self):
         self.seed()
