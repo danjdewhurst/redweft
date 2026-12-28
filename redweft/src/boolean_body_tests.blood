@@ -64,6 +64,7 @@ test "boolean body decoders distinguish false from missing and malformed values"
         let digit = http.call(.Post, "/submit", form, "title=A&done=1")
         assert digit.status == 200 && std.text.from_utf8_slice(digit.body.as_bytes())? == "A/true"
         assert http.call(.Post, "/submit", form, "title=A").status == 400
+        assert http.call(.Post, "/submit", form, "title=A&done=on").status == 400
         assert http.call(.Post, "/submit", form, "title=A&done=2").status == 400
     }
 }

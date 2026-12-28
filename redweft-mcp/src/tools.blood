@@ -31,7 +31,12 @@ pub fn Invocation.decode_body<T: std.Json>(invocation: Invocation) -> T fails { 
     for arg in invocation.action.arguments {
         if arg.location != "body" { continue }
         let text = invocation.arguments.get_cloned(arg.name) ?? fail invalid
-        body.push(arg.name, .Str(move text))
+        if arg.kind is .Boolean {
+            if text != "true" && text != "false" { fail invalid }
+            body.push(arg.name, .Bool(text == "true"))
+        } else {
+            body.push(arg.name, .Str(move text))
+        }
         found = true
     }
     if !found { fail invalid }
