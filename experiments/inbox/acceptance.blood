@@ -31,6 +31,9 @@ test "acceptance: match names exactly and combine all filters in fixture order" 
     assert graded_inbox(7, "?assigned-to=kim", [1])
     assert graded_inbox(7, "?assigned-to=Lena", [])
     assert graded_inbox(7, "?assigned-to=nobody", [])
+    for partial in ["len", "ena", "en", "lenax", "lena%20"] {
+        assert graded_inbox(7, "?assigned-to=$partial", [])
+    }
     assert graded_inbox(7, "?assigned-to=lena&state=open", [4])
     assert graded_inbox(7, "?state=closed&assigned-to=l%65na", [3])
     assert graded_inbox(7, "?state=open&assigned-to=kim", [])

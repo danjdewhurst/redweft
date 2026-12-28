@@ -27,6 +27,8 @@ All four agents offered Redweft used `match` to find `desk.Current`. They rebuil
 
 In run 7, the first two CLI builds showed `assigned_to` in the query inputs. The agent added `@http.query_params` and the third build showed `assigned-to`. The [CLI guide](../../docs/cli.md#use-a-different-name-in-the-url) now shows how to make that mapping and check the difference between an omitted parameter and an empty one.
 
+After review we tested two incorrect implementations. One matched a prefix and the other matched a substring. Both passed the original grader. We added partial-name cases, confirmed both incorrect versions failed, then graded the eight unchanged submissions again. All eight still passed.
+
 This comparison measures the whole change. A developer can locate a route without rebuilding the CLI, but inspecting an edit requires a new build. The extra builds and requests, variation in model latency and background load all affect elapsed time. Four pairs on one small application cannot establish how fast route lookup is or predict the outcome on a larger project.
 
 ## Repeat the experiment
