@@ -1,0 +1,11 @@
+namespace tracker.agent
+
+test "tracker tools require the text arguments accepted by the shared operations" {
+    let catalog = tracker.catalog(.Editor)?
+    for action in catalog.actions {
+        assert supports(action)
+        let number = redweft.Argument { kind: .Unsigned64, ..action.arguments[0].clone() }
+        let changed = redweft.Action { arguments: [number], ..action.clone() }
+        assert !supports(changed)
+    }
+}

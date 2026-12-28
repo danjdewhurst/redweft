@@ -10,11 +10,16 @@ pub struct Action {
     pub arguments: Vec<Argument>,
 }
 
-/// The first adapter accepts flat string arguments from path and query parameters.
+/// Arguments travel as strings so clients can preserve all 64 bits of an ID.
+@derive(Copy, Eq)
+pub enum ArgumentKind { Text, Unsigned64 }
+
+/// A single path or query value in a public action.
 pub struct Argument {
     pub name: str,
     pub location: str,
     pub required: bool,
+    pub kind: ArgumentKind = .Text,
 }
 
 pub struct Catalog {
@@ -67,15 +72,23 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
     let arguments: Vec<Argument> = []
     for value in op.inputs {
         if (value.location != "path" && value.location != "query") ||
-            (value.type_name != "str" && value.type_name != "Option<str>") ||
             value.name.is_empty() || !names.insert(value.name.clone()) ||
             (value.location == "path" && (!value.required || !captures.remove(value.name))) {
             fail Diagnostic {
                 code: "unsupported_input",
-                message: "Use distinct string path or query parameters for ${op.id}. Check ${value.name}.",
+                message: "Use distinct path or query parameters for ${op.id}. Check ${value.name}.",
             }
         }
-        arguments.push(Argument { name: value.name.clone(), location: value.location.clone(), required: value.required })
+        let kind: ArgumentKind = match value.type_name {
+            "str" | "Option<str>" => .Text,
+            "u64" if value.required => .Unsigned64,
+            "Option<u64>" if !value.required => .Unsigned64,
+            _ => fail Diagnostic {
+                code: "unsupported_input",
+                message: "Use str or u64 for ${value.name} in ${op.id}. Only query parameters can be optional.",
+            },
+        }
+        arguments.push(Argument { name: value.name.clone(), location: value.location.clone(), required: value.required, kind })
     }
     if !captures.is_empty() {
         fail Diagnostic { code: "unsupported_input", message: "Declare all path parameters for ${op.id}." }

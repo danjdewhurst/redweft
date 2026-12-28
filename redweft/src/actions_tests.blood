@@ -36,7 +36,7 @@ test "OpenAPI follows the current contract and groups methods by path" {
 test "a catalog refuses unsupported inputs instead of advertising the wrong shape" {
     let name = http.ParamContract { name: "q", wire_name: "q", location: .Query, type_name: "str", required: true }
     let header = http.ParamContract { location: .Header, ..name.clone() }
-    let integer = http.ParamContract { type_name: "u64", ..name.clone() }
+    let integer = http.ParamContract { type_name: "i64", ..name.clone() }
     let choices: Vec<Vec<http.ParamContract>> = [[header], [integer], [name.clone(), name]]
     for params in choices {
         let api = sample([published("list", "/tasks", params)])

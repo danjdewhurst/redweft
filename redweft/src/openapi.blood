@@ -1,24 +1,18 @@
 namespace redweft
 
-priv fn string_schema() -> std.json.Value {
-    let schema = std.json.object()
-    schema.push("type", .Str("string"))
-    std.json.ObjectBuilder.finish(move schema)
-}
-
-priv fn parameter(name: str, location: str, required: bool) -> std.json.Value {
+priv fn parameter(name: str, location: str, required: bool, kind: ArgumentKind = .Text) -> std.json.Value {
     let param = std.json.object()
     param.push("name", .Str(name.clone()))
     param.push("in", .Str(location.clone()))
     param.push("required", .Bool(required))
-    param.push("schema", string_schema())
+    param.push("schema", argument_schema(kind))
     std.json.ObjectBuilder.finish(move param)
 }
 
 priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value {
     let params = std.buf.new<std.json.Value>()
     for input in action.arguments {
-        params.push(parameter(input.name, input.location, input.required))
+        params.push(parameter(input.name, input.location, input.required, input.kind))
     }
     if require_origin && action.method == "POST" {
         params.push(parameter("Origin", "header", true))
