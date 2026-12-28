@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.3) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.4) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 ## 1. Declare the dependencies
 
@@ -16,7 +16,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.3", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.4", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -67,6 +67,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 }
 
 test "greet by name" {
+    assert api().lookup(.Get, "/hello")?.id == "greetings.hello"
     let response = request(.Get, "/hello?name=Ada")
     assert response.status == 200
     assert std.text.from_utf8_slice(response.body.as_bytes())? == "Hello, Ada!"
@@ -98,13 +99,16 @@ blood lint --frozen
 blood test --frozen
 blood build greet.main --frozen -o ./greet
 ./greet routes
+./greet match GET /hello
 ./greet inspect greetings.hello
 ./greet request GET '/hello?name=Ada'
 ./greet request GET '/hello' --json
 ```
 
-Expect HTTP 200 and `Hello, Ada!`. The last request omits `name` and returns HTTP 400 in the JSON result. Both requests exit 0.
+`match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter. Use `blood show greet.Handlers` to read the implementation.
 
-Try changing the path in `@http.get` and rebuilding. Inspect `greetings.hello` again. The ID stays the same and the old URL returns 404.
+The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `name`. The route still matches, then Blood rejects the missing input with HTTP 400 in the JSON result. Both requests exit 0.
 
-Read the [CLI contract](cli.md#output-contract) for exit codes and the JSON schema. The [tracker example](../examples/tracker/src/issues.blood) adds an optional filter and field-specific validation. The [action guide](actions.md) shows how to supply role grants and connect an HTTP or MCP client.
+Try changing `/hello` to `/welcome` in the declaration and tests, then rebuild. The ID stays `greetings.hello`. On the old path, `./greet match GET /hello --json` now exits 2 with `unknown_route`. Running `./greet request GET /hello` returns HTTP 404.
+
+Read the [CLI contract](cli.md#output-contract) for exit codes and the JSON schema. The [desk example](cli.md#inspect-mounted-services) shows how to find handlers on two mounted services. The [tracker example](../examples/tracker/src/issues.blood) adds an optional filter and field-specific validation. The [action guide](actions.md) shows how to supply role grants and connect an HTTP or MCP client.
