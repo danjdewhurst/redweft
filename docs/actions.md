@@ -128,7 +128,7 @@ Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `ap
 
 The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` or `bool` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
 
-Build from this checkout for Boolean fields. Packages through alpha.17 accept only strings. In the [profile example](../redweft-mcp/src/tools_tests.blood), `label` is a string and `is-public` is a Boolean. Send this body to `POST /profiles/7`.
+Use alpha.18 or later for Boolean fields. In the [profile example](../redweft-mcp/src/tools_tests.blood), `label` is a string and `is-public` is a Boolean. Send this body to `POST /profiles/7`.
 
 ```json
 {"label":"false","is-public":false}
@@ -181,7 +181,7 @@ This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) wi
 | `u64`, `Option<u64>` | `.Unsigned64` | A decimal string such as `"9007199254740993"` |
 | `bool`, `Option<bool>` | `.Boolean` | A JSON boolean such as `false` |
 
-For Boolean path and query parameters, build from this checkout. Packages through alpha.17 reject these inputs in the public catalog. If your code matches every `redweft.ArgumentKind` variant, add a branch for `.Boolean` when upgrading.
+Use alpha.18 or later to publish Boolean path and query parameters. If your code matches every `redweft.ArgumentKind` variant, add a branch for `.Boolean` when upgrading.
 
 The [flags service](../redweft/src/boolean_tests.blood) accepts this request.
 
