@@ -1,48 +1,58 @@
 """Follow a renamed route and a renamed form field in a fresh starter."""
 
 from contextlib import closing
-from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
-from urllib.parse import urlencode
 
 from server import HOST, running
 
+STARTER = Path(__file__).resolve().parents[1] / "starter"
+sys.path.insert(0, str(STARTER))
+from check_card import CardError, read_card
 
-class CardForm(HTMLParser):
-    in_card = False
 
-    def handle_starttag(self, tag, attrs):
-        attributes = dict(attrs)
-        if tag == "form" and attributes.get("action") == "/":
-            self.in_card = True
-            self.method = attributes["method"]
-            self.action = attributes["action"]
-        if self.in_card and tag == "input" and attributes.get("id") == "name":
-            self.key = attributes["name"]
-            self.value = attributes.get("value", "")
+def check_controls():
+    def page(controls):
+        return f'<form action="/" method="GET">{controls}<button type="submit">OK</button></form>'
 
-    def handle_endtag(self, tag):
-        if tag == "form":
-            self.in_card = False
+    field = '<input name="guest-label" id="name">'
+    hidden = '<input type="hidden" name="guest-label" value="B &amp; C">'
+    assert read_card(page(field + hidden)).target("A+") == "/?guest-label=A%2B&guest-label=B+%26+C"
+    assert read_card(page(hidden + field)).target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
+    invalid_pages = [
+        page('<input id="name">'), page(field + field), page(field.replace("name=", "data-name=")),
+        page(f"<datalist>{field}</datalist>"),
+        page(field).replace("<form ", '<form method="post" '),
+        page(field).replace("<form ", '<form action="/wrong" '),
+        page(field).replace("<button ", '<button type="button" '),
+    ]
+    for attribute in ("disabled", "readonly", 'form="other"', 'name="another"', 'type="hidden"',
+                      'dirname="direction"', 'pattern="[A-Z]+"', 'minlength="80"', 'maxlength="1"'):
+        invalid_pages.append(page(field.replace("<input ", f"<input {attribute} ")))
+    for invalid in invalid_pages:
+        try:
+            read_card(invalid)
+        except CardError:
+            continue
+        raise AssertionError(invalid)
 
 
 def verify(root):
-    source = Path(__file__).resolve().parents[1] / "starter"
     app = root / "greet"
-    shutil.copytree(source, app, ignore=shutil.ignore_patterns("build", ".blood"))
+    shutil.copytree(STARTER, app, ignore=shutil.ignore_patterns("build", ".blood", "__pycache__"))
     env = os.environ.copy()
     locked = (app / "package.lock").read_bytes()
 
     def run(*args, code=0):
         proc = subprocess.run(args, cwd=app, env=env, capture_output=True, text=True, timeout=180)
         assert proc.returncode == code, (args, proc.stdout, proc.stderr)
-        if args[0] == "./build/greet":
+        if args[0] in ("./build/greet", sys.executable):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
@@ -67,10 +77,10 @@ def verify(root):
 
         field, = cli("match", "GET", "/")["result"]["inputs"]
         assert field["name"] == key and field.get("parameter", key) == "name"
-        form = CardForm()
-        form.feed(cli("request", "GET", "/")["result"]["body"])
-        assert form.method == "get" and form.key == key
-        card = form.action + "?" + urlencode({form.key: "Ada & Lin"})
+        assert "greetings.card passed" in run(sys.executable, "-B", "check_card.py")
+        form = read_card(cli("request", "GET", "/")["result"]["body"])
+        assert form.key == key
+        card = form.target("Ada & Lin")
         target = path + "?name=Ada%20%26%20Lin"
         location = cli("locate", "GET", target)
         expected = {
@@ -101,9 +111,7 @@ def verify(root):
         assert cli("example", "hello")["result"]["body"] == "Hello, Ada & Lin!"
         html = cli("example", "card")["result"]["body"]
         assert "Ada &amp; Lin!" in html and f'href="{target}"' in html
-        example_form = CardForm()
-        example_form.feed(html)
-        assert example_form.key == key
+        assert read_card(html).key == key
 
         stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
         mixed = card + "&old-key=LostValue"
@@ -125,10 +133,8 @@ def verify(root):
                         assert reply.getheader("Content-Type").startswith("text/html")
                         assert "This card link is invalid." in body and "Plain text" not in body
                         assert all(value not in body for value in ("LostValue", "old-key", "world!", "Ada!", "Ada &amp; Lin"))
-                        recovery = CardForm()
-                        recovery.feed(body)
-                        assert recovery.method == "get" and recovery.value == ""
-                        assert recovery.action + "?" + urlencode({recovery.key: "Ada & Lin"}) == card
+                        recovery = read_card(body)
+                        assert recovery.value == "" and recovery.target("Ada & Lin") == card
                     if url in (target, extra):
                         assert body == "Hello, Ada & Lin!"
                     if url == path:
@@ -156,6 +162,13 @@ def verify(root):
     service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
     exercise("/welcome", "/hello", "display-name")
 
+    # A second rename must work without changing the template or replay script.
+    previous = service.read_text()
+    service.write_text(previous.replace('name: "display-name"', 'name: "guest-label"'))
+    build_cli()
+    assert "greetings.card passed" in run(sys.executable, "-B", "check_card.py")
+    service.write_text(previous)
+
     def mismatch(name, expectation, evidence, *, first=True):
         actual = cli("example", name)["result"]
         assert actual["status"] == 200 and evidence in actual["body"]
@@ -176,7 +189,15 @@ def verify(root):
     # Break all three card checks, then fix them in order. HTTP stays at 200.
     # A data attribute contains the same text but cannot submit a name or open a link.
     page = app / "src/page.blood"
-    broken_link = page.read_text().replace('href="${url.hello(display)}"', 'data-href="${url.hello(display)}"')
+    template = page.read_text()
+    page.write_text(template.replace('name="$field"', 'name="$field" disabled'))
+    build_cli()
+    assert cli("verify", "card")["result"][0]["response_checked"]
+    result = subprocess.run([sys.executable, "-B", "check_card.py"], cwd=app, env=env,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and not result.stdout
+    assert result.stderr == "greetings.card failed. Expected one editable #name input with a name.\n"
+    broken_link = template.replace('href="${url.hello(display)}"', 'data-href="${url.hello(display)}"')
     page.write_text(broken_link.replace('name="$field"', 'data-name="$field"'))
     original = service.read_text()
     service.write_text(original.replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
@@ -194,5 +215,6 @@ def verify(root):
 
 
 if __name__ == "__main__":
+    check_controls()
     with tempfile.TemporaryDirectory(prefix="redweft-starter-") as directory:
         verify(Path(directory))

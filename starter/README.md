@@ -90,3 +90,19 @@ Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card 
 Open the old link `/?name=Ada`. The card now returns HTTP 400 and offers a fresh form. Enter a name again to use the new key. The browser and the CLI use the same `CardQueries` layer, which checks the card’s query keys against the service declaration.
 
 Run `./build/greet verify` again. Both examples use generated URLs, so they follow the path and field changes without edits.
+
+## Submit the rendered form offline
+
+An input can have the right name and still be disabled. To catch that error, use the optional [form check](check_card.py) with Python 3 and the CLI. Run it from the starter directory after fetching dependencies.
+
+```sh
+export BLOOD_OFFLINE=1
+blood build greet.main --dev --frozen -o ./build/greet
+python3 check_card.py
+```
+
+The script reads the HTML from the local fixture, compares the field name with `match` and submits a sample containing spaces, punctuation and a non-ASCII character. It checks the greeting and the input value. It repeats the submission from the blank form on a stale link.
+
+Try changing only the query annotation to `@http.query_params(name: "guest-label")`. Rebuild and run the check again. Both forms should pass. Add `disabled` after `name="$field"` in [the template](src/page.blood) and rebuild to see a failure. Undo the edit when finished.
+
+The script uses the Python standard library. It covers this starter’s single GET form, text input, hidden fields and submit button. Use a browser to check layout, focus and other form controls.
