@@ -25,6 +25,16 @@ test "multiple problems follow validator order and the selected decoder" {
     }
 }
 
+test "the multiple error response keeps its list when one field remains" {
+    let api = submissions()
+    let issue = submission_issues()[1]
+    let reply = api.invalid_members("submissions.submit", [issue.clone()]).answer
+    let problems = std.json.decode_bytes<SubmissionErrors>(reply.body.as_bytes())?.problems
+    assert reply.status == 400 && problems.len() == 1 && problems[0].field == "ticket"
+    let single = api.invalid_member("submissions.submit", issue).answer
+    assert std.json.decode_bytes<Problem>(single.body.as_bytes())?.field == "ticket"
+}
+
 test "multiple form errors clear independently when a member is corrected" {
     let form = submissions().operation("submissions.submit")?
     let issues = submission_issues()
@@ -59,8 +69,8 @@ test "multiple issues reject a later stale or duplicate member before exposing a
     let api = submissions()
     let form = api.operation("submissions.submit")?
     let issues = submission_issues()
-    let stale = [issues[0].clone(), InvalidMember { member: "ticket", message: "Private." }]
-    let duplicate = [issues[0].clone(), InvalidMember { member: "title", message: "Private." }]
+    let stale: Vec<InvalidMember> = [issues[0].clone(), InvalidMember { member: "ticket", message: "Private." }]
+    let duplicate: Vec<InvalidMember> = [issues[0].clone(), InvalidMember { member: "title", message: "Private." }]
     let .Err(stale_problem) = try form.field_problems(stale) else { fail std.NotFound {} }
     let .Err(stale_form) = try form.form_controls(stale) else { fail std.NotFound {} }
     assert stale_problem.code == "unknown_input" && stale_form.code == stale_problem.code
