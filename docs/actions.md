@@ -171,6 +171,13 @@ This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) wi
 | --- | --- | --- |
 | `str`, `Option<str>` | `.Text` | A JSON string |
 | `u64`, `Option<u64>` | `.Unsigned64` | A decimal string such as `"9007199254740993"` |
+| `bool`, `Option<bool>` | `.Boolean` | A JSON boolean such as `false` |
+
+For Boolean path and query parameters, build from this checkout. Packages through alpha.17 reject these inputs in the public catalog. If your code matches every `redweft.ArgumentKind` variant, add a branch for `.Boolean` when upgrading.
+
+The [flags service](../redweft/src/boolean_tests.blood) accepts `GET /flags/true?pinned=false&hidden=false`. The same MCP call takes `{"active":true,"pinned":false,"hidden":false}`. The optional `hidden` key uses the query alias. Leaving it out gives the handler `.None`. Sending `false` gives it `.Some(false)`.
+
+HTTP also accepts `1` and `0`. In an MCP call, strings such as `"false"`, numbers and `null` fail with `invalid_arguments`. After validation, `Action.decode_arguments` and `Invocation.arguments` store each supplied Boolean as `"true"` or `"false"`. Use `http.ParamValue.from_param<bool>(text)?` to read it as a Blood value.
 
 Omit an optional value to leave it unset. Both schemas describe unsigned values as strings so clients can preserve every digit. The pattern describes the spelling. Blood’s parser enforces the range from 0 through 18446744073709551615. It accepts leading zeros and a leading plus sign. In an HTTP query, encode the plus as `%2B` because a literal plus decodes to a space.
 

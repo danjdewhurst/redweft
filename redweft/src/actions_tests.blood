@@ -39,7 +39,12 @@ test "a catalog refuses unsupported inputs instead of advertising the wrong shap
     let signed = http.ParamContract { type_name: "i64", ..name.clone() }
     let missing = http.ParamContract { type_name: "u64", required: false, ..name.clone() }
     let mandatory = http.ParamContract { type_name: "Option<u64>", required: true, ..name.clone() }
-    let choices: Vec<Vec<http.ParamContract>> = [[header], [signed], [missing], [mandatory], [name.clone(), name]]
+    let choices: Vec<Vec<http.ParamContract>> = [
+        [header], [signed], [missing], [mandatory],
+        [http.ParamContract { type_name: "bool", required: false, ..name.clone() }],
+        [http.ParamContract { type_name: "Option<bool>", required: true, ..name.clone() }],
+        [name.clone(), name],
+    ]
     for params in choices {
         let api = sample([published("list", "/tasks", params)])
         let .Err(error) = try api.catalog(["tasks.list"]) else { fail std.NotFound {} }
