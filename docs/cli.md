@@ -201,7 +201,7 @@ priv fn fixture(method: http.Method, target: str, headers: str, body: str) -> ht
 }
 ```
 
-Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Keep permission and size checks in the application. Blood’s in-memory `http.call` skips the server’s body limit.
+Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Blood’s in-memory `http.call` skips the server’s body limit. Use the [same body checks](request-checks.md) in both processes. Keep permission checks in the operation.
 
 The ordinary `fixture` and `body_fixture` callbacks work independently. A missing callback gives `missing_fixture`. Only a valid body command with a configured callback can read stdin. It requires a syntactically valid local HTTP target. Matching and dispatch stay with the fixture.
 
@@ -424,7 +424,7 @@ Redweft checks the operation ID, parameter and short record name. A mismatch, du
 
 Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 
-These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Check those separately when the application requires an exact form.
+These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Use [`api.body_checks()`](request-checks.md) when the application requires an exact form.
 
 ## Keep a fixture check as a test
 

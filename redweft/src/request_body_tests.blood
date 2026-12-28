@@ -1,0 +1,155 @@
+namespace redweft
+
+// Return a distinct response for each check. A generated decoder can also
+// return 400, so a status code alone would not prove which layer rejected it.
+priv layer CheckedSubmissions(checks: BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if checks.select(req) is .Some(body) {
+            for other in checks.records {
+                if other.operation != body.operation {
+                    assert (try other.check(req)) is .Err(.WrongRoute)
+                }
+            }
+            if (try body.check(req)) is .Err(problem) {
+                return match problem {
+                    .TooLarge => http.Response.text(413, "size"),
+                    .UnsupportedMedia => http.Response.text(415, "media"),
+                    .InvalidForm => http.Response.text(400, "form"),
+                    .WrongRoute => http.Response.status(500),
+                }
+            }
+        }
+        http.App.handle(mut req)
+    }
+}
+
+test "check the decoded form keys against their wire names before calling the decoder" {
+    let checks = submissions().body_checks()?
+    let header = "Content-Type: Application/X-Www-Form-Urlencoded; charset=UTF-8"
+    let good = checked_post(checks, "/submit", header, "title=A+%26+B&tic%6Bet=c")
+    assert good.status == 200 && std.text.from_utf8_slice(good.body.as_bytes())? == "c/A & B"
+    for value in ["ticket=x", "title=x&title=y", "ticket=x&tic%6Bet=y",
+        "ticket=x&title=y&extra=z", "ticket=x&private=y", "request-id=x&title=y",
+        "request_id=x&title=y", "ticket=x&title=%GG"] {
+        let reply = checked_post(checks, "/submit", header, value)
+        assert reply.status == 400 && std.text.from_utf8_slice(reply.body.as_bytes())? == "form"
+    }
+}
+
+test "selected checks follow the exact method and pattern of the current binding" {
+    let api = submissions()
+    let before = api.body_checks()?
+    api.contract.endpoints[0].path = "/moved"
+    let moved = api.body_checks()?
+    api.contract.endpoints[0].path = "/submit"
+    api.contract.endpoints[0].method = .Put
+    let changed = api.body_checks()?
+    // The generated service still handles POST /submit. Only the matching
+    // checks should impose their media rule on this request.
+    let value = "ticket=x&title=y"
+    let wrong = "Content-Type: text/plain"
+    assert checked_post(before, "/submit?preview=1", wrong, value).status == 415
+    assert checked_post(moved, "/submit", wrong, value).status == 200
+    assert checked_post(changed, "/submit", wrong, value).status == 200
+}
+
+test "one media header is required and a JSON decoder owns the record" {
+    let checks = submissions().body_checks()?
+    let header = "Content-Type: application/json"
+    let data = r#"{"request-id":"x","title":"A"}"#
+    let reply = checked_post(checks, "/api", "cOnTeNt-TyPe: APPLICATION/JSON; charset=UTF-8", data)
+    assert reply.status == 200 && std.text.from_utf8_slice(reply.body.as_bytes())? == "x/A"
+    assert checked_post(checks, "/api", header, "{").status == 422
+    for headers in ["", "Content-Type: text/plain", "$header, text/plain", "$header\r\n$header",
+        "$header\r\nX-Note: test\r\ncontent-type: application/json"] {
+        assert checked_post(checks, "/api", headers, data).status == 415
+    }
+    assert checked_post(checks, "/submit", header, "ticket=x&title=A").status == 415
+}
+
+test "both declared byte limits apply before media checks in memory" {
+    let value = "ticket=x&title=A"
+    let header = "Content-Type: application/x-www-form-urlencoded"
+    let size = value.len()
+    for (limit, plan) in [(size, size + 10), (size + 10, size)] {
+        let api = submissions()
+        api.contract.endpoints[0].max_body = .Some(limit)
+        api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(plan) }
+        let checks = api.body_checks()?
+        assert checked_post(checks, "/submit", header, value).status == 200
+        assert checked_post(checks, "/submit", header, "$value+").status == 413
+        assert checked_post(checks, "/submit", "", "$value+").status == 413
+    }
+}
+
+test "removing a binding fails setup instead of silently dropping a check" {
+    let api = submissions()
+    api.form_bodies = []
+    assert api.routes()?.len() == 3
+    let .Err(form) = try api.body_checks() else { fail std.NotFound {} }
+    assert form.code == "unsupported_input" && form.message.contains("submissions.submit")
+    let json = submissions()
+    json.json_bodies = []
+    let .Err(missing) = try json.body_checks() else { fail std.NotFound {} }
+    assert missing.code == "unsupported_input" && missing.message.contains("submissions.create")
+    let mixed = submissions()
+    let param = mixed.contract.endpoints[1].params[0].clone()
+    mixed.contract.endpoints[1].params.push(http.ParamContract { location: .RawBody, ..param })
+    let .Err(raw) = try mixed.body_checks() else { fail std.NotFound {} }
+    assert raw.code == "unsupported_input" && raw.message.contains("submissions.create")
+}
+
+test "body checks validate the entire service and refuse streaming records" {
+    let api = submissions()
+    api.json_bodies[0].operation = "submissions.removed"
+    let .Err(stale) = try api.body_checks() else { fail std.NotFound {} }
+    assert stale.code == "invalid_json_body"
+    let stream = submissions()
+    stream.contract.endpoints[0].body_plan = .Pipe
+    let .Err(problem) = try stream.body_checks() else { fail std.NotFound {} }
+    assert problem.code == "unsupported_input" && problem.message.contains("submissions.submit")
+}
+
+@derive(http.Api, FormBodies)
+priv service Previews {
+    @http.get(path: "/implicit/{id}", max_body: 16)
+    @http.form(input)
+    fn implicit(id: str, input: Submission) -> str
+
+    @http.get(path: "/explicit")
+    @http.form(input)
+    fn page(input: Submission) -> str
+
+    @http.head(path: "/explicit", status: 204)
+    fn metadata() -> ()
+}
+
+priv layer PreviewHandlers: Previews {
+    fn implicit(id: str, input: Submission) -> str { "$id/${input.title}" }
+    fn page(input: Submission) -> str { input.title.clone() }
+    fn metadata() -> () {}
+}
+
+test "implicit HEAD uses the GET record and explicit HEAD keeps its own policy" {
+    let api = Api {
+        contract: Previews.Http.contract(), handler: "redweft.PreviewHandlers",
+        form_bodies: Previews.form_bodies(),
+    }
+    let checks = api.body_checks()?
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let valid = "ticket=x&title=y"
+    provide { PreviewHandlers, Previews.Http.App, CheckedSubmissions(checks) } {
+        for method in [http.Method.Get, http.Method.Head] {
+            assert http.call(method, "/implicit/7", form, valid).status == 200
+            assert http.call(method, "/implicit/7", "", valid).status == 415
+            assert http.call(method, "/implicit/7", form, "$valid+").status == 413
+            assert http.call(method, "/implicit/7", form, "ticket=x&bad=y").status == 400
+        }
+        assert http.call(.Get, "/explicit", "", valid).status == 415
+        assert http.call(.Head, "/explicit").status == 204
+    }
+}

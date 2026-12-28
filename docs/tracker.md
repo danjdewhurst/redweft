@@ -76,7 +76,7 @@ On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board
 
 - Choose a new `request_id` per issue. Use 1 to 64 ASCII letters, digits, hyphens or underscores. IDs apply to the whole store. Reuse the same ID and title when a reply is lost, including when retrying [through MCP](actions.md#use-the-tracker-over-stdio).
 - The [create operation](../examples/tracker/src/create.blood) removes leading and trailing spaces from `title`. The result must contain 1 to 160 UTF-8 bytes. ASCII control characters are invalid anywhere in the submitted title.
-- Send both keys exactly once as strings. The JSON endpoint uses `request_id`. The browser posts `request-id` and `title` to `/board/issues`. Redweft [derives the form names](cli.md#inspect-a-post-form) from the same record. The [request layer](../examples/tracker/src/requests.blood) checks the media type and keeps unrecognized keys out of error messages. Both routes limit the entire body to 8192 bytes.
+- Send both keys exactly once as strings. The JSON endpoint uses `request_id`. The browser posts `request-id` and `title` to `/board/issues`. Redweft [derives the form names](cli.md#inspect-a-post-form) from the same record. The [request layer](../examples/tracker/src/requests.blood) uses [shared checks](request-checks.md) for the media type, form keys and 8192-byte limit. It keeps unrecognized keys out of error messages.
 
 ### Edit a title
 

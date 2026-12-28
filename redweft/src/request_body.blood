@@ -1,0 +1,106 @@
+namespace redweft
+
+@derive(Copy, Eq, Show)
+pub enum BodyKind { Json, Form }
+
+@derive(Copy, Eq, Show)
+pub enum BodyProblem { WrongRoute, TooLarge, UnsupportedMedia, InvalidForm }
+
+/// Local metadata for a buffered record selected after routing.
+pub struct RequestBody {
+    pub operation: str,
+    pub kind: BodyKind,
+    pub max_bytes: Option<u64>,
+    pub fields: Vec<JsonField>,
+    methods: http.MethodSet,
+    pattern: str,
+}
+
+/// Build once per service. Each body parameter needs a buffered record binding.
+pub struct BodyChecks {
+    records: Vec<RequestBody>,
+}
+
+pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
+    let routes = api.routes()?
+    let records: Vec<RequestBody> = []
+    for row in 0..routes.len() {
+        let op = routes[row]
+        let endpoint = api.contract.endpoints[row]
+        for index in 0..endpoint.params.len() {
+            let location = endpoint.params[index].location
+            if location == .RawBody {
+                fail Diagnostic { code: "unsupported_input", message: "Replace the raw body on ${op.id} with a JSON or form record." }
+            }
+            if location != .Body && location != .Form { continue }
+            let input = op.inputs[index]
+            if input.fields.is_empty() {
+                let binding = if location == .Form { "form_bodies" } else { "json_bodies" }
+                fail Diagnostic { code: "unsupported_input", message: "Supply $binding for ${op.id} using the same service as Http.contract()." }
+            }
+            if !(endpoint.body_plan is .Buffer { .. }) {
+                fail Diagnostic { code: "unsupported_input", message: "Use a buffered body for ${op.id}." }
+            }
+            // Blood dispatches implicit HEAD to a reply GET while retaining
+            // the incoming method. An explicit HEAD gets its own policy.
+            let methods = http.MethodSet.of(endpoint.method)
+            if endpoint.method == .Get && endpoint.route_kind == .Reply &&
+                !(api.contract.endpoints.any { e => e.method == .Head && e.path == endpoint.path }) {
+                methods.insert(.Head)
+            }
+            records.push(RequestBody {
+                operation: op.id.clone(),
+                kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
+                max_bytes: endpoint.body_plan.effective_max_body(endpoint.max_body),
+                fields: input.fields.clone(),
+                methods, pattern: endpoint.path.clone(),
+            })
+        }
+    }
+    BodyChecks { records }
+}
+
+priv fn applies(body: RequestBody, req: http.Request) -> bool {
+    let pattern = req.route_pattern() ?? return false
+    body.methods.contains(req.method()) && pattern == body.pattern
+}
+
+/// Select by dispatched method and pattern, including implicit HEAD on reply GET.
+pub fn BodyChecks.select(checks: BodyChecks, req: http.Request) -> Option<RequestBody> {
+    checks.records.find({ body => applies(body, req) })
+}
+
+// Request.header() returns only the first value. Reject a second Content-Type
+// instead of letting clients disagree on how to read the same body.
+priv fn has_media(req: http.Request, expected: str) -> bool {
+    let bytes = req.rx.view_of()
+    let lines = req.head.headers
+    let first = http.header_in(bytes, lines, "Content-Type") ?? return false
+    let end = first.off + first.len
+    let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
+    if (try http.header_in(bytes, rest, "Content-Type")) is .Ok(_) { return false }
+    let value = req.header("Content-Type") ?? return false
+    !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
+}
+
+priv fn valid_form(body: RequestBody, req: http.Request) -> bool {
+    let raw = std.bytes.to_str(req.body_bytes()) ?? return false
+    let pairs = http.parse_query_pairs(raw) ?? return false
+    if pairs.len() != body.fields.len() { return false }
+    let names = Set.new<str>()
+    for field in body.fields { names.insert(field.name.clone()) }
+    for (name, _) in pairs {
+        if !names.remove(name) { return false }
+    }
+    true
+}
+
+/// Enforce the declared byte cap, one matching media type and exact form keys.
+/// The application controls authorization. Blood still decodes the record.
+pub fn RequestBody.check(body: RequestBody, req: http.Request) fails { BodyProblem } {
+    if !applies(body, req) { fail BodyProblem.WrongRoute }
+    if body.max_bytes is .Some(limit) && req.body_bytes().len() > limit { fail BodyProblem.TooLarge }
+    let media = if body.kind == .Form { "application/x-www-form-urlencoded" } else { "application/json" }
+    if !has_media(req, media) { fail BodyProblem.UnsupportedMedia }
+    if body.kind == .Form && !valid_form(body, req) { fail BodyProblem.InvalidForm }
+}
