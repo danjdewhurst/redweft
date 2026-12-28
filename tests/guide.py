@@ -73,6 +73,7 @@ def verify(root):
     assert moved["result"] == dict(route, path="/welcome")
     gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
     assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
+    assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
     assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
     assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
     assert (project / "package.lock").read_bytes() == locked
