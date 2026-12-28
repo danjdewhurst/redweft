@@ -16,6 +16,10 @@ priv struct Location {
     verify_args: Vec<str>,
 }
 
+priv fn project_required(json: bool) -> Output {
+    failure(json, 1, "source_unavailable", "Use Cli.run_in_project() to enable local source lookup.")
+}
+
 priv fn source_unavailable(json: bool) -> Output {
     failure(json, 1, "source_unavailable",
         "Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.")
@@ -39,11 +43,17 @@ priv fn layer_file(handler: str, report: str) -> Option<str> {
     found
 }
 
-priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
-    // Only pass a qualified symbol to Blood. A request target never becomes a compiler argument.
-    for part in op.handler.split(".") {
-        if !valid_name(part) || part.contains("-") { return source_unavailable(json) }
+// Only pass a qualified symbol to Blood. A request target never becomes a compiler argument.
+priv fn qualified_handler(name: str) -> bool {
+    if !name.contains(".") { return false }
+    for part in name.split(".") {
+        if !valid_name(part) || part.contains("-") || std.text.is_ascii_digit(part.byte(0)) { return false }
     }
+    true
+}
+
+priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
+    if !qualified_handler(op.handler) { return source_unavailable(json) }
     let env: Vec<str> = ["BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN_AUTO=0"]
     for key in ["HOME", "PATH", "XDG_CACHE_HOME", "BLOOD_PKG_CACHE"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
@@ -61,7 +71,7 @@ priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, s
 
 /// Like run, with an optional local lookup through blood map in the current checkout.
 pub fn Cli.run_in_project(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
-    let output = match prepare(cli, std.os.args(), true) {
+    let output = match prepare(cli, std.os.args(), "$HELP$LOCATE_HELP") {
         .Done(done) => done,
         .Body(body) => read_body(body),
         .Locate { operation, json } => locate_layer(operation, json),

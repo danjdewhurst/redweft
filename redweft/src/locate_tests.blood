@@ -1,0 +1,41 @@
+namespace redweft
+
+test "lookup needs one exact layer with a workspace-relative Blood file" {
+    let handler = "app.Work"
+    let layer = Definition { name: handler.clone(), kind: "layer", file: "src/issue tracker.blood" }
+    let exact = std.json.encode(layer)
+    let similar = std.json.encode(Definition { name: "app.Worker", ..layer.clone() })
+    let other = std.json.encode(Definition { kind: "service", ..layer.clone() })
+    assert layer_file(handler, "[$similar,$exact,$other]") == .Some(layer.file.clone())
+    for report in ["", "[]", "{}", "[{", "[{}]", "[$other,$similar]", "[$exact,$exact]"] {
+        assert layer_file(handler, report) is .None
+    }
+    for file in ["/src/app.blood", "src//app.blood", "src/../app.blood", "./app.blood", "C:/app.blood",
+                 "src\\app.blood", "src/app\n.blood", "", "src/app.txt"] {
+        let row = Definition { file: file.clone(), ..layer.clone() }
+        assert layer_file(handler, "[${std.json.encode(row)}]") is .None
+    }
+}
+
+test "only qualified symbols can be compiler arguments" {
+    assert qualified_handler("project.api_2.Issues")
+    for name in ["", ".", "Handler", "app.", ".Handler", "app..Handler", "--help", "--x.app",
+                 "app.Layer-name", "api.2job", "app.file/Name", "app.X\n"] {
+        assert !qualified_handler(name)
+    }
+}
+
+test "inspection without a project can select a route but never calls a fixture or compiler" {
+    let cli = Cli {
+        api: sample([get("list", "/tasks")]), fixture: .Some(forbidden_fixture), body_fixture: .Some(reject_body),
+    }
+    assert !cli.execute(["--help"]).stdout.contains("locate")
+    let target = cli.execute(["locate", "HEAD", "/tasks?state=closed"])
+    assert target.exit == 1 && target.stdout.is_empty() && target.stderr.starts_with("source_unavailable")
+    assert target.stderr.contains("run_in_project")
+    let selected = cli.execute_with_input(["locate", "--operation", "tasks.list", "--json"], "ignored")
+    assert selected.exit == 1 && selected.stderr.is_empty()
+    assert std.json.Value.parse(selected.stdout)?.get("error")?.get("code")?.as_str() == .Some("source_unavailable")
+    let missing = cli.execute(["locate", "--operation", "tasks.old"])
+    assert missing.exit == 2 && missing.stderr.starts_with("unknown_operation")
+}

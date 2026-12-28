@@ -43,7 +43,7 @@ class ApplicationTest(unittest.TestCase):
 
     def invoke(self, *args, exit_code=0, body=None, stdin=None):
         env = {"HOME": str(self.root)}
-        if args[:1] == ("locate",):
+        if next((arg for arg in args if arg != "--json"), None) == "locate":
             env.update(PATH=os.environ["PATH"], BLOOD_OFFLINE="1",
                        XDG_CACHE_HOME=os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache"))
             if "BLOOD_PKG_CACHE" in os.environ:
@@ -116,6 +116,9 @@ class DeskTest(ApplicationTest):
             }
             self.assertEqual(self.document("locate", *target), expected)
             self.assertEqual(self.document("locate", "--operation", operation_id), expected)
+            check = self.invoke(*expected["verify_args"], exit_code=1)
+            self.assertEqual(json.loads(check.stdout)["error"]["code"], "no_checks")
+            self.assertEqual(check.stderr, "")
             human = self.invoke("locate", *target)
             self.assertEqual(human.stderr, "")
             for value in (expected["file"], operation_id, operation["handler"]):
@@ -219,6 +222,70 @@ class DeskTest(ApplicationTest):
 
 class CliTest(ApplicationTest):
     entry = "tracker.main"
+
+    def test_locate_returns_the_declared_get_and_replayable_check(self):
+        target = "/issues?state=closed"
+        located = self.invoke("--json", "locate", "HEAD", target)
+        self.assertEqual(located.stderr, "")
+        expected = {
+            "operation": self.document("inspect", "issues.list"),
+            "file": "examples/tracker/src/issues.blood",
+            "verify_args": ["verify", "--all", "--operation", "issues.list", "--json"],
+        }
+        self.assertEqual(json.loads(located.stdout), {"version": 1, "result": expected})
+        check = self.invoke(*expected["verify_args"])
+        self.assertEqual(check.stderr, "")
+        self.assertTrue(json.loads(check.stdout)["result"]["examples"])
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_locate_validates_the_request_before_lookup(self):
+        help_text = self.invoke("--help").stdout
+        self.assertIn("locate METHOD /path", help_text)
+        self.assertIn("locate --operation ID", help_text)
+        for args, code in [
+            (("GET", "/missing"), "unknown_route"),
+            (("PUT", "/issues"), "wrong_method"),
+            (("GET", "/issues?q=%"), "invalid_target"),
+            (("INVALID", "/issues"), "invalid_method"),
+            (("--operation", "unknown"), "unknown_operation"),
+            (("--operation",), "usage"),
+            (("GET", "/issues", "--json"), "usage"),
+        ]:
+            error = self.document("locate", *args, exit_code=2, stdin=self.unwritten_pipe())
+            self.assertEqual(error["code"], code)
+            if code == "usage":
+                self.assertEqual(error["message"] + "\n", help_text)
+
+    def test_locate_keeps_compiler_failures_local(self):
+        with tempfile.TemporaryDirectory() as path:
+            compiler = Path(path) / "blood"
+            env = {"PATH": path, "HOME": str(self.root), "APP_SETTING": "private-setting"}
+
+            def unavailable():
+                result = subprocess.run(
+                    [self.binary, "locate", "GET", "/issues?state=private-query", "--json"],
+                    cwd=self.root, env=env, capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual((result.returncode, result.stderr), (1, ""))
+                self.assertEqual(json.loads(result.stdout)["error"]["code"], "source_unavailable")
+                self.assertNotIn("private-", result.stdout)
+
+            unavailable()  # No compiler on PATH.
+            valid = json.dumps([{"name": "tracker.Handlers", "kind": "layer", "file": "src/app.blood"}])
+            for report, status in [("private-malformed", 0), (valid, 1)]:
+                compiler.write_text(
+                    "#!/bin/sh\n"
+                    'printf "%s\\n" "$@" "$BLOOD_OFFLINE" "$BLOOD_TOOLCHAIN_AUTO" "$APP_SETTING" > invocation\n'
+                    "echo private-diagnostic >&2\n"
+                    f"echo '{report}'\nexit {status}\n"
+                )
+                compiler.chmod(0o700)
+                unavailable()
+                record = self.root / "invocation"
+                self.assertEqual(record.read_text().splitlines(), [
+                    "map", "--frozen", "--json", "tracker.Handlers", "1", "0", "",
+                ])
+                record.unlink()
 
     def assert_body_refusals(self, derive, annotation, records, cases):
         # A deriver stops at its first refusal. Give each record its own service.
