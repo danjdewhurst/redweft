@@ -790,7 +790,9 @@ The [tracker](../examples/tracker/src/create.blood) checks permission before val
 
 ### Report several field errors
 
-Use the workspace package for this example. A user who leaves two fields blank can correct both in one pass. Collect one `InvalidMember` per failed field in the order you want to show them. Use the Blood member names from [the shared record](#inspect-a-post-form).
+Try [Postcards](../examples/postcards/README.md) in the workspace. Submit a blank card to see both errors. Enter a recipient and submit again. Only the message needs correction.
+
+Collect one `InvalidMember` per failed field in the order you want to show them. The code below uses the Blood member names from [the shared record](#inspect-a-post-form).
 
 ```blood
 let issues: Vec<redweft.InvalidMember> = [

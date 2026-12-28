@@ -63,6 +63,13 @@ class PostcardsTest(ApplicationTest):
         self.assertEqual(reply["status"], status)
         return reply["body"]
 
+    def test_missing_message_fails_before_validation(self):
+        form = self.post("/preview", "form", {"to": ""}, 400)
+        self.assertNotIn(ERRORS[0], form)
+        problem = self.post("/api/preview", "json", {"recipient": ""}, 422)
+        self.assertEqual(problem["field"], "message")
+        self.assertNotIn("problems", problem)
+
     def test_correct_one_field(self):
         recipient, message = self.form("to")
         problems = [{"code": "invalid_field", "field": field, "message": error}
@@ -97,6 +104,11 @@ class PostcardsTest(ApplicationTest):
                 self.binary = self.root / "renamed"
                 self.blood("build", self.entry, "--dev", "-o", str(self.binary))
                 self.post("/preview", "form", {"to": NAME, "message": MESSAGE}, 400)
+            self.assertEqual(self.document("routes", "--unchecked"), [])
+            report = self.document("verify", "--all")
+            self.assertEqual([(item["name"], item["status"], item["response_checked"])
+                              for item in report["examples"]],
+                             [("compose", 200, True), ("empty-form", 400, True), ("trimmed-json", 200, True)])
             recipient, message = self.form(key)
             page = Page(self.post("/preview", "form", {recipient: NAME, message: MESSAGE}, 200))
             self.assertIn(NAME.strip(), page.text)
