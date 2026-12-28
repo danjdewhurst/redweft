@@ -41,19 +41,12 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
             if !(endpoint.body_plan is .Buffer { .. }) {
                 fail Diagnostic { code: "unsupported_input", message: "Use a buffered body for ${op.id}." }
             }
-            // Blood dispatches implicit HEAD to a reply GET while retaining
-            // the incoming method. An explicit HEAD gets its own policy.
-            let methods = http.MethodSet.of(endpoint.method)
-            if endpoint.method == .Get && endpoint.route_kind == .Reply &&
-                !(api.contract.endpoints.any { e => e.method == .Head && e.path == endpoint.path }) {
-                methods.insert(.Head)
-            }
             records.push(RequestBody {
                 operation: op.id.clone(),
                 kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
                 max_bytes: input.max_bytes,
                 fields: input.fields.clone(),
-                methods, pattern: endpoint.path.clone(),
+                methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(),
             })
         }
     }

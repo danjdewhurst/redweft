@@ -80,6 +80,23 @@ test "the mount cursor identifies identical child contracts and a repeated servi
     }
 }
 
+test "query checks reject unexpected keys only on the selected mount of Current" {
+    let checks = library_api().query_checks(["mirror.list"])?
+    let url = Library.Http.Url {}
+    let replica = url.replica(Current.Http.Url {}.list())
+    let recent = url.recent(Current.Http.Url {}.list())
+    provide { LibraryLive, Library.Http.App, redweft.CheckedQueries(checks) } {
+        let bare = http.call(.Get, replica)
+        assert bare.status == 200 && bare.body is .Text("new")
+        let rejected = http.call(.Get, "$replica?extra=x")
+        assert rejected.status == 400
+        let problem = std.json.Value.parse_bytes(rejected.body.as_bytes())?
+        assert problem.get("code")?.as_str() == .Some("invalid_query")
+        let accepted = http.call(.Get, "$recent?extra=x")
+        assert accepted.status == 200 && accepted.body is .Text("new")
+    }
+}
+
 priv fn library_request(method: http.Method, target: str, headers: str, body: str) -> http.Response {
     provide { LibraryLive, Library.Http.App } { http.call(method, target, headers, body) }
 }

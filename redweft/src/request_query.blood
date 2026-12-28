@@ -1,0 +1,81 @@
+namespace redweft
+
+priv struct QueryRule {
+    operation: str,
+    methods: http.MethodSet,
+    pattern: str,
+    names: Set<str>,
+}
+
+/// Prepare once for the same service that will receive the requests.
+pub struct QueryChecks {
+    rules: Vec<QueryRule>,
+}
+
+/// Identifies the selected operation without copying request data into an error.
+pub struct InvalidQuery {
+    pub operation: str,
+}
+
+/// Require declared query keys on the selected operations. All others pass through.
+pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { Diagnostic } {
+    let table = validated_routes(api)?
+    let rules: Vec<QueryRule> = []
+    let seen = Set.new<str>()
+    for id in operations {
+        if !seen.insert(id.clone()) { continue }
+        let row = table.rows.get_cloned(id) ??
+            fail Diagnostic { code: "unknown_operation", message: "Check the operation ID $id in query_checks." }
+        let endpoint = api.contract.endpoints[row]
+        let names = Set.new<str>()
+        for param in endpoint.params {
+            if param.location != .Query { continue }
+            if !direct_query(param) || param.wire_name.is_empty() || !names.insert(param.wire_name.clone()) {
+                fail Diagnostic {
+                    code: "unsupported_input",
+                    message: "Use direct query parameters with distinct names on $id.",
+                }
+            }
+        }
+        rules.push(QueryRule {
+            operation: id.clone(),
+            methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(), names,
+        })
+    }
+    QueryChecks { rules }
+}
+
+priv fn valid_keys(rule: QueryRule, req: http.Request) -> bool {
+    let raw = std.bytes.to_str(req.query()) ?? return false
+    let pairs = http.parse_query_pairs(raw) ?? return false
+    for (name, _) in pairs {
+        if !rule.names.contains(name) { return false }
+    }
+    true
+}
+
+/// Check decoded names after routing. Blood still decodes and validates the values.
+pub fn QueryChecks.check(checks: QueryChecks, req: http.Request) fails { InvalidQuery } {
+    if req.query().is_empty() { return }
+    let pattern = req.route_pattern() ?? return
+    for rule in checks.rules {
+        if !rule.methods.contains(req.method()) || pattern != rule.pattern { continue }
+        if !valid_keys(rule, req) { fail InvalidQuery { operation: rule.operation.clone() } }
+        return
+    }
+}
+
+/// For applications that use the same JSON error on every selected route.
+/// Authorize the request separately before reporting query errors.
+pub layer CheckedQueries(checks: QueryChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (try checks.check(req)) is .Err(_) {
+            return http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+        }
+        http.App.handle(mut req)
+    }
+}
