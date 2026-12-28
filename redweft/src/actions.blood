@@ -124,11 +124,19 @@ pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
     let (router, operations) = validated_routes(api)?
     let remaining = Set.new<str>()
     for id in grants { let _ = remaining.insert(id.clone()) }
+    // Blood omits @http.request arguments from the contract's parameter list.
+    let mixed = Set.new<str>()
+    for body in api.json_bodies {
+        if !body.sole_input { let _ = mixed.insert(body.operation.clone()) }
+    }
     let actions: Vec<Action> = []
     for index in 0..operations.len() {
         let op = operations[index]
         let endpoint = api.contract.endpoints[index]
         if endpoint.is_public && remaining.remove(op.id) {
+            if mixed.contains(op.id) {
+                fail Diagnostic { code: "unsupported_input", message: "Use the JSON body as the only parameter for ${op.id}." }
+            }
             actions.push(action(op, endpoint, router, index)?)
         }
     }

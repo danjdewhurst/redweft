@@ -25,6 +25,16 @@ priv service Notes {
     @http.post(path: "/notes/{id}", public: true)
     @http.body(input)
     fn edit(id: str, input: Draft) -> str
+
+    @http.post(path: "/raw", public: true)
+    @http.body(input)
+    @http.request(req)
+    fn with_request(input: Draft, req: http.Request) -> str
+
+    @http.post(path: "/head", public: true)
+    @http.request(head)
+    @http.body(input)
+    fn with_head(head: http.RequestHead, input: Draft) -> str
 }
 
 priv layer NoteHandlers: Notes {
@@ -32,6 +42,8 @@ priv layer NoteHandlers: Notes {
     fn preview(input: Draft) -> str { input.title.clone() }
     fn import_note(input: Draft) -> str { input.title.clone() }
     fn edit(id: str, input: Draft) -> str { "$id/${input.title}" }
+    fn with_request(input: Draft, req: http.Request) -> str { req.header("X-Title") ?? input.title.clone() }
+    fn with_head(head: http.RequestHead, input: Draft) -> str { let _ = head; input.title.clone() }
 }
 
 priv fn notes() -> Api {
@@ -109,7 +121,11 @@ test "only publication restricts the JSON body plan and mixed inputs" {
     assert api.lookup(.Post, "/imports")?.inputs[0].fields.len() == 2
     assert api.catalog([])?.actions.is_empty()
     assert api.catalog(["notes.add"])?.actions.len() == 1
-    for rejected in ["notes.edit", "notes.import_note"] {
+    for path in ["/raw", "/head"] {
+        let inputs = api.lookup(.Post, path)?.inputs
+        assert inputs.len() == 1 && inputs[0].fields.len() == 2
+    }
+    for rejected in ["notes.edit", "notes.import_note", "notes.with_request", "notes.with_head"] {
         let .Err(error) = try api.catalog([rejected.clone()]) else { fail std.NotFound {} }
         assert error.code == "unsupported_input"
     }

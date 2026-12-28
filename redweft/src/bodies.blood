@@ -23,6 +23,8 @@ pub struct JsonBody {
     pub operation: str,
     pub parameter: str,
     pub record: str,
+    /// The full signature includes request parameters omitted by Http.contract().
+    pub sole_input: bool,
     pub fields: Vec<JsonField>,
 }
 
@@ -114,10 +116,12 @@ priv fn json_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
                 let id = std.meta.str_lit(mut b, "${std.text.ascii_lower_str(info.name)}.${op.sig.name}")
                 let parameter = std.meta.str_lit(mut b, param.name)
                 let record = std.meta.str_lit(mut b, model.name)
+                let sole_input = std.meta.bool_lit(mut b, op.sig.params.len() == 1)
                 let value = std.meta.push_expr(mut b, .StructInit { ty: body, type_args: [], fields: [
                     std.meta.FieldInit { name: "operation", value: id },
                     std.meta.FieldInit { name: "parameter", value: parameter },
                     std.meta.FieldInit { name: "record", value: record },
+                    std.meta.FieldInit { name: "sole_input", value: sole_input },
                     std.meta.FieldInit { name: "fields", value: fields },
                 ] })
                 entries.push(.Value { expr: value })

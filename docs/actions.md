@@ -136,6 +136,6 @@ For example, the [numbers test service](../redweft/src/unsigned_tests.blood) acc
 
 Use an ASCII URI path starting with a single slash. Percent-encode spaces and non-ASCII text. Keep queries and fragments out of the path. Redweft rejects literal and escaped dot segments that clients would remove. It checks the template against Blood’s request-target matcher before publishing it.
 
-Blood skips raw request and request-head arguments in the generated parameter list. A buffered handler could read an extra header or body that the catalog cannot see. Publish only operations whose client inputs are explicit in the contract. Test each published operation using the described inputs.
+Blood skips raw request and request-head arguments in the generated parameter list. `JsonBodies` checks the full signature, so a JSON body handler with either argument stays available for inspection and fails publication with `unsupported_input`. For other handlers, an extra header or body read through the raw request can go undetected. Publish only operations whose client inputs are explicit in the contract. Test each published operation using the described inputs.
 
 The description omits handler symbols, internal service dependencies and Blood type names. Summaries and parameter names are public text. Keep them suitable for the client. The application validates the values. The document does not infer domain rules, success payload schemas or error payloads.
