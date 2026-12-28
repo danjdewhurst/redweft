@@ -64,48 +64,51 @@ priv fn invalid_state(reply: http.Response) -> bool {
     }
 }
 
+priv fn checks() -> redweft.Cli {
+    let draft = example_draft()
+    redweft.Cli {
+        api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
+        scenarios: [close_retry(), create_retry(), edit_conflict(), close_form()],
+        request_examples: [
+            redweft.ScenarioStep {
+                name: "close-first", operation: "issues.close",
+                target: Issues.Http.Url {}.close("1"), check: .Some(closed_first),
+            },
+            redweft.ScenarioStep {
+                name: "create-issue", operation: "issues.create",
+                target: Issues.Http.Url {}.create(), check: .Some(created_issue),
+            }.with_json(draft),
+            redweft.ScenarioStep {
+                name: "submit-issue", operation: "issues.submit",
+                target: Issues.Http.Url {}.submit(), check: .Some(redirected_to_issue),
+            }.with_form(draft),
+            redweft.ScenarioStep {
+                name: "edit-title", operation: "issues.edit",
+                target: Issues.Http.Url {}.edit("1"), check: .Some(edited_first),
+            }.with_json(example_edit()),
+            redweft.ScenarioStep {
+                name: "closed-only", operation: "issues.list",
+                target: Issues.Http.Url {}.list(.Some("closed")),
+                expectations: [
+                    redweft.Expectation {
+                        name: "only-closed-issues", check: only_closed_issues, fixture_ids: .Some(closed_ids),
+                    },
+                    redweft.Expectation {
+                        name: "issue-2-only", check: issue_two_only, fixture_ids: .Some(closed_ids),
+                    },
+                ],
+            },
+            redweft.ScenarioStep {
+                name: "invalid-state", operation: "issues.list",
+                target: Issues.Http.Url {}.list(.Some("pending")),
+                expected_status: .Some(400), check: .Some(invalid_state),
+            },
+        ],
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let draft = example_draft()
-        let cli = redweft.Cli {
-            api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
-            scenarios: [close_retry(), create_retry(), edit_conflict(), close_form()],
-            request_examples: [
-                redweft.ScenarioStep {
-                    name: "close-first", operation: "issues.close",
-                    target: Issues.Http.Url {}.close("1"), check: .Some(closed_first),
-                },
-                redweft.ScenarioStep {
-                    name: "create-issue", operation: "issues.create",
-                    target: Issues.Http.Url {}.create(), check: .Some(created_issue),
-                }.with_json(draft),
-                redweft.ScenarioStep {
-                    name: "submit-issue", operation: "issues.submit",
-                    target: Issues.Http.Url {}.submit(), check: .Some(redirected_to_issue),
-                }.with_form(draft),
-                redweft.ScenarioStep {
-                    name: "edit-title", operation: "issues.edit",
-                    target: Issues.Http.Url {}.edit("1"), check: .Some(edited_first),
-                }.with_json(example_edit()),
-                redweft.ScenarioStep {
-                    name: "closed-only", operation: "issues.list",
-                    target: Issues.Http.Url {}.list(.Some("closed")),
-                    expectations: [
-                        redweft.Expectation {
-                            name: "only-closed-issues", check: only_closed_issues, fixture_ids: .Some(closed_ids),
-                        },
-                        redweft.Expectation {
-                            name: "issue-2-only", check: issue_two_only, fixture_ids: .Some(closed_ids),
-                        },
-                    ],
-                },
-                redweft.ScenarioStep {
-                    name: "invalid-state", operation: "issues.list",
-                    target: Issues.Http.Url {}.list(.Some("pending")),
-                    expected_status: .Some(400), check: .Some(invalid_state),
-                },
-            ],
-        }
-        cli.run_in_project()?
+        checks().run_in_project()?
     }
 }

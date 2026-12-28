@@ -986,6 +986,16 @@ priv struct GenericDraft<Tag> { pub title: str, }
         failed = self.invoke("verify", "closed-only", exit_code=1)
         self.assertEqual(failed.stdout, "")
         self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
+        # A Blood test can run the same checks without invoking the CLI.
+        checked = subprocess.run(
+            ["blood", "test", "--frozen", "-k", "run registered checks for the issue list"],
+            cwd=self.root, env={**os.environ, "BLOOD_OFFLINE": "1"}, text=True,
+            capture_output=True, timeout=120,
+        )
+        self.assertEqual(checked.returncode, 1, checked)
+        self.assertIn(failed.stderr.strip(), checked.stdout + checked.stderr)
+        for private in ("state=closed", "Fix keyboard navigation", "Update the handbook"):
+            self.assertNotIn(private, checked.stdout + checked.stderr)
         for value in ("example closed-only", "issues.list", "200", "only-closed-issues", "2 items",
                       "Expected IDs [2]", "Observed IDs [1,2]"):
             self.assertIn(value, failed.stderr)

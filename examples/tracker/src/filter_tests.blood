@@ -1,5 +1,9 @@
 namespace tracker
 
+test "run registered checks for the issue list" {
+    checks().assert_verified(.Operation("issues.list"))
+}
+
 // The sample issues and the application's examples stay unchanged.
 priv layer OtherIssues(rows: Vec<Issue>): Store {
     fn list() -> Vec<Issue> { rows.clone() }

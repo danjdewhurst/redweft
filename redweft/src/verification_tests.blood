@@ -1,0 +1,75 @@
+namespace redweft
+
+test "registered checks can run in a Blood test without command arguments" {
+    let cli = Cli {
+        api: sample([get("show", "/text"), get("archive", "/archive")]),
+        examples: [
+            Example { name: "read", operation: "tasks.show", target: "/text", fixture: private_reply },
+            Example { name: "other", operation: "tasks.archive", target: "/archive", fixture: forbidden_fixture },
+        ],
+    }
+    let report = cli.verify(.Operation("tasks.show"))?
+    assert report.examples.len() == 1 && report.scenarios.is_empty()
+    assert report.examples[0].name == "read" && report.examples[0].status == 200
+    assert !report.examples[0].response_checked
+    let output = cli.execute(["verify", "--all", "--operation", "tasks.show", "--json"])
+    assert output.exit == 0
+    assert std.json.Value.parse(output.stdout)?.get("result")? == std.json.Value.parse(std.json.encode(report))?
+}
+
+test "registered checks return the same full sequence by handler, operation and default" {
+    let empty = ScenarioStep { name: "empty", body: "{}", expected_status: .Some(422), check: .None, ..note_step() }
+    let cli = Cli { examples: [save_example()], ..note_cli([note_step(), empty]) }
+    let report = cli.verify()?
+    assert report.examples[0].name == "save"
+    assert report.scenarios[0].name == "demo"
+    let steps = report.scenarios[0].steps
+    assert steps.len() == 2 && steps[0].response_checked && steps[1].status == 422
+    let expected = std.json.encode(report)
+    assert !expected.contains("private")
+    assert std.json.encode(cli.verify(.Handler("redweft.NoteHandlers"))?) == expected
+    assert std.json.encode(cli.verify(.Operation("notes.add"))?) == expected
+    let output = cli.execute(["verify", "--all", "--json"])
+    assert output.exit == 0 && std.json.Value.parse(output.stdout)?.get("result")? == std.json.Value.parse(expected)?
+}
+
+test "registered checks expose failed expectation and IDs without decoding the CLI" {
+    let cli = id_example(Expectation { name: "rows", check: reject_response, fixture_ids: .Some(no_rows) })
+    let .Err(.Failed(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unexpected_response" && error.name == "read"
+    assert error.expectation == .Some("rows") && error.status == 200
+    assert error.expected_ids == .Some([2]) && error.observed_ids == .Some([])
+    assert error.observed_count == .Some(0) && error.scenario is .None
+    let output = cli.execute(["verify", "--all", "--json"])
+    assert output.exit == 1 && !output.stdout.contains("private")
+    assert std.json.Value.parse(output.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+}
+
+test "registered checks identify a failed step before later callbacks" {
+    let wrong = ScenarioStep { name: "wrong", expected_status: .Some(403), ..note_step() }
+    let last = ScenarioStep { name: "last", check: .Some(forbidden_check), ..note_step() }
+    let cli = note_cli([note_step(), wrong, last])
+    let .Err(.Failed(error)) = try cli.verify(.Operation("notes.add")) else { fail std.NotFound {} }
+    assert error.code == "unexpected_status" && error.scenario == .Some("demo")
+    assert error.status == 201 && error.expected_status == 403 && error.name == "wrong"
+    assert error.replay_args == ["scenario", "demo", "--step", "wrong", "--json"]
+    let output = cli.execute(["verify", "--all", "--operation", "notes.add", "--json"])
+    assert output.exit == 1 && !output.stdout.contains("private")
+    assert std.json.Value.parse(output.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+}
+
+test "registered checks reject invalid declarations before dispatch and distinguish empty selections" {
+    let cli = Cli { api: notes(), examples: [unused_example("save", "notes.add", "/notes")] }
+    let broken = Cli { scenarios: [unused_scenario("empty", [])], ..cli.clone() }
+    let .Err(.Invalid(invalid)) = try broken.verify(.Operation("notes.add")) else { fail std.NotFound {} }
+    assert invalid.code == "invalid_scenario"
+    let request = Cli { request_examples: [note_step()], ..cli.clone() }
+    let .Err(.Invalid(provider)) = try request.verify() else { fail std.NotFound {} }
+    assert provider.code == "missing_fixture"
+    let .Err(.Invalid(empty)) = try cli.verify(.Operation("notes.edit")) else { fail std.NotFound {} }
+    assert empty.code == "no_checks"
+    let .Err(.Invalid(missing)) = try cli.verify(.Operation("deleted")) else { fail std.NotFound {} }
+    assert missing.code == "unknown_operation" && missing.next_args == ["routes", "--json"]
+    let .Err(.Invalid(handler)) = try cli.verify(.Handler("other.Layer")) else { fail std.NotFound {} }
+    assert handler.code == "unknown_handler" && handler.next_args == ["routes", "--json"]
+}

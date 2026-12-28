@@ -74,10 +74,10 @@ priv struct ErrorDoc<E> {
 }
 
 @derive(std.Json)
-priv struct CliError {
-    code: str,
-    message: str,
-    @std.Json(omit_empty: true) next_args: Vec<str>,
+pub struct CliError {
+    pub code: str,
+    pub message: str,
+    @std.Json(omit_empty: true) pub next_args: Vec<str>,
 }
 
 @derive(std.Json)
@@ -94,15 +94,19 @@ priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Out
     Output { exit: 0, stdout: "$body\n" }
 }
 
+priv fn cli_error(code: str, message: str, suggestion: Vec<str> = []) -> CliError {
+    let next_args: Vec<str> = match code {
+        "unknown_route" | "unknown_operation" | "unknown_handler" => ["routes", "--json"],
+        "unknown_example" => ["examples", "--json"],
+        "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
+        _ => suggestion.clone(),
+    }
+    CliError { code: code.clone(), message: message.clone(), next_args }
+}
+
 priv fn failure(json: bool, exit: u8, code: str, message: str, suggestion: Vec<str> = []) -> Output {
     if json {
-        let next_args: Vec<str> = match code {
-            "unknown_route" | "unknown_operation" | "unknown_handler" => ["routes", "--json"],
-            "unknown_example" => ["examples", "--json"],
-            "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
-            _ => suggestion.clone(),
-        }
-        let doc = ErrorDoc { error: CliError { code: code.clone(), message: message.clone(), next_args } }
+        let doc = ErrorDoc { error: cli_error(code, message, suggestion) }
         return Output { exit, stdout: "${std.json.encode(doc)}\n" }
     }
     Output { exit, stdout: "", stderr: "$code  $message" }
@@ -216,7 +220,7 @@ priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, ta
 priv enum CheckSelection { All, ByOperation(str), ByHandler(Set<str>), Named(str) }
 
 @derive(Copy)
-priv enum ExampleCommand { List, Run, Verify, VerifyAll }
+priv enum ExampleCommand { List, Run, Verify }
 
 @derive(Copy)
 priv enum ExampleFixture {
@@ -261,7 +265,7 @@ priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, posi
                         target: str, status: Option<u16>, has_check: bool, expectations: Vec<Expectation>) fails { InvalidCall } {
     let location = "example ${position + 1}"
     check_names(mut plan.names, name, has_check, expectations, location)?
-    let verifying = plan.command is .Verify || plan.command is .VerifyAll
+    let verifying = plan.command is .Verify
     let callback = position < cli.examples.len()
     let index = if callback { position } else { position - cli.examples.len() }
     let call = checked_call(cli.api, table, index, operation, target, status, location, verifying)?
@@ -295,14 +299,22 @@ priv fn checked_examples(cli: Cli, table: RouteTable, command: ExampleCommand, s
     plan
 }
 
-priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
+priv fn example_plan(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection)
+    -> ExamplePlan fails { CliError } {
     let plan = try { checked_examples(cli, table, command, selection)? } catch {
-        error => return failure(json, 1, "invalid_example", error.message, error.next_args),
+        error => fail cli_error("invalid_example", error.message, error.next_args),
     }
-    let ExamplePlan { entries, selected, missing_fixture, .. } = plan
-    // Delay dispatch until every declaration has passed validation.
-    if missing_fixture { return failure(json, 1, "missing_fixture", "Provide Cli.body_fixture to run request examples.") }
-    if command is .VerifyAll { return verify_all(cli, table, selected, selection, json) }
+    if plan.missing_fixture {
+        fail cli_error("missing_fixture", "Provide Cli.body_fixture to run request examples.")
+    }
+    plan
+}
+
+priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
+    let plan = try { example_plan(cli, table, command, selection)? } catch {
+        error => return failure(json, 1, error.code, error.message, error.next_args),
+    }
+    let ExamplePlan { entries, selected, .. } = plan
     if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
     if command is .List {
         let lines = ["${e.name}  ${e.operation}" for e in entries]
@@ -405,7 +417,7 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
         return examples(cli, table, .Run, .Named(words[1].clone()), json)
     }
     if words.len() == 2 && words[0] == "verify" {
-        if words[1] == "--all" { return examples(cli, table, .VerifyAll, .All, json) }
+        if words[1] == "--all" { return verify_all(cli, table, .All, json) }
         if selector_value(words[1]) { return examples(cli, table, .Verify, .Named(words[1].clone()), json) }
     }
     if words.len() == 4 && words[0] == "verify" {
@@ -415,14 +427,9 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
         let flag = words[index]
         let value = words[index + 1]
         if !selector_value(value) { return failure(json, 2, "usage", help) }
-        if flag == "--operation" { return examples(cli, table, .VerifyAll, .ByOperation(value.clone()), json) }
+        if flag == "--operation" { return verify_all(cli, table, .Operation(value.clone()), json) }
         if flag == "--handler" && !value.trim().is_empty() {
-            // Select once from the same bindings as inspect, including every mount of the layer.
-            let ids = Set.new<str>()
-            for op in table.operations {
-                if op.handler == value { ids.insert(op.id.clone()) }
-            }
-            return examples(cli, table, .VerifyAll, .ByHandler(ids), json)
+            return verify_all(cli, table, .Handler(value.clone()), json)
         }
     }
     if words.len() == 1 && words[0] == "routes" {

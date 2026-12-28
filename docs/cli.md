@@ -946,7 +946,30 @@ Omit `note` to pass `.None`. A blank text box normally submits an empty string. 
 
 ## Keep a fixture check as a test
 
-After trying a request in the terminal, call the same fixture function from a Blood test. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.
+The [tracker](../examples/tracker/src/main.blood) defines its `redweft.Cli` in a function called `checks()`. The executable calls `checks().run_in_project()`. A [Blood test](../examples/tracker/src/filter_tests.blood) runs the same registered examples and scenarios directly.
+
+```blood
+test "run registered checks for the issue list" {
+    checks().assert_verified(.Operation("issues.list"))
+}
+```
+
+From this checkout, run the test offline after fetching dependencies.
+
+```sh
+export BLOOD_OFFLINE=1
+blood test --frozen -k 'run registered checks for the issue list'
+```
+
+This runs the two list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
+
+Use `assert_verified()` for every check or `assert_verified(.Handler("tracker.Handlers"))` for every operation on that handler. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
+
+For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Invalid` for a setup or selection error and `VerificationError.Failed` for a response mismatch. Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
+
+### Try a different input
+
+To test a request that is not registered, call the fixture function directly. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.
 
 ```blood
 test "the closed filter returns the handbook issue" {
