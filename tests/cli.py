@@ -176,6 +176,18 @@ class DeskTest(ApplicationTest):
 class CliTest(ApplicationTest):
     entry = "tracker.main"
 
+    def test_form_derivation_rejects_unsupported_optional_fields(self):
+        source = self.root / "redweft/src/optional_form_tests.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        for declaration in ["Option<u64>", "Option<str> = .None"]:
+            with self.subTest(declaration=declaration):
+                source.write_text(original.replace("pub comment: Option<str>,", f"pub comment: {declaration},"))
+                failed = self.blood("check", "--json", check=False)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn("comment: Use a public str, bool, Option<str> or Option<bool>",
+                              " ".join(json.loads(failed.stdout)["diagnostics"]))
+
     def test_json_body_derivation_refuses_unrepresentable_records(self):
         source = self.root / "redweft/src/bodies_tests.blood"
         original = source.read_text()

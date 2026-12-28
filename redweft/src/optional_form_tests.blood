@@ -43,7 +43,8 @@ test "optional form fields round trip omitted, empty and false values" {
     let form = "Content-Type: application/x-www-form-urlencoded"
     provide { IssueFormHandlers, IssueForms.Http.App, CheckedBodies(checks) } {
         for (path, body) in [
-            ("/change", "title=A"), ("/change", "title=A&note=&done=false"),
+            ("/change", "title=A"), ("/change", "title=A&note="),
+            ("/change", "title=A&done=false"), ("/change", "title=A&note=&done=false"),
             ("/filter", ""), ("/filter", "closed=true"),
         ] {
             let reply = http.call(.Post, path, form, body)
@@ -59,7 +60,8 @@ test "optional form fields still reject missing required keys and invalid submis
     provide { IssueFormHandlers, IssueForms.Http.App, CheckedBodies(checks) } {
         for body in [
             "done=true", "title=A&note=x&note=y", "title=A&extra=x",
-            "title=A&is_closed=false", "title=A&done=on",
+            "title=A&done=false&d%6Fne=true", "title=A&is_closed=false", "title=A&done=on",
+            "title=A&done=", "title=A&note=%ZZ",
         ] {
             assert http.call(.Post, "/change", form, body).status == 400
         }

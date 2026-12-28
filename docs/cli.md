@@ -588,15 +588,30 @@ Pass each form key to the HTML input’s `name` attribute, as in the [tracker fo
 
 For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.json_name("submissions.create", "request_id")?` also work. A missing member or the wrong decoder gives `unknown_input`.
 
-The form derive covers direct, non-generic records of public, required `str` or `bool` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+Use a direct, non-generic record with public fields and no defaults. A field can have an `@http.Query(name: ...)` alias. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
 
-Use alpha.18 or later for Boolean fields. For a required Boolean, use a select control with values `true` and `false`. An unchecked checkbox omits the field. A checked box without a value sends `on`. Both fail decoding. Blood also accepts `1` and `0`.
+Use `str` for a required text field. For a required Boolean, use `bool` and a select control with values `true` and `false`. Blood also accepts `1` and `0`. Required Booleans need alpha.18 or later.
 
 Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or binding to a child identified in `Api.mounts` returns `invalid_form_body`. As with JSON, invalid bindings stop inspection and catalog construction before Redweft selects grants. A valid form left out of the grants has no effect on other actions.
 
 Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 
-These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Use [`api.body_checks()`](request-checks.md) when the application requires an exact form.
+These names describe decoding. Blood 0.0.25 rejects missing required fields and repeated declared keys. It accepts extra keys and does not check the media type. Use [`api.body_checks()`](request-checks.md) to check both.
+
+### Read a checkbox
+
+Build from this checkout for [optional form fields](../redweft/src/optional_form_tests.blood). Packages through alpha.19 require every form field. The form parameter itself stays required. If you also derive `JsonBodies`, keep the optional fields in a separate form record.
+
+For a checkbox named `done`, declare `@http.Query(name: "done") pub is_closed: Option<bool>,` in the record. Use `value="true"` on the checkbox. The default browser value `on` fails decoding.
+
+| Submitted form data | Decoded field |
+| --- | --- |
+| Checkbox left unchecked, key omitted | `.None` |
+| `done=true` | `.Some(true)` |
+| `done=false` | `.Some(false)` |
+| `note=` for an `Option<str>` field | `.Some("")` |
+
+Omit `note` to pass `.None`. A blank text box normally submits an empty string. Inspection reports `required: false` on each optional field. `http.format_query` skips absent fields and keeps false and empty values.
 
 ## Keep a fixture check as a test
 
