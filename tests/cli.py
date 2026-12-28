@@ -494,6 +494,24 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("example", "close-first")["body"], {"id": 1, "changed": True})
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_verify_all_checks_examples_then_each_scenario(self):
+        self.assertIn("verify --all [--json]", self.invoke("--help").stdout)
+        names = [item["name"] for item in self.document("scenarios")]
+        expected = {
+            "examples": self.document("verify"),
+            "scenarios": [self.document("verify", "--scenario", name) for name in names],
+        }
+        for args in [("verify", "--all", "--json"), ("--json", "verify", "--all")]:
+            result = self.invoke(*args, stdin=self.unwritten_pipe())
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(len(result.stdout.splitlines()), 1)
+            self.assertEqual(json.loads(result.stdout), {"version": 1, "result": expected})
+        human = "Examples\n" + self.invoke("verify").stdout
+        for name in names:
+            human += "\nScenario " + self.invoke("verify", "--scenario", name).stdout
+        self.assertEqual(self.invoke("verify", "--all").stdout, human)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
     def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
         source = self.root / "examples/tracker/src/store.blood"
         original = source.read_text()
@@ -508,6 +526,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("verify", "create-issue")[0]["status"], 201)
         self.assertEqual(self.document("verify", "submit-issue")[0]["status"], 303)
         error = self.document("verify", "--scenario", "create-retry", exit_code=1)
+        self.assertEqual(self.document("verify", "--all", exit_code=1), error)
         self.assertEqual(error["code"], "unexpected_response")
         self.assertEqual((error["scenario"], error["name"], error["operation"]),
                          ("create-retry", "read", "issues.list"))
@@ -697,6 +716,11 @@ class CliTest(ApplicationTest):
     def test_errors(self):
         for args, code in (
             (("verify", "close-first", "create-issue"), "usage"),
+            (("verify", "--all", "close-first"), "usage"),
+            (("verify", "--all", "--scenario", "create-retry"), "usage"),
+            (("verify", "--operation", "--all"), "usage"),
+            (("verify", "--scenario", "--all"), "usage"),
+            (("verify", "--all", "--all"), "usage"),
             (("verify", "--operation"), "usage"),
             (("examples", "--operation"), "usage"),
             (("scenarios", "--operation"), "usage"),
