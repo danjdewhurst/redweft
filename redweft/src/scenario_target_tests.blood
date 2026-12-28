@@ -1,0 +1,22 @@
+namespace redweft
+
+priv fn edit_target(reply: http.Response) -> Option<str> {
+    let .Text(body) = reply.body else { return .None }
+    let fields = body.split("/")
+    if fields.len() != 2 { return .None }
+    .Some("/notes/${fields[0]}")
+}
+
+priv fn follow_note() -> ScenarioStep {
+    ScenarioStep {
+        name: "edit", operation: "notes.edit", target_from: .Some(edit_target),
+    }.with_json(Draft { request_id: "second", title: "updated" })
+}
+
+test "a scenario target follows the ID returned by the preceding step" {
+    let cli = note_cli([note_step(), follow_note()])
+    let replay = cli.execute(["scenario", "demo", "--step", "edit", "--json"])
+    assert replay.exit == 0 && replay.stderr.is_empty()
+    let result = std.json.Value.parse(replay.stdout)?.get("result")?
+    assert result.get("body")?.as_str() == .Some("demo/updated")
+}

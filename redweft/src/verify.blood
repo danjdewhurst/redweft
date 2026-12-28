@@ -228,7 +228,8 @@ priv fn run_suite(cli: Cli, table: RouteTable, scope: VerifyScope) -> Verificati
     }
     let scenarios: Vec<ScenarioSteps<Verified>> = []
     for scenario in plans {
-        match run_scenario(cli, scenario, false) {
+        match run_scenario(cli, table, scenario, false) {
+            .Invalid(error) => fail VerificationError.Invalid(error),
             .Replayed(_) => fail invalid_suite("invalid_scenario", "Return the requested scenario report from its fixture."),
             .Failed(error) => fail VerificationError.Failed(error),
             .Verified(group) => scenarios.push(group),
@@ -241,7 +242,7 @@ priv fn verify_all(cli: Cli, table: RouteTable, scope: VerifyScope, json: bool) 
     let report = try { run_suite(cli, table, scope)? } catch {
         VerificationError.Invalid(error) => {
             let exit = if error.code == "unknown_operation" || error.code == "unknown_handler" { 2u8 } else { 1u8 }
-            return failure(json, exit, error.code, error.message, error.next_args)
+            return command_failure(json, exit, error)
         },
         VerificationError.Failed(error) => return failed_check(error, json),
     }
