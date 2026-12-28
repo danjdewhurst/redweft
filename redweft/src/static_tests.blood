@@ -1,0 +1,70 @@
+namespace redweft
+
+priv fn document() -> http.Response {
+    http.Response { status: 200, content_type: "text/html; charset=utf-8", headers: "", body: .Text("<p>Hello</p>") }
+}
+
+test "static pages and binary assets use explicit destinations in a fresh tree" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("output")?
+        let site = StaticSite.new()
+        for path in ["/", "/docs/", "/docs/start", "/404.html"] { site.page(path, document())? }
+        site.asset("/files/image.png", [0, 255, 1])?
+        site.write(root)?
+        for path in ["/index.html", "/docs/index.html", "/docs/start/index.html", "/404.html"] {
+            assert std.sys.Fs.read_text("$root$path")? == "<p>Hello</p>"
+        }
+        assert std.sys.Fs.read("$root/files/image.png")? == [0u8, 255u8, 1u8]
+        try { site.write(root)?; assert false } catch {
+            Diagnostic { code, .. } => assert code == "static_output_exists",
+            _ => ?,
+        }
+        assert std.sys.Fs.read_text("$root/index.html")? == "<p>Hello</p>"
+    }
+}
+
+test "static outputs reject ambiguous paths and file directory collisions in either order" {
+    let site = StaticSite.new()
+    for path in ["", "relative", "/../bad", "/a/./b", "//host", "/a//b", "/%2e%2e", "/a\\b", "/?q", "/#hash"] {
+        let .Err(error) = try site.page(path, document()) else { assert false; return }
+        assert error.code == "invalid_static_path"
+    }
+    site.page("/docs", document())?
+    for path in ["/docs", "/docs/index.html", "/docs/index.html/more"] {
+        let .Err(error) = try site.asset(path, []) else { assert false; return }
+        assert error.code == "static_conflict"
+    }
+    assert (try site.page("/docs/", document())) is .Err
+}
+
+test "static pages reject errors redirects and non HTML responses" {
+    let site = StaticSite.new()
+    for status in [200u16, 302u16, 404u16, 500u16] {
+        let reply = document()
+        reply.status = status
+        if status == 200 { reply.content_type = "application/json" }
+        let .Err(error) = try site.page("/", move reply) else { assert false; return }
+        assert error.code == "invalid_static_response"
+    }
+    site.page("/", document())?
+}
+
+test "staged output preserves bytes and refuses to reuse a tree" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("stage")?
+        let site = StaticSite.new()
+        site.page("/", document())?
+        site.asset("/media/data.bin", [0, 255, 10])?
+        site.write_staged(root)?
+        try { site.write_staged(root)?; assert false } catch {
+            Diagnostic { code, .. } => assert code == "static_output_exists",
+            _ => ?,
+        }
+        assert std.sys.Fs.read_text("$root/index.html")? == "<p>Hello</p>"
+        assert std.sys.Fs.read("$root/media/data.bin")? == [0u8, 255u8, 10u8]
+    }
+}

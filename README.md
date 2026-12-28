@@ -89,6 +89,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [Field errors](examples/postcards/README.md) | Preview a postcard in HTML or JSON. One validator reports every field that needs attention. The form keeps the draft while you correct it. |
 | Optional fields | Read an [unchecked checkbox](docs/cli.md#read-a-checkbox) or [omit a JSON field](docs/actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |
+| [Static sites](docs/static-sites.md) | Export selected HTML responses and assets to a directory. Redweft builds its own release site this way. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
 | [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. See how to [edit a record by ID](docs/actions.md#edit-a-record-by-id) through HTTP and MCP. |
