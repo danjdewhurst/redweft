@@ -13,13 +13,28 @@ priv service Accounts {
     @http.post(path: "/accounts/{id}", public: true)
     @http.body(input)
     fn edit(id: str, input: Settings) -> str
+
+    @http.post(path: "/preview", public: true)
+    @http.body(input)
+    fn preview(input: Settings) -> str
 }
 
 priv fn accounts_catalog() -> redweft.Catalog fails { redweft.Diagnostic } {
     let api = redweft.Api {
         contract: Accounts.Http.contract(), handler: "accounts.Live", json_bodies: Accounts.json_bodies(),
     }
-    api.catalog(["accounts.edit"])?
+    api.catalog(["accounts.edit", "accounts.preview"])?
+}
+
+test "a body-only tool with no required keys accepts an empty object" {
+    let visible = accounts_catalog()?
+    let action = visible.actions[1]
+    assert action.id == "accounts.preview"
+    assert (try action.input_schema().get("required")) is .Err
+    let invocation = decode(visible, call_for(action, "{}")?)?
+    assert invocation.arguments.is_empty()
+    let value = invocation.decode_body<Settings>()?
+    assert value.name is .None && value.active is .None
 }
 
 test "omitted and null optional fields leave an empty JSON body" {
