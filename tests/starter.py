@@ -65,6 +65,20 @@ def verify(root):
         assert form.method == "get" and form.key == key
         card = form.action + "?" + urlencode({form.key: "Ada & Lin"})
         target = path + "?name=Ada%20%26%20Lin"
+        examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card")]
+        assert cli("examples")["result"] == examples
+        checks = [dict(item, status=200, response_checked=True) for item in examples]
+        assert cli("verify")["result"] == checks
+        for check in checks:
+            assert cli("verify", check["name"])["result"] == [check]
+        assert cli("verify", "missing", code=2)["error"]["code"] == "unknown_example"
+        assert cli("example", "hello")["result"]["body"] == "Hello, Ada & Lin!"
+        html = cli("example", "card")["result"]["body"]
+        assert "Ada &amp; Lin!" in html and f'href="{target}"' in html
+        example_form = CardForm()
+        example_form.feed(html)
+        assert example_form.key == key
+
         stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
         with running(["./build/web"], app) as (port, _):
             for url, status in [(card, 200), (target, 200), (path, 400), (missing, 404), (stale, 200)]:

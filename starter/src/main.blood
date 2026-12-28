@@ -44,8 +44,36 @@ pub fn api() -> redweft.Api {
     redweft.Api { contract: Greetings.Http.contract(), handler: "greet.Handlers", effects: .Some([]) }
 }
 
+priv const EXAMPLE_NAME: str = "Ada & Lin"
+
+priv fn check_hello(reply: http.Response) -> bool {
+    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    body == "Hello, $EXAMPLE_NAME!"
+}
+
+priv fn check_card(reply: http.Response) -> bool {
+    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let key = api().query_name("greetings.card", "name") ?? return false
+    let link = Greetings.Http.Url {}.hello(EXAMPLE_NAME)
+    body.contains("<span>Hello,</span> Ada &amp; Lin!") &&
+        body.contains("name=\"$key\"") && body.contains("href=\"$link\"")
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        redweft.Cli { api: api(), fixture: .Some(request) }.run()?
+        let url = Greetings.Http.Url {}
+        redweft.Cli {
+            api: api(), fixture: .Some(request),
+            examples: [
+                redweft.Example {
+                    name: "hello", operation: "greetings.hello",
+                    target: url.hello(EXAMPLE_NAME), fixture: request, check: .Some(check_hello),
+                },
+                redweft.Example {
+                    name: "card", operation: "greetings.card",
+                    target: url.card(.Some(EXAMPLE_NAME)), fixture: request, check: .Some(check_card),
+                },
+            ],
+        }.run()?
     }
 }
