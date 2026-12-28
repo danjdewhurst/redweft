@@ -1,0 +1,188 @@
+namespace integration.tracker
+
+priv const INIT: str = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}}"#
+priv const READY: str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+priv const META: str = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+priv const AGENT_EDIT: str = "Fix \"Tab\" in café"
+priv const LIST: str = "issues.list"
+priv const NEW: str = "issues.create"
+priv const CHANGE: str = "issues.edit"
+priv const FINISH: str = "issues.close"
+priv const ONE: str = r#"{"id":"1"}"#
+
+priv fn frame(id: u64, method: str, params: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}"
+}
+
+priv fn arguments(id: str = "1", expected: str = FIRST, title: str = AGENT_EDIT) -> str {
+    edit(expected, title).replace("{", "{\"id\":\"$id\",")
+}
+
+priv fn exchange(f: Fixture, role: str, data: str, persistent: bool, ids: Vec<i64>) -> Vec<std.json.Value>
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let args: Vec<str> = if persistent { ["sqlite", f.db.clone(), role.clone()] } else { ["memory", role.clone()] }
+    let output = integration.input(integration.server.command(f.agent, args, f.root), std.bytes.of_str(data))?
+    integration.require(output.status == .Code { code: 0 } && output.stderr.is_empty() && output.stdout.ends_with("\n"), "Agent process output")?
+    let replies: Vec<std.json.Value> = []
+    for line in output.stdout.lines() {
+        let reply = json(line)?
+        integration.require(replies.len() < ids.len(), "Unexpected extra RPC reply")?
+        let id = ids[replies.len()]
+        if id < 0 { integration.require(reply.get_view("id").is_none(), "Parse error carried an ID")? } else { integration.require(reply.get("id")?.as_i64() == .Some(id), "RPC reply ID")? }
+        integration.require(reply.get("jsonrpc")?.as_str() == .Some("2.0"), "JSON-RPC version")?
+        integration.require(reply.get_view("result").is_some() != reply.get_view("error").is_some(), "Expected a result or an error")?
+        replies.push(reply)
+    }
+    integration.require(replies.len() == ids.len(), "Reply count")?
+    replies
+}
+
+// Empty method requests the tool catalog. Keep the last frame unterminated to test EOF.
+priv fn session(f: Fixture, role: str, calls: Vec<(str, str)>, persistent: bool = false) -> Vec<std.json.Value>
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let data = "$INIT\n$READY"
+    let ids: Vec<i64> = [0]
+    for (name, args) in calls {
+        let id = ids.len()
+        let line = if name.is_empty() { frame(id, "tools/list", "{}") }
+            else { frame(id, "tools/call", "{\"name\":\"$name\",\"arguments\":$args}") }
+        data.push("\n$line")
+        ids.push(id.to_i64())
+    }
+    let replies = exchange(f, role, data, persistent, ids)?
+    let init = replies[0].get("result")?
+    integration.require(init.get("protocolVersion")?.as_str() == .Some("2025-11-25"), "Protocol version")?
+    let caps = init.get("capabilities")?
+    if role == "anonymous" { integration.require(caps.encode() == "{}", "Anonymous capabilities")? } else { integration.require(caps.get_view("tools").is_some(), "Tool capabilities")? }
+    let result: Vec<std.json.Value> = []
+    for i in 1..replies.len() { result.push(replies[i].clone()) }
+    result
+}
+
+priv fn catalog(reply: std.json.Value, editor: bool = false) fails { integration.Failure, std.NotFound } {
+    let tools = reply.get("result")?.get("tools")?
+    integration.require(tools.len() == (if editor { 4u64 } else { 1u64 }), "Tool count")?
+    for hidden in ["tracker.Handlers", "tracker.Issues", ".blood", "\"handler\"", "\"source\""] {
+        integration.require(!reply.encode().contains(hidden), "Private metadata in catalog")?
+    }
+    let names = [LIST, NEW, FINISH, CHANGE]
+    let fields: Vec<Vec<str>> = [["state"], ["request_id", "title"], ["id"], ["id", "expected_title", "title"]]
+    for i in 0..tools.len() {
+        let tool = tools.at(i)?
+        integration.require(tool.get("name")?.as_str() == .Some(names[i].clone()), "Tool order")?
+        let schema = tool.get("inputSchema")?
+        integration.require(schema.get("type")?.as_str() == .Some("object"), "Input type")?
+        integration.require(schema.get("additionalProperties")?.as_bool() == .Some(false), "Additional input fields")?
+        let annotations = tool.get("annotations")?
+        integration.require(annotations.get("readOnlyHint")?.as_bool() == .Some(i == 0), "Read-only annotation")?
+        integration.require(annotations.get("idempotentHint")?.as_bool() == .Some(true), "Idempotent annotation")?
+        integration.require(annotations.get("openWorldHint")?.as_bool() == .Some(false), "Open-world annotation")?
+        let props = schema.get("properties")?
+        let .Object { keys, .. } = props else { fail std.NotFound {} }
+        integration.require(keys.len() == fields[i].len(), "Property count")?
+        for j in 0..keys.len() {
+            integration.require(keys[j] == fields[i][j], "Property order")?
+            integration.require(props.get(keys[j])?.get("type")?.as_str() == .Some("string"), "Property type")?
+        }
+        let required = if i == 0 { "[]" } else { std.json.encode(fields[i]) }
+        integration.require(schema.get("required")?.encode() == required, "Required fields")?
+        let output = tool.get("outputSchema")?
+        integration.require(output.get("type")?.as_str() == .Some("object") && output.get("anyOf")?.len() == 2, "Output alternatives")?
+        let success = output.get("anyOf")?.at(0)?
+        let problem = output.get("anyOf")?.at(1)?
+        integration.require(success.get("type")?.as_str() == .Some("object"), "Success shape")?
+        integration.require(problem.get("type")?.as_str() == .Some("object"), "Problem shape")?
+        integration.require(problem.get("required")?.encode() == r#"["code","message"]"#, "Required problem fields")?
+        integration.require(problem.get("properties")?.encode() == r#"{"code":{"type":"string"},"message":{"type":"string"},"field":{"type":["string","null"]}}"#, "Problem schema")?
+        integration.require(problem.get("additionalProperties")?.as_bool() == .Some(false), "Additional problem fields")?
+        if i == 0 {
+            integration.require(success.get("required")?.encode() == r#"["issues"]"#, "List result")?
+            integration.require(success.get("properties")?.get("issues")?.get("type")?.as_str() == .Some("array"), "List item type")?
+        }
+    }
+}
+
+priv fn content(reply: std.json.Value, error: bool = false) -> str fails { integration.Failure, std.Malformed, std.NotFound } {
+    let result = reply.get("result")?
+    integration.require((result.get("isError") ?? .Bool(false)).as_bool() == .Some(error), "Tool error flag")?
+    let items = result.get("content")?
+    integration.require(items.len() == 1, "Content count")?
+    let item = items.at(0)?
+    integration.require(item.get("type")?.as_str() == .Some("text"), "Content media")?
+    let value = result.get("structuredContent")?
+    integration.require(json(item.get("text")?.as_str() ?? "")?.encode() == value.encode(), "Text and structured result differ")?
+    if error {
+        integration.require(value.get("code")?.is_str() && value.get("message")?.is_str(), "Diagnostic types")?
+        if value.get_view("field").is_some() { integration.require(value.get("field")?.is_str() && value.len() == 3, "Field diagnostic keys")? }
+        else { integration.require(value.len() == 2, "Diagnostic keys")? }
+    }
+    value.encode()
+}
+
+priv fn problem(reply: std.json.Value, code: str, key: str = "") fails { integration.Failure, std.Malformed, std.NotFound } {
+    let value = content(reply, true)?
+    integration.require(field(value)? == code, "Expected $code")?
+    if !key.is_empty() { integration.require(field(value, "field")? == key, "Expected field $key")? }
+}
+
+priv fn rpc_error(reply: std.json.Value, code: i64 = -32602) fails { integration.Failure, std.NotFound } {
+    integration.require(reply.get("error")?.get("code")?.as_i64() == .Some(code), "Expected RPC error $code")?
+}
+
+priv fn listing(rows: str) -> str { "{\"issues\":$rows}" }
+
+priv fn discovery(f: Fixture) needs { std.sys.Process, std.sys.Fs } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let invalid: Vec<Vec<str>> = [[], ["memory"], ["unknown", "reader"], ["memory", "admin"],
+        ["sqlite", "", "reader"], ["sqlite", "reader"], ["sqlite", "db", "admin"]]
+    for args in invalid {
+        let out = std.sys.Process.run_status(integration.server.command(f.agent, args, f.root))?
+        assert out.status == .Code { code: 2 } && out.stdout.is_empty() && !out.stderr.trim().is_empty()
+    }
+    let example = std.sys.Fs.read_text("examples/tracker/reader.jsonl")?
+    let readme = exchange(f, "reader", example, false, [1, 2, 3])?
+    catalog(readme[1])?
+    let closed = listing("[${issue(2, SECOND, "closed")}]")
+    assert content(readme[2])? == closed
+    let anonymous = session(f, "anonymous", [("", ""), (LIST, "{}"), (FINISH, ONE), (NEW, draft()), (CHANGE, arguments())])?
+    for reply in anonymous { rpc_error(reply, -32601)? }
+    let read = session(f, "reader", [("", ""), (FINISH, ONE), (LIST, "{}"), (LIST, r#"{"state":"open"}"#), (LIST, r#"{"state":"closed"}"#)])?
+    catalog(read[0])?
+    rpc_error(read[1])?
+    assert content(read[2])? == listing(issues()) && content(read[3])? == listing("[${issue(1, FIRST)}]") && content(read[4])? == closed
+    let params = "{\"_meta\":$META}"
+    let discover = frame(1, "server/discover", params)
+    let tools = frame(2, "tools/list", params)
+    let modern = exchange(f, "reader", "$discover\n$tools", false, [1, 2])?
+    let info = modern[0].get("result")?
+    assert info.get("supportedVersions")?.encode().contains("\"2026-07-28\"") && info.get("capabilities")?.get_view("tools").is_some()
+    catalog(modern[1])?
+    let good = frame(1, "tools/call", r#"{"name":"issues.list","arguments":{}}"#)
+    let recover = exchange(f, "reader", "$INIT\n$READY\n{\n$good", false, [0, -1, 1])?
+    rpc_error(recover[1], -32700)?
+    assert content(recover[2])? == listing(issues())
+}
+
+priv fn memory(f: Fixture) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let close = session(f, "editor", [("", ""), (FINISH, ONE), (FINISH, ONE), (LIST, "{}")])?
+    catalog(close[0], true)?
+    assert content(close[1])? == CHANGED && content(close[2])? == SAME && content(close[3])? == listing(issues(FIRST, "closed"))
+    assert content(session(f, "editor", [(LIST, "{}")])?[0])? == listing(issues())
+    let malformed = session(f, "editor", [(FINISH, "[]"), (FINISH, "{}"), (FINISH, r#"{"id":"1","extra":true}"#),
+        (FINISH, r#"{"id":1}"#), (FINISH, r#"{"id":null}"#), (LIST, r#"{"state":null}"#),
+        (FINISH, r#"{"id":"1","id":"1"}"#), (LIST, "{}")])?
+    for i in 0..7 { rpc_error(malformed[i])? }
+    assert content(malformed[7])? == listing(issues())
+    let errors = session(f, "editor", [(LIST, r#"{"state":"bad-state-marker"}"#), (FINISH, r#"{"id":"01"}"#),
+        (FINISH, r#"{"id":"42"}"#), (LIST, "{}")])?
+    assert !errors[0].encode().contains("bad-state-marker")
+    problem(errors[0], "invalid_field", "state")?
+    problem(errors[1], "invalid_field", "id")?
+    problem(errors[2], "issue_not_found")?
+    assert content(errors[3])? == listing(issues())
+    let add = session(f, "editor", [(NEW, draft("a", "A")), (NEW, draft("a", "A")), (LIST, "{}")])?
+    assert content(add[0])? == MADE && content(add[1])? == MADE && content(add[2])? == listing(issues(FIRST, "open", "A"))
+    let edited = session(f, "editor", [(CHANGE, arguments("1", FIRST, " $AGENT_EDIT ")), (CHANGE, arguments()),
+        (CHANGE, arguments("1", FIRST, "Other")), (LIST, "{}")])?
+    assert content(edited[0])? == CHANGED && content(edited[1])? == SAME && content(edited[3])? == listing(issues(AGENT_EDIT))
+    problem(edited[2], "title_conflict")?
+}

@@ -1,0 +1,204 @@
+namespace integration.guide
+
+priv struct Install { info: std.json.Value, locked: str, output: Vec<str> }
+
+priv fn install(mut p: Project, root: str, guide: str, name: str) -> Install
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let scripts = blocks(guide, "sh")?
+    assert scripts.len() == 1
+    let output: Vec<str> = []
+    let info = std.json.Value.Null
+    let locked = ""
+    for line in scripts[0].lines() {
+        if line == "unset BLOOD_OFFLINE" { p.offline = false; continue }
+        if line == "export BLOOD_OFFLINE=1" { p.offline = true; continue }
+        let args = command(line, "./greet")
+        let text = p.run(args)?
+        if line == "blood pkg lock" {
+            // Recreate a clean checkout with only the sources and lock.
+            let copy = "$root/$name"
+            std.sys.Fs.make_dir_all(copy)?
+            integration.project(p.path, copy)?
+            locked = std.sys.Fs.read_text("${p.path}/package.lock")?
+            p.path = copy
+            p.cache = "$root/$name-cache"
+        }
+        if args[0] == "./greet" { output.push(text.clone()) }
+        if line.starts_with("blood pkg info $name ") { info = std.json.Value.parse(text)? }
+    }
+    assert p.offline && !locked.is_empty() && std.sys.Fs.read_text("${p.path}/package.lock")? == locked
+    let source = info.get("source")?
+    assert source.get("kind")?.as_str() == .Some("git")
+    let version = info.get("version")?.as_str() ?? ""
+    let tag = source.get("tag")?.as_str() ?? ""
+    let commit = source.get("commit")?.as_str() ?? ""
+    assert tag == "v$version"
+    let count = 0u64
+    for dep in locked.split("LockedDep {") {
+        if dep.contains("name: \"$name\"") {
+            assert dep.contains("version: \"$version\"") && dep.contains("ref: \"refs/tags/$tag\"")
+            assert dep.contains("commit: \"$commit\"")
+            count += 1
+        }
+    }
+    assert count == 1
+    Install { info, locked, output }
+}
+
+priv fn check_session(p: Project, sample: str, key: str, rejected: str)
+    needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.json.Bad, integration.Failure, NotFound } {
+    let lines = sample.lines()
+    let call = std.json.Value.parse(lines[lines.len() - 1])?.encode()
+    let args = call.split_once("\"arguments\":")?.before
+    let bad = args.replace("\"id\":3", "\"id\":4")
+    bad.push("\"arguments\":$rejected}}")
+    let retry = call.replace("\"id\":3", "\"id\":5")
+    let output = p.run(["./greet-agent"], 0, "$sample$bad\n$retry\n")?
+    let replies: Vec<std.json.Value> = []
+    for line in output.lines() {
+        let reply = std.json.Value.parse(line)?
+        assert reply.get("id")?.as_u64() == .Some(replies.len() + 1)
+        replies.push(move reply)
+    }
+    assert replies.len() == 5
+    assert replies[0].get("result")?.get("serverInfo")?.get("name")?.as_str() == .Some("greet")
+    let tools = replies[1].get("result")?.get("tools")?
+    assert tools.len() == 1 && tools.at(0)?.get("name")?.as_str() == .Some("greetings.hello")
+    let schema = tools.at(0)?.get("inputSchema")?
+    assert schema.get("properties")?.encode() == "{\"$key\":{\"type\":\"string\"}}"
+    assert schema.get("required")?.encode() == "[\"$key\"]"
+    let content = replies[2].get("result")?.get("content")?
+    assert content.encode() == r#"[{"type":"text","text":"Hello, Ada!"}]"#
+    assert replies[3].get("error")?.get("code")?.encode() == "-32602"
+    assert replies[4].get("result")?.get("content")? == content
+}
+
+priv fn rebuild(p: Project, text: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, integration.Failure } {
+    std.sys.write_text("${p.path}/src/main.blood", text)?
+    let _ = p.run(["blood", "test", "--frozen"])?
+    let _ = p.run(["blood", "build", "greet.main", "--frozen", "-o", "./greet"])?
+}
+
+priv fn check_route(p: Project, installed: Install, source: str) -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let out = installed.output
+    assert out.len() == 7
+    verification(out[6], "hello", "greetings.hello")?
+    assert out[0].contains("GET /hello") && out[0].contains("greetings.hello")
+    assert out[1] == out[2] && out[2].contains("greet.Handlers") && out[2].lines().contains("query  name  str  required")
+    assert p.run(["blood", "show", "greet.Handlers"])?.contains("fn hello(")
+    assert out[4] == "HTTP 200\nHello, Ada!\n"
+    assert result(out[5])?.get("status")?.encode() == "400"
+    let routes = p.cli(["routes"])?
+    let route = routes.at(0)?
+    assert routes.len() == 1 && route.get("id")?.as_str() == .Some("greetings.hello")
+    let fields = route.get("inputs")?
+    let field = fields.at(0)?
+    assert fields.len() == 1 && field.get("location")?.as_str() == .Some("query")
+    assert field.get("name")?.as_str() == .Some("name") && field.get("required")?.as_bool() == .Some(true)
+    assert p.cli(["inspect", "greetings.hello"])? == route
+    assert p.cli(["routes", "--unchecked"])?.encode() == "[]"
+    p.location(result(out[3])?, route)?
+
+    for (name, file) in [("cards", "json-example.md"), ("forms", "form-example.md")] {
+        preview(p, name, std.sys.Fs.read_text("docs/$file")?)?
+        assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
+    }
+    joined(p)?
+    assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
+    body_guide(p)?
+    assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
+
+    let renamed = source.replace("/hello", "/welcome")
+    rebuild(p, renamed)?
+    let moved = p.cli(["match", "GET", "/welcome"])?
+    assert moved.encode() == route.encode().replace("\"path\":\"/hello\"", "\"path\":\"/welcome\"")
+    assert p.cli(["inspect", "greetings.hello"])? == moved
+    assert p.cli(["routes", "--unchecked"])?.encode() == "[]"
+    p.location(p.cli(["locate", "--operation", "greetings.hello"])?, moved)?
+    let gone = p.cli(["match", "GET", "/hello"], 2)?
+    assert gone.get("code")?.as_str() == .Some("unknown_route")
+    let args = std.json.decode<Vec<str>>(gone.get("next_args")?.encode())?
+    assert args == ["routes", "--json"]
+    assert p.cli(args)?.encode() == "[${moved.encode()}]"
+    assert p.run(["./greet", "request", "GET", "/hello"])?.lines()[0] == "HTTP 404"
+    assert p.cli(["request", "GET", "/hello"])?.get("status")?.encode() == "404"
+    assert p.run(["./greet", "request", "GET", "/welcome?name=Ada"])? == out[4]
+    assert p.run(["./greet", "verify", "hello", "--json"])? == out[6]
+    assert p.run(["./greet", "verify", "--operation", "greetings.hello", "--json"])? == out[6]
+
+    let declaration = r#"@http.get(path: "/welcome", public: true)"#
+    let alias = renamed.replace(declaration, "$declaration\n    @http.query_params(name: \"display-name\")")
+    let edited = alias.replace("?name=Ada", "?display-name=Ada").replace("\"name\"", "\"display-name\"")
+    rebuild(p, edited)?
+    let update = p.cli(["match", "GET", "/welcome"])?
+    let expected = field.encode().replace("\"name\":\"name\"", "\"name\":\"display-name\"").replace("}", ",\"parameter\":\"name\"}")
+    assert update.encode() == moved.encode().replace(field.encode(), expected)
+    assert p.run(["./greet", "request", "GET", "/welcome?display-name=Ada"])? == out[4]
+    assert p.run(["./greet", "verify", "--operation", "greetings.hello", "--json"])? == out[6]
+    assert p.cli(["request", "GET", "/welcome?name=Ada"])?.get("status")?.encode() == "400"
+    wrong_greeting(p, "${p.path}/src/main.blood", "greet.main", "hello", r#"Hello, $name!"#)?
+    let _ = p.run(["blood", "test", "--frozen", "-k", "run the registered greeting"], 1, "", "unexpected_response  hello (greetings.hello)")?
+    assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
+    edited
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    provide { std.sys.Host } {
+        try {
+            let dir = std.r#test.TempDir.with_prefix("greet-")?
+            defer std.r#test.TempDir.close(move dir)?
+            let markdown = std.sys.Fs.read_text("docs/start.md")?
+            let snippets = blocks(markdown, "blood")?
+            assert snippets.len() == 2
+            let p = Project { path: dir.join("project")? }
+            std.sys.Fs.make_dir_all("${p.path}/src")?
+            std.sys.write_text("${p.path}/package.blood", snippets[0])?
+            std.sys.write_text("${p.path}/src/main.blood", snippets[1])?
+            let installed = install(mut p, dir.path(), markdown, "redweft")?
+            let tag = installed.info.get("source")?.get("tag")?.as_str() ?? ""
+            assert markdown.contains("https://github.com/danjdewhurst/redweft/releases/tag/$tag)")
+            for name in ["mcp", "mcp.stdio", "jsonrpc", "redweft.mcp"] { assert !installed.locked.contains("name: \"$name\"") }
+            let edited = check_route(p, installed, snippets[1])?
+
+            // Start the optional tool guide from the original route, then repeat the edit.
+            let guide = std.sys.Fs.read_text("docs/greeting-tool.md")?
+            let adapter = blocks(guide, "blood")?
+            let samples = blocks(guide, "jsonl")?
+            assert adapter.len() == 2 && samples.len() == 1
+            let deps = "    deps: [\n"
+            std.sys.write_text("${p.path}/package.blood", snippets[0].replace(deps, "$deps${adapter[0]}"))?
+            std.sys.write_text("${p.path}/src/main.blood", snippets[1])?
+            std.sys.write_text("${p.path}/src/agent.blood", adapter[1])?
+            let updated = install(mut p, dir.path(), guide, "redweft.mcp")?
+            for info in [p.info("redweft")?, updated.info.clone()] {
+                assert info.get("source")?.get("tag")?.as_str() == .Some(tag.clone())
+                assert info.get("source")?.get("commit")? == installed.info.get("source")?.get("commit")?
+            }
+            check_session(p, samples[0], "name", "{}")?
+            let build: Vec<str> = ["blood", "build", "greet.agent.main", "--dev", "--frozen", "-o", "./greet-agent"]
+            std.sys.write_text("${p.path}/src/main.blood", edited)?
+            let _ = p.run(["blood", "test", "--frozen"])?
+            let _ = p.run(build)?
+            check_session(p, samples[0].replace("\"name\":\"Ada\"", "\"display-name\":\"Ada\""), "display-name", r#"{"name":"Ada"}"#)?
+
+            // The path parameter is valid HTTP, but incompatible with the query binding.
+            let path_input = snippets[1].replace("path: \"/hello\"", "path: \"/hello/{name}\"")
+            std.sys.write_text("${p.path}/src/main.blood", path_input)?
+            let _ = p.run(build)?
+            assert p.run(["./greet-agent"], 1, samples[0], "unsupported_tool  ")?.is_empty()
+            assert std.sys.Fs.read_text("${p.path}/package.lock")? == updated.locked
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

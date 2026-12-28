@@ -1,0 +1,113 @@
+namespace integration.rename
+
+// This grader covers the single form in the pinned greeting template.
+priv fn element(page: str, tag: str) -> Map<str, str> fails { integration.Failure } {
+    let parts = page.split("<$tag ")
+    integration.require(parts.len() == 2, "Expected one $tag element")?
+    integration.attributes(parts[1].split(">")[0])?
+}
+
+priv fn attr(tag: Map<str, str>, name: str) -> str fails { integration.Failure } {
+    tag.get(name) ?? fail integration.Failure { message: "Expected $name in the greeting template" }
+}
+
+priv fn heading(page: str) -> str fails { integration.Failure } {
+    let parts = page.split("<h1>")
+    integration.require(parts.len() == 2, "Expected one greeting")?
+    html.decode_entities(parts[1].split("</h1>")[0])
+}
+
+priv fn get(root: str, path: str, status: u64 = 200) -> std.json.Value
+    needs { std.sys.Process } fails { std.json.Bad, NotFound, integration.Failure, std.sys.IoError } {
+    let cmd = integration.server.command("$root/probe", ["request", "GET", path.clone(), "--json"], root)
+    let output = std.sys.Process.run_status(cmd)?
+    assert output.status == (.Code { code: 0 })
+    integration.require(output.stderr.is_empty(), "Unexpected greeting diagnostic")?
+    let reply = integration.guide.result(output.stdout)?
+    integration.require(reply.get("status")?.as_u64() == .Some(status), "Unexpected status for $path")?
+    reply.get("body")?
+}
+
+priv fn page(root: str, path: str) -> str
+    needs { std.sys.Process } fails { std.json.Bad, NotFound, integration.Failure, std.sys.IoError } {
+    get(root, path)?.as_str() ?? fail NotFound {}
+}
+
+priv fn grade(root: str, key: str)
+    needs { std.sys.Process } fails { std.json.Bad, NotFound, integration.Failure, std.sys.IoError } {
+    let cmd = integration.server.command("$root/probe", ["match", "GET", "/", "--json"], root)
+    let output = std.sys.Process.run_status(cmd)?
+    assert output.status == (.Code { code: 0 })
+    assert output.stderr.is_empty()
+    let op = integration.guide.result(output.stdout)?
+    assert op.get("id")?.as_str() == .Some("greetings.card")
+    let fields = op.get("inputs")?
+    assert fields.len() == 1
+    let field = fields.at(0)?
+    assert field.get("name")?.as_str() == .Some(key.clone())
+    assert field.get("parameter")?.as_str() == .Some("name") && field.get("required")?.as_bool() == .Some(false)
+    let card = page(root, "/")?
+    let form = element(card, "form")?
+    let action = attr(form, "action")?
+    assert action == "/" && std.text.ascii_lower_str(form.get("method") ?? "get") == "get"
+    let input = element(card, "input")?
+    assert card.split("<form ")[1].split("</form>")[0].contains("<input ")
+    let kind = std.text.ascii_lower_str(input.get("type") ?? "")
+    assert kind == "" || kind == "text"
+    for name in ["readonly", "disabled", "hidden", "form"] {
+        assert !input.contains(name)
+    }
+    let id = attr(input, "id")?
+    assert !id.is_empty() && attr(element(card, "label")?, "for")? == id
+    let wire = attr(input, "name")?
+    assert wire == key
+    let value = "  Ada & \"Lin\"  "
+    let target = "$action?$wire="
+    std.url.encode_form(mut target, value)
+    let reply = page(root, target)?
+    assert heading(reply)? == "Hello, Ada & \"Lin\"!"
+    assert attr(element(reply, "input")?, "value")? == value
+    assert page(root, attr(element(reply, "a")?, "href")?)? == heading(reply)?
+    assert heading(page(root, "/?$key=Bea")?)? == "Hello, Bea!"
+    for query in ["", "?name=Ada", "?$key=++"] { assert heading(page(root, "/$query")?)? == "Hello, world!" }
+    if key != "recipient-name" { assert heading(page(root, "/?recipient-name=Bea")?)? == "Hello, world!" }
+    for name in ["Bo", "AAAAAAAAAAAAAAAAAAAAA"] { assert page(root, "/hello?name=$name")? == "Hello, $name!" }
+    let _ = get(root, "/hello?$key=Bo", 400)?
+    let limit = "éééééééééé"
+    let encoded = ""
+    std.url.encode_form(mut encoded, limit)
+    assert heading(page(root, "/?$key=$encoded")?)? == "Hello, $limit!"
+    let problem = get(root, "/?$key=+$encoded", 400)?
+    assert problem.len() == 3 && problem.get("field")?.as_str() == .Some(key.clone())
+    assert problem.get("code")?.as_str() == .Some("invalid_field")
+    assert problem.get("message")?.as_str() == .Some("Use at most 20 UTF-8 bytes.")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound } {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            integration.require(args.len() == 1 || (args.len() == 2 && args[1] == "--rename-again"), "Expected PROJECT [--rename-again]")?
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close(move dir)?
+            let root = dir.path()
+            integration.project(args[0], root)?
+            let key = "recipient-name"
+            if args.len() == 2 {
+                key = "guest-label"
+                let annotation = r#"@http.query_params(name: "recipient-name")"#
+                assert std.sys.Fs.read_text("$root/src/main.blood")?.split(annotation).len() == 2
+                integration.replace(root, "src/main.blood", annotation, annotation.replace("recipient-name", key))?
+            } else { integration.verify(root)? }
+            integration.build(root, "greet.main", "probe")?
+            grade(root, key)?
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

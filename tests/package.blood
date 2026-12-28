@@ -1,0 +1,7 @@
+Package {
+    name: "integration"
+    deps: [
+        Dep { name: "process_test", caps: [.Process], allow_ffi: true }
+        Dep { name: "html", source: .Blood, caps: [] }
+    ]
+}

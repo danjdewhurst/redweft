@@ -1,0 +1,199 @@
+namespace integration.tracker
+
+priv const FIRST: str = "Fix keyboard navigation"
+priv const SECOND: str = "Update the handbook"
+priv const KEY: str = "Draft_1-a"
+priv const ADD: str = "Add filters"
+priv const EDIT: str = "Fix shortcuts"
+priv const CREATE: str = "/board/issues"
+priv const BOARD: str = "/board/1/edit"
+priv const TITLE: str = "/issues/1/title"
+priv const CLOSE: str = "/issues/1/close"
+priv const FORM: str = "application/x-www-form-urlencoded"
+priv const JSON: str = "application/json"
+
+priv struct Fixture { binary: str, agent: str, root: str, db: str }
+
+priv fn fixture(dir: std.r#test.TempDir, binary: str, agent: str = "") -> Fixture fails { std.sys.IoError } {
+    Fixture { binary: binary.clone(), agent: agent.clone(), root: dir.path(), db: dir.join("tracker.db")? }
+}
+
+priv fn invoke(f: Fixture, args: Vec<str>, code: u8 = 0) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let reply = std.sys.Process.run_status(integration.server.command(f.binary, args, f.root))?
+    integration.require(reply.status == .Code { code } && reply.stdout.is_empty(), "Tracker exit or stdout")?
+    if code == 0 { integration.require(reply.stderr.is_empty(), "Unexpected stderr")? } else { integration.require(!reply.stderr.trim().is_empty(), "Missing diagnostic")? }
+}
+
+priv fn seed(f: Fixture) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    invoke(f, ["migrate", f.db.clone()])?
+    invoke(f, ["seed", f.db.clone()])?
+}
+
+// Use SQLite itself to verify files produced by Blood's independent bsqlite implementation.
+// A private HOME and -init suppress the developer's SQLite configuration.
+priv fn sqlite(f: Fixture, readonly: bool) -> std.sys.Command {
+    let args: Vec<str> = ["-batch", "-bail", "-init", "/dev/null"]
+    if readonly { args.push("-readonly") }
+    args.push(f.db.clone())
+    integration.server.command("sqlite3", args, f.root)
+}
+
+priv fn sql(f: Fixture, script: str, readonly: bool = false, constraint: bool = false) -> str
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let out = integration.input(sqlite(f, readonly), std.bytes.of_str("$script\n"))?
+    if constraint {
+        integration.require(out.status != .Code { code: 0 } && out.stderr.contains("UNIQUE constraint failed"), "Receipt uniqueness")?
+    } else {
+        integration.require(out.status == .Code { code: 0 } && out.stderr.is_empty(), "SQLite command")?
+    }
+    out.stdout
+}
+
+priv fn legacy(f: Fixture) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let _ = sql(f, r#"PRAGMA application_id=1381451348;
+PRAGMA user_version=1;
+CREATE TABLE issues(id INTEGER PRIMARY KEY CHECK(id>0), title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','closed')));
+CREATE TABLE closed_events(issue_id INTEGER PRIMARY KEY REFERENCES issues(id));
+INSERT INTO issues VALUES(8,'Archived','closed'),(13,'Pending','open');
+INSERT INTO closed_events VALUES(8);"#)?
+}
+
+priv fn lock(f: Fixture, reader: bool = false) -> std.sys.IoChild
+    needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let child = std.sys.spawn_io(sqlite(f, false), std.sys.SpawnOptions.piped())?
+    errdefer child.abort()
+    let statement = if reader { "BEGIN; SELECT count(*) FROM issues;" } else { "BEGIN IMMEDIATE; SELECT 2;" }
+    child.write_all("$statement\n")?
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 2 {
+        if child.read_stdout_within(mut bytes, 5000000000)? == 0 { fail std.Malformed { at: 0 } }
+    }
+    if bytes.to_str()? != "2\n" { fail std.Malformed { at: 0 } }
+    move child
+}
+
+priv fn unlock(move child: std.sys.IoChild) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let out = child.close()?
+    integration.require(out.status == .Code { code: 0 } && out.stderr.is_empty(), "SQLite lock release")?
+}
+
+priv fn issue(id: u64, title: str, state: str = "open") -> str {
+    "{\"id\":$id,\"title\":${std.json.encode(title)},\"state\":${std.json.encode(state)}}"
+}
+
+priv fn issues(title: str = FIRST, state: str = "open", third: str = "", third_state: str = "open") -> str {
+    let tail = if third.is_empty() { "" } else { ",${issue(3, third, third_state)}" }
+    "[${issue(1, title, state)},${issue(2, SECOND, "closed")}$tail]"
+}
+
+priv fn receipt(key: str = KEY, title: str = ADD) -> str {
+    "[[${std.json.encode(key)},3,${std.json.encode(title)}]]"
+}
+
+priv fn store(f: Fixture, expected: str = "", events: str = "[]", receipts: str = "[]")
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let result = sql(f, r#"PRAGMA integrity_check;
+PRAGMA foreign_key_check;
+PRAGMA user_version;
+PRAGMA application_id;
+SELECT json_group_array(json_object('id',id,'title',title,'state',state)) FROM (SELECT * FROM issues ORDER BY id);
+SELECT json_group_array(issue_id) FROM (SELECT * FROM closed_events ORDER BY issue_id);
+SELECT json_group_array(json_array(request_id,issue_id,title)) FROM (SELECT * FROM create_receipts ORDER BY request_id);"#, true)?
+    let rows = if expected.is_empty() { issues() } else { expected.clone() }
+    integration.require(result == "ok\n2\n1381451348\n$rows\n$events\n$receipts\n", "SQLite integrity, version or rows")?
+}
+
+priv fn created(f: Fixture, key: str = KEY, title: str = ADD, closed: bool = false)
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let state = if closed { "closed" } else { "open" }
+    store(f, issues(FIRST, "open", title, state), if closed { "[3]" } else { "[]" }, receipt(key, title))?
+}
+
+priv fn serve(f: Fixture, role: str = "editor") -> integration.server.Server
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    integration.server.start(f.binary, ["serve", f.db.clone(), role.clone()], f.root)?
+}
+
+priv fn json(body: str) -> std.json.Value fails { std.Malformed } {
+    std.json.Value.parse(body) ?? fail std.Malformed { at: 0 }
+}
+
+priv fn field(body: str, key: str = "code") -> str fails { std.Malformed } {
+    (json(body)?.get(key) ?? .Null).as_str() ?? ""
+}
+
+priv fn headers(s: integration.server.Server, media: str = "") -> str {
+    let extra = if media.is_empty() { "" } else { "Content-Type: $media\r\n" }
+    "Origin: ${s.origin}\r\n$extra"
+}
+
+priv fn post(s: integration.server.Server, path: str, status: u64, body: str = "", media: str = "", location: str = "") -> str
+    needs { std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let reply = integration.server.request(s, "POST", path, status, headers(s, media), body, location)?
+    if media == FORM && (status == 400 || status == 503 || (path != CREATE && (status == 403 || status == 404 || status == 409))) {
+        integration.require(reply.header("Content-Type").split(";")[0] == "text/html", "$path expected HTML")?
+    }
+    reply.body
+}
+
+priv fn draft(key: str = KEY, title: str = ADD) -> str {
+    "{\"request_id\":${std.json.encode(key)},\"title\":${std.json.encode(title)}}"
+}
+
+priv fn edit(original: str = FIRST, title: str = EDIT) -> str {
+    "{\"expected_title\":${std.json.encode(original)},\"title\":${std.json.encode(title)}}"
+}
+
+priv fn form(value: str, title: str, key: str = "request-id") -> str {
+    let result = "$key="
+    std.enc.push_percent(mut result, value, .Form)
+    result.push("&title=")
+    std.enc.push_percent(mut result, title, .Form)
+    result
+}
+
+priv fn lose(s: integration.server.Server, path: str, body: str, media: str, wait: bool = true)
+    needs { std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError } {
+    let fd = integration.server.connect(s)?
+    defer std.sys.Net.close_quiet(move fd)
+    integration.server.send(fd, s, "POST", path, headers(s, media), body)?
+    if wait {
+        let bytes = std.bytes.Bytes.new()
+        integration.server.read(fd, mut bytes, 1)?
+        integration.require(bytes.len() == 1, "No response before disconnect")?
+    }
+}
+
+priv fn form_key(page: str, title: str = "", path: str = CREATE) -> str fails { integration.Failure, std.Malformed } {
+    let bad = std.Malformed { at: 0 }
+    let key = if path == CREATE { "request-id" } else { "expected-title" }
+    let found: Vec<str> = []
+    for part in page.split("<form ") {
+        let form = part.split_once("</form>") ?? continue
+        let attrs = form.before.split_once(">") ?? fail bad
+        let fields = integration.attributes(attrs.before)?
+        if (fields.get("action") ?? "") != path { continue }
+        integration.require((fields.get("method") ?? "") == "post", "Form method")?
+        let inputs = attrs.after.split("<input ")
+        integration.require(inputs.len() == 3, "Form control count")?
+        let values = Map.new<str, str>()
+        for i in 1..inputs.len() {
+            let tag = (inputs[i].split_once(">") ?? fail bad).before
+            let input = integration.attributes(tag)?
+            integration.require(!input.contains("disabled"), "Disabled input")?
+            let name = input.get("name") ?? fail bad
+            let value = input.get("value") ?? fail bad
+            if name == "title" {
+                integration.require((input.get("type") ?? "") == "text" && !input.contains("readonly"), "Editable title")?
+            } else {
+                integration.require(name == key && (input.get("type") ?? "") == "hidden", "Hidden field")?
+            }
+            values.insert(name, value)
+        }
+        integration.require((values.get("title") ?? fail bad) == title, "Title value")?
+        found.push(values.get(key) ?? fail bad)
+    }
+    integration.require(found.len() == 1, "Matching form count")?
+    if path == CREATE { integration.require(found[0].len() == 32 && std.enc.is_lower_hex(found[0]), "Request ID format")? }
+    found[0].clone()
+}

@@ -105,23 +105,32 @@ Each application builds its own executable. Inspection needs no fixture provider
 
 ## Tests
 
-After the first fetch you can work offline. The CLI and tracker tests use the Python 3 standard library.
+After the first fetch you can work offline. The Linux integration tests use [Blood process fixtures](tests/process/README.md) for terminal input and broken pipes. Install the SQLite CLI (`sqlite3` with JSON support) for independent database checks.
 
 ```sh
 export BLOOD_OFFLINE=1
 blood check --frozen
 blood lint --frozen
 blood test --frozen
-python3 tests/cli.py
-python3 -B tests/desk.py
-python3 -B tests/postcards.py
+blood build integration.cli.main --dev --frozen -o ./build/cli-tests
+for suite in tracker mounts notes desk postcards; do
+  ./build/cli-tests "$suite" || exit 1
+done
 blood build tracker.local.main --dev --frozen -o ./build/tracker
-python3 tests/tracker.py ./build/tracker
+blood run integration.tracker.main --dev --frozen -- ./build/tracker
 blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
-python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
+blood run integration.agent.main --dev --frozen -- ./build/tracker-agent ./build/tracker
 ```
 
-The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) create, edit and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/src/cli/tracker.blood) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/src/tracker_main.blood) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/src/agent.blood) create, edit and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
+
+The [standalone guide](tests/src/guide.blood) and [starter](tests/src/starter.blood) also check installation from the published packages. Run these separately with network access.
+
+```sh
+unset BLOOD_OFFLINE
+blood run integration.guide.main --dev --frozen
+blood run integration.starter.main --dev --frozen
+```
 
 ## Contributing
 

@@ -1,0 +1,71 @@
+namespace integration.trial
+
+priv fn prepare(root: str, name: str, tool: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let source = "experiments/$name"
+    std.sys.Fs.create_dir_mode(root, 0o700)?
+    std.sys.Fs.make_dir_all("$root/src")?
+    let files: Vec<str> = if name == "priority" { ["issues.blood"] } else { ["app.blood", "archive.blood", "data.blood", "inbox.blood"] }
+    for file in files { std.sys.Fs.write("$root/src/$file", std.sys.Fs.read("$source/$file")?)? }
+    let guide = std.sys.Fs.read_text("$source/guide.md")?
+    let dep = ""
+    if tool {
+        let tag = if name == "priority" { "v0.1.0-alpha.2" } else { "v0.1.0-alpha.4" }
+        dep = r#"        Dep {
+            name: "redweft"
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "TAG", path: "redweft" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+"#.replace("TAG", tag)
+        std.sys.Fs.write("$root/src/tool.blood", std.sys.Fs.read("$source/tool.blood")?)?
+        guide.push("\n")
+        guide.push(std.sys.Fs.read_text("$source/commands.md")?)
+    }
+    std.sys.write_text("$root/README.md", guide)?
+    std.sys.write_text("$root/package.blood", r#"Package {
+    name: "desk"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+EXTRA    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+"#.replace("EXTRA", dep))?
+    let _ = integration.run(root, "blood", ["pkg", "lock"], 0)?
+    integration.verify(root)?
+    if tool { integration.build(root, "desk.main", "build/desk")? }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            let offset = if args.len() == 4 && args[0] == "--case" { 2u64 } else { 0u64 }
+            let name = if offset == 0 { "priority" } else { args[1].clone() }
+            integration.require(args.len() == offset + 2 && (name == "priority" || name == "inbox") &&
+                (args[offset] == "grade" || args[offset] == "blood" || args[offset] == "redweft"), "Expected [--case priority|inbox] blood|redweft|grade DIRECTORY")?
+            let root = args[offset + 1]
+            if args[offset] == "grade" {
+                let dir = std.r#test.TempDir.new()?
+                defer std.r#test.TempDir.close(move dir)?
+                let check = dir.path()
+                integration.project(root, check)?
+                let n = 0u64
+                while std.sys.Fs.exists("$check/src/acceptance_${n}_tests.blood")? { n += 1 }
+                std.sys.Fs.write("$check/src/acceptance_${n}_tests.blood", std.sys.Fs.read("experiments/$name/acceptance.blood")?)?
+                integration.verify(check)?
+            } else { prepare(root, name, args[offset] == "redweft")? }
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

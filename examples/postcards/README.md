@@ -33,4 +33,4 @@ Keep both keys in the request. An empty string reaches the validator. If you omi
 
 Change `@http.Query(name: "to")` to `@http.Query(name: "guest")` in [the draft](src/main.blood). Rebuild both executables. Restart the server. The browser now submits `guest`, the [CLI examples](src/cli.blood) still pass and the JSON client still sends `recipient`. The validator refers to the Blood member `recipient_name` throughout.
 
-[Run the regression tests](../../tests/postcards.py) with `python3 -B tests/postcards.py` on an unchanged checkout. They make this edit in a temporary copy. See [how to report several field errors](../../docs/cli.md#report-several-field-errors) in your own handler.
+[Run the regression tests](../../tests/src/cli/postcards.blood) with `blood run integration.cli.main --dev --frozen -- postcards` on an unchanged checkout. They make this edit in a temporary copy. See [how to report several field errors](../../docs/cli.md#report-several-field-errors) in your own handler.

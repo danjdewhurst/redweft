@@ -1,0 +1,26 @@
+namespace process_test
+
+test "wrapping preserves literal arguments and the outer process budget" {
+    provide { std.sys.Host } {
+        let command = std.sys.command("./a program")
+        command.cwd = "/work dir"
+        command.env = .Some(["HOME=/work dir"])
+        command.timeout_ns = 5000000000
+        command.args = ["", "two words", "a&b", "*", "quote'\""]
+        let wrapped = wrap(command, .TerminalInput)?
+        assert wrapped.program == std.sys.Process.self_path()?
+        assert wrapped.args == ["--process-test-child", "terminal", "./a program", "", "two words", "a&b", "*", "quote'\""]
+        assert wrapped.cwd == command.cwd && wrapped.env == command.env
+        assert wrapped.timeout_ns == command.timeout_ns
+        assert wrapped.stdout == command.stdout && wrapped.stderr == command.stderr
+    }
+}
+
+test "only launcher calls select a descriptor fixture" {
+    provide { std.sys.Host, Posix } {
+        assert dispatch([])?.is_none()
+        assert dispatch(["tracker"])?.is_none()
+        assert dispatch(["--process-test-child", "broken"])? == .Some(125)
+        assert dispatch(["--process-test-child", "other", "unused"])? == .Some(125)
+    }
+}

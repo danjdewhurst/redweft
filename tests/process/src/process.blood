@@ -1,0 +1,77 @@
+namespace process_test
+
+/// Linux process fixtures. Only the launcher changes its own descriptors.
+@derive(Copy)
+pub enum Mode { TerminalInput, DirectoryInput, BrokenOutput }
+
+priv const FLAG: str = "--process-test-child"
+
+/// Keep the original arguments, cwd, environment, captures and timeout.
+pub fn wrap(cmd: std.sys.Command, mode: Mode) -> std.sys.Command
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let kind = match mode {
+        .TerminalInput => "terminal",
+        .DirectoryInput => "directory",
+        .BrokenOutput => "broken",
+    }
+    let args: Vec<str> = [FLAG, kind, cmd.program.clone()]
+    for arg in cmd.args { args.push(arg.clone()) }
+    std.sys.Command { program: std.sys.Process.self_path()?, args, ..cmd.clone() }
+}
+
+pub extern service Posix {
+    priv fn pipe(mut ends: std.sys.PipePair) -> i32 fails { std.os.Errno } = "pipe";
+    priv fn open(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 fails { std.os.Errno } = "open";
+    priv fn openpty(mut master: i32, mut slave: i32, name: u64, term: u64, size: u64) -> i32 fails { std.os.Errno } = "openpty";
+    priv fn dup2(source: i32, target: i32) -> i32 fails { std.os.Errno } = "dup2";
+    priv fn close(fd: i32) -> i32 fails { std.os.Errno } = "close";
+    priv fn fcntl(fd: i32, op: i32, ...arg: i32) -> i32 fails { std.os.Errno } = "fcntl";
+}
+
+priv fn attach(fd: i32, target: i32) needs { Posix } fails { std.os.Errno } {
+    if fd != target {
+        let _ = Posix.dup2(fd, target)?
+        let _ = Posix.close(fd)?
+    }
+}
+
+priv fn launch(args: Vec<str>) -> u8 needs { Posix, std.sys.Process } fails { std.os.Errno, std.sys.IoError } {
+    if args.len() < 3 { return 125 }
+    match args[1] {
+        "terminal" => {
+            let master = -1i32
+            let slave = -1i32
+            let _ = Posix.openpty(mut master, mut slave, 0, 0, 0)?
+            // Keep the master alive only in this launcher. F_SETFD, FD_CLOEXEC.
+            let _ = Posix.fcntl(master, 2, 1)?
+            attach(slave, 0)?
+        },
+        "directory" => attach(Posix.open(c".", 0, 0)?, 0)?,
+        "broken" => {
+            let ends = std.sys.PipePair { read: -1, write: -1 }
+            let _ = Posix.pipe(mut ends)?
+            let _ = Posix.close(ends.read)?
+            attach(ends.write, 1)?
+        },
+        _ => return 125,
+    }
+    // Stay in the launcher's group so the outer timeout covers both processes.
+    let options = std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }
+    let argv = [std.bytes.Bytes.from_vec(std.bytes.of_str(args[i])) for i in 2..args.len()]
+    let child = std.sys.RawCommand { argv, cwd: "" }
+    match std.sys.run_raw_inherit(child, options)? {
+        .Code { code } => code,
+        _ => 125,
+    }
+}
+
+/// Call first in the test executable. Only a wrapped invocation runs the launcher.
+pub fn dispatch(args: Vec<str>) -> Option<u8> needs { Posix, std.sys.Process } fails { std.sys.IoError } {
+    if args.is_empty() || args[0] != FLAG { return .None }
+    try { .Some(launch(args)?) } catch {
+        std.os.Errno { code } => fail std.sys.io_of(code, "process test descriptor"),
+        _ => ?,
+    }
+}

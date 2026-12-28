@@ -111,16 +111,16 @@ Run `./build/greet verify` again. All three examples use generated URLs, so they
 
 ## Submit the rendered form offline
 
-An input can have the right name and still be disabled. To catch that error, use the optional [form check](check_card.py) with Python 3 and the CLI. Run it from the starter directory after fetching dependencies.
+An input can have the right name and still be disabled. To catch that error, use the optional [form check](src/check_card.blood) with the CLI. Run it from the starter directory after fetching dependencies.
 
 ```sh
 export BLOOD_OFFLINE=1
 blood build greet.main --dev --frozen -o ./build/greet
-python3 check_card.py
+blood run greet.check_card.main --frozen
 ```
 
-The script reads the HTML from the local fixture, compares the field name with `match` and submits a sample containing spaces, punctuation and a non-ASCII character. It checks the greeting and the input value. It repeats the submission from the blank form on a stale link.
+The check reads the HTML from the local fixture, compares the field name with `match` and submits a sample containing spaces, punctuation and a non-ASCII character. It checks the greeting and the input value. It repeats the submission from the blank form on a stale link.
 
 Try changing only the query annotation to `@http.query_params(name: "guest-label")`. Rebuild and run the check again. Both forms should pass. Add `disabled` after `name="$field"` in [the template](src/page.blood) and rebuild to see a failure. Undo the edit when finished.
 
-The script uses the Python standard library. It covers this starter’s single GET form, text input, hidden fields and submit button. Use a browser to check layout, focus and other form controls.
+The check covers this starter’s single GET form, text input, hidden fields and submit button. Use a browser to check layout, focus and other form controls.

@@ -25,3 +25,30 @@ test "Pages needs confirmation before using an API result" {
         assert (try result("test", body)) is .Err
     }
 }
+
+priv layer Pages(redirects: bool): sitegen.https.Tls {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { sitegen.https.Unavailable } {
+        if host != "api.cloudflare.com" || !wire.starts_with("POST /client/v4/project/deployments HTTP/1.1\r\n") ||
+            !wire.contains("Authorization: Bearer test-token\r\n") ||
+            !wire.contains("Content-Type: multipart/form-data; boundary=redweft-") ||
+            !wire.contains("name=\"manifest\"\r\n\r\n{}\r\n") ||
+            !wire.contains("name=\"branch\"\r\n\r\nmain\r\n") ||
+            !wire.contains("name=\"_headers\"; filename=\"_headers\"") ||
+            wire.contains("name=\"_redirects\"; filename=\"_redirects\"") != redirects ||
+            !wire.ends_with("--\r\n") {
+            fail sitegen.https.Unavailable {}
+        }
+        std.bytes.of_str("HTTP/1.1 200 OK\r\n\r\n{\"success\":true,\"result\":{\"id\":\"test-id\"}}")
+    }
+}
+
+test "Pages sends the deployment manifest with the available configuration files" {
+    for redirects in [true, false] {
+        provide { std.sys.MemFs, Pages(redirects) } {
+            std.sys.Fs.make_dir_all(ROOT)?
+            std.sys.write_text("$ROOT/_headers", "header")?
+            if redirects { std.sys.write_text("$ROOT/_redirects", "redirect")? }
+            assert create_deployment("/project", "test-token", "{}")? == "test-id"
+        }
+    }
+}

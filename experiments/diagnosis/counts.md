@@ -34,14 +34,14 @@ This exercise tested one model with two repeated faults and a known expected siz
 
 ## Reproduce the reports
 
-Use Git, Python 3, tar and [Blood 0.0.25](../../README.md#quick-start). Run these commands from the repository root. The first two can use the network.
+Use Git, tar and [Blood 0.0.25](../../README.md#quick-start). Run these commands from the repository root. The first two can use the network.
 
 ```sh
 git show-ref --verify --quiet refs/tags/v0.1.0-alpha.22 || git fetch origin tag v0.1.0-alpha.22
 blood pkg fetch
-BLOOD_OFFLINE=1 python3 experiments/diagnosis/reports.py --counts
+BLOOD_OFFLINE=1 blood run integration.reports.main --dev --frozen -- --counts
 ```
 
-The [script](reports.py) checks the tag and builds four temporary copies. For each fault, it removes only the counter registrations from one copy. It verifies the returned IDs and checks that the reports differ only by the count and its sentence. These match the reports collected before and after the feature landed.
+The [Blood program](../../tests/src/reports.blood) checks the tag and builds four temporary copies. For each fault, it removes only the counter registrations from one copy. It verifies the returned IDs and checks that the reports differ only by the count and its sentence. These match the reports collected before and after the feature landed.
 
 The array follows the first table. To repeat the reading exercise, supply only the assigned `named` or `counted` document. Keep `example` for checking the answer.

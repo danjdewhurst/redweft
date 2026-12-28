@@ -1,0 +1,205 @@
+namespace integration.guide
+
+priv fn blocks(markdown: str, language: str) -> Vec<str> fails { NotFound } {
+    let sections = "\n$markdown".split("\n```$language\n")
+    let result: Vec<str> = []
+    for i in 1..sections.len() {
+        let body = sections[i].split_once("\n```")?.before
+        result.push("$body\n")
+    }
+    result
+}
+
+// The guide only quotes individual arguments without embedded spaces. Do
+// not send arbitrary Markdown to a shell. The one printf pipeline is checked
+// separately and its input goes straight to the executable.
+priv fn command(line: str, binary: str) -> Vec<str> {
+    let args: Vec<str> = []
+    for word in std.text.split_whitespace(line) {
+        if word.starts_with("'") {
+            assert word.ends_with("'") && word.len() >= 2
+            args.push(word[1..word.len() - 1].clone())
+        } else { args.push(word.clone()) }
+    }
+    assert args[0] == "blood" || args[0] == binary
+    args
+}
+
+priv fn verification(output: str, name: str, operation: str) fails { NotFound, std.json.Bad } {
+    assert result(output)?.encode() == "[{\"name\":\"$name\",\"operation\":\"$operation\",\"status\":200,\"response_checked\":true}]"
+}
+
+priv fn wrong_greeting(p: Project, path: str, entry: str, name: str, template: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let original = std.sys.Fs.read_text(path)?
+    assert original.split(template).len() == 2
+    std.sys.write_text(path, original.replace(template, "Wrong greeting"))?
+    p.build(entry)?
+    let _ = p.mismatch(name, "Wrong greeting")?
+}
+
+priv fn request(p: Project, media: str, body: str, status: u64, greeting: str = "")
+    needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.json.Bad, integration.Failure, NotFound } {
+    let reply = p.cli(["request", "POST", "/preview", "--body-stdin", media.clone()], 0, body)?
+    assert reply.get("status")?.as_u64() == .Some(status)
+    if !greeting.is_empty() { assert reply.get("body")?.as_str() == .Some(greeting.clone()) }
+}
+
+priv fn check_requests(p: Project, pipeline: str, key: str)
+    needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.json.Bad, integration.Failure, NotFound } {
+    let cards = p.binary == "./cards"
+    let media = if cards { "json" } else { "form" }
+    let sample = if cards { r#"{"display-name":"Lea","greeting":"Hello","ending":""}"# } else { "display-name=Lea+%26+Bo&formal=true" }
+    let greeting = if cards { "Hello, Lea" } else { "Dear Lea & Bo," }
+    assert pipeline == "printf '%s' '$sample' | ${p.binary} request POST /preview --body-stdin $media --json\n"
+    let body = sample.replace("display-name", key)
+    request(p, media, body, 200, greeting)?
+    request(p, if cards { "form" } else { "json" }, body, 415)?
+    let base = if cards { body.clone() } else { body.split_once("&")?.before }
+    let padded = base.clone()
+    let padding = if cards { " " } else { "+" }
+    for size in [256u64, 257, 65536] {
+        while padded.len() < size { padded.push(padding) }
+        request(p, media, padded, if size == 256 { 200 } else { 413 })?
+    }
+    padded.push(padding)
+    let overflow = p.cli(["request", "POST", "/preview", "--body-stdin", media.clone()], 2, padded)?
+    assert overflow.get("code")?.as_str() == .Some("body_too_large")
+    if key == "recipient" { request(p, media, sample, if cards { 422 } else { 400 })? }
+    if cards {
+        let card = "\"$key\":\"Lea\",\"greeting\":\"Hello\""
+        for suffix in ["", ",\"ending\":null"] {
+            request(p, media, "{$card$suffix}", 200, "Hello, Lea!")?
+        }
+        request(p, media, "{$card,\"ending\":\"...\"}", 200, "Hello, Lea...")?
+        request(p, media, "{$card,\"ending\":false}", 422)?
+        request(p, media, "{\"$key\":\"Lea\"}", 422)?
+    } else {
+        for suffix in ["", "&formal=false"] { request(p, media, "$base$suffix", 200, "Welcome, Lea & Bo!")? }
+        request(p, media, "$base&formal=on", 400)?
+        request(p, media, "$body&formal=false", 400)?
+        request(p, media, "$body&extra=x", 400)?
+    }
+}
+
+priv fn preview_outputs(p: Project, script: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, integration.Failure } {
+    let steps = script.lines()
+    assert p.offline && steps[0] == "export BLOOD_OFFLINE=1"
+    let output: Vec<str> = []
+    for i in 1..steps.len() {
+        let args = command(steps[i], p.binary)
+        let text = p.run(args)?
+        if args[0] == p.binary { output.push(move text) }
+    }
+    assert output.len() == 4
+    output
+}
+
+priv fn preview(project: Project, name: str, guide: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let p = Project { path: project.path.clone(), cache: project.cache.clone(), offline: true, binary: "./$name" }
+    let snippets = blocks(guide, "blood")?
+    let shell = blocks(guide, "sh")?
+    assert snippets.len() == 2 && shell.len() == 2
+    let path = "${p.path}/src/$name.blood"
+    let cards = name == "cards"
+    let alias = if cards { "rename" } else { "name" }
+    for key in ["display-name", "recipient"] {
+        let source = snippets[0].replace("$alias: \"display-name\"", "$alias: \"$key\"")
+        if key == "recipient" { source.push("\n${snippets[1]}") }
+        std.sys.write_text(path, source)?
+        let output = preview_outputs(p, shell[0])?
+        let inspection = output[if cards { 0 } else { 1 }]
+        if cards {
+            assert inspection.contains("field  ending  Option<str>  optional")
+            assert output[1] == "welcome  cards.preview\n"
+            verification(output[3], "welcome", "cards.preview")?
+        } else {
+            verification(output[3], "guests", "invitations.preview")?
+            let page = output[0]
+            assert page.starts_with("HTTP 200\n") && page.contains(r#"<form method="post" action="/preview">"#)
+            assert page.contains(r#"<label for="guest">Guest name</label>"#)
+            assert page.contains("<input id=\"guest\" name=\"$key\" required")
+            assert page.contains(r#"<input type="checkbox" name="formal" value="true""#)
+            assert inspection.contains("field  formal  Option<bool>  optional")
+        }
+        assert inspection.contains("field  $key  str  required  member display_name") && inspection.contains("max 256 bytes")
+        let reply = result(output[2])?
+        let expected = if cards { "Welcome, Ada!" } else { "Welcome, Ada & Sam!" }
+        assert reply.get("status")?.encode() == "200" && reply.get("body")?.as_str() == .Some(expected)
+        check_requests(p, shell[1], key)?
+        assert p.cli(["example", "absent"], 2)?.get("code")?.as_str() == .Some("unknown_example")
+    }
+    if cards { wrong_greeting(p, path, "greet.cards.main", "welcome", r#"${input.greeting}, ${input.display_name}$ending"#)? }
+    else { wrong_greeting(p, path, "greet.forms.main", "guests", r#"Welcome, ${input.display_name}!"#)? }
+    std.sys.Fs.remove(path)?
+}
+
+priv fn joined(project: Project)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let p = Project { path: project.path.clone(), cache: project.cache.clone(), offline: true, binary: "./joined" }
+    let guide = std.sys.Fs.read_text("docs/mounts.md")?
+    let parent = blocks(guide, "blood")?
+    let shell = blocks(guide, "sh")?
+    assert parent.len() == 1 && shell.len() == 1
+    let path = "${p.path}/src/joined.blood"
+    let cards = "${p.path}/src/cards.blood"
+    std.sys.write_text(path, parent[0])?
+    std.sys.write_text(cards, blocks(std.sys.Fs.read_text("docs/json-example.md")?, "blood")?[0])?
+    let output = preview_outputs(p, shell[0])?
+    let greeting = result(output[0])?
+    let location = result(output[1])?
+    let reply = result(output[2])?
+    let report = result(output[3])?
+    assert greeting.get("status")?.as_u64() == .Some(200) && greeting.get("body")?.as_str() == .Some("Hello, Ada!")
+    assert reply.get("status")?.as_u64() == .Some(200) && reply.get("body")?.as_str() == .Some("Welcome, Ada!")
+    assert location.get("file")?.as_str() == .Some("src/cards.blood")
+    let op = location.get("operation")?
+    assert op.get("id")?.as_str() == .Some("cards.preview") && op.get("handler")?.as_str() == .Some("greet.cards.Handlers")
+    assert op.get("path")?.as_str() == .Some("/cards/preview")
+    let fields = op.get("inputs")?.at(0)?.get("fields")?
+    assert fields.len() == 3
+    assert fields.at(0)?.get("name")?.as_str() == .Some("display-name")
+    assert fields.at(1)?.get("name")?.as_str() == .Some("greeting")
+    assert fields.at(2)?.get("name")?.as_str() == .Some("ending")
+    assert report.encode() == r#"{"examples":[{"name":"welcome","operation":"cards.preview","status":200,"response_checked":true}],"scenarios":[]}"#
+
+    std.sys.write_text(path, parent[0].replace(r#"@http.mount(path: "/cards")"#, r#"@http.mount(path: "/studio")"#))?
+    let _ = p.run(["blood", "build", "greet.joined.main", "--frozen", "-o", "./joined"])?
+    let old = p.cli(["locate", "POST", "/cards/preview"], 2)?
+    assert old.get("code")?.as_str() == .Some("unknown_route")
+    let moved = p.cli(["locate", "POST", "/studio/preview"])?
+    assert moved.encode() == location.encode().replace(r#""path":"/cards/preview""#, r#""path":"/studio/preview""#)
+    let args = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
+    assert args == ["verify", "--all", "--operation", "cards.preview", "--json"]
+    assert p.cli(args)? == report
+    std.sys.Fs.remove(path)?
+    std.sys.Fs.remove(cards)?
+}
+
+priv fn body_guide(p: Project) needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, NotFound } {
+    let section = std.sys.Fs.read_text("docs/cli.md")?.split_once("### Inspect a POST form\n")?.after
+    let declaration = blocks(section, "blood")?[0]
+    let snippets = blocks(std.sys.Fs.read_text("docs/request-checks.md")?, "blood")?
+    assert snippets.len() == 2
+    let source = "namespace greet.checks\n\n$declaration\n${snippets[0]}\n${snippets[1]}"
+    let path = "${p.path}/src/checks.blood"
+    let args: Vec<str> = ["blood", "test", "--frozen"]
+    std.sys.write_text(path, source)?
+    let _ = p.run(args)?
+    let renamed = source.replace("@http.Query(name: \"ticket\")", "@http.Query(name: \"claim\")")
+    std.sys.write_text(path, renamed)?
+    let _ = p.run(args, 1, "", "400 != 200")?
+    assert renamed.split("ticket=42&").len() == 3
+    std.sys.write_text(path, renamed.replace("ticket=42&", "claim=42&"))?
+    let _ = p.run(args)?
+    std.sys.Fs.remove(path)?
+}

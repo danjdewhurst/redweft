@@ -1,0 +1,54 @@
+namespace integration
+
+priv fn skip_space(s: str, mut i: u64) {
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+}
+
+priv fn word(s: str, mut i: u64, attribute: bool = false) -> str {
+    let start = i
+    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 61 && (!attribute || s.byte(i) != 47) { i += 1 }
+    s[start..i].clone()
+}
+
+// The templates emit quoted attributes and bare flags. Reject ambiguous
+// controls, including duplicate names that a map would otherwise overwrite.
+pub fn attributes(s: str) -> Map<str, str> fails { Failure } {
+    let i: u64 = 0
+    let attrs = Map.new<str, str>()
+    skip_space(s, mut i)
+    while i < s.len() {
+        if s.byte(i) == 47 && i + 1 == s.len() { break }
+        let key = std.text.ascii_lower_str(word(s, mut i, true))
+        if key.is_empty() || attrs.contains(key) {
+            fail Failure { message: "Check for malformed or duplicate attributes." }
+        }
+        skip_space(s, mut i)
+        let value = ""
+        if i < s.len() && s.byte(i) == 61 {
+            i += 1
+            skip_space(s, mut i)
+            if i < s.len() && (s.byte(i) == 34 || s.byte(i) == 39) {
+                let quote = s.byte(i)
+                i += 1
+                let start = i
+                while i < s.len() && s.byte(i) != quote { i += 1 }
+                if i == s.len() { fail Failure { message: "Check attribute quoting." } }
+                value = s[start..i].clone()
+                i += 1
+            } else { value = word(s, mut i) }
+        }
+        attrs.insert(move key, html.decode_entities(value))
+        skip_space(s, mut i)
+    }
+    attrs
+}
+
+test "form checks use complete attribute names and preserve explicit types" {
+    for tag in ["type='hidden'", "type=hidden", "TYPE=\"hidden\""] {
+        assert attributes(tag)?.get("type")? == "hidden"
+    }
+    let attrs = attributes("disabled data-name='title' data-action=/ method='post' readonly/")?
+    assert attrs.contains("disabled") && attrs.contains("readonly")
+    assert !attrs.contains("name") && !attrs.contains("action")
+    assert attrs.get("method")? == "post"
+}

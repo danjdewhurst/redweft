@@ -1,0 +1,228 @@
+namespace integration.tracker
+
+priv fn board_errors(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let original = form_key(integration.server.get(s, BOARD)?, FIRST, BOARD)?
+    integration.require(original == FIRST, "Edit prefill")?
+    let body = form(original, EDIT, "expected-title")
+    for (path, status) in [("/board/01/edit", 400u64), ("/board/42/edit", 404u64), ("$BOARD?state=wrong", 400u64)] {
+        let _ = integration.server.get(s, path, status)?
+        let _ = post(s, path, status, body, FORM)?
+    }
+    rejected(s, BOARD, FORM, body)?
+    for bad in ["title=Test", "expected-title=Old", body.replace("expected-", "expected_"), "$body%ZZ",
+                "$body&extra=x", "$body&title=B", "$body&expected-title=B"] {
+        integration.require(!post(s, BOARD, 400, bad, FORM)?.contains("<form"), "Malformed edit showed a form")?
+    }
+    let add = "request-id=a&title=Test"
+    rejected(s, CREATE, FORM, add)?
+    for bad in ["title=Test", "request-id=a", "request_id=a&title=Test", "request-id=a.b&title=Test", "request-id=a&title=+++",
+        "$add%ZZ", "$add&extra=x", "$add&title=B", "$add&request-id=b"] {
+        let _ = post(s, CREATE, 400, bad, FORM)?
+    }
+    let long = long_title()
+    integration.require(field(post(s, "/issues", 400, draft("bad.id", long), JSON)?, "field")? == "request_id", "Request ID precedence")?
+    let page = post(s, CREATE, 400, form("bad.id", long), FORM)?
+    integration.require(page.contains("Open a fresh form") && !page.contains("<form"), "Bad request ID recovery")?
+    integration.require(field(post(s, "/issues/01/title", 400, edit(FIRST, long), JSON)?, "field")? == "id", "Issue ID precedence")?
+    let invalid = post(s, "/board/01/edit", 400, form(FIRST, long, "expected-title"), FORM)?
+    integration.require(invalid.contains("positive issue number") && !invalid.contains("<form"), "Bad issue ID recovery")?
+    store(f)?
+    let _ = post(s, CREATE, 303, "$add${std.text.repeat("+", 8192 - add.len())}", FORM, "/#issue-3")?
+    created(f, "a", "Test")?
+}
+
+priv fn long_title() -> str { "\"><em>draft</em>&${std.text.repeat("é", 80)}" }
+
+priv fn correction(f: Fixture, adding: bool)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let path = if adding { CREATE } else { BOARD }
+    let key = if adding { "request-id" } else { "expected-title" }
+    let initial = if adding { "" } else { FIRST }
+    let hidden = form_key(integration.server.get(s, if adding { "/" } else { path })?, initial, path)?
+    if !adding { integration.require(hidden == FIRST, "Original title")? }
+    let long = long_title()
+    let problem = if adding { post(s, "/issues", 400, draft(hidden, long), JSON)? } else { post(s, TITLE, 400, edit(hidden, long), JSON)? }
+    integration.require(field(problem)? == "invalid_field" && field(problem, "field")? == "title", "Long title field")?
+    let message = "Use 1 to 160 UTF-8 bytes after trimming spaces."
+    integration.require(field(problem, "message")? == message, "Long title message")?
+    let page = post(s, path, 400, form(hidden, long, key), FORM)?
+    if adding { integration.require(page.contains("<title>Issue error"), "Error page title")? }
+    integration.require(page.split("aria-invalid=\"true\"").len() == 2 && page.split("id=\"issue-title-error\"").len() == 2, "Error field count")?
+    integration.require(page.contains("aria-describedby=\"issue-title-error\""), "Error description")?
+    integration.require(page.contains("<p id=\"issue-title-error\" role=\"alert\">$message</p>") && !page.contains("<em>"), "Escaped error text")?
+    integration.require(form_key(page, long, path)? == hidden, "Draft after validation")?
+    store(f)?
+    let saved = if adding { "Fix \"A\" & <B>" } else { EDIT }
+    let body = form(hidden, saved, key)
+    {
+        let handle = lock(f)?
+        defer unlock(move handle)?
+        let retry = post(s, path, 503, body, FORM)?
+        integration.require(retry.contains("aria-invalid=\"false\"") && retry.contains("Retry"), "Retry after lock")?
+        integration.require(form_key(retry, saved, path)? == hidden, "Draft after lock")?
+    }
+    store(f)?
+    let _ = post(s, path, 303, body, FORM, if adding { "/#issue-3" } else { "/#issue-1" })?
+    if adding { created(f, hidden, saved)? } else { store(f, issues(EDIT))? }
+}
+
+priv fn drafts(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let path = "$BOARD?state=open"
+    let hidden = form_key(integration.server.get(s, path)?, FIRST, path)?
+    integration.require(hidden == FIRST, "Original title")?
+    integration.require(post(s, TITLE, 200, edit(), JSON)? == CHANGED, "Concurrent edit")?
+    let stale = form(hidden, "  Draft & </textarea><em>copy</em>  ", "expected-title")
+    let page = post(s, path, 409, stale, FORM)?
+    integration.require(!page.contains("<form") && page.contains("<textarea "), "Stale draft controls")?
+    integration.require(page.contains("readonly>  Draft &amp; &lt;/textarea&gt;&lt;em&gt;copy&lt;/em&gt;  </textarea>"), "Escaped stale text")?
+    integration.require(page.contains("href=\"$path\"") && page.contains("href=\"/?state=open&amp;focus=1#issue-1\""), "Stale draft navigation")?
+    integration.require(form_key(integration.server.get(s, path)?, EDIT, path)? == EDIT, "Fresh title")?
+    store(f, issues(EDIT))?
+}
+
+priv fn redirect(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let path = "$BOARD?state=open"
+    let hidden = form_key(integration.server.get(s, path)?, FIRST, path)?
+    integration.require(hidden == FIRST, "Original title")?
+    let target = "/?state=open&focus=1"
+    let _ = post(s, path, 303, form(hidden, EDIT, "expected-title"), FORM, "$target#issue-1")?
+    integration.require(post(s, CLOSE, 200)? == CHANGED, "Close after edit")?
+    let _ = integration.server.request(s, "GET", target, 303, "", "", "/#issue-1")?
+    let page = integration.server.get(s, "/")?
+    integration.require(page.contains("id=\"issue-1\"") && page.contains(EDIT), "Redirect focus")?
+    integration.require(!integration.server.get(s, "/?state=open")?.contains("id=\"issue-1\""), "Open filter")?
+    let _ = integration.server.get(s, "/?state=open&focus=01", 400)?
+    let _ = integration.server.get(s, "/?state=open&focus=9", 404)?
+    store(f, issues(EDIT, "closed"), "[1]")?
+}
+
+priv fn closed_title(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let original = "  Café + \"tea\" & <em>50%</em>  "
+    let _ = sql(f, "UPDATE issues SET title='$original' WHERE id=2;")?
+    let path = "/board/2/edit?state=closed"
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    integration.require(integration.server.get(s, "/?state=closed")?.contains("href=\"$path\""), "Closed edit link")?
+    let (page, media) = integration.server.get_reply(s, path, 200)?
+    integration.require(media == "text/html" && page.contains("href=\"/?state=closed&amp;focus=2#issue-2\"") && !page.contains("<em>"), "Closed edit page")?
+    let hidden = form_key(page, original, path)?
+    integration.require(hidden == original, "Original escaped title")?
+    let title = "Fix \"A\" + <B> & café"
+    let _ = post(s, path, 303, form(hidden, title, "expected-title"), FORM, "/?state=closed&focus=2#issue-2")?
+    let filtered = integration.server.get(s, "/?state=closed&focus=2")?
+    integration.require(filtered.contains("aria-current=\"page\">Closed") && filtered.contains("id=\"issue-2\""), "Closed focus")?
+    integration.require(filtered.contains("&lt;B&gt; &amp; café") && !filtered.contains("id=\"issue-1\""), "Closed title escaping")?
+    integration.require(form_key(integration.server.get(s, path)?, title, path)? == title, "Saved title")?
+    store(f, "[${issue(1, FIRST)},${issue(2, title, "closed")}]")?
+}
+
+priv fn create_retry(f: Fixture, board: bool)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let key = KEY
+    let title = if board { "Café + tea & 50% = lunch" } else { ADD }
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        if board {
+            let keys: Vec<str> = []
+            for path in ["/", "/", "/?state=open", "/?state=closed"] {
+                key = form_key(integration.server.get(s, path)?)?
+                for prior in keys { integration.require(prior != key, "Repeated form key")? }
+                keys.push(key.clone())
+            }
+            let _ = post(s, CREATE, 303, form(key, "  $title "), FORM, "/#issue-3")?
+            created(f, key, title)?
+            integration.require(integration.server.get(s, "/")?.contains("id=\"issue-3\""), "New issue on board")?
+            integration.require(integration.server.get(s, "/?state=open")?.contains("id=\"issue-3\""), "New issue under open")?
+            integration.require(!integration.server.get(s, "/?state=closed")?.contains("id=\"issue-3\""), "New issue under closed")?
+            integration.require(post(s, "/issues", 201, draft(key, title), JSON)? == MADE, "Create replay")?
+            let _ = post(s, CREATE, 409, form(key, "Other"), FORM)?
+        } else {
+            integration.require(post(s, "/issues", 201, draft(key, "  $title "), JSON)? == MADE, "Trimmed create")?
+        }
+        created(f, key, title)?
+        integration.require(post(s, "/issues/3/close", 200)? == CHANGED3, "Close new issue")?
+    }
+    if !board {
+        let r = serve(f, "reader")?
+        defer integration.server.stop(move r)?
+        let _ = json(post(r, "/issues", 403, draft(), JSON)?)?
+        let _ = post(r, CREATE, 403, form(key, title), FORM)?
+        integration.require(integration.server.get(r, "/issues?state=closed")?.contains(title), "Reader list")?
+    }
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    integration.require(post(s, "/issues", 201, draft(key, title), JSON)? == MADE, "Replay after restart")?
+    let _ = post(s, CREATE, 303, form(key, title), FORM, "/#issue-3")?
+    integration.require(integration.server.get(s, "/?state=closed")?.contains("id=\"issue-3\""), "Closed after restart")?
+    integration.require(!integration.server.get(s, "/?state=open")?.contains("id=\"issue-3\""), "Open after restart")?
+    integration.require(field(post(s, "/issues", 409, draft(key, "Other"), JSON)?)? == "request_conflict", "Request ID conflict")?
+    created(f, key, title, true)?
+}
+
+priv fn filters(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    for role in ["reader", "editor"] {
+        let s = serve(f, role)?
+        defer integration.server.stop(move s)?
+        for query in ["?status=closed", "?state=open&draft=private"] {
+            let problem = integration.server.get(s, "/issues$query", 400)?
+            integration.require(field(problem)? == "invalid_query" && field(problem, "message")?.contains("state=closed"), "Unknown query diagnostic")?
+            let (page, media) = integration.server.get_reply(s, "/$query", 400)?
+            integration.require(media == "text/html" && page.contains("href=\"/\">Return to issues</a>"), "Invalid query navigation")?
+            for value in ["draft", "private", "status=closed", FIRST, SECOND] {
+                integration.require(!page.contains(value) && !problem.contains(value), "Query data leaked")?
+            }
+            for path in ["/", "/issues"] {
+                integration.require(integration.server.request(s, "HEAD", "$path$query", 400)?.body.is_empty(), "HEAD response body")?
+            }
+        }
+        integration.require(integration.server.get(s, "/issues")? == issues(), "List after bad query")?
+        integration.require(integration.server.get(s, "/issues?st%61te=closed")? == "[${issue(2, SECOND, "closed")}]", "Encoded query")?
+        integration.require(integration.server.get(s, "/?state=open&focus=1")?.contains(FIRST), "Filtered focus")?
+    }
+    store(f)?
+    let title = "Check <strong>titles</strong> & descriptions"
+    let _ = sql(f, "UPDATE issues SET title='$title' WHERE id=1;")?
+    let s = serve(f, "reader")?
+    defer integration.server.stop(move s)?
+    integration.require(integration.server.get(s, "/issues")? == issues(title), "Raw title in JSON")?
+    let page = integration.server.get(s, "/")?
+    integration.require(page.contains("Check &lt;strong&gt;titles&lt;/strong&gt; &amp; descriptions") && !page.contains("<strong>"), "Escaped title in HTML")?
+}
+
+priv fn shared(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        let page = integration.server.get(s, "/?state=open")?
+        integration.require(page.contains(FIRST) && !page.contains(SECOND) && page.contains("action=\"/board/1/close?state=open\""), "Open board")?
+        for (path, status) in [("/board/1/close?state=wrong", 400u64), ("/board/01/close", 400u64), ("/board/42/close", 404u64)] {
+            let _ = post(s, path, status)?
+            store(f)?
+        }
+        for _ in 0..2 { let _ = post(s, "/board/1/close?state=open", 303, "", "", "/?state=open")? }
+        integration.require(integration.server.get(s, "/?state=open")?.contains("No open issues"), "Empty board")?
+    }
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    integration.require(integration.server.get(s, "/issues?state=closed")? == issues(FIRST, "closed"), "Persisted closed rows")?
+    let page = integration.server.get(s, "/?state=closed")?
+    integration.require(page.contains(FIRST) && page.contains(SECOND), "Closed titles")?
+    for value in ["/board/1/close", "/board/2/close", "Close issue"] { integration.require(!page.contains(value), "Unexpected close action")? }
+    integration.require(post(s, CLOSE, 200)? == SAME, "Shared close replay")?
+    store(f, issues(FIRST, "closed"), "[1]")?
+}
