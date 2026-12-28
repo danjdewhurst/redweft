@@ -36,14 +36,14 @@ This exercise has four pairs and one small project. Model response time and othe
 
 ## Repeat the experiment
 
-Use Git, Python 3 and Blood 0.0.25 on Linux. Use one shell at the checkout root with network access for setup. The [existing runner](../trial.py) pins alpha.4 for the original experiment. Build a second copy with [alpha.7](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.7). Only the compiled executable and the usage hint go into the four lookup projects.
+Use Git and Blood 0.0.25 on Linux. Use one shell at the checkout root with network access for setup. The [existing runner](../../tests/src/trial.blood) pins alpha.4 for the original experiment. Build a second copy with [alpha.7](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.7). Only the compiled executable and the usage hint go into the four lookup projects.
 
 ```sh
 set -eu
 unset BLOOD_OFFLINE
 trials=$(mktemp -d)
-python3 experiments/trial.py --case inbox blood "$trials/reference"
-python3 experiments/trial.py --case inbox redweft "$trials/tool"
+blood run integration.trial.main --dev --frozen -- --case inbox blood "$trials/reference"
+blood run integration.trial.main --dev --frozen -- --case inbox redweft "$trials/tool"
 cp -R "$trials/tool" "$trials/tool7"
 (
   cd "$trials/tool7"
@@ -95,7 +95,7 @@ Compare each diff against the reference. Check for a new test, unrelated edits a
 ```sh
 failures=0
 for id in d01 d02 d03 d04 d05 d06 d07 d08; do
-  if python3 experiments/trial.py --case inbox grade "$trials/$id"; then
+  if blood run integration.trial.main --dev --frozen -- --case inbox grade "$trials/$id"; then
     echo "$id passed"
   else
     echo "$id failed"

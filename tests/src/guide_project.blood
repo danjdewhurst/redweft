@@ -1,0 +1,97 @@
+namespace integration.guide
+
+// The guide and starter run outside the workspace. Fetch once into a fresh
+// cache, then keep the builds and every invocation of the CLI offline.
+pub struct Project {
+    pub path: str,
+    pub binary: str = "./greet",
+    pub offline: bool = false,
+    pub cache: str = "",
+}
+
+pub fn Project.output(p: Project, args: Vec<str>, code: u8, stdin: str = "") -> std.sys.Output
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure } {
+    let cmd = std.sys.command(args[0])
+    cmd.cwd = p.path.clone()
+    cmd.args = args.slice(1, args.len())
+    cmd.timeout_ns = 180000000000
+    let env: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        if key == "BLOOD_OFFLINE" || (key == "BLOOD_PKG_CACHE" && !p.cache.is_empty()) { continue }
+        env.push("$key=$value")
+    }
+    if p.offline { env.push("BLOOD_OFFLINE=1") }
+    if !p.cache.is_empty() { env.push("BLOOD_PKG_CACHE=${p.cache}") }
+    cmd.env = .Some(move env)
+    let out = if stdin.is_empty() { std.sys.Process.run_status(cmd)? } else { integration.input(cmd, std.bytes.of_str(stdin))? }
+    integration.require(out.status == (.Code { code }), "${std.text.join(args, " ")} expected exit $code\n${out.stderr}")?
+    out
+}
+
+pub fn Project.run(p: Project, args: Vec<str>, code: u8 = 0, stdin: str = "", diagnostic: str = "") -> str
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure } {
+    let out = p.output(args, code, stdin)?
+    if !diagnostic.is_empty() {
+        integration.require(out.stderr.contains(diagnostic), "Expected $diagnostic in stderr")?
+    } else if args[0] != "blood" {
+        integration.require(out.stderr.is_empty(), "Unexpected stderr from ${args[0]}")?
+    }
+    out.stdout
+}
+
+pub fn result(output: str, code: u8 = 0) -> std.json.Value fails { std.json.Bad, NotFound } {
+    let doc = std.json.Value.parse(output)?
+    assert doc.len() == 2 && doc.get("version")?.encode() == "1"
+    doc.get(if code == 0 { "result" } else { "error" })?
+}
+
+pub fn Project.cli(p: Project, args: Vec<str>, code: u8 = 0, stdin: str = "") -> std.json.Value
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    let argv: Vec<str> = [p.binary.clone()]
+    for arg in args { argv.push(arg.clone()) }
+    if !argv.contains("--json") { argv.push("--json") }
+    result(p.run(argv, code, stdin)?, code)?
+}
+
+pub fn Project.build(p: Project, entry: str) needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, integration.Failure } {
+    let _ = p.run(["blood", "build", entry.clone(), "--dev", "--frozen", "-o", p.binary.clone()])?
+}
+
+pub fn Project.info(p: Project, package_name: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure, std.json.Bad } {
+    std.json.Value.parse(p.run(["blood", "pkg", "info", package_name.clone(), "--frozen", "--json"])?)?
+}
+
+pub fn Project.location(p: Project, location: std.json.Value, route: std.json.Value) needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    assert location.len() == 4 && location.get("operation")? == route
+    assert location.get("file")?.as_str() == .Some("src/main.blood")
+    assert location.get("checks")?.encode() == r#"{"examples":["hello"],"scenarios":[]}"#
+    let args = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
+    assert args == ["verify", "--all", "--operation", "greetings.hello", "--json"]
+    assert p.cli(args)?.encode() == r#"{"examples":[{"name":"hello","operation":"greetings.hello","status":200,"response_checked":true}],"scenarios":[]}"#
+}
+
+pub fn Project.mismatch(p: Project, name: str, evidence: str, expectation: str = "", first: bool = true) -> std.json.Value
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    let actual = p.cli(["example", name.clone()])?
+    assert actual.get("status")?.encode() == "200"
+    let body = actual.get("body")?
+    if name == "message" { assert body.encode() == evidence }
+    else if p.binary == "./build/greet" { assert (body.as_str() ?? "").contains(evidence) }
+    else { assert body.as_str() == .Some(evidence.clone()) }
+    let error = p.cli(["verify", name.clone()], 1)?
+    assert error.get("code")?.as_str() == .Some("unexpected_response") && error.get("name")?.as_str() == .Some(name.clone())
+    assert error.get("status")?.encode() == "200" && (try error.get("body")).is_err()
+    if expectation.is_empty() { assert (try error.get("expectation")).is_err() }
+    else { assert error.get("expectation")?.as_str() == .Some(expectation.clone()) }
+    let operation = error.get("operation")?.as_str() ?? ""
+    if p.binary == "./build/greet" { assert operation == "greetings.$name" }
+    assert p.cli(["verify", "--all", "--operation", operation], 1)? == error
+    if first { assert p.cli(["verify", "--all"], 1)? == error }
+    let args = std.json.decode<Vec<str>>(error.get("next_args")?.encode())?
+    assert args == ["example", name.clone(), "--json"]
+    assert p.cli(args)? == actual
+    error
+}

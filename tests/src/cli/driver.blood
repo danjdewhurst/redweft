@@ -1,0 +1,151 @@
+namespace integration.cli
+
+// Keep stdin open until the application exits. A command that waits for
+// EOF instead of refusing input must fail within the deadline.
+priv fn open_pipe(cmd: std.sys.Command, bytes: Vec<u8>) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    try {
+        if !bytes.is_empty() { child.write_all(bytes)? }
+        if child.wait_within(3000000000)?.is_none() {
+            fail std.sys.IoError { kind: .TimedOut, path: cmd.program.clone() }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    child.close()?
+}
+
+priv fn environment(root: str, locate: bool) -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = ["HOME=$root"]
+    if locate {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let cache = std.sys.Env.var("XDG_CACHE_HOME") ?? "$home/.cache"
+        env.push("XDG_CACHE_HOME=$cache")
+        env.push("BLOOD_OFFLINE=1")
+        for key in ["PATH", "BLOOD_PKG_CACHE"] {
+            if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+    }
+    env
+}
+
+// Ignore the embedded stylesheet. Form controls, labels, links, escaped
+// values and error messages are all part of the expected response.
+priv fn without_css(text: str) -> str {
+    let parts = text.split("<style>")
+    if parts.len() != 2 { return text.clone() }
+    let tail = parts[1].split("</style>")
+    if tail.len() != 2 { return text.clone() }
+    "${parts[0]}<style></style>${tail[1]}"
+}
+
+priv fn check(root: str, binary: str, args: Vec<str>, code: u8, expected: str,
+    body: str = "", pad: u64 = 0, mode: str = "")
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let cmd = integration.server.command("$root/$binary", args, root)
+    if args.contains("locate") { cmd.timeout_ns = 35000000000 }
+    cmd.env = .Some(environment(root, args.contains("locate")))
+    let json = args.contains("--json")
+    let error = !json && code != 0
+    let bytes = std.bytes.of_str(body)
+    while bytes.len() < pad { bytes.push(32) }
+    if mode == "invalid" { bytes.push(255) }
+    if mode == "directory" { cmd = process_test.wrap(cmd, .DirectoryInput)? }
+    if mode == "terminal" { cmd = process_test.wrap(cmd, .TerminalInput)? }
+    if mode == "compiler" { cmd.env = .Some(["HOME=$root", "PATH=$root", "APP_SETTING=private-setting"]) }
+    let reply = if mode == "pipe" { open_pipe(cmd, bytes)? } else { integration.input(cmd, bytes)? }
+    let label = "$binary ${std.text.join(args, " ")}"
+    integration.require(reply.status == (.Code { code }), "Unexpected exit for $label (expected $code)")?
+    let actual = if error { reply.stderr.clone() } else { reply.stdout.clone() }
+    integration.require(if error { reply.stdout.is_empty() } else { reply.stderr.is_empty() }, "Unexpected output stream for $label")?
+    if json {
+        integration.require(actual.lines().len() == 1, "Expected one JSON document for $label")?
+        let _ = std.json.Value.parse(actual)?
+    }
+    let wanted = if expected.starts_with("@") {
+        let cases = std.json.Value.parse(std.sys.Fs.read_text("tests/fixtures/cli.json")?)?
+        let value = cases.get(expected[1..expected.len()]) ?? fail integration.Failure { message: "Missing fixture $expected" }
+        value.as_str() ?? "${value.encode()}\n"
+    } else if json { "$expected\n" } else { expected.clone() }
+    integration.require(without_css(actual) == wanted, "Unexpected response for $label ($mode), expected $expected")?
+}
+
+priv fn compiler(root: str, args: Vec<str>, code: u8, fragments: Vec<str>)
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, integration.Failure } {
+    let reply = integration.run(root, "blood", args, code)?
+    for fragment in fragments {
+        integration.require(reply.stdout.contains(fragment) || reply.stderr.contains(fragment), "Missing compiler diagnostic: $fragment")?
+    }
+    if args.contains("test") {
+        for private in ["state=closed", "Fix keyboard navigation", "Update the handbook"] {
+            integration.require(!"${reply.stdout}${reply.stderr}".contains(private), "Test leaked fixture data")?
+        }
+    }
+}
+
+priv fn restore(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("$root/$path", std.sys.Fs.read(path)?)?
+}
+
+priv fn desk_http(root: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    integration.build(root, "desk.local.main", "local")?
+    integration.server.desk("$root/local", root, "issues", "tickets")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        r#"@http.mount(path: "/issues")"#, r#"@http.mount(path: "/tickets")"#)?
+    integration.build(root, "desk.local.main", "moved")?
+    integration.server.desk("$root/moved", root, "tickets", "issues")?
+}
+
+// The offline CLI must never create a database, including after a rebuild.
+priv fn check_no_database(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    for entry in std.sys.Fs.list(dir)? {
+        integration.require(!entry.name.contains(".sqlite"), "Unexpected SQLite file in the CLI workspace")?
+        if entry.kind == .Dir { check_no_database("$dir/${entry.name}")? }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host, process_test.Posix } {
+        try {
+            let args = std.os.args()
+            if process_test.dispatch(args)? is .Some(status) { return status }
+            if !args.is_empty() && args[0] == "map" && std.sys.Fs.exists("compiler-mode")? {
+                return fake_compiler(args)?
+            }
+            integration.require(args.len() == 1, "Expected tracker, mounts, notes, desk or postcards")?
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close(move dir)?
+            let root = dir.path()
+            integration.workspace(root)?
+            if args[0] == "desk" { desk_http(root)?; return 0 }
+            let entry = match args[0] {
+                "tracker" => "tracker.main",
+                "mounts" => "desk.main",
+                "notes" => "desk.notes.main",
+                "postcards" => "postcards.main",
+                _ => fail integration.Failure { message: "Unknown CLI suite" },
+            }
+            integration.build(root, entry, "app")?
+            match args[0] {
+                "tracker" => tracker(root)?,
+                "mounts" => mounts(root)?,
+                "notes" => notes(root)?,
+                _ => postcards(root)?,
+            }
+            check_no_database(root)?
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

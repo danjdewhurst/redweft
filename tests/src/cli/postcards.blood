@@ -1,0 +1,58 @@
+namespace integration.cli
+
+priv fn form_alias_is_independent_of_json(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["routes", "--unchecked", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["verify", "--all", "--json"], 0, "@postcards-verify-all")?
+    check(root, "app", ["request", "GET", "/", "--json"], 0, "@postcards-request-get")?
+    check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0, "@postcards-request-post-api-preview-body-stdin-json", r#"{"recipient": "  ", "message": "  "}"#)?
+    check(root, "app", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-request-post-preview-body-stdin-form", "to=++&message=++")?
+    check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"problems":[{"code":"invalid_field","field":"message","message":"Write a message."}]}}}"#, r#"{"recipient": "  Tea & Coffee  ", "message": "  "}"#)?
+    check(root, "app", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-request-post-preview-body-stdin-form-2", "to=++Tea+%26+Coffee++&message=++")?
+    check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"problems":[{"code":"invalid_field","field":"recipient","message":"Enter a recipient."}]}}}"#, r#"{"recipient": "  ", "message": "\n  Hello <em>friend</em> & welcome!  "}"#)?
+    check(root, "app", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-request-post-preview-body-stdin-form-3", "to=++&message=%0A++Hello+%3Cem%3Efriend%3C%2Fem%3E+%26+welcome%21++")?
+    check(root, "app", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-request-post-preview-body-stdin-form-4", "to=++Tea+%26+Coffee++&message=++Hello+%3Cem%3Efriend%3C%2Fem%3E+%26+welcome%21++")?
+    check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"recipient":"Tea & Coffee","message":"Hello <em>friend</em> & welcome!"}}}"#, r#"{"recipient": "  Tea & Coffee  ", "message": "  Hello <em>friend</em> & welcome!  "}"#)?
+    integration.replace(root, "examples/postcards/src/main.blood",
+        r#"    @http.Query(name: "to")"#,
+        r#"    @http.Query(name: "guest")"#)?
+    integration.build(root, "postcards.main", "renamed")?
+    check(root, "renamed", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"text/plain","body":"Bad Request\n"}}"#, "to=++Tea+%26+Coffee++&message=++Hello+%3Cem%3Efriend%3C%2Fem%3E+%26+welcome%21++")?
+    check(root, "renamed", ["routes", "--unchecked", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "renamed", ["verify", "--all", "--json"], 0, "@postcards-verify-all")?
+    check(root, "renamed", ["request", "GET", "/", "--json"], 0, "@postcards-renamed-request-get")?
+    check(root, "renamed", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0, "@postcards-request-post-api-preview-body-stdin-json", r#"{"recipient": "  ", "message": "  "}"#)?
+    check(root, "renamed", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-renamed-request-post-preview-body-stdin-form", "guest=++&message=++")?
+    check(root, "renamed", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"problems":[{"code":"invalid_field","field":"message","message":"Write a message."}]}}}"#, r#"{"recipient": "  Tea & Coffee  ", "message": "  "}"#)?
+    check(root, "renamed", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-renamed-request-post-preview-body-stdin-form-2", "guest=++Tea+%26+Coffee++&message=++")?
+    check(root, "renamed", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"problems":[{"code":"invalid_field","field":"recipient","message":"Enter a recipient."}]}}}"#, r#"{"recipient": "  ", "message": "\n  Hello <em>friend</em> & welcome!  "}"#)?
+    check(root, "renamed", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-renamed-request-post-preview-body-stdin-form-3", "guest=++&message=%0A++Hello+%3Cem%3Efriend%3C%2Fem%3E+%26+welcome%21++")?
+    check(root, "renamed", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0, "@postcards-renamed-request-post-preview-body-stdin-form-4", "guest=++Tea+%26+Coffee++&message=++Hello+%3Cem%3Efriend%3C%2Fem%3E+%26+welcome%21++")?
+    check(root, "renamed", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"recipient":"Tea & Coffee","message":"Hello <em>friend</em> & welcome!"}}}"#, r#"{"recipient": "  Tea & Coffee  ", "message": "  Hello <em>friend</em> & welcome!  "}"#)?
+    restore(root, "examples/postcards/src/main.blood")?
+}
+
+priv fn missing_message_fails_before_validation(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["request", "POST", "/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"text/plain","body":"Bad Request\n"}}"#, "to=")?
+    check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0, "@postcards-request-post-api-preview-body-stdin-json-2", r#"{"recipient": ""}"#)?
+}
+
+priv fn postcards(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    form_alias_is_independent_of_json(root)?
+    missing_message_fails_before_validation(root)?
+}

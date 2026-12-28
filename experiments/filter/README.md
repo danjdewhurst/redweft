@@ -46,7 +46,7 @@ We tried three faulty predicates and the original implementation. Each control u
 | Ignore every issue with an ID above 2 when filtering | Both new result checks. All 93 original Blood tests and all five named checks passed |
 | Restore the original state comparison | All 96 Blood tests passed |
 
-Two existing [Python integration tests](../../tests/tracker.py) also rejected the ID limit. They create a third issue with a running server and SQLite. The three new tests cover different IDs and store orders in the ordinary offline Blood suite.
+Two existing [integration tests](../../tests/src/tracker_main.blood) also rejected the ID limit. They create a third issue with a running server and SQLite. The three new tests cover different IDs and store orders in the ordinary offline Blood suite.
 
 ## Repeat the exercise
 

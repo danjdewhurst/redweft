@@ -1,0 +1,165 @@
+namespace integration.server
+
+pub linear struct Server {
+    child: std.sys.IoChild
+    port: u16
+    origin: str
+}
+
+priv fn bound_port(mut child: std.sys.IoChild) -> u16
+    needs { std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let line = std.bytes.Bytes.new()
+    let end = std.sys.Clock.now() + 10000000000
+    let bad = std.Malformed { at: 0 }
+    while true {
+        let now = std.sys.Clock.now()
+        if now >= end || child.read_stdout_within(mut line, end - now)? == 0 || line.len() > 128 { fail bad }
+        let value = line.to_str()?
+        if value.contains("\n") {
+            let port = std.num.parse_u16((value.strip_prefix("http://127.0.0.1:") ?? fail bad).strip_suffix("/\n") ?? fail bad) ?? fail bad
+            if port == 0 || value != "http://127.0.0.1:$port/\n" { fail bad }
+            return port
+        }
+    }
+    fail bad
+}
+
+pub fn command(binary: str, args: Vec<str>, cwd: str) -> std.sys.Command {
+    let cmd = std.sys.command(binary)
+    cmd.args = args.clone()
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some(["HOME=$cwd"])
+    cmd.timeout_ns = 10000000000
+    cmd
+}
+
+pub fn start(binary: str, args: Vec<str>, cwd: str) -> Server
+    needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    let child = std.sys.spawn_io(command(binary, args, cwd), opts)?
+    errdefer child.abort()
+    let port = bound_port(mut child)?
+    Server { child: move child, port, origin: "http://127.0.0.1:$port" }
+}
+
+priv fn abort(move s: Server) needs { std.sys.Process } {
+    let Server { child, .. } = move s
+    child.abort()
+}
+
+pub fn signal(s: Server, sig: i32) needs { std.sys.Process } fails { std.Malformed } {
+    std.sys.Process.kill(s.child.pid().to_u64(), sig) ?? fail std.Malformed { at: 0 }
+}
+
+pub fn stop(move s: Server, sig: i32 = 15)
+    needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if sig != 0 && ((s.child.try_wait() ?? .Some(.Unknown)).is_some() || (try signal(s, sig)).is_err()) {
+        abort(move s)
+        fail std.sys.IoError { kind: .Invalid, path: "Server exited before shutdown" }
+    }
+    let Server { child, .. } = move s
+    if (child.wait_within(8000000000) ?? .None).is_none() {
+        child.abort()
+        fail std.Malformed { at: 0 }
+    }
+    let output = child.close()?
+    let want: std.sys.Exit = if sig == 9 { .Signal { number: 9 } } else { .Code { code: 0 } }
+    if output.status != want || !output.stdout.is_empty() || !output.stderr.is_empty() {
+        fail std.sys.IoError { kind: .Invalid, path: "Unexpected server exit or output after signal $sig" }
+    }
+}
+
+pub struct Reply { status: u64, headers: str, body: str }
+
+pub fn Reply.header(reply: Reply, key: str) -> str {
+    for line in reply.headers.lines() {
+        if (try line.split_once(":")) is .Ok(pair) {
+            if std.text.lower(pair.before) == std.text.lower(key) { return pair.after.trim() }
+        }
+    }
+    ""
+}
+
+pub fn connect(s: Server) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.connect(std.sys.SocketAddr.localhost(s.port), .None)?
+}
+
+pub fn send(fd: std.os.Fd, s: Server, method: str, path: str, headers: str, body: str)
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    let host = if headers.contains("Host:") { "" } else { "Host: 127.0.0.1:${s.port}\r\n" }
+    let size = if method == "POST" { "Content-Length: ${body.len()}\r\n" } else { "" }
+    std.sys.Net.send(fd, "$method $path HTTP/1.1\r\n$host$headers${size}Connection: close\r\n\r\n$body")?
+}
+
+pub fn read(fd: std.os.Fd, mut bytes: std.bytes.Bytes, limit: u64)
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, true)?
+    let end = std.sys.Clock.now() + 10000000000
+    while bytes.len() < limit {
+        if std.sys.Clock.now() >= end { fail std.sys.IoError { kind: .TimedOut, path: "loopback" } }
+        let n = try { std.sys.Net.recv_upto(fd, mut bytes, std.num.min(limit - bytes.len(), 65536))? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                std.time.sleep(std.time.millis(1))
+                continue
+            },
+            _ => ?,
+        }
+        if n == 0 { break }
+    }
+}
+
+pub fn receive(fd: std.os.Fd, mut bytes: std.bytes.Bytes) -> Reply
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    read(fd, mut bytes, 8388608)?
+    let bad = std.Malformed { at: 0 }
+    let pair = bytes.to_str()?.split_once("\r\n\r\n") ?? fail bad
+    let parts = pair.before.splitn(" ", 3)
+    if parts.len() < 2 { fail bad }
+    let status = std.num.parse_u64(parts[1]) ?? fail bad
+    Reply { status, headers: pair.before, body: pair.after }
+}
+
+pub fn request(s: Server, method: str, path: str, status: u64, headers: str = "", body: str = "", location: str = "") -> Reply
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let fd = connect(s)?
+    defer std.sys.Net.close_quiet(move fd)
+    send(fd, s, method, path, headers, body)?
+    let bytes = std.bytes.Bytes.new()
+    let reply = receive(fd, mut bytes)?
+    let length = reply.header("Content-Length")
+    if method != "HEAD" && !length.is_empty() && (std.num.parse_u64(length) ?? fail std.Malformed { at: 0 }) != reply.body.len() {
+        fail std.sys.IoError { kind: .Invalid, path: "$method $path incomplete body" }
+    }
+    if reply.header("Location") != location {
+        fail std.sys.IoError { kind: .Invalid, path: "$method $path unexpected redirect" }
+    }
+    if reply.status != status {
+        fail std.sys.IoError { kind: .Invalid, path: "$method $path expected $status, got ${reply.status}" }
+    }
+    reply
+}
+
+pub fn get_reply(s: Server, path: str, status: u64) -> (str, str)
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let reply = request(s, "GET", path, status)?
+    let media = reply.header("Content-Type").split(";")[0].clone()
+    (reply.body, media)
+}
+
+pub fn get(s: Server, path: str, status: u64 = 200) -> str
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    request(s, "GET", path, status)?.body
+}
+
+pub fn desk(binary: str, cwd: str, active: str, old: str)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let s = start(binary, [], cwd)?
+    defer stop(move s)?
+    for (path, status, text) in [("/api/$active/7", 200u64, "issue-7"), ("/api/$old/7", 404u64, ""),
+                                 ("/api/projects/7", 200u64, "project-7"), ("/api/projects/not-a-number", 404u64, "")] {
+        let reply = request(s, "GET", path, status)?
+        if reply.header("Cache-Control") != "no-store" { fail std.sys.IoError { kind: .Invalid, path: "$path expected no-store" } }
+        if !text.is_empty() && reply.body != text { fail std.sys.IoError { kind: .Invalid, path: "$path unexpected response" } }
+    }
+}

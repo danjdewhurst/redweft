@@ -10,7 +10,7 @@ priv fn add_release(mut site: redweft.StaticSite, latest: str, release: Release,
     needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
     let tag = release.tag_name
     let ref = "refs/tags/$tag"
-    let files = run("git", ["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
+    let files = git_output(["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
     let entries = pages(files)
     let docs = [item.file.clone() for item in entries]
     let images = [file.clone() for file in files if file.starts_with("docs/") && file.ends_with(".png")]
@@ -69,9 +69,14 @@ priv fn build(versions: Vec<Release>, repo: str, root: str)
 }
 
 pub fn main() -> u8 fails { std.Malformed } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, sitegen.https.OpenSSL } {
         try {
-            let versions = releases(std.os.args())?
+            let args = std.os.args()
+            let versions = releases(args)?
+            if !args.is_empty() && args[0] == "--releases" {
+                std.sys.Stdio.write_out("${std.json.encode(versions)}\n")?
+                return 0
+            }
             build(versions, ".", "site")?
             std.sys.Stdio.write_out("Built and checked site/dist for ${versions.len()} releases.\n")?
         } catch {
@@ -80,7 +85,7 @@ pub fn main() -> u8 fails { std.Malformed } {
                 return 1
             },
             std.json.Bad { .. } => {
-                std.sys.Stdio.eprintln("invalid_releases  Supply a GitHub releases array or the paginated output of gh api --paginate --slurp.")
+                std.sys.Stdio.eprintln("invalid_releases  Supply a GitHub releases array or an array of release pages.")
                 return 1
             },
             std.sys.IoError { path, .. } => {

@@ -33,12 +33,12 @@ This comparison measures the whole change. A developer can locate a route withou
 
 ## Repeat the experiment
 
-Use Git, Python 3 and Blood 0.0.25. Start at the root of the Redweft checkout. The setup needs network access. It resolves the pinned packages and runs check, lint and tests before timing. It also builds the Redweft executable for the second setup.
+Use Git and Blood 0.0.25. Start at the root of the Redweft checkout. The setup needs network access. It resolves the pinned packages and runs check, lint and tests before timing. It also builds the Redweft executable for the second setup.
 
 ```sh
 trials=$(mktemp -d)
-python3 experiments/trial.py --case inbox blood "$trials/a"
-python3 experiments/trial.py --case inbox redweft "$trials/b"
+blood run integration.trial.main --dev --frozen -- --case inbox blood "$trials/a"
+blood run integration.trial.main --dev --frozen -- --case inbox redweft "$trials/b"
 ```
 
 Each project contains [the root service](app.blood), [the inbox](inbox.blood), [the archive](archive.blood), [fixtures and state validation](data.blood) and a [short guide](guide.md). The Redweft setup adds [the CLI entry point](tool.blood), [usage instructions](commands.md) and the tagged dependency.
@@ -50,8 +50,8 @@ Give each fresh agent one directory and the same five-minute budget. Substitute 
 Stop the clock at the final reply. Compare each submission with the starter. Check for a new regression test, changes outside the requested feature and any dependency changes. Run the [independent acceptance tests](acceptance.blood) in temporary copies.
 
 ```sh
-python3 experiments/trial.py --case inbox grade "$trials/a"
-python3 experiments/trial.py --case inbox grade "$trials/b"
+blood run integration.trial.main --dev --frozen -- --case inbox grade "$trials/a"
+blood run integration.trial.main --dev --frozen -- --case inbox grade "$trials/b"
 ```
 
 The grader runs frozen check, lint and tests offline. It checks the generated contract, the public query key, exact matching, empty values, order, other projects, state validation, repeated parameters and archive responses. Both unmodified starters failed the same four of the five acceptance tests. A reference implementation passed all five in both setups.

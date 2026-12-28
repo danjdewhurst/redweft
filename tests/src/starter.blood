@@ -1,0 +1,191 @@
+namespace integration.starter
+
+priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    let examples: Vec<str> = []
+    let checks: Vec<str> = []
+    for name in ["hello", "card", "message"] {
+        let operation = "greetings.$name"
+        let item = "\"name\":\"$name\",\"operation\":\"$operation\""
+        let check = "{$item,\"status\":200,\"response_checked\":true}"
+        examples.push("{$item}")
+        checks.push(check.clone())
+        assert p.cli(["verify", name.clone()])?.encode() == "[$check]"
+        assert p.cli(["examples", "--operation", operation.clone()])?.encode() == "[{$item}]"
+        assert p.cli(["verify", "--operation", operation.clone()])?.encode() == "[$check]"
+        assert p.cli(["verify", "--all", "--operation", operation.clone()])?.encode() == "{\"examples\":[$check],\"scenarios\":[]}"
+    }
+    let all = "[${std.text.join(checks, ",")}]"
+    assert p.cli(["examples"])?.encode() == "[${std.text.join(examples, ",")}]"
+    assert p.cli(["verify"])?.encode() == all
+    assert p.cli(["verify", "--all"])?.encode() == "{\"examples\":$all,\"scenarios\":[]}"
+    assert p.cli(["verify", "--operation", "greetings.icon"], 1)?.get("code")?.as_str() == .Some("no_examples")
+    assert p.cli(["verify", "missing"], 2)?.get("code")?.as_str() == .Some("unknown_example")
+    assert p.cli(["example", "hello"])?.get("body")?.as_str() == .Some("Hello, Ada & Lin!")
+}
+
+priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str, field: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Clock }
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound, std.Malformed } {
+    for command in ["check", "lint", "test"] { let _ = p.run(["blood", command.clone(), "--frozen"])? }
+    p.build("greet.main")?
+    let _ = p.run(["blood", "build", "greet.web.main", "--dev", "--frozen", "-o", "./build/web"])?
+    let route = p.cli(["match", "GET", path.clone()])?
+    assert route == p.cli(["inspect", "greetings.hello"])?
+    assert route.get("handler")?.as_str() == .Some("greet.Handlers") && route.get("path")?.as_str() == .Some(path.clone())
+    for verb in ["match", "locate"] {
+        assert p.cli([verb.clone(), "GET", missing.clone()], 2)?.get("code")?.as_str() == .Some("unknown_route")
+    }
+    let icon = p.cli(["inspect", "greetings.icon"])?
+    assert p.cli(["routes", "--unchecked"])?.encode() == "[${icon.encode()}]"
+    assert p.cli(["locate", "--operation", icon.get("id")?.as_str() ?? ""])?.get("checks")?.encode() == r#"{"examples":[],"scenarios":[]}"#
+
+    let desc = p.cli(["inspect", "greetings.message", "--response"])?
+    let schema = "{\"type\":\"object\",\"properties\":{\"$field\":{\"type\":\"string\"}},\"required\":[\"$field\"]}"
+    assert desc.encode() == "{\"operation\":\"greetings.message\",\"status\":200,\"schema\":$schema}"
+    let greeting = "{\"$field\":\"Hello, Ada & Lin!\"}"
+    assert p.cli(["example", "message"])?.get("body")?.encode() == greeting
+    assert p.cli(["inspect", "greetings.hello", "--response"])?.get("schema")? == .Null
+    let hidden = p.cli(["inspect", "greetings.card", "--response"], 1)?
+    assert hidden.get("code")?.as_str() == .Some("unpublished_action")
+    let args = std.json.decode<Vec<str>>(hidden.get("next_args")?.encode())?
+    assert p.cli(args)?.get("id")?.as_str() == .Some("greetings.card")
+
+    let inputs = p.cli(["match", "GET", "/"])?.get("inputs")?
+    let input = inputs.at(0)?
+    assert inputs.len() == 1 && input.get("name")?.as_str() == .Some(key.clone())
+    assert ((input.get("parameter") ?? input.get("name")?).as_str() ?? "") == "name"
+    assert p.run(["./build/check-card"])?.contains("greetings.card passed")
+    let target = "$path?name=Ada%20%26%20Lin"
+    let location = p.cli(["locate", "GET", target.clone()])?
+    p.location(location, route)?
+    assert p.cli(["locate", "--operation", "greetings.hello"])? == location
+    check_examples(p)?
+    let html = p.cli(["example", "card"])?.get("body")?.as_str() ?? ""
+    assert html.contains("Ada &amp; Lin!") && html.contains("href=\"$target\"") && html.contains("name=\"$key\"")
+
+    let card = "/?$key=Ada+%26+Lin"
+    let message = "/message?name=Ada%20%26%20Lin"
+    let stale = if key == "name" { "/?display-name=Ada" } else { "/?name=Ada" }
+    let mixed = "$card&old-key=LostValue"
+    let extra = "$target&extra=ok"
+    let cases: Vec<(str, u64)> = [(card.clone(), 200), (target.clone(), 200), (path.clone(), 400), (missing.clone(), 404),
+        (message.clone(), 200), ("/message", 400), (stale.clone(), 400), (mixed.clone(), 400), (extra.clone(), 200)]
+    // Close the server before assertions, which can terminate the driver.
+    let replies = fetch(p.path, cases)?
+    for (url, status, body, media) in replies {
+        let fixture = p.cli(["request", "GET", url.clone()])?
+        assert fixture.get("status")?.as_u64() == .Some(status)
+        if url == card { assert body.contains("href=\"$target\"") && body.contains("Ada &amp; Lin!") }
+        if url == stale || url == mixed {
+            assert media == "text/html" && body.contains("This card link is invalid.")
+            for value in ["Plain text", "LostValue", "old-key", "world!", "Ada!", "Ada &amp; Lin"] { assert !body.contains(value) }
+        }
+        if url == target || url == extra { assert body == "Hello, Ada & Lin!" }
+        if url == message { assert media == "application/json" && std.json.Value.parse(body)?.encode() == greeting }
+        if url == path || url == "/message" || url == message { assert fixture.get("body")? == std.json.Value.parse(body)? }
+        else { assert fixture.get("body")?.as_str() == .Some(body.clone()) }
+    }
+}
+
+priv fn fetch(root: str, cases: Vec<(str, u64)>) -> Vec<(str, u64, str, str)>
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, std.Malformed } {
+    let s = integration.server.start("./build/web", [], root)?
+    defer integration.server.stop(move s)?
+    let replies: Vec<(str, u64, str, str)> = []
+    for (url, status) in cases {
+        let (body, media) = integration.server.get_reply(s, url, status)?
+        replies.push((url.clone(), status, body, media))
+    }
+    replies
+}
+
+priv fn edits(p: integration.guide.Project, service: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound, std.Malformed } {
+    let source = std.sys.Fs.read_text(service)?
+    std.sys.write_text(service, source.replace("name: \"display-name\"", "name: \"guest-label\""))?
+    p.build("greet.main")?
+    assert p.run(["./build/check-card"])?.contains("greetings.card passed")
+    std.sys.write_text(service, source)?
+
+    let page = "${p.path}/src/page.blood"
+    let template = std.sys.Fs.read_text(page)?
+    let field = r#"name="$field""#
+    std.sys.write_text(page, template.replace(field, "$field disabled"))?
+    p.build("greet.main")?
+    assert p.cli(["verify", "card"])?.at(0)?.get("response_checked")?.as_bool() == .Some(true)
+    let failed = p.output(["./build/check-card"], 1)?
+    assert failed.stdout.is_empty() && failed.stderr == "greetings.card failed. Expected one editable #name input with a name.\n"
+
+    let link = r#"href="${url.hello(display)}""#
+    let broken = template.replace(link, "data-$link")
+    std.sys.write_text(page, broken.replace(field, "data-$field"))?
+    std.sys.write_text(service, source.replace("HELLO: str = \"Hello,\"", "HELLO: str = \"Welcome,\""))?
+    p.build("greet.main")?
+    let _ = p.mismatch("hello", "Welcome,")?
+    let _ = p.mismatch("card", "Welcome,", "escaped-greeting", false)?
+    let _ = p.mismatch("message", r#"{"text":"Welcome, Ada & Lin!"}"#, "", false)?
+
+    std.sys.write_text(service, source)?
+    p.build("greet.main")?
+    let _ = p.mismatch("card", "data-name=\"display-name\"", "input-name")?
+    std.sys.write_text(page, broken)?
+    // Test the changed source while the executable still has the input failure.
+    let args: Vec<str> = ["blood", "test", "--frozen", "-k", "run the registered greetings"]
+    let output = p.output(args, 1)?
+    assert output.stdout.is_empty()
+    p.build("greet.main")?
+    let error = p.mismatch("card", "data-href=\"/welcome?", "plain-text-link")?
+    let message = error.get("message")?.as_str() ?? ""
+    assert output.stderr.contains("unexpected_response  $message")
+    std.sys.write_text(page, template)?
+    let _ = p.run(args)?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound, std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            let dir = std.r#test.TempDir.with_prefix("redweft-starter-")?
+            defer std.r#test.TempDir.close(move dir)?
+            let root = dir.join("greet")?
+            integration.copy_tree("starter/src", "$root/src")?
+            for file in ["package.blood", "package.lock", "README.md"] {
+                let _ = std.sys.Fs.copy_file("starter/$file", "$root/$file")?
+            }
+            let p = integration.guide.Project { path: root.clone(), binary: "./build/greet" }
+            let locked = std.sys.Fs.read("$root/package.lock")?
+            if std.sys.Env.var("BLOOD_OFFLINE") != .Some("1") {
+                p.cache = dir.join("cache")?
+                let _ = p.run(["blood", "pkg", "fetch"])?
+                assert std.sys.Fs.read("$root/package.lock")? == locked
+            }
+            p.offline = true
+            let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
+            let installed = p.info("redweft")?
+            let tag = installed.get("source")?.get("tag")?.as_str() ?? ""
+            assert tag == "v${installed.get("version")?.as_str() ?? ""}"
+            assert std.sys.Fs.read_text("$root/README.md")?.contains("https://github.com/danjdewhurst/redweft/releases/tag/$tag)")
+            let _ = p.run(["blood", "build", "greet.check_card.main", "--dev", "--frozen", "-o", "./build/check-card"])?
+            exercise(p, "/hello", "/welcome", "name", "message")?
+            assert std.sys.Fs.read("$root/package.lock")? == locked
+            for file in ["main.blood", "main_tests.blood"] { integration.replace(root, "src/$file", "/hello", "/welcome")? }
+            let service = "$root/src/main.blood"
+            let declaration = "@http.get(path: \"/\")"
+            integration.replace(root, "src/main.blood", declaration, "$declaration\n    @http.query_params(name: \"display-name\")")?
+            let member = "    pub message: str,"
+            assert std.sys.Fs.read_text(service)?.split(member).len() == 2
+            integration.replace(root, "src/main.blood", member, "    @std.Json(rename: \"text\")\n$member")?
+            exercise(p, "/welcome", "/hello", "display-name", "text")?
+            assert std.sys.Fs.read("$root/package.lock")? == locked
+            edits(p, service)?
+            assert std.sys.Fs.read("$root/package.lock")? == locked
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

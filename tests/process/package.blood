@@ -1,0 +1,7 @@
+Package {
+    name: "process_test"
+    ffi: Ffi {
+        symbols: ["pipe", "open", "openpty", "dup2", "close", "fcntl"]
+        linux: Link { libs: ["util"] }
+    }
+}

@@ -1,0 +1,27 @@
+namespace sitegen.https
+
+priv layer Fixture(reply: str): Tls {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { Unavailable } {
+        if host != "api.github.com" || !wire.starts_with("GET / HTTP/1.1\r\n") { fail Unavailable {} }
+        std.bytes.of_str(reply)
+    }
+}
+
+test "site transport rejects bad framing, redirects and unsuccessful statuses" {
+    for response in [
+        "HTTP/1.1 301 Moved\r\nLocation: https://example.invalid/\r\n\r\n",
+        "HTTP/1.1 403 Forbidden\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n[]",
+    ] {
+        provide { Fixture(response) } {
+            assert (try request(.GitHub, "/", "", .Get)) is .Err
+        }
+    }
+}
+
+test "site transport decodes chunked replies and rejects extra authorization lines" {
+    provide { Fixture("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n[]\r\n0\r\n\r\n") } {
+        assert request(.GitHub, "/", "", .Get)?.body == std.bytes.of_str("[]")
+        assert (try request(.GitHub, "/", "bad\r\nExtra: 1", .Get)) is .Err
+    }
+}

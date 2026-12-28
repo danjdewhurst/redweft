@@ -32,7 +32,7 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
         defer std.r#test.TempDir.close(move dir)?
         let root = dir.path()
         let dist = "$root/dist"
-        let _ = run("git", ["init", "-q", root.clone()])?
+        let _ = git_output(["init", "-q", root.clone()])?
         for (alpha, file, text) in [
             (1u64, "README.md", "## Quick start"),
             (7u64, "docs/actions.md", "# Actions"),
@@ -42,11 +42,11 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
         ] {
             std.sys.Fs.make_dir_all(std.path.parent("$root/$file")?)?
             std.sys.write_text("$root/$file", text)?
-            let _ = run("git", ["-C", root.clone(), "add", file.clone()])?
+            let _ = git_output(["-C", root.clone(), "add", file.clone()])?
             assert std.sys.Fs.exists("$root/.git/index")?
-            let _ = run("git", ["-C", root.clone(), "-c", "user.name=Test", "-c", "user.email=test@example.org",
+            let _ = git_output(["-C", root.clone(), "-c", "user.name=Test", "-c", "user.email=test@example.org",
                 "-c", "commit.gpgSign=false", "commit", "-qm", "Test guide"])?
-            let _ = run("git", ["-C", root.clone(), "tag", "v0.1.0-alpha.$alpha"])?
+            let _ = git_output(["-C", root.clone(), "tag", "v0.1.0-alpha.$alpha"])?
         }
         for alpha in [26u64, 16u64, 7u64, 1u64] {
             let tag = "v0.1.0-alpha.$alpha"
@@ -79,5 +79,32 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             _ => ?,
         }
         assert std.sys.Fs.read_text("$dist/index.html")?.contains("No releases")
+    }
+}
+
+priv layer GitHubPages: sitegen.https.Tls {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { sitegen.https.Unavailable } {
+        let base = "GET /repos/danjdewhurst/redweft/releases?per_page=100&page="
+        if host != "api.github.com" || !wire.contains("Authorization: Bearer test-token\r\n") {
+            fail sitegen.https.Unavailable {}
+        }
+        let link = if wire.starts_with("${base}1 HTTP/1.1\r\n") {
+            "Link: <https://example.invalid/>; rel=\"next\"\r\n"
+        } else if wire.starts_with("${base}2 HTTP/1.1\r\n") {
+            "Link: <https://example.invalid/>; rel=\"prev\"\r\n"
+        } else { fail sitegen.https.Unavailable {} }
+        let tag = if link.contains("next") { "v1.0.0" } else { "v2.0.0" }
+        let rows: Vec<Release> = [fixture_release(tag)]
+        let body = std.json.encode(rows)
+        std.bytes.of_str("HTTP/1.1 200 OK\r\n${link}Content-Length: ${body.len()}\r\n\r\n$body")
+    }
+}
+
+test "GitHub release pages keep credentials on the configured origin" {
+    provide { GitHubPages } {
+        let items = github_releases("test-token")?
+        assert items.len() == 2
+        assert items[0].tag_name != items[1].tag_name
+        assert release_list(std.bytes.of_str(std.json.encode(items)))?.len() == 2
     }
 }

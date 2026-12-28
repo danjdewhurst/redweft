@@ -33,12 +33,12 @@ Every agent converted response bytes to text before decoding JSON, following the
 
 ## How to repeat the comparison
 
-Use Blood 0.0.25, Git and Python 3. Run these commands from the root of the Redweft checkout. The setup fetches dependencies and builds each project before the clock starts. Select a new directory for each run.
+Use Blood 0.0.25 and Git. Run these commands from the root of the Redweft checkout. The setup fetches dependencies and builds each project before the clock starts. Select a new directory for each run.
 
 ```sh
 trials=$(mktemp -d)
-python3 experiments/priority/trial.py blood "$trials/a"
-python3 experiments/priority/trial.py redweft "$trials/b"
+blood run integration.trial.main --dev --frozen -- blood "$trials/a"
+blood run integration.trial.main --dev --frozen -- redweft "$trials/b"
 ```
 
 Both projects start with the same [service, six fixtures and one test](issues.blood). The second adds a prebuilt Redweft CLI, the tagged package and short usage instructions. The app code and tests work with either toolset.
@@ -50,8 +50,8 @@ Give each fresh agent one directory. Keep the [acceptance tests](acceptance.bloo
 After timing, inspect every diff for unrelated changes and confirm the agent added a regression test. Grade a temporary copy of each submission. The grader uses frozen dependencies offline.
 
 ```sh
-python3 experiments/priority/trial.py grade "$trials/a"
-python3 experiments/priority/trial.py grade "$trials/b"
+blood run integration.trial.main --dev --frozen -- grade "$trials/a"
+blood run integration.trial.main --dev --frozen -- grade "$trials/b"
 ```
 
 A passing submission must pass check, lint, the existing test and all added tests. The hidden cases check route metadata, compatibility, filter combinations, order, invalid values and repeated parameters. The unchanged starter fails three of the four hidden tests. A reference implementation passed all four.

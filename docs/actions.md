@@ -81,7 +81,7 @@ The [tracker adapter](../examples/tracker/src/agent.blood) attaches the schema w
 - Unknown or repeated argument names, missing required fields and wrong types return JSON-RPC error `-32602`. None of the tracker’s arguments accept `null`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
 - Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. A disconnected output pipe can lose a reply after a commit. Retry the same write against the same store, even through HTTP. Standard output is reserved for protocol messages during a session.
 
-The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/agent.py) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
+The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/src/agent.blood) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
 
 ## Connect a service
 

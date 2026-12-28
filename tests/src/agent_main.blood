@@ -1,0 +1,18 @@
+namespace integration.agent
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, process_test.Posix } {
+        try {
+            let args = std.os.args()
+            if process_test.dispatch(args)? is .Some(status) { return status }
+            assert args.len() == 2
+            integration.tracker.run_agent(std.sys.Fs.resolve(args[1])?, std.sys.Fs.resolve(args[0])?)?
+            0
+        } catch {
+            integration.Failure { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("I/O failed at $path"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid process output or response"); 1 },
+            std.NotFound { .. } => { std.sys.Stdio.eprintln("Required response field missing"); 1 },
+        }
+    }
+}
