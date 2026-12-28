@@ -1,0 +1,137 @@
+namespace redweft
+
+priv fn published(name: str, path: str, params: Vec<http.ParamContract> = []) -> http.EndpointContract {
+    http.EndpointContract { method: .Get, operation: name.clone(), path: path.clone(), is_public: true, params: params.clone() }
+}
+
+test "only explicitly published and granted operations are discoverable" {
+    let api = sample([get("private", "/internal"), published("list", "/tasks"), published("details", "/details")])
+    assert api.catalog([])?.actions.is_empty()
+    let catalog = api.catalog(["tasks.details", "tasks.list", "tasks.details"])?
+    assert catalog.actions.len() == 2
+    assert catalog.actions[0].id == "tasks.list" && catalog.actions[1].id == "tasks.details"
+    for refused in ["tasks.private", "tasks.removed"] {
+        let .Err(error) = try api.catalog(["tasks.list", refused.clone()]) else { fail std.NotFound {} }
+        assert error.code == "unpublished_action"
+    }
+    let output = std.json.encode(catalog.openapi("Tasks", "1"))
+    assert !output.contains("internal") && !output.contains("private") && !output.contains("app.Handlers")
+}
+
+test "OpenAPI follows the current contract and groups methods by path" {
+    let param = http.ParamContract { name: "text", wire_name: "q", location: .Query, type_name: "Option<str>", required: false }
+    let read = published("list", "/tickets", [param])
+    let write = http.EndpointContract { method: .Post, status: 201, ..published("add", "/tickets") }
+    let catalog = sample([read, write]).catalog(["tasks.list", "tasks.add"])?
+    let spec = catalog.openapi("Tasks", "1", true)
+    let methods = spec.get("paths")?.get("/tickets")?
+    assert methods.get("get")?.get("operationId")?.as_str() == .Some("tasks.list")
+    assert methods.get("get")?.get("parameters")?.at(0)?.get("name")?.as_str() == .Some("q")
+    assert methods.get("post")?.get("responses")?.get("201")?.is_object()
+    assert methods.get("post")?.get("parameters")?.at(0)?.get("in")?.as_str() == .Some("header")
+    assert !std.json.encode(spec).contains("/tasks")
+    assert spec == catalog.openapi("Tasks", "1", true)
+}
+
+test "a catalog refuses unsupported inputs instead of advertising the wrong shape" {
+    let name = http.ParamContract { name: "q", wire_name: "q", location: .Query, type_name: "str", required: true }
+    let header = http.ParamContract { location: .Header, ..name.clone() }
+    let integer = http.ParamContract { type_name: "u64", ..name.clone() }
+    let choices: Vec<Vec<http.ParamContract>> = [[header], [integer], [name.clone(), name]]
+    for params in choices {
+        let api = sample([published("list", "/tasks", params)])
+        let .Err(error) = try api.catalog(["tasks.list"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+}
+
+test "published actions require ordinary GET or POST responses" {
+    let route = published("run", "/tasks")
+    let remove = http.EndpointContract { method: .Delete, ..route.clone() }
+    let stream = http.EndpointContract { route_kind: .Sse, ..route.clone() }
+    let upgrade = http.EndpointContract { route_kind: .Upgrade, ..route.clone() }
+    let informational = http.EndpointContract { status: 199, ..route.clone() }
+    let bad_status = http.EndpointContract { status: 600, ..route }
+    for endpoint in [remove, stream, upgrade, informational, bad_status] {
+        let api = sample([endpoint.clone()])
+        assert api.catalog([])?.actions.is_empty()
+        let .Err(error) = try api.catalog(["tasks.run"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_action"
+    }
+}
+
+@derive(http.Api)
+priv service Uploads {
+    @http.post(path: "/pipe", body_plan: .Pipe, public: true)
+    @http.request(req)
+    fn pipe(req: http.Request) -> str
+
+    @http.post(path: "/spool", body_plan: .Spool, max_body: 1024, public: true)
+    @http.request(req)
+    fn spool(req: http.Request) -> str
+}
+
+test "request streams with no contract parameters cannot be published" {
+    let api = Api { contract: Uploads.Http.contract(), handler: "app.Uploads" }
+    for operation in api.routes()? {
+        assert operation.inputs.is_empty()
+        let .Err(error) = try api.catalog([operation.id.clone()]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+}
+
+test "advertised paths must be usable request targets" {
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    for path in ["/reports/100%", "/reports/%2F", "/reports/%2f", "/reports/%zz", "/reports/#x"] {
+        let api = sample([published("report", path)])
+        let router = http.Router.compile(api.contract.to_endpoints())?
+        assert router.match_target_bytes(.Get, path, mut spans) is .BadTarget
+        let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    for path in ["/reports?x", "//reports", "/reports/has space"] {
+        let api = sample([published("report", path)])
+        let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    let api = sample([published("report", "/reports/100%25")])
+    assert api.catalog(["tasks.report"])?.actions[0].path == "/reports/100%25"
+}
+
+test "client URL normalization cannot change a published literal path" {
+    for method in [http.Method.Get, http.Method.Post] {
+        for part in [".", "%2E", "%2e.", ".%2E", "%2e%2E", "<file>", "a`b"] {
+            let endpoint = http.EndpointContract { method, ..published("report", "/reports/$part/list") }
+            let api = sample([endpoint])
+            let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+            assert error.code == "unsupported_input"
+        }
+    }
+    for path in ["/.well-known/reports", "/reports/a%2Eb", "/reports/%20", "/reports/%252e"] {
+        let api = sample([published("report", path)])
+        assert api.catalog(["tasks.report"])?.actions[0].path == path
+    }
+}
+
+test "path inputs must match the router captures" {
+    let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
+    let optional = http.ParamContract { required: false, type_name: "Option<str>", ..id.clone() }
+    let wildcard = http.ParamContract { wildcard: true, ..id.clone() }
+    let bad = [
+        published("get", "/tasks/{id}"),
+        published("get", "/tasks/{other}", [id.clone()]),
+        published("get", "/tasks/{id}", [optional]),
+        published("get", "/tasks/*id", [wildcard]),
+        published("get", "/tasks", [id.clone()]),
+    ]
+    for endpoint in bad {
+        let api = sample([endpoint.clone()])
+        let .Err(error) = try api.catalog(["tasks.get"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    let api = sample([published("get", "/tasks/{id}", [id])])
+    let spec = api.catalog(["tasks.get"])?.openapi("Tasks", "1")
+    let param = spec.get("paths")?.get("/tasks/{id}")?.get("get")?.get("parameters")?.at(0)?
+    assert param.get("name")?.as_str() == .Some("id")
+    assert param.get("required")?.as_bool() == .Some(true)
+}

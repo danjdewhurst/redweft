@@ -122,6 +122,10 @@ class TrackerTest(unittest.TestCase):
     def test_reader(self):
         self.seed()
         with self.serve("reader"):
+            spec = json.loads(self.request("GET", "/openapi.json"))
+            self.assertEqual(list(spec["paths"]), ["/issues"])
+            read = spec["paths"]["/issues"]["get"]
+            self.assertEqual(read["operationId"], "issues.list")
             self.assertEqual(self.get(), ISSUES)
             self.assertEqual(self.get("?state=open"), ISSUES[:1])
             self.assertEqual(self.get("?state=closed"), ISSUES[1:])

@@ -8,7 +8,7 @@ priv fn issue_list(target: str) -> Vec<Issue> fails { std.json.Bad } {
 
 test "the application declares a navigable list operation" {
     let routes = api().routes()?
-    assert routes.len() == 5
+    assert routes.len() == 6
     let op = routes[0]
     assert op.id == "issues.list" && op.handler == "tracker.Handlers"
     assert op.method == "GET" && op.path == "/issues"
@@ -101,4 +101,16 @@ test "the board rejects anonymous reads and direct writes" {
         assert http.call(.Post, "/board/1/close").status == 403
         assert Store.list()? == fixtures()
     }
+}
+
+test "anonymous callers discover no actions and readers can discover the list" {
+    provide { Memory, Handlers(.Anonymous), Issues.Http.App } {
+        let reply = http.call(.Get, "/openapi.json")
+        assert reply.status == 200
+        let spec = std.json.Value.parse_bytes(reply.body.as_bytes())?
+        assert std.json.encode(spec.get("paths")?) == "{}"
+        assert http.call(.Get, "/issues").status == 403
+    }
+    let visible = catalog(.Reader)?
+    assert visible.actions.len() == 1 && visible.actions[0].id == "issues.list"
 }
