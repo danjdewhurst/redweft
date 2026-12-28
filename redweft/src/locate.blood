@@ -1,0 +1,70 @@
+namespace redweft
+
+priv const LOCATE_HELP: str = "\n  locate METHOD /path [--json]\n  locate --operation ID [--json]"
+
+@derive(std.Json)
+priv struct Definition {
+    name: str,
+    kind: str,
+    file: str,
+}
+
+@derive(std.Json)
+priv struct Location {
+    operation: Operation,
+    file: str,
+    verify_args: Vec<str>,
+}
+
+priv fn source_unavailable(json: bool) -> Output {
+    failure(json, 1, "source_unavailable",
+        "Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.")
+}
+
+priv fn layer_file(handler: str, report: str) -> Option<str> {
+    let rows = std.json.decode<Vec<Definition>>(report) ?? return .None
+    let found: Option<str> = .None
+    for row in rows {
+        if row.kind != "layer" || row.name != handler { continue }
+        if found is .Some || !row.file.ends_with(".blood") || row.file.contains("\\") { return .None }
+        for part in row.file.split("/") {
+            if part.is_empty() || part == "." || part == ".." { return .None }
+        }
+        for i in 0..row.file.len() {
+            let b = row.file.byte(i)
+            if b < 32 || b == 127 || b == ':' { return .None }
+        }
+        found = .Some(row.file.clone())
+    }
+    found
+}
+
+priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
+    // Only pass a qualified symbol to Blood. A request target never becomes a compiler argument.
+    for part in op.handler.split(".") {
+        if !valid_name(part) || part.contains("-") { return source_unavailable(json) }
+    }
+    let env: Vec<str> = ["BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN_AUTO=0"]
+    for key in ["HOME", "PATH", "XDG_CACHE_HOME", "BLOOD_PKG_CACHE"] {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    let cmd = std.sys.Command {
+        args: ["map", "--frozen", "--json", op.handler.clone()],
+        env: .Some(env), timeout_ns: 30000000000, ..std.sys.command("blood")
+    }
+    let result = std.sys.Process.run(cmd) ?? return source_unavailable(json)
+    let file = layer_file(op.handler, result.stdout) ?? return source_unavailable(json)
+    let check: Vec<str> = ["verify", "--all", "--operation", op.id.clone(), "--json"]
+    let location = Location { operation: op.clone(), file: file.clone(), verify_args: check }
+    success(json, location, "${describe(op)}\nFile  $file\nCheck  verify --all --operation ${op.id}")
+}
+
+/// Like run, with an optional local lookup through blood map in the current checkout.
+pub fn Cli.run_in_project(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError } {
+    let output = match prepare(cli, std.os.args(), true) {
+        .Done(done) => done,
+        .Body(body) => read_body(body),
+        .Locate { operation, json } => locate_layer(operation, json),
+    }
+    write_output(output)?
+}

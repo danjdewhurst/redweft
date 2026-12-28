@@ -46,6 +46,8 @@ class ApplicationTest(unittest.TestCase):
         if args[:1] == ("locate",):
             env.update(PATH=os.environ["PATH"], BLOOD_OFFLINE="1",
                        XDG_CACHE_HOME=os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache"))
+            if "BLOOD_PKG_CACHE" in os.environ:
+                env["BLOOD_PKG_CACHE"] = os.environ["BLOOD_PKG_CACHE"]
         proc = subprocess.run(
             [self.binary, *args], cwd=self.root, input=body, stdin=stdin, capture_output=True,
             env=env, timeout=2 if stdin is not None else 10,

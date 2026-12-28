@@ -298,16 +298,27 @@ priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection
     }
 }
 
-priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
+priv fn prepare(cli: Cli, args: Vec<str>, project: bool = false) -> Command {
     let json = args.contains("--json")
     let words = [arg.clone() for arg in args if arg != "--json"]
     if words.len() + 1 < args.len() { return .Done(failure(json, 2, "usage", HELP)) }
-    if words.len() == 1 && words[0] == "--help" { return .Done(success(json, HELP, HELP)) }
+    if words.len() == 1 && words[0] == "--help" {
+        let help = if project { "$HELP$LOCATE_HELP" } else { HELP }
+        return .Done(success(json, help, help))
+    }
     let table = try { validated_routes(cli.api)? } catch {
         error => return .Done(failure(json, 1, error.code, error.message)),
     }
     let body = words.len() == 5 && words[0] == "request" && words[3] == "--body-stdin"
-    if body || (words.len() == 3 && (words[0] == "match" || words[0] == "request")) {
+    let locate = project && !words.is_empty() && words[0] == "locate"
+    if locate {
+        if words.len() != 3 { return .Done(failure(json, 2, "usage", "$HELP$LOCATE_HELP")) }
+        if words[1] == "--operation" {
+            let row = table.rows.get_cloned(words[2]) ?? return .Done(unknown_operation(json))
+            return .Locate { operation: table.operations[row].clone(), json }
+        }
+    }
+    if body || locate || (words.len() == 3 && (words[0] == "match" || words[0] == "request")) {
         let .Some(verb) = http.derive.method_named(words[1]) else {
             return .Done(failure(json, 2, "invalid_method", "Use an HTTP method such as GET."))
         }
@@ -317,6 +328,7 @@ priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
             error => return .Done(failure(json, 2, error.code, error.message)),
         }
         let op = table.operations[index]
+        if locate { return .Locate { operation: op.clone(), json } }
         return .Done(success(json, op, describe(op)))
     }
     .Done(inspect_or_example(cli, table, words, json))
@@ -371,6 +383,7 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     match prepare(cli, args) {
         .Done(output) => output,
         .Body(body) => stdin_required(body.json),
+        .Locate { json, .. } => source_unavailable(json),
     }
 }
 
@@ -379,15 +392,21 @@ pub fn Cli.execute_with_input(cli: Cli, args: Vec<str>, input: [u8]) -> Output {
     match prepare(cli, args) {
         .Done(output) => output,
         .Body(body) => dispatch_body(body, input),
+        .Locate { json, .. } => source_unavailable(json),
     }
+}
+
+priv fn write_output(output: Output) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
+    std.sys.Stdio.write_out(output.stdout)?
+    output.exit
 }
 
 pub fn Cli.run(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
     let output = match prepare(cli, std.os.args()) {
         .Done(done) => done,
         .Body(body) => read_body(body),
+        .Locate { json, .. } => source_unavailable(json),
     }
-    if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
-    std.sys.Stdio.write_out(output.stdout)?
-    output.exit
+    write_output(output)?
 }
