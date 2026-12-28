@@ -1,0 +1,124 @@
+namespace redweft
+
+priv fn note_id(reply: http.Response) -> Option<str> {
+    let .Text(body) = reply.body else { return .None }
+    .Some(body.split("/")[0].clone())
+}
+
+priv fn same_id() -> ScenarioKey {
+    ScenarioKey { name: "note-id", read: note_id }
+}
+
+test "a scenario key compares the final ID to the receipt across non-participating steps" {
+    let create = ScenarioStep { same_key: .Some(same_id()), ..note_step() }
+    let middle = ScenarioStep { same_key: .None, ..key_step("middle", "unrelated") }
+    let final = ScenarioStep {
+        target: "/notes/demo", target_from: .None, same_key: .Some(same_id()), ..follow_note()
+    }
+    let cli = note_cli([create.clone(), middle.clone(), final.clone()])
+    let results = cli.verify(.Operation("notes.edit"))?.scenarios[0].steps
+    assert results.len() == 3 && results[2].response_checked
+
+    let wrong = ScenarioStep { target: "/notes/other", ..final }
+    let broken = note_cli([create, middle, wrong])
+    let .Err(.Failed(error)) = try broken.verify() else { fail std.NotFound {} }
+    assert error.code == "unexpected_response" && error.expectation == .Some("note-id")
+    assert error.name == "edit" && error.status == 200
+    let report = broken.execute(["verify", "--scenario", "demo", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("private") && !report.stdout.contains("other")
+    assert std.json.Value.parse(report.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+    let replay = broken.execute(error.replay_args)
+    assert std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() == .Some("other/updated")
+}
+
+priv fn missing_id(_reply: http.Response) -> Option<str> { .None }
+
+priv fn unreadable_key(_reply: http.Response) -> Option<str> {
+    assert false
+    .None
+}
+
+priv fn key_step(name: str, id: str, key: str = "note-id") -> ScenarioStep {
+    ScenarioStep {
+        name: name.clone(), operation: "notes.add", target: "/notes",
+        same_key: .Some(ScenarioKey { name: key.clone(), read: note_id }),
+    }.with_json(Draft { request_id: id.clone(), title: "private" })
+}
+
+test "scenario keys are independent within a sequence and reset between fixtures" {
+    let one: Vec<ScenarioStep> = [
+        key_step("first", "x"), key_step("second", "y", "copy-id"),
+        key_step("again", "x"), key_step("copy", "y", "copy-id"),
+    ]
+    let two: Vec<ScenarioStep> = [key_step("first", "z"), key_step("again", "z")]
+    let cli = Cli {
+        api: notes(), scenarios: [
+            Scenario { name: "one", fixture: note_session, steps: one },
+            Scenario { name: "two", fixture: note_session, steps: two },
+        ],
+    }
+    let report = cli.verify()?
+    assert report.scenarios.len() == 2
+    for group in report.scenarios {
+        for step in group.steps { assert step.response_checked }
+    }
+    let other = cli.execute(["verify", "--all", "--json"])
+    assert other.exit == 0 && !other.stdout.contains("private") && !other.stdout.contains("copy-id")
+}
+
+test "a scenario key fails on a missing first or later value and permits replay" {
+    let missing = ScenarioStep {
+        same_key: .Some(ScenarioKey { name: "note-id", read: missing_id }), ..key_step("missing", "x")
+    }
+    let first = key_step("first", "x")
+    let last = key_step("last", "x")
+    let inputs: Vec<Vec<ScenarioStep>> = [[missing.clone(), last], [first, missing]]
+    for steps in inputs {
+        let cli = note_cli(steps)
+        let .Err(.Failed(error)) = try cli.verify() else { fail std.NotFound {} }
+        assert error.name == "missing" && error.expectation == .Some("note-id")
+        assert cli.execute(error.replay_args).exit == 0
+        let human = cli.execute(["verify", "--scenario", "demo"])
+        assert human.exit == 1 && human.stdout.is_empty() && human.stderr.contains("note-id")
+    }
+}
+
+test "scenario keys respect discovery, replay and earlier response failures" {
+    let key = ScenarioKey { name: "note-id", read: unreadable_key }
+    let skip = ScenarioStep { same_key: .Some(key), ..key_step("later", "x") }
+    let first = key_step("first", "x")
+    let idle = Cli { api: notes(), scenarios: [unused_scenario("idle", [first.clone(), skip.clone()])] }
+    assert idle.execute(["scenarios"]).exit == 0
+    let cli = note_cli([first.clone(), skip.clone()])
+    assert cli.execute(["scenario", "demo", "--step", "later"]).exit == 0
+    let wrong = ScenarioStep { expected_status: .Some(400), ..skip.clone() }
+    assert note_cli([first.clone(), wrong]).execute(["verify", "--all"]).stderr.contains("unexpected_status")
+    let rejected = ScenarioStep {
+        expectations: [Expectation { name: "prior", check: reject_response }], ..skip
+    }
+    let report = note_cli([first, rejected]).execute(["verify", "--scenario", "demo"])
+    assert report.exit == 1 && report.stderr.contains("prior")
+}
+
+test "a scenario key requires two matching declarations and a distinct expectation name" {
+    let first = key_step("start", "x")
+    let other = key_step("last", "x")
+    let duplicate = ScenarioStep {
+        expectations: [Expectation { name: "note-id", check: forbidden_check }], ..other.clone()
+    }
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [first.clone()], [first.clone(), key_step("last", "x", "typo")],
+        [first.clone(), duplicate], [key_step("start", "x", "-bad"), key_step("last", "x", "-bad")],
+    ]
+    for steps in invalid {
+        let cli = Cli {
+            api: notes(), scenarios: [unused_scenario("idle", [save_step()]), unused_scenario("bad", steps)],
+        }
+        let bad = cli.execute(["verify", "--scenario", "idle"])
+        assert bad.exit == 1 && bad.stderr.contains("invalid_scenario") && bad.stderr.contains("scenario 2 step")
+        assert cli.execute(["scenarios"]).stderr == bad.stderr
+    }
+    let single = Cli { api: notes(), request_examples: [first, other] }
+    let bad = single.execute(["examples"])
+    assert bad.exit == 1 && bad.stderr.contains("invalid_example") && bad.stderr.contains("example 1")
+}

@@ -641,6 +641,8 @@ Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and 
 
 Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
+To check that several replies refer to the same record, [compare a value across steps](#compare-a-value-across-steps). This also works when unrelated requests come between the replies.
+
 Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Listing, verification and replay validate all scenario declarations before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
 
 Run a scenario by name to preserve the order of its steps. Plain `verify`, `verify NAME` and `verify --operation ID` select examples only.
@@ -670,6 +672,31 @@ redweft.ScenarioStep {
 The callback runs once after the preceding step passes its status and response checks. Returning `.None` stops the scenario with `unresolved_target`. Redweft checks the returned path and optional query with the [route matcher](#find-a-handler-from-a-url). A malformed target or a path for another operation stops the scenario with `unexpected_target`. Neither failure sends the edit.
 
 Listing checks the declarations without calling the fixture or callback. Replaying the create step stops before the callback. Replaying the edit runs the create step again in a fresh fixture. A single request example and the first step of a scenario always need a fixed target.
+
+### Compare a value across steps
+
+A create receipt can say issue 41 while a later read returns the right title under issue 42. To catch this in a single run, put a `redweft.ScenarioKey` with the same name on each step that must agree. Packages through alpha.30 lack `same_key`.
+
+For example, use this callback to read the ID from a create receipt.
+
+```blood
+priv fn receipt_id(reply: http.Response) -> Option<str> {
+    let created = std.json.decode_bytes<Created>(reply.body.as_bytes()) ?? return .None
+    .Some("${created.id}")
+}
+```
+
+Add this field to the create step.
+
+```blood
+same_key: .Some(redweft.ScenarioKey { name: "issue-id", read: receipt_id }),
+```
+
+Give the read step the same key name with a callback for its own response type. Each callback returns a string for exact comparison. The first value sets the expectation for this run. A different value or `.None` on any participating step fails with `unexpected_response` and `expectation: "issue-id"`. The report omits the values. [Replay the failed step](#replay-one-step) to see the response.
+
+Each step can compare one key. Use each key name on at least two steps in the same scenario. Follow the [example naming rules](#run-a-named-example) and keep the name distinct from the step’s other expectations. Single request examples cannot use `same_key`.
+
+Redweft reads the key only after the step passes its status and other response checks. Reading a key counts as a response check. The runner keeps only the first value for each name and discards it at the end of the run. Listing skips the callback. Replay checks earlier steps and returns the selected response before checking its key.
 
 ## Run all checks
 
@@ -783,7 +810,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 
 For `unresolved_target` and `unexpected_target`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, the preceding response and HTTP status fields.
 
-For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. It can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
+For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. A failed [named check](#name-the-check-that-failed) or [key comparison](#compare-a-value-across-steps) adds `error.expectation` to `unexpected_response`. A named check can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
 
 An application can [report fixture IDs](#report-fixture-ids) in `error.expected_ids` and `error.observed_ids`. Each array contains up to the first 16 signed 64-bit integers, in order, including duplicates. If either list is longer, the report adds `error.ids_truncated: true`. The observed count still covers the whole list. These fields also apply to failed scenario steps.
 
