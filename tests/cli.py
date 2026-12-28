@@ -490,6 +490,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(error, {
             "code": "unexpected_response", "message": error["message"],
             "name": "closed-only", "operation": "issues.list", "status": 200, "expected_status": 200,
+            "expectation": "only-closed-issues",
             "next_args": ["example", "closed-only", "--json"],
         })
         rerun = self.invoke(*error["next_args"])
@@ -498,10 +499,20 @@ class CliTest(ApplicationTest):
         failed = self.invoke("verify", "closed-only", exit_code=1)
         self.assertEqual(failed.stdout, "")
         self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
-        for value in ("example closed-only", "issues.list", "200"):
+        for value in ("example closed-only", "issues.list", "200", "only-closed-issues"):
             self.assertIn(value, failed.stderr)
         for private in ("redweft", str(self.binary), "/issues", "state=closed", "Fix keyboard navigation", "Update the handbook"):
             self.assertNotIn(private, failed.stderr + json.dumps(error))
+
+        # An empty list contains no open issues. The second expectation
+        # should still catch the missing record at the same HTTP status.
+        source.write_text(original.replace(predicate, 'return value != "closed" && issue.state == value'))
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("example", "closed-only")["body"], [])
+        empty = self.document("verify", "closed-only", exit_code=1)
+        self.assertEqual(empty, dict(error, expectation="issue-2-only", message=empty["message"]))
+        self.assertIn("issue-2-only", empty["message"])
+        self.assertNotIn("only-closed-issues", empty["message"])
 
     def test_example_target_must_match_its_operation_after_a_rebuild(self):
         source = self.root / "examples/tracker/src/main.blood"

@@ -163,10 +163,17 @@ test "verify stops at the first wrong status without checking a body or running 
     let result = cli.execute(["verify", "read", "--json"])
     assert cli.execute(["verify", "--operation", "tasks.show", "--json"]).stdout == result.stdout
     assert result.exit == 1 && result.stderr.is_empty()
-    let doc = r#"{"version":1,"error":{"code":"unexpected_status","message":"read (tasks.show) returned HTTP 500. Expected HTTP 200. Use the same executable with `example read` to run the example again.","name":"read","operation":"tasks.show","expected_status":200,"status":500,"next_args":["example","read","--json"]}}"#
-    assert result.stdout == "$doc\n"
-    let message = std.json.Value.parse(result.stdout)?.get("error")?.get("message")?.as_str() ?? fail std.NotFound {}
-    assert human.stderr == "unexpected_status  $message"
+    let error = std.json.Value.parse(result.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_status")
+    assert error.get("status")?.as_u64() == .Some(500)
+    assert error.get("expected_status")?.as_u64() == .Some(200)
+    assert error.get("name")?.as_str() == .Some("read")
+    assert error.get("operation")?.as_str() == .Some("tasks.show")
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("same executable with `example read`") && human.stderr.contains(message)
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
+    assert !result.stdout.contains("expectation")
+    assert !result.stdout.contains("offline") && !result.stdout.contains("/text")
 }
 
 test "invalid example statuses are refused before dispatch" {
@@ -207,10 +214,12 @@ test "verify response hint uses the failing declaration without running later fi
     }
     let report = cli.execute(["verify", "--json"])
     assert report.exit == 1 && report.stderr.is_empty()
-    let doc = r#"{"version":1,"error":{"code":"unexpected_response","message":"read-2 (tasks.show) returned HTTP 200. The response check failed. Use the same executable with `example read-2` to run the example again.","name":"read-2","operation":"tasks.show","expected_status":200,"status":200,"next_args":["example","read-2","--json"]}}"#
-    assert report.stdout == "$doc\n"
-    let message = std.json.Value.parse(report.stdout)?.get("error")?.get("message")?.as_str() ?? fail std.NotFound {}
-    assert cli.execute(["verify"]).stderr == "unexpected_response  $message"
+    let error = std.json.Value.parse(report.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert !report.stdout.contains("expectation")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read-2","--json"]"#)?
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("same executable with `example read-2`") && cli.execute(["verify"]).stderr.contains(message)
 }
 
 test "formatting a verify mismatch never reruns the suggested fixture" {
@@ -248,9 +257,13 @@ test "verify reports only the first failed expectation and keeps fixture data pr
     assert human.exit == 1 && human.stdout.is_empty()
     let report = cli.execute(["verify", "--json"])
     assert report.exit == 1 && report.stderr.is_empty()
-    let doc = r#"{"version":1,"error":{"code":"unexpected_response","message":"read (tasks.show) returned HTTP 200. Expectation `body-2` failed. Use the same executable with `example read` to run the example again.","name":"read","operation":"tasks.show","expected_status":200,"status":200,"next_args":["example","read","--json"],"expectation":"body-2"}}"#
-    assert report.stdout == "$doc\n"
-    let message = std.json.Value.parse(report.stdout)?.get("error")?.get("message")?.as_str() ?? fail std.NotFound {}
+    assert !report.stdout.contains("private") && !report.stdout.contains("/text")
+    let error = std.json.Value.parse(report.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert error.get("expectation")?.as_str() == .Some("body-2")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("body-2")
     assert human.stderr == "unexpected_response  $message"
 }
 

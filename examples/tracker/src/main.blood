@@ -53,9 +53,14 @@ priv fn redirected_to_issue(reply: http.Response) -> bool {
     reply.header("Location") == .Some("$board#issue-3")
 }
 
-priv fn closed_only(reply: http.Response) -> bool {
+priv fn only_closed_issues(reply: http.Response) -> bool {
     let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.len() == 1 && rows[0].id == 2 && rows[0].state == "closed"
+    rows.all { issue => issue.state == "closed" }
+}
+
+priv fn issue_two_only(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.len() == 1 && rows[0].id == 2
 }
 
 priv fn invalid_state(reply: http.Response) -> bool {
@@ -87,7 +92,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 },
                 redweft.Example {
                     name: "closed-only", operation: "issues.list",
-                    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request, check: .Some(closed_only),
+                    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request,
+                    expectations: [
+                        redweft.Expectation { name: "only-closed-issues", check: only_closed_issues },
+                        redweft.Expectation { name: "issue-2-only", check: issue_two_only },
+                    ],
                 },
                 redweft.Example {
                     name: "invalid-state", operation: "issues.list",
