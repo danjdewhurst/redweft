@@ -72,6 +72,7 @@ def verify(root):
         assert cli("examples")["result"] == examples
         checks = [dict(item, status=200, response_checked=True) for item in examples]
         assert cli("verify")["result"] == checks
+        assert cli("verify", "--all") == {"version": 1, "result": {"examples": checks, "scenarios": []}}
         for item, check in zip(examples, checks):
             assert cli("verify", check["name"])["result"] == [check]
             assert cli("examples", "--operation", item["operation"])["result"] == [item]
@@ -125,7 +126,7 @@ def verify(root):
     service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
     exercise("/welcome", "/hello", "display-name")
 
-    def mismatch(name, expectation, evidence):
+    def mismatch(name, expectation, evidence, *, first=True):
         actual = cli("example", name)["result"]
         assert actual["status"] == 200 and evidence in actual["body"]
         error = cli("verify", name, code=1)["error"]
@@ -136,6 +137,8 @@ def verify(root):
         else:
             assert error["expectation"] == expectation
         assert error["next_args"] == ["example", name, "--json"]
+        if first:
+            assert cli("verify", "--all", code=1)["error"] == error
         assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual
 
     # Break all three card checks, then fix them in order. HTTP stays at 200.
@@ -147,7 +150,7 @@ def verify(root):
     service.write_text(original.replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
     build_cli()
     mismatch("hello", None, "Welcome,")
-    mismatch("card", "escaped-greeting", "Welcome,")
+    mismatch("card", "escaped-greeting", "Welcome,", first=False)
 
     service.write_text(original)
     build_cli()

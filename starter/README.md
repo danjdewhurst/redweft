@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.18](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.18). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.20](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.20). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.18 tag still pins alpha.16. If you copied that version, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.18/docs/versions.md#upgrade-a-standalone-application) to use alpha.18. Rebuild both executables after the upgrade.
+The starter inside the alpha.20 tag still pins alpha.18. If you copied that version, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.20/docs/versions.md#upgrade-a-standalone-application) to use alpha.20. Rebuild both executables after the upgrade.
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -50,12 +50,15 @@ blood show greet.Handlers
 ./build/greet request GET '/hello?name=Ada' --json
 ./build/greet request GET /hello --json
 ./build/greet verify
+./build/greet verify --all --json
 ./build/greet verify --operation greetings.card --json
 ```
 
 The match identifies `greetings.hello` in `greet.Handlers`. Blood maps the layer to [src/main.blood](src/main.blood). The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The last command runs only the `card` example. It checks the HTML in order and stops at the first failure.
+`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. Use `verify --all --json` to run both examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
+
+The last command runs only the `card` example. It checks the HTML in order and stops at the first failure.
 
 | `error.expectation` | What to check in the card |
 | --- | --- |
