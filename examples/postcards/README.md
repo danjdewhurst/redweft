@@ -27,7 +27,7 @@ printf '%s' '{"recipient":" Ada & Lin ","message":" Hello! "}' | ./build/postcar
 
 The first two submissions return HTTP 400. The [form](src/page.blood) links each input to its own error. Read `result.body.problems` in the JSON response to find `recipient` and `message` in that order. The final request returns HTTP 200 with the spaces trimmed. All three commands exit 0 because the handler returned an HTTP response.
 
-Keep both keys in the request. An empty string reaches the validator. If you omit `message`, the request fails during decoding. The form returns HTTP 400 and the JSON endpoint returns HTTP 422.
+Keep both keys in the request. An empty string reaches the validator. If you omit `message`, the [form key check](../../docs/request-checks.md) returns HTTP 400 and the JSON decoder returns HTTP 422.
 
 ## Rename a field
 

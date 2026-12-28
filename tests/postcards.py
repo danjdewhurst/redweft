@@ -70,8 +70,7 @@ class PostcardsTest(ApplicationTest):
         self.assertEqual(problem["field"], "message")
         self.assertNotIn("problems", problem)
 
-    def test_correct_one_field(self):
-        recipient, message = self.form("to")
+    def check_corrections(self, recipient, message):
         problems = [{"code": "invalid_field", "field": field, "message": error}
                     for field, error in zip(("recipient", "message"), ERRORS)]
         for name, note, invalid in [("  ", "  ", [0, 1]), (NAME, "  ", [1]), ("  ", "\n" + MESSAGE, [0])]:
@@ -110,6 +109,7 @@ class PostcardsTest(ApplicationTest):
                               for item in report["examples"]],
                              [("compose", 200, True), ("empty-form", 400, True), ("trimmed-json", 200, True)])
             recipient, message = self.form(key)
+            self.check_corrections(recipient, message)
             page = Page(self.post("/preview", "form", {recipient: NAME, message: MESSAGE}, 200))
             self.assertIn(NAME.strip(), page.text)
             self.assertIn(MESSAGE.strip(), page.text)
