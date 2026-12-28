@@ -93,3 +93,20 @@ test "a generated query record is not a single form field" {
     let .Err(error) = try api.query_name("searchform.find", "page") else { fail std.NotFound {} }
     assert error.code == "unknown_input"
 }
+
+test "query checks refuse an opaque record only when selected" {
+    let api = Api { contract: SearchForm.Http.contract(), handler: "redweft.Example" }
+    let _ = api.query_checks([])?
+    let .Err(opaque) = try api.query_checks(["searchform.find"]) else { fail std.NotFound {} }
+    assert opaque.code == "unsupported_input" && opaque.message.contains("searchform.find")
+}
+
+test "query checks require distinct nonempty wire names" {
+    let term = http.ParamContract { name: "term", wire_name: "q", location: .Query, type_name: "str", required: true }
+    for key in ["q", ""] {
+        let other = http.ParamContract { name: "other", wire_name: key.clone(), ..term.clone() }
+        let api = sample([published("list", "/", [term.clone(), other])])
+        let .Err(error) = try api.query_checks(["tasks.list"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input" && error.message.contains("tasks.list")
+    }
+}

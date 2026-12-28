@@ -1,0 +1,69 @@
+namespace redweft
+
+@derive(http.Api)
+priv service FilterRoutes {
+    @http.get(path: "/issues/{id}")
+    @http.query_params(state: "issue-state", labels: "tag")
+    @http.last_wins(order)
+    fn list(id: str, state: Option<str>, labels: Vec<str>, order: Option<str>) -> str
+
+    @http.get(path: "/summary")
+    fn summary(limit: u64) -> str
+
+    @http.head(path: "/summary", status: 204)
+    fn metadata() -> ()
+}
+
+priv layer FilterHandlers: FilterRoutes {
+    fn list(id: str, state: Option<str>, labels: Vec<str>, order: Option<str>) -> str {
+        let by = order ?? "new"
+        let filter = state ?? "all"
+        let tags = std.text.join(labels, ",")
+        "$id/$filter/$tags/$by"
+    }
+    fn summary(limit: u64) -> str { "$limit" }
+    fn metadata() -> () {}
+}
+
+priv fn filter_api() -> Api {
+    Api { contract: FilterRoutes.Http.contract(), handler: "redweft.FilterHandlers" }
+}
+
+test "a stale filter must not turn into a successful unfiltered list" {
+    let stale = "/issues/7?state=closed"
+    provide { FilterHandlers, FilterRoutes.Http.App } {
+        assert http.call(.Get, stale).body is .Text("7/all//new")
+    }
+    let checks = filter_api().query_checks(["filterroutes.list"])?
+    provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(checks) } {
+        let result = http.call(.Get, stale)
+        assert result.status == 400
+        let text = std.text.from_utf8_slice(result.body.as_bytes())?
+        assert text.contains("invalid_query") && !text.contains("state") && !text.contains("closed")
+        assert http.call(.Get, "/issues/7").body is .Text("7/all//new")
+        assert http.call(.Get, "/issues/7?issue-state=closed").body is .Text("7/closed//new")
+        assert http.call(.Get, "/issues/7?issue-st%61te=closed&tag=a&tag=b&order=x&order=y").body is .Text("7/closed/a,b/y")
+        assert http.call(.Get, "/issues/7?tag=a&other=x").status == 400
+        assert http.call(.Get, "/issues/7?issue-state=x&issue-state=y").status == 400
+        assert http.call(.Get, "/issues/7?tag=%FF").status == 400
+        assert http.call(.Head, stale).status == 400
+        assert http.call(.Head, "/issues/7?tag=one").status == 200
+        assert http.call(.Get, "/summary?limit=2&more=true").status == 200
+    }
+}
+
+test "query checks preserve required values and the explicit HEAD policy" {
+    let checks = filter_api().query_checks(["filterroutes.summary"])?
+    provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(checks) } {
+        assert http.call(.Get, "/summary").status == 400
+        assert http.call(.Get, "/summary?limit=two").status == 400
+        assert http.call(.Get, "/summary?limit=2").body is .Text("2")
+        assert http.call(.Get, "/summary?limit=2&more=true").status == 400
+        assert http.call(.Head, "/summary?more=true").status == 204
+    }
+}
+
+test "query checks reject stale selections" {
+    let .Err(stale) = try filter_api().query_checks(["filterroutes.list", "filterroutes.removed"]) else { fail std.NotFound {} }
+    assert stale.code == "unknown_operation" && stale.message.contains("filterroutes.removed")
+}

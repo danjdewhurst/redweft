@@ -729,6 +729,30 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 
 `query_name` looks up a direct query parameter, including an optional or repeated value. Blood 0.0.25 reports a query record as one input and omits its individual keys. Use direct parameters for these forms. A missing or ambiguous declaration, a record or a non-query input returns an `unknown_input` diagnostic. Handle that as a configuration error. Form rendering does not require a public action or grant.
 
+### Reject stale query keys
+
+An old bookmark can still return HTTP 200 after you rename an optional parameter. For example, if the card expects `name`, a request for `/?recipient=Ada` can produce “Hello, world!”.
+
+Use `query_checks` to reject unknown keys on selected operations. This test uses the [starter service](../starter/src/main.blood) with the current workspace package. The starter’s alpha.25 pin predates this feature.
+
+```blood
+test "the card rejects stale bookmarks" {
+    let checks = api().query_checks(["greetings.card"])?
+    provide { Handlers, Greetings.Http.App, redweft.CheckedQueries(checks) } {
+        assert http.call(.Get, "/?recipient=Ada").status == 400
+        let card = Greetings.Http.Url {}.card(.Some("Ada"))
+        assert http.call(.Get, card).status == 200
+        assert http.call(.Get, "/hello?name=Ada&extra=1").status == 200
+    }
+}
+```
+
+Prepare the checks once from the same service you serve. A stale ID fails with `unknown_operation`. A selected query record or ambiguous key fails with `unsupported_input`. Leave routes that accept arbitrary query keys out of the list.
+
+The layer compares decoded keys with the current HTTP names, including aliases. It returns HTTP 400 with code `invalid_query` for unknown keys or a query it cannot decode. Blood still handles required values, types, repeated keys and `@http.last_wins`. A nonempty query on a selected route is parsed again during dispatch.
+
+For an HTML response or a protected route, call `checks.check(req)` in your request layer after routing. On failure, `InvalidQuery.operation` identifies the route without reflecting input. Check permissions before returning a diagnostic. Keep permission checks in the handler for every call.
+
 ### Inspect a POST form
 
 Use `redweft.FormBodies` to keep HTML input names in sync with `@http.form`. The [form tutorial](form-example.md) runs a submission offline and tests a renamed field. This excerpt uses one record for a [form and a JSON endpoint](../redweft/src/forms_tests.blood).
