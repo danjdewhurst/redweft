@@ -10,9 +10,9 @@ pub struct Action {
     pub arguments: Vec<Argument>,
 }
 
-/// Arguments travel as strings so clients can preserve all 64 bits of an ID.
+/// Unsigned IDs use decimal strings to preserve all 64 bits. Boolean inputs use JSON booleans.
 @derive(Copy, Eq)
-pub enum ArgumentKind { Text, Unsigned64 }
+pub enum ArgumentKind { Text, Unsigned64, Boolean }
 
 /// A single path, query or JSON field in a public action.
 pub struct Argument {
@@ -121,9 +121,11 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
             "str" | "Option<str>" => .Text,
             "u64" if value.required => .Unsigned64,
             "Option<u64>" if !value.required => .Unsigned64,
+            "bool" if value.required => .Boolean,
+            "Option<bool>" if !value.required => .Boolean,
             _ => fail Diagnostic {
                 code: "unsupported_input",
-                message: "Use str or u64 for ${value.name} in ${op.id}. Only query parameters can be optional.",
+                message: "Use str, u64 or bool for ${value.name} in ${op.id}. Only query parameters can be optional.",
             },
         }
         arguments.push(Argument { name: value.name.clone(), location: value.location.clone(), required: value.required, kind })

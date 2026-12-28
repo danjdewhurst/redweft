@@ -49,6 +49,33 @@ test "tool decoding rejects missing, repeated, invalid and unknown inputs" {
     }
 }
 
+@derive(http.Api)
+priv service Projects {
+    @http.get(path: "/projects", public: true)
+    @http.query_params(show_closed: "show-closed")
+    fn list(show_closed: Option<bool>) -> str
+}
+
+test "Boolean tool calls preserve false and omission through a renamed query" {
+    let api = redweft.Api { contract: Projects.Http.contract(), handler: "projects.Live" }
+    let visible = api.catalog(["projects.list"])?
+    let action = visible.actions[0]
+    let absent = decode(visible, call_for(action, "{}")?)?
+    assert !absent.arguments.contains("show-closed")
+    for flag in [true, false] {
+        let call = call_for(action, "{\"show-closed\":$flag}")?
+        let selected = decode(visible, call)?
+        assert http.ParamValue.from_param<bool>(selected.arguments.get("show-closed")?)? == flag
+        let .Err(hidden) = try decode(redweft.Catalog { actions: [] }, call) else { fail std.NotFound {} }
+        assert hidden.code == "unknown_operation"
+    }
+    for value in [r#"{"show-closed":"false"}"#, r#"{"show-closed":0}"#, r#"{"show_closed":true}"#] {
+        let call = call_for(action, value)?
+        let .Err(error) = try decode(visible, call) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments"
+    }
+}
+
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 priv struct Note {

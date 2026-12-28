@@ -2,7 +2,7 @@ namespace redweft
 
 priv fn argument_schema(kind: ArgumentKind) -> std.json.Value {
     let schema = std.json.object()
-    schema.push("type", .Str("string"))
+    schema.push("type", .Str(if kind is .Boolean { "boolean" } else { "string" }))
     if kind is .Unsigned64 {
         schema.push("pattern", .Str("^[+]?[0-9]+$"))
         schema.push("description", .Str("Decimal digits from 0 through ${std.u64.MAX}. A leading plus sign and leading zeros are allowed."))
@@ -35,17 +35,24 @@ priv fn bad_arguments(message: str) -> Diagnostic {
     Diagnostic { code: "invalid_arguments", message: message.clone() }
 }
 
-/// Validate shape and preserve omitted arguments. The operation validates domain values.
+/// Preserve omissions and return booleans as the HTTP spellings "true" and "false".
+/// The operation validates domain values.
 pub fn Action.decode_arguments(action: Action, value: std.json.Value) -> Map<str, str> fails { Diagnostic } {
-    let .Object { keys, values } = value else { fail bad_arguments("Expected an object of string arguments.") }
+    let .Object { keys, values } = value else { fail bad_arguments("Expected an argument object.") }
     let args = Map.new<str, str>()
     for index in 0..keys.len() {
         let key = keys[index]
         let position = action.arguments.find_index({ arg => arg.name == key }) ??
             fail bad_arguments("Use only declared arguments.")
         if args.contains(key) { fail bad_arguments("Supply $key only once.") }
-        let text = values[index].as_str() ?? fail bad_arguments("Expected a string for $key.")
-        if action.arguments[position].kind is .Unsigned64 {
+        let kind = action.arguments[position].kind
+        let text = if kind is .Boolean {
+            let flag = values[index].as_bool() ?? fail bad_arguments("Expected a boolean for $key.")
+            if flag { "true" } else { "false" }
+        } else {
+            values[index].as_str() ?? fail bad_arguments("Expected a string for $key.")
+        }
+        if kind is .Unsigned64 {
             let _ = http.ParamValue.from_param<u64>(text) ??
                 fail bad_arguments("Expected a decimal string from 0 through ${std.u64.MAX} for $key.")
         }
