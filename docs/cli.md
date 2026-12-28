@@ -52,6 +52,30 @@ Use static mount paths. Child routes can have path parameters such as `{id}`. Bl
 
 The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown. Check each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. Update any [action grants](actions.md) that use an old ID.
 
+### Inspect a mounted body
+
+In this checkout, attach the child's `json_bodies()` and `form_bodies()` to its binding. Keep the parent’s own records on `Api`. The [notebook test](../examples/desk/src/mounted_bodies_tests.blood) mounts one service at two paths. Both mounts accept the same JSON and form keys.
+
+```blood
+let writer = redweft.Binding {
+    handler: "desk.Writer", json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
+}
+let mounts = Notebook.Mounts {
+    team: writer.clone(),
+    mine: redweft.Binding { scope: .Some("drafts"), ..writer },
+}.bind()
+```
+
+Pass `mounts` to `Api.mounts`. Leave the IDs in the derived records unchanged. Use the scoped IDs in CLI commands, validation and grants.
+
+| Lookup | HTTP key |
+| --- | --- |
+| `api.json_name("notes.edit", "title")?` | `new-title` |
+| `api.json_name("drafts.edit", "title")?` | `new-title` |
+| `api.form_name("drafts.preview", "title")?` | `heading` |
+
+Use `api.catalog(["notes.edit"])?` to publish only the team edit. The draft route remains available to local inspection. Each operation must check permission on every call. For a [manual mount](#manual-bindings), put the same two lists on `redweft.Mount`.
+
 ### Manual bindings
 
 Use manual bindings with `v0.1.0-alpha.4` or to identify only selected children. Supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
@@ -860,7 +884,7 @@ Use a direct, non-generic record with public fields and no defaults. A field can
 
 Use `str` for a required text field. For a required Boolean, use `bool` and a select control with values `true` and `false`. Blood also accepts `1` and `0`. Required Booleans need alpha.18 or later.
 
-Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or binding to a child identified in `Api.mounts` returns `invalid_form_body`. As with JSON, invalid bindings stop inspection and catalog construction before Redweft selects grants. A valid form left out of the grants has no effect on other actions.
+Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or child record on the parent returns `invalid_form_body`. Put [mounted forms](#inspect-a-mounted-body) on the child's binding. As with JSON, invalid bindings stop inspection and catalog construction before Redweft selects grants. A valid form left out of the grants has no effect on other actions.
 
 Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 

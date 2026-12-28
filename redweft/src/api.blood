@@ -110,6 +110,8 @@ priv struct RouteTable {
     operations: Vec<Operation>,
     rows: Map<str, u64>,
     owners: Map<u64, u64>,
+    /// Index the full signature by contract row, including mounted bodies.
+    json_bodies: Map<u64, u64>,
 }
 
 priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
@@ -151,17 +153,13 @@ priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
             effects,
         })
     }
-    for body in api.json_bodies {
-        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body.operation, body.parameter, "json")
-        if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "json") }
-        bind_body(api.contract.endpoints[row], mut routes[row], .Body, body.parameter, body.record, body.fields)?
+    let table = RouteTable { router, operations: routes, rows: ids, owners, json_bodies: Map.new<u64, u64>() }
+    bind_records(api, mut table, .None, api.json_bodies, api.form_bodies)?
+    for index in 0..api.mounts.len() {
+        let mount = api.mounts[index]
+        bind_records(api, mut table, .Some(index), mount.json_bodies, mount.form_bodies)?
     }
-    for body in api.form_bodies {
-        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body.operation, body.parameter, "form")
-        if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "form") }
-        bind_body(api.contract.endpoints[row], mut routes[row], .Form, body.parameter, body.record, body.fields)?
-    }
-    RouteTable { router, operations: routes, rows: ids, owners }
+    table
 }
 
 /// Validates route patterns and produces operations in Blood declaration order.

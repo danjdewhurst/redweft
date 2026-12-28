@@ -9,6 +9,9 @@ pub struct Mount {
     pub scope: Option<str> = .None,
     /// The complete dependencies for this mount, including any parent layer.
     pub effects: Option<Vec<str>> = .None,
+    /// Attach the original child declarations before applying the scope.
+    pub json_bodies: Vec<JsonBody> = [],
+    pub form_bodies: Vec<FormBody> = [],
 }
 
 priv fn valid_name(name: str) -> bool {
@@ -22,6 +25,28 @@ priv fn valid_name(name: str) -> bool {
 
 priv fn mount_id(mount: Mount, endpoint: http.EndpointContract) -> str {
     operation_id(mount.scope.clone() ?? mount.contract.name.clone(), endpoint)
+}
+
+// A repeated service has the same derived IDs at each mount. Only the owner
+// knows which scoped rows the child declarations refer to.
+priv fn child_rows(mount: Mount, table: RouteTable) -> Map<str, u64> fails { Diagnostic } {
+    let rows = Map.new<str, u64>()
+    for endpoint in mount.contract.endpoints {
+        let id = mount_id(mount, endpoint)
+        let row = table.rows.get_cloned(id) ?? fail Diagnostic {
+            code: "unmatched_mount", message: "Check $id for ${mount.handler}.",
+        }
+        rows.insert(operation_id(mount.contract.name, endpoint), row)
+    }
+    rows
+}
+
+// Parent metadata must never attach to a child, even if its scope matches.
+priv fn binding_row(table: RouteTable, child: Option<Map<str, u64>>, id: str) -> Option<u64> {
+    if child is .Some(rows) { return rows.get_cloned(id) }
+    let row = table.rows.get_cloned(id) ?? return .None
+    if table.owners.contains(row) { return .None }
+    .Some(row)
 }
 
 // A duplicate has no unique owner. Name all matching bindings without guessing their order.

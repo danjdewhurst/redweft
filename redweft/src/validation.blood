@@ -117,7 +117,7 @@ pub fn Api.invalid_members(api: Api, id: str, issues: Vec<InvalidMember>) -> htt
     http.Answered { answer: http.Response.json(400, ProblemList { problems }) }
 }
 
-/// Resolve a record member on a direct JSON body to the key accepted by the decoder.
+/// Resolve a JSON record member to the key accepted by the decoder.
 pub fn Api.json_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
     let op = find_operation(validated_routes(api)?, id) ?? fail missing_member(id, member, "body")
     op.json_name(member)?

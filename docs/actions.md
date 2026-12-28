@@ -144,7 +144,7 @@ An absent grant or a call for another operation returns `unknown_operation`. An 
 
 ## Describe a JSON request body
 
-Use a direct POST operation with one explicit `@http.body` parameter. Derive `redweft.JsonBodies` alongside `http.Api`. This excerpt from the [notes tests](../redweft/src/bodies_tests.blood) shows a record with two required strings.
+Use a POST operation with one explicit `@http.body` parameter. Derive `redweft.JsonBodies` alongside `http.Api` on the service that declares it. For a [mounted service](cli.md#inspect-a-mounted-body), put the derived records on its binding. This excerpt from the [notes tests](../redweft/src/bodies_tests.blood) shows a record with two required strings.
 
 ```blood
 @derive(std.Json)
@@ -184,7 +184,7 @@ Use alpha.18 or later for Boolean fields. In the [profile example](../redweft-mc
 
 For MCP, include `"id":"7"` in the same object. After checking the grant, call `decode_body<Preference>()` on the invocation to recover both field types. The decoder leaves the path ID out of the record.
 
-Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. A route limit must fit the smallest object. Count only required fields, with empty strings and `true` for each Boolean. Allow space for real text, `false`, optional fields and formatting. Check the server's own limits.
+Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data and undescribed bodies cannot be published. Each mount needs its own grant. A route limit must fit the smallest object. Count only required fields, with empty strings and `true` for each Boolean. Allow space for real text, `false`, optional fields and formatting. Check the server's own limits.
 
 To enforce the HTTP media type and declared byte limit during local tests, [check the request before dispatch](request-checks.md). MCP calls bypass the HTTP layer. Keep permissions and business rules in the operation shared by both interfaces.
 

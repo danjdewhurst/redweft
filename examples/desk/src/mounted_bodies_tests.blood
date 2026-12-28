@@ -1,0 +1,156 @@
+namespace desk
+
+@derive(std.Json, std.JsonSchema, http.Query)
+@std.Json(deny_unknown_fields)
+priv struct Rename {
+    @std.Json(rename: "new-title")
+    @http.Query(name: "heading")
+    pub title: str,
+}
+
+@derive(http.Api, redweft.JsonBodies, redweft.FormBodies)
+@http.Api(prefix: "/notes")
+priv service Notes {
+    @http.post(path: "/{id}", public: true, max_body: 64)
+    @http.body(input)
+    fn edit(id: str, input: Rename) -> str
+
+    @http.post(path: "/preview", max_body: 32)
+    @http.form(input)
+    fn preview(input: Rename) -> str
+
+    @http.post(path: "/context", public: true)
+    @http.body(input)
+    @http.request(req)
+    fn context(input: Rename, req: http.Request) -> str
+}
+
+priv layer Writer: Notes {
+    fn edit(id: str, input: Rename) -> str { "$id/${input.title}" }
+    fn preview(input: Rename) -> str { input.title.clone() }
+    fn context(input: Rename, req: http.Request) -> str { req.header("X-Title") ?? input.title.clone() }
+}
+
+@derive(http.Api, redweft.Bindings)
+@http.Api(prefix: "/v1")
+priv service Notebook {
+    @http.mount(path: "/team")
+    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/mine")
+    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response
+}
+
+priv layer NotebookLive: Notebook {
+    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response {
+        provide { Writer } { Notes.Http.handle(mut r) }
+    }
+    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response {
+        provide { Writer } { Notes.Http.handle(mut r) }
+    }
+}
+
+priv fn notebook() -> redweft.Api {
+    let writer = redweft.Binding {
+        handler: "desk.Writer", json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
+    }
+    redweft.Api {
+        contract: Notebook.Http.contract(), handler: "desk.NotebookLive",
+        mounts: Notebook.Mounts {
+            team: writer.clone(),
+            mine: redweft.Binding { scope: .Some("drafts"), ..writer },
+        }.bind(),
+    }
+}
+
+test "mounted records follow both decoders and the scoped ID" {
+    let api = notebook()
+    let checks = api.body_checks()?
+    let cli = redweft.Cli { api: api.clone() }
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let json = "Content-Type: application/json"
+    for prefix in ["/v1/team/notes", "/v1/mine/notes"] {
+        let scope = if prefix.contains("team") { "notes" } else { "drafts" }
+        let edit = "$scope.edit"
+        let preview = "$scope.preview"
+        let key = api.json_name(edit, "title")?
+        let field = api.form_name(preview, "title")?
+        assert key == "new-title" && field == "heading"
+        assert api.lookup(.Post, "$prefix/7")?.id == edit
+        let found = cli.execute(["inspect", edit, "--json"])
+        assert found.exit == 0 && found.stdout.contains(key) && !found.stdout.contains(field)
+        assert found.stdout == cli.execute(["match", "POST", "$prefix/7", "--json"]).stdout
+        let page = api.operation(preview)?
+        assert page.inputs[0].max_bytes == .Some(32)
+        assert page.form_control("title", "heading-input")?.name == field
+        let invalid = api.invalid_members(preview, [redweft.InvalidMember { member: "title", message: "Required." }])
+        assert invalid.answer.status == 400
+        assert std.text.from_utf8_slice(invalid.answer.body.as_bytes())?.contains("\"field\":\"heading\"")
+        provide { NotebookLive, Notebook.Http.App, redweft.CheckedBodies(checks) } {
+            let edited = http.call(.Post, "$prefix/7", json, "{\"$key\":\"Art\"}")
+            assert edited.status == 200 && edited.body is .Text("7/Art")
+            let submitted = http.call(.Post, "$prefix/preview", form, "$field=Art")
+            assert submitted.status == 200 && submitted.body is .Text("Art")
+            assert http.call(.Post, "$prefix/preview", form, "title=Art").status == 400
+            assert http.call(.Post, "$prefix/7", form, "$field=Art").status == 415
+        }
+    }
+}
+
+test "mounted records publish only a granted JSON operation with a supported signature" {
+    let api = notebook()
+    let catalog = api.catalog(["notes.edit"])?
+    assert catalog.actions.len() == 1
+    let action = catalog.actions[0]
+    assert action.id == "notes.edit" && action.path == "/v1/team/notes/{id}"
+    let result = action.decode_arguments(std.json.Value.parse(r#"{"id":"7","new-title":"Art"}"#)?)?
+    assert result.get("new-title")? == "Art"
+    let doc = std.json.encode(catalog.openapi("Notes", "1"))
+    assert doc.contains("new-title") && !doc.contains("heading") && !doc.contains("drafts")
+    assert !doc.contains("/mine") && !doc.contains("desk.Writer")
+    assert api.catalog(["drafts.edit"])?.actions[0].path == "/v1/mine/notes/{id}"
+    let .Err(hidden) = try api.catalog(["drafts.preview"]) else { fail std.NotFound {} }
+    assert hidden.code == "unpublished_action"
+    // The HTTP contract omits req. Keep the same signature check as a root service.
+    let .Err(context) = try api.catalog(["drafts.context"]) else { fail std.NotFound {} }
+    assert context.code == "unsupported_input"
+}
+
+test "mounted records reject stale, duplicate and cross-service declarations before grants" {
+    let api = notebook()
+    api.mounts[1].json_bodies[0].operation = "drafts.edit"
+    let .Err(scoped) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
+    assert scoped.code == "invalid_json_body"
+    let duplicate = notebook()
+    duplicate.mounts[1].form_bodies.push(Notes.form_bodies()[0].clone())
+    let .Err(form) = try duplicate.body_checks() else { fail std.NotFound {} }
+    assert form.code == "invalid_form_body" && form.message.contains("drafts.preview")
+    let stale = notebook()
+    stale.mounts[0].form_bodies[0].parameter = "old"
+    let .Err(moved) = try stale.routes() else { fail std.NotFound {} }
+    assert moved.code == "invalid_form_body"
+    let root = notebook()
+    root.json_bodies = Notes.json_bodies()
+    let .Err(unowned) = try root.routes() else { fail std.NotFound {} }
+    assert unowned.code == "invalid_json_body"
+    let missing = notebook()
+    missing.mounts[1].json_bodies = []
+    assert missing.json_name("notes.edit", "title")? == "new-title"
+    assert (try missing.json_name("drafts.edit", "title")) is .Err
+    assert (try missing.catalog(["drafts.edit"])) is .Err
+}
+
+test "mounted records also work with a manual path projection and a scope rename" {
+    let api = notebook()
+    api.mounts[1] = redweft.Mount {
+        contract: Notes.Http.contract(), at: { path => "/v1/mine$path" },
+        handler: "desk.Writer", scope: .Some("personal"),
+        json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
+    }
+    assert api.lookup(.Post, "/v1/mine/notes/7")?.id == "personal.edit"
+    assert api.json_name("personal.edit", "title")? == "new-title"
+    assert api.form_name("personal.preview", "title")? == "heading"
+    assert api.catalog(["personal.edit"])?.actions[0].path == "/v1/mine/notes/{id}"
+    let .Err(stale) = try api.catalog(["drafts.edit"]) else { fail std.NotFound {} }
+    assert stale.code == "unpublished_action"
+}
