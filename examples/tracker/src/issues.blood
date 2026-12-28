@@ -23,11 +23,16 @@ pub fn fixtures() -> Vec<Issue> {
 @derive(Copy, Eq, Show)
 pub enum Role { Anonymous, Reader, Editor }
 
-@derive(http.Api)
+@derive(http.Api, redweft.JsonBodies)
 pub service Issues {
     /// List issues, optionally filtering by open or closed state.
     @http.get(path: "/issues", public: true)
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
+
+    /// Create an issue. Retry with the same request ID and title to recover its ID.
+    @http.post(path: "/issues", status: 201, public: true, max_body: 8192)
+    @http.body(input)
+    fn create(input: CreateIssue) -> Created fails { http.Answered }
 
     /// Close an issue once. Only editors can close issues.
     @http.post(path: "/issues/{id}/close", public: true)
@@ -54,6 +59,10 @@ pub service Issues {
 pub layer Handlers(role: Role): Issues needs { Store } {
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered } {
         list_issues(role, state)?
+    }
+
+    fn create(input: CreateIssue) -> Created fails { http.Answered } {
+        create_issue(role, input)?
     }
 
     fn close(id: str) -> Closed fails { http.Answered } {
@@ -87,13 +96,16 @@ pub layer Handlers(role: Role): Issues needs { Store } {
 pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
     let grants: Vec<str> = []
     if can_list(role) { grants.push("issues.list") }
-    if can_close(role) { grants.push("issues.close") }
+    if can_edit(role) {
+        grants.push("issues.create")
+        grants.push("issues.close")
+    }
     api().catalog(grants)?
 }
 
 priv fn can_list(role: Role) -> bool { role != .Anonymous }
 
-priv fn can_close(role: Role) -> bool { role == .Editor }
+priv fn can_edit(role: Role) -> bool { role == .Editor }
 
 priv fn denied() -> http.Answered {
     http.Answered { answer: http.Response.error_json(403, "forbidden", "Permission required.") }
@@ -132,7 +144,7 @@ pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store }
 }
 
 pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {
-    if !can_close(role) { fail denied() }
+    if !can_edit(role) { fail denied() }
     let number = std.num.parse_i64(id) ?? 0
     if number <= 0 || "$number" != id {
         fail api().invalid_field("issues.close", "id", "Expected a positive decimal issue ID.")

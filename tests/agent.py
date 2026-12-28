@@ -1,15 +1,18 @@
 """Run with python3 -B tests/agent.py PATH_TO_TRACKER_AGENT PATH_TO_TRACKER."""
 
 from contextlib import closing
+from http.client import HTTPConnection
 import json
 import os
+import socket
 import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 import unittest
 
-from tracker import ISSUES, TrackerFixture
+from server import HOST
+from tracker import CREATE, ISSUES, TrackerFixture
 
 
 def request(number, method, **params):
@@ -64,22 +67,26 @@ class AgentTest(TrackerFixture):
 
     def catalog(self, reply, *, editor=False):
         tools = reply["result"]["tools"]
-        expected = {"issues.list": ("state", [])}
+        expected = {"issues.list": ["state"]}
         if editor:
-            expected["issues.close"] = ("id", ["id"])
-        self.assertCountEqual([tool["name"] for tool in tools], expected)
+            expected["issues.create"] = ["request_id", "title"]
+            expected["issues.close"] = ["id"]
+        self.assertEqual([tool["name"] for tool in tools], list(expected))
         self.assertNotRegex(json.dumps(reply), r'tracker\.(Handlers|Issues)|\.blood|"handler"|"source"')
         for tool in tools:
-            field, required = expected[tool["name"]]
+            fields = expected[tool["name"]]
+            read = tool["name"] == "issues.list"
             schema = tool["inputSchema"]
             self.assertEqual(schema["type"], "object")
             self.assertIs(schema["additionalProperties"], False)
-            self.assertIs(tool["annotations"]["readOnlyHint"], field == "state")
-            self.assertEqual(list(schema["properties"]), [field])
-            self.assertEqual(schema["properties"][field]["type"], "string")
-            self.assertEqual(schema.get("required", []), required)
+            self.assertIs(tool["annotations"]["readOnlyHint"], read)
+            self.assertEqual(list(schema["properties"]), fields)
+            for field in fields:
+                self.assertEqual(schema["properties"][field]["type"], "string")
+            self.assertEqual(schema.get("required", []), [] if read else fields)
 
     def content(self, reply, *, error=False):
+        self.assertIn("result", reply)
         result = reply["result"]
         self.assertIs(result.get("isError", False), error)
         item, = result["content"]
@@ -103,7 +110,8 @@ class AgentTest(TrackerFixture):
 
     def test_anonymous(self):
         replies = self.session("anonymous", request(1, "tools/list"),
-                               call(2, "issues.list", {}), call(3, "issues.close", {"id": "1"}))
+                               call(2, "issues.list", {}), call(3, "issues.close", {"id": "1"}),
+                               call(4, "issues.create", CREATE))
         for reply in replies:
             self.assertEqual(reply["error"]["code"], -32601)
 
@@ -157,11 +165,11 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(after), {"issues": ISSUES})
 
     def assert_unavailable_store(self):
-        tools, read, write = self.session(
+        tools, read, write, create = self.session(
             "editor", request(1, "tools/list"), call(2, "issues.list", {}),
-            call(3, "issues.close", {"id": "1"}), persistent=True)
+            call(3, "issues.close", {"id": "1"}), call(4, "issues.create", CREATE), persistent=True)
         self.catalog(tools, editor=True)
-        for reply in read, write:
+        for reply in read, write, create:
             self.assertEqual(self.content(reply, error=True)["code"], "store_unavailable")
             self.assertNotIn(str(self.db), json.dumps(reply))
 
@@ -188,24 +196,77 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
         self.assert_store()
 
-    def test_retry_after_broken_output(self):
+    def test_create_in_memory(self):
+        draft = {"request_id": "a", "title": "A"}
+        first, retry, after = self.session(
+            "editor", call(1, "issues.create", draft), call(2, "issues.create", draft),
+            call(3, "issues.list", {}))
+        self.assertEqual(self.content(first), {"id": 3})
+        self.assertEqual(self.content(retry), {"id": 3})
+        self.assertEqual(self.content(after), {"issues": ISSUES + [dict(id=3, title="A", state="open")]})
+
+    def test_create_rejections_leave_sqlite_unchanged(self):
         self.seed()
+        denied, = self.session("reader", call(1, "issues.create", CREATE), persistent=True)
+        self.assertEqual(denied["error"]["code"], -32602)
+        malformed = [[], {"title": "A"}, {"request_id": "a"}, {"request-id": "a", "title": "A"},
+                     dict(CREATE, title=None), dict(CREATE, request_id=1), dict(CREATE, extra=True)]
+        calls = [call(i, "issues.create", args) for i, args in enumerate(malformed, 1)]
+        for reply in self.session("editor", *calls, persistent=True):
+            self.assertEqual(reply["error"]["code"], -32602, reply["id"])
+        invalid = self.session("editor", call(1, "issues.create", dict(CREATE, request_id="!")),
+                               call(2, "issues.create", dict(CREATE, title=" ")), persistent=True)
+        for reply, field in zip(invalid, ["request_id", "title"]):
+            problem = self.content(reply, error=True)
+            self.assertEqual(problem["code"], "invalid_field")
+            self.assertEqual(problem["field"], field)
+        self.assert_store()
+
+    def broken_output(self, name, arguments):
         # A handshake-free call can commit before the first response detects the disconnect.
-        close = request(1, "tools/call", _meta=META, name="issues.close", arguments={"id": "1"})
+        frame = request(1, "tools/call", _meta=META, name=name, arguments=arguments)
         reader, writer = os.pipe()
         os.close(reader)
         with os.fdopen(writer, "wb") as output:
             proc = subprocess.run(
                 [self.agent_binary, "sqlite", self.db, "editor"], cwd=self.root, env=self.options["env"],
-                input=(close + "\n").encode(), stdout=output, stderr=subprocess.PIPE, timeout=10,
+                input=(frame + "\n").encode(), stdout=output, stderr=subprocess.PIPE, timeout=10,
             )
-        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
-        self.assert_store(closed, (1,))
         self.assertEqual(proc.returncode, 1)
         self.assertIn(b"agent_failed", proc.stderr)
+
+    def test_retry_after_broken_output(self):
+        self.seed()
+        self.broken_output("issues.close", {"id": "1"})
+        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
+        self.assert_store(closed, (1,))
         retry, = self.session("editor", call(1, "issues.close", {"id": "1"}), persistent=True)
         self.assertIs(self.content(retry)["changed"], False)
         self.assert_store(closed, (1,))
+
+    def test_create_broken_output_then_http(self):
+        self.seed()
+        self.broken_output("issues.create", dict(CREATE, title=" Add filters "))
+        self.assert_created()
+        with self.serve("editor"):
+            self.assertEqual(self.create_issue(), {"id": 3})
+        self.assert_created()
+
+    def test_create_lost_http_reply_then_agent(self):
+        self.seed()
+        with self.serve("editor"):
+            with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+                conn.request("POST", "/issues", body=json.dumps(CREATE),
+                             headers={"Origin": self.origin, "Content-Type": "application/json"})
+                # Wait for the server to reply, then disconnect without consuming the response.
+                self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+            self.assert_created()
+        retry, conflict = self.session(
+            "editor", call(1, "issues.create", dict(CREATE, title="Add filters ")),
+            call(2, "issues.create", dict(CREATE, title="Other")), persistent=True)
+        self.assertEqual(self.content(retry), {"id": 3})
+        self.assertEqual(self.content(conflict, error=True)["code"], "request_conflict")
+        self.assert_created()
 
     def test_agent_then_http(self):
         self.seed()
@@ -219,6 +280,14 @@ class AgentTest(TrackerFixture):
                 call(3, "issues.close", {"id": "1"}), persistent=True)
             self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
                              [op["operationId"] for path in spec["paths"].values() for op in path.values()])
+            self.catalog(tools, editor=True)
+            create = spec["paths"]["/issues"]["post"]
+            self.assertEqual(create["operationId"], "issues.create")
+            self.assertIn("201", create["responses"])
+            body = create["requestBody"]
+            self.assertIs(body["required"], True)
+            self.assertEqual(body["content"]["application/json"]["schema"],
+                             tools["result"]["tools"][1]["inputSchema"])
             self.assertIs(self.content(first)["changed"], True)
             self.assertIs(self.content(retry)["changed"], False)
             self.assertEqual(self.get("?state=open"), [])

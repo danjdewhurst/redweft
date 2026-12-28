@@ -16,6 +16,7 @@ import unittest
 from server import HOST, running
 
 CLOSE = "/issues/1/close"
+CREATE = {"request_id": "Draft_1-a", "title": "Add filters"}
 ISSUES = [
     {"id": 1, "title": "Fix keyboard navigation", "state": "open"},
     {"id": 2, "title": "Update the handbook", "state": "closed"},
@@ -56,7 +57,7 @@ class TrackerFixture(unittest.TestCase):
                 INSERT INTO closed_events VALUES(8);
             """)
 
-    def assert_store(self, issues=ISSUES, events=()):
+    def assert_store(self, issues=ISSUES, events=(), receipts=()):
         with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
@@ -66,6 +67,13 @@ class TrackerFixture(unittest.TestCase):
             self.assertEqual(rows.fetchall(), [(i["id"], i["title"], i["state"]) for i in issues])
             rows = db.execute("SELECT issue_id FROM closed_events ORDER BY issue_id")
             self.assertEqual(rows.fetchall(), [(i,) for i in events])
+            rows = db.execute("SELECT request_id,issue_id,title FROM create_receipts ORDER BY request_id")
+            self.assertEqual(rows.fetchall(), list(receipts))
+
+    def assert_created(self, draft=CREATE, *, closed=False):
+        issue = dict(id=3, title=draft["title"], state="closed" if closed else "open")
+        self.assert_store(ISSUES + [issue], (3,) if closed else (),
+                          [(draft["request_id"], 3, draft["title"])])
 
     @contextmanager
     def serve(self, role, *, stop=signal.SIGTERM):
@@ -74,9 +82,9 @@ class TrackerFixture(unittest.TestCase):
             self.origin = f"http://{HOST}:{port}"
             yield proc
 
-    def request(self, method, path, status=200, headers=None, *, location=None):
+    def request(self, method, path, status=200, headers=None, *, location=None, body=None):
         with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
-            conn.request(method, path, headers=headers or {})
+            conn.request(method, path, body=body, headers=headers or {})
             response = conn.getresponse()
             body = response.read()
             self.assertEqual(response.status, status, (method, path, body))
@@ -88,6 +96,10 @@ class TrackerFixture(unittest.TestCase):
 
     def close_issue(self, path=CLOSE, status=200):
         return json.loads(self.request("POST", path, status, {"Origin": self.origin}))
+
+    def create_issue(self, draft=CREATE, status=201):
+        headers = {"Origin": self.origin, "Content-Type": "application/json"}
+        return json.loads(self.request("POST", "/issues", status, headers, body=json.dumps(draft)))
 
 
 class TrackerTest(TrackerFixture):
@@ -117,7 +129,6 @@ class TrackerTest(TrackerFixture):
         self.assert_store([dict(id=8, title="Archived", state="closed"),
                            dict(id=13, title="Pending", state="open")], (8,))
         with closing(sqlite3.connect(self.db)) as db:
-            self.assertEqual(db.execute("SELECT * FROM create_receipts").fetchall(), [])
             insert = "INSERT INTO create_receipts(request_id,issue_id,title) VALUES(?,?,?)"
             db.execute(insert, ("first", 8, "Archived"))
             with self.assertRaises(sqlite3.IntegrityError):
@@ -130,6 +141,8 @@ class TrackerTest(TrackerFixture):
         with self.serve("reader"):
             spec = json.loads(self.request("GET", "/openapi.json"))
             self.assertEqual(list(spec["paths"]), ["/issues"])
+            self.assertNotIn("post", spec["paths"]["/issues"])
+            self.create_issue(status=403)
             read = spec["paths"]["/issues"]["get"]
             self.assertEqual(read["operationId"], "issues.list")
             self.assertEqual(self.get(), ISSUES)
@@ -140,6 +153,95 @@ class TrackerTest(TrackerFixture):
             self.assertNotIn(b"<form", self.request("GET", "/"))
             self.request("POST", "/board/1/close", 403, {"Origin": self.origin})
         self.assert_store()
+
+    def test_create_retry_after_close(self):
+        self.seed()
+        with self.serve("editor"):
+            self.assertEqual(self.create_issue(dict(CREATE, title="  Add filters ")), {"id": 3})
+            self.assert_created()
+            self.assertEqual(self.close_issue("/issues/3/close"), {"id": 3, "changed": True})
+        with self.serve("reader"):
+            self.create_issue(status=403)
+            self.assertEqual(self.get("?state=closed")[-1]["title"], CREATE["title"])
+        with self.serve("editor"):
+            self.assertEqual(self.create_issue(), {"id": 3})
+            conflict = self.create_issue(dict(CREATE, title="Other"), 409)
+            self.assertEqual(conflict["code"], "request_conflict")
+        self.assert_created(closed=True)
+
+    def test_create_headers_and_size(self):
+        self.seed()
+        draft = dict(request_id="a" * 64, title="é" * 80)
+        body = json.dumps(draft, ensure_ascii=False).encode().ljust(8192)
+        with self.serve("editor"):
+            media = {"Content-Type": "Application/JSON; charset=utf-8"}
+            origin = {"Origin": self.origin}
+            self.request("POST", "/issues", 403, media, body=body)
+            self.request("POST", "/issues", 403, dict(media, Origin="https://example.invalid"), body=body)
+            for headers in (origin, origin | {"Content-Type": "text/plain"}):
+                self.request("POST", "/issues", 415, headers, body=body)
+            self.request("POST", "/issues", 413, origin | media, body=body + b" ")
+            self.assert_store()
+            result = self.request("POST", "/issues", 201, origin | media, body=body)
+            self.assertEqual(json.loads(result), {"id": 3})
+        self.assert_created(draft)
+
+    def test_create_invalid_body(self):
+        self.seed()
+        with self.serve("editor"):
+            headers = {"Origin": self.origin, "Content-Type": "application/json"}
+            for body, field in [
+                ('{', None), ('[]', None),
+                ('{"title":"A"}', "request_id"), ('{"request_id":"a"}', "title"),
+                ('{"request-id":"a","title":"A"}', None),
+                ('{"request_id":1,"title":"A"}', "request_id"),
+                ('{"request_id":"a","title":null}', "title"),
+                ('{"request_id":"a","title":"A","title":"B"}', "title"),
+                ('{"request_id":"a","title":"A","unknown_marker":"value_marker"}', None),
+            ]:
+                with self.subTest(body=body):
+                    result = self.request("POST", "/issues", 422, headers, body=body)
+                    problem = json.loads(result)
+                    self.assertEqual(problem["code"], "invalid_body")
+                    self.assertEqual(problem.get("field"), field)
+                    self.assertNotIn(b"marker", result)
+        self.assert_store()
+
+    def test_create_invalid_fields(self):
+        self.seed()
+        with self.serve("editor"):
+            for field, values in [
+                ("request_id", ["", "a" * 65, "é", "a.b", " a"]),
+                ("title", ["", "   ", "é" * 80 + "a", "a\nb", "a\x7fb", "a\x00b", "\ta", "b\r"]),
+            ]:
+                for value in values:
+                    with self.subTest(field=field, value=value):
+                        problem = self.create_issue({**CREATE, field: value}, 400)
+                        self.assertEqual(problem["code"], "invalid_field")
+                        self.assertEqual(problem["field"], field)
+        self.assert_store()
+
+    def check_busy_create(self, *, reader):
+        self.seed()
+        with self.serve("editor"):
+            with closing(sqlite3.connect(self.db)) as db:
+                if reader:
+                    # Blood's rollback journal needs an exclusive lock at BEGIN IMMEDIATE.
+                    db.execute("BEGIN")
+                    db.execute("SELECT * FROM issues").fetchall()
+                else:
+                    db.execute("BEGIN IMMEDIATE")
+                self.assertEqual(self.create_issue(status=503)["code"], "store_unavailable")
+            self.assert_store()
+            for _ in range(2):
+                self.assertEqual(self.create_issue(), {"id": 3})
+        self.assert_created()
+
+    def test_create_busy_writer(self):
+        self.check_busy_create(reader=False)
+
+    def test_create_busy_reader(self):
+        self.check_busy_create(reader=True)
 
     def test_board_and_api_share_persistent_state(self):
         self.seed()

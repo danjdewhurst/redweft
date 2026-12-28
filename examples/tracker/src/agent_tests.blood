@@ -7,5 +7,13 @@ test "tracker tools require the text arguments accepted by the shared operations
         let number = redweft.Argument { kind: .Unsigned64, ..action.arguments[0].clone() }
         let changed = redweft.Action { arguments: [number], ..action.clone() }
         assert !supports(changed)
+        if action.id == "issues.create" {
+            let changed = action.clone()
+            changed.arguments[1].location = "query"
+            assert !supports(changed)
+            changed.arguments[1].location = "body"
+            changed.arguments[1].name = "old-title"
+            assert !supports(changed)
+        }
     }
 }

@@ -45,7 +45,9 @@ The browser works without JavaScript. Run the tracker as a reader to try a read-
 
 ## Let an agent use the tracker
 
-The [action guide](docs/actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can also close one. Both interfaces call the same operations as the board.
+The [action guide](docs/actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can also create and close them. If a reply goes missing, retry with the same request ID and title to recover the issue ID.
+
+Run `./build/redweft inspect issues.create` to see the required fields. Use `./build/redweft example create-issue` to send a sample POST offline.
 
 Try the [sample session](examples/tracker/reader.jsonl) with two disposable issues. It needs no running server or model.
 
@@ -66,11 +68,11 @@ The process lists one tool, `issues.list`. The last reply contains the same clos
 | [Inspection](redweft/src/api.blood) | Reads Blood’s generated contract. Adds a stable ID, a handler symbol and declared services. |
 | [Local requests](examples/tracker/src/main.blood) | Supplies the two fixtures to the generated router. Each request starts with fresh data. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
-| [Storage](examples/tracker/src/sqlite.blood) | Saves an issue and its close event in one transaction. A retry leaves one event. |
+| [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
 | [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. |
 | [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
 
-Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
+Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the list path to `/tickets` and rebuild. The ID stays `issues.list`. The old `GET /issues` now returns 405 because `POST /issues` still exists.
 
 Each application builds its own executable. Inspection needs no fixture provider. To test a page in a browser, supply the same handlers to the [local HTTP server](docs/cli.md#serve-the-same-routes-locally).
 
@@ -91,7 +93,7 @@ blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
 python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
 ```
 
-The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) close an issue through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) create and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
 
 ## Contributing
 

@@ -1,0 +1,52 @@
+namespace tracker
+
+test "creation checks the role even before validation or replay" {
+    let input = CreateIssue { request_id: "draft-1", title: "  Add filters  " }
+    provide { Memory } {
+        for role in [Role.Anonymous, Role.Reader] {
+            let .Err(error) = try create_issue(role, CreateIssue { request_id: "", title: "" }) else {
+                fail std.NotFound {}
+            }
+            assert error.answer.status == 403
+        }
+        assert Store.list()? == fixtures()
+        let created = create_issue(.Editor, input)?
+        assert created.id == 3 && Store.list()?[2].title == "Add filters"
+        let .Err(denied) = try create_issue(.Reader, input) else { fail std.NotFound {} }
+        assert denied.answer.status == 403
+        assert close_issue(.Editor, "3")?.changed
+        assert create_issue(.Editor, CreateIssue { title: "Add filters", ..input })? == created
+        assert Store.list()?.len() == 3 && Store.list()?[2].state == "closed"
+    }
+}
+
+test "the JSON request layer rejects ambiguous headers and invalid bodies before a write" {
+    let route = Issues.Http.Url {}.create()
+    let header = "Content-Type: application/json"
+    let draft = std.json.encode(CreateIssue { request_id: "draft-1", title: "Add filters" })
+    provide { Memory, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        for headers in [
+            "", "Content-Type:", "Content-Type: application/jsonp", "$header, text/plain",
+            "$header\r\ncontent-type: text/plain", "$header  \r\nX-Other: test\r\nContent-Type: application/json",
+        ] {
+            assert http.call(.Post, route, headers, draft).status == 415
+        }
+        let invalid = http.call(.Post, route, header, r#"{"user-supplied":"private"}"#)
+        assert invalid.status == 422
+        let text = std.text.from_utf8_slice(invalid.body.as_bytes())?
+        assert !text.contains("user-supplied") && !text.contains("private")
+        let oversized = draft.clone()
+        oversized.push(std.text.repeat(" ", 8193 - draft.len()))
+        assert http.call(.Post, route, header, oversized).status == 413
+        assert Store.list()? == fixtures()
+        let accepted = http.call(.Post, route, "Content-Type: Application/JSON; charset=utf-8", draft)
+        assert accepted.status == 201 && std.json.decode_bytes<Created>(accepted.body.as_bytes())?.id == 3
+    }
+}
+
+test "JSON input errors never replace a reader denial" {
+    provide { Memory, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
+        let response = http.call(.Post, Issues.Http.Url {}.create(), "X-Role: editor", "{")
+        assert response.status == 403 && Store.list()? == fixtures()
+    }
+}

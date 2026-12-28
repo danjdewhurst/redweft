@@ -128,9 +128,10 @@ After the [quick start](../README.md#quick-start), try the tracker’s editor fi
 ./build/redweft examples
 ./build/redweft example close-first --json
 ./build/redweft request GET '/issues?state=open'
+./build/redweft example create-issue --json
 ```
 
-The example closes issue 1 and returns `{"id":1,"changed":true}` in `result.body`. The next command starts with the original two issues, so issue 1 is open again. Applications without examples list an empty array in JSON.
+`close-first` closes issue 1 and returns `{"id":1,"changed":true}` in `result.body`. The next command starts with the original two issues, so issue 1 is open again. `create-issue` posts a JSON record to `issues.create` and returns HTTP 201 with `{"id":3}`. Applications without examples list an empty array in JSON.
 
 The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example.
 
