@@ -42,7 +42,7 @@ In the [follow-up](experiments/diagnosis/counts.md), four readers saw a named ch
 
 [Command errors](docs/cli.md#follow-a-command-error) can suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
 
-Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation). The tracker tests move the list to `/tickets` and run the same two checks by ID. The [fixture tests](redweft/src/examples_tests.blood) fail if verification calls an unrelated fixture.
+Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation). The tracker tests move the list to `/tickets` and run the same three checks by ID. If the filter always selects closed issues, `open-only` reports that it expected issue 1 and got issue 2. The [fixture tests](redweft/src/examples_tests.blood) fail if verification calls an unrelated fixture.
 
 ## 5. Let agents use the application · local prototype implemented
 

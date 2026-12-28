@@ -196,7 +196,7 @@ Try an operation with checks after the [quick start](../README.md#quick-start).
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
@@ -468,7 +468,15 @@ After changing a handler, use the `id` from `match` to find and run its checks. 
 ./build/redweft verify --operation issues.list
 ```
 
-The tracker lists `closed-only` and `invalid-state` without calling a fixture. The last command checks both responses in that order. It expects HTTP 200 and 400. It skips the create, submit, edit and close fixtures. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
+The second command lists the examples without calling a fixture. The last command runs them in order. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
+
+| Example | Request | Expected result |
+| --- | --- | --- |
+| `closed-only` | `?state=closed` | HTTP 200 with only issue 2, closed |
+| `open-only` | `?state=open` | HTTP 200 with only issue 1, open |
+| `invalid-state` | `?state=pending` | HTTP 400 with an `invalid_field` problem for the state field |
+
+If both filters return issue 2, the status and count still look correct. The `open-only` check exits 1 and [reports the wrong ID](#report-fixture-ids). Run `./build/redweft example open-only` to see the response. The tracker through alpha.29 has only the closed and invalid cases.
 
 Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1. To include multi-step checks, [add `--all`](#check-an-operation-and-its-scenarios).
 
@@ -620,7 +628,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs six examples and four scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs seven examples and four scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -672,7 +680,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all six examples and four scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all seven examples and four scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
 
 The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 
@@ -1009,7 +1017,7 @@ export BLOOD_OFFLINE=1
 blood test --frozen -k 'run registered checks for the issue list'
 ```
 
-This runs the two list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
+This runs all registered list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
 
 Use `assert_verified()` for every check. To cover a handler, replace `.Operation("issues.list")` with `.Handler("tracker.Handlers")`. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
 
