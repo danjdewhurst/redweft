@@ -85,6 +85,21 @@ priv fn check_requests(p: Project, pipeline: str, key: str)
     }
 }
 
+priv fn preview_outputs(p: Project, script: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, integration.Failure } {
+    let steps = script.lines()
+    assert p.offline && steps[0] == "export BLOOD_OFFLINE=1"
+    let output: Vec<str> = []
+    for i in 1..steps.len() {
+        let args = command(steps[i], p.binary)
+        let text = p.run(args)?
+        if args[0] == p.binary { output.push(move text) }
+    }
+    assert output.len() == 4
+    output
+}
+
 priv fn preview(project: Project, name: str, guide: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Env }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
@@ -95,19 +110,11 @@ priv fn preview(project: Project, name: str, guide: str)
     let path = "${p.path}/src/$name.blood"
     let cards = name == "cards"
     let alias = if cards { "rename" } else { "name" }
-    let steps = shell[0].lines()
-    assert steps[0] == "export BLOOD_OFFLINE=1"
     for key in ["display-name", "recipient"] {
         let source = snippets[0].replace("$alias: \"display-name\"", "$alias: \"$key\"")
         if key == "recipient" { source.push("\n${snippets[1]}") }
         std.sys.write_text(path, source)?
-        let output: Vec<str> = []
-        for i in 1..steps.len() {
-            let args = command(steps[i], p.binary)
-            let text = p.run(args)?
-            if args[0] == p.binary { output.push(move text) }
-        }
-        assert output.len() == 4
+        let output = preview_outputs(p, shell[0])?
         let inspection = output[if cards { 0 } else { 1 }]
         if cards {
             assert inspection.contains("field  ending  Option<str>  optional")
@@ -132,6 +139,49 @@ priv fn preview(project: Project, name: str, guide: str)
     if cards { wrong_greeting(p, path, "greet.cards.main", "welcome", r#"${input.greeting}, ${input.display_name}$ending"#)? }
     else { wrong_greeting(p, path, "greet.forms.main", "guests", r#"Welcome, ${input.display_name}!"#)? }
     std.sys.Fs.remove(path)?
+}
+
+priv fn joined(project: Project)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let p = Project { path: project.path.clone(), cache: project.cache.clone(), offline: true, binary: "./joined" }
+    let guide = std.sys.Fs.read_text("docs/mounts.md")?
+    let parent = blocks(guide, "blood")?
+    let shell = blocks(guide, "sh")?
+    assert parent.len() == 1 && shell.len() == 1
+    let path = "${p.path}/src/joined.blood"
+    let cards = "${p.path}/src/cards.blood"
+    std.sys.write_text(path, parent[0])?
+    std.sys.write_text(cards, blocks(std.sys.Fs.read_text("docs/json-example.md")?, "blood")?[0])?
+    let output = preview_outputs(p, shell[0])?
+    let greeting = result(output[0])?
+    let location = result(output[1])?
+    let reply = result(output[2])?
+    let report = result(output[3])?
+    assert greeting.get("status")?.as_u64() == .Some(200) && greeting.get("body")?.as_str() == .Some("Hello, Ada!")
+    assert reply.get("status")?.as_u64() == .Some(200) && reply.get("body")?.as_str() == .Some("Welcome, Ada!")
+    assert location.get("file")?.as_str() == .Some("src/cards.blood")
+    let op = location.get("operation")?
+    assert op.get("id")?.as_str() == .Some("cards.preview") && op.get("handler")?.as_str() == .Some("greet.cards.Handlers")
+    assert op.get("path")?.as_str() == .Some("/cards/preview")
+    let fields = op.get("inputs")?.at(0)?.get("fields")?
+    assert fields.len() == 3
+    assert fields.at(0)?.get("name")?.as_str() == .Some("display-name")
+    assert fields.at(1)?.get("name")?.as_str() == .Some("greeting")
+    assert fields.at(2)?.get("name")?.as_str() == .Some("ending")
+    assert report.encode() == r#"{"examples":[{"name":"welcome","operation":"cards.preview","status":200,"response_checked":true}],"scenarios":[]}"#
+
+    std.sys.write_text(path, parent[0].replace(r#"@http.mount(path: "/cards")"#, r#"@http.mount(path: "/studio")"#))?
+    let _ = p.run(["blood", "build", "greet.joined.main", "--frozen", "-o", "./joined"])?
+    let old = p.cli(["locate", "POST", "/cards/preview"], 2)?
+    assert old.get("code")?.as_str() == .Some("unknown_route")
+    let moved = p.cli(["locate", "POST", "/studio/preview"])?
+    assert moved.encode() == location.encode().replace(r#""path":"/cards/preview""#, r#""path":"/studio/preview""#)
+    let args = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
+    assert args == ["verify", "--all", "--operation", "cards.preview", "--json"]
+    assert p.cli(args)? == report
+    std.sys.Fs.remove(path)?
+    std.sys.Fs.remove(cards)?
 }
 
 priv fn body_guide(p: Project) needs { std.sys.Fs, std.sys.Process, std.sys.Env }

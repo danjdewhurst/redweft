@@ -122,4 +122,4 @@ test "an old client must switch to recipient" {
 
 Run the build and example commands again. Inspection now shows `recipient`. The example still returns the same greeting because `std.json.encode` uses that annotation too. The old `printf` command sends `display-name` and gets HTTP 422. Change the key to `recipient` to get HTTP 200.
 
-This route stays private. To describe a POST to an external client, read the [JSON body rules](actions.md#describe-a-json-request-body). To supply more examples or diagnose a missing fixture, see the [CLI guide](cli.md#run-a-named-example).
+To run both services from one CLI, [mount the greeting and preview](mounts.md). This route stays private. To describe a POST to an external client, read the [JSON body rules](actions.md#describe-a-json-request-body). To supply more examples or diagnose a missing fixture, see the [CLI guide](cli.md#run-a-named-example).

@@ -108,6 +108,8 @@ priv fn check_route(p: Project, installed: Install, source: str) -> str
         preview(p, name, std.sys.Fs.read_text("docs/$file")?)?
         assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
     }
+    joined(p)?
+    assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
     body_guide(p)?
     assert std.sys.Fs.read_text("${p.path}/package.lock")? == installed.locked
 
