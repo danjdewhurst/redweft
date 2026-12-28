@@ -68,8 +68,9 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Symptom | What to check |
 | --- | --- |
 | Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
-| `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Rebuild with alpha.11 or later. |
-| `verify` returns `no_examples` and exits 1 | The command exists. Register at least one example in `redweft.Cli.examples`. |
+| `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Plain `verify` needs alpha.11 or later. |
+| `verify --operation ID` returns `usage` and exits 2 | Packages through alpha.11 lack `--operation`. Check that `--help` lists the option. Supply one ID and omit the example name. |
+| `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples`. With `--operation ID`, the selected operation needs an example of its own. |
 
 ## What else has a version?
 
