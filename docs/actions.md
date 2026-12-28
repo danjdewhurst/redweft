@@ -64,11 +64,22 @@ The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` an
 3. Call `catalog.openapi("Service name", "1")` to build a JSON value. Use the service’s own title and version. Pass `true` as the third argument if POST requests require an `Origin` header.
 4. Check permission again inside the operation, including when it is called outside HTTP. An OpenAPI description cannot enforce permissions.
 
-For an MCP adapter, use `action.id` as the tool name. Use [`action.input_schema()` and `action.decode_arguments(value)?`](../redweft/src/arguments.blood) together. They use the public wire names. The decoder returns a map of supplied strings. Bind the arguments to the same operation the HTTP handler uses. Check each argument's location, kind and required flag before serving calls. The tracker accepts only `.Text` and keeps its own rules for valid issue IDs.
-
 When an input has a public alias, report the name a client can use. The [validation helper](../redweft/src/validation.blood) resolves `api.invalid_field("issues.list", "state", "Expected open or closed.")` from the contract. If the query key changes to `filter`, both HTTP and MCP report `field: "filter"`. A stale operation ID or parameter name returns a generic `unknown_input` configuration error.
 
 See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog implementation](../redweft/src/actions.blood). The catalog preserves declaration order. A path change updates the [OpenAPI document](../redweft/src/openapi.blood) and keeps the operation ID. Remove a grant to hide an action. If you rename or remove the operation, update the grant too. A stale grant stops publication. The tracker then returns HTTP 500 with `catalog_error` and no internal details.
+
+## Add MCP to an application
+
+The [optional `redweft.mcp` package](../redweft-mcp/src/tools.blood) converts selected actions into Blood MCP tools and decodes calls. An application that only uses the CLI or OpenAPI needs the core `redweft` package alone.
+
+In this workspace, add `redweft.mcp` and `mcp` as direct dependencies. The [tracker package](../examples/tracker/package.blood) also uses `mcp.stdio` for transport and `jsonrpc` for replies. Use the [tracker adapter](../examples/tracker/src/agent.blood) as a working example.
+
+1. Build a catalog for the caller with `api.catalog(grants)?`. Check each argument’s location, kind and required flag against its handler. The tracker accepts only `.Text` and keeps its own rules for valid issue IDs.
+2. Call `redweft.mcp.tool(action)?` for each selected action. This supplies the ID, summary and input schema. Add application-specific annotations before constructing `mcp.Catalog`.
+3. On a `CallTool` event, pass the caller’s current catalog and the call to `redweft.mcp.decode(visible, call)?`. An absent ID returns `unknown_operation`. Invalid inputs return `invalid_arguments`. The tracker maps both to JSON-RPC error `-32602`.
+4. Use the returned `action` and `arguments` to invoke the same operation as HTTP. Check permissions inside that operation. Publish only results and errors meant for the client.
+
+The argument map uses the public names and preserves the difference between an omitted string and an empty one. The [decoder tests](../redweft-mcp/src/tools_tests.blood) pass a real session event to an empty catalog to check denial after a change of permissions. Discovery and decoding perform no I/O. The application owns the session, transport and providers.
 
 ## Supported shape
 

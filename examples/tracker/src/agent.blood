@@ -24,8 +24,7 @@ priv fn tools(visible: redweft.Catalog) -> mcp.Catalog fails { mcp.Error, redwef
         if !supports(action) {
             fail redweft.Diagnostic { code: "unsupported_tool", message: "Check the adapter for ${action.id}." }
         }
-        let schema = mcp.Schema.from_value(action.input_schema())?
-        let tool = mcp.Tool.new(action.id.clone(), action.summary.clone(), move schema)
+        let tool = redweft.mcp.tool(action)?
         entries.push(tool.with_annotations(mcp.Tool.Annotations {
             read_only_hint: .Some(action.id == "issues.list"),
             idempotent_hint: .Some(true),
@@ -60,18 +59,12 @@ priv fn invoke(role: tracker.Role, action: redweft.Action, args: Map<str, str>) 
 
 priv fn dispatch(mut session: mcp.Session, visible: redweft.Catalog, role: tracker.Role, call: mcp.Tool.Call)
     -> mcp.ReplyStatus needs { tracker.Store } {
-    for action in visible.actions {
-        if action.id != call.name { continue }
-        let value = call.decode<std.json.Value>() ??
-            return session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Expected an argument object."))
-        let args = try { action.decode_arguments(value)? } catch {
-            error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
-        }
-        let result = invoke(role, action, args) ??
-            return session.reply_error(call.id, jsonrpc.RpcError.internal_error("Could not encode the result."))
-        return session.reply_tool(call.id, move result)
+    let request = try { redweft.mcp.decode(visible, call)? } catch {
+        error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
     }
-    session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Unknown operation."))
+    let result = invoke(role, request.action, request.arguments) ??
+        return session.reply_error(call.id, jsonrpc.RpcError.internal_error("Could not encode the result."))
+    session.reply_tool(call.id, move result)
 }
 
 priv fn serve(role: tracker.Role) -> u8 needs { std.sys.Stdio, tracker.Store }

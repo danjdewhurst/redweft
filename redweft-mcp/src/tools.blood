@@ -1,0 +1,22 @@
+namespace redweft.mcp
+
+/// Project one selected operation. The application supplies its own tool annotations.
+pub fn tool(action: redweft.Action) -> mcp.Tool fails { mcp.Error } {
+    let schema = mcp.Schema.from_value(action.input_schema())?
+    mcp.Tool.new(action.id.clone(), action.summary.clone(), move schema)
+}
+
+pub struct Invocation {
+    pub action: redweft.Action,
+    pub arguments: Map<str, str>,
+}
+
+/// Use the same role-scoped catalog as discovery. The operation must check permission again.
+pub fn decode(visible: redweft.Catalog, call: mcp.Tool.Call) -> Invocation fails { redweft.Diagnostic } {
+    let selected = visible.actions.find({ action => action.id == call.name }) ??
+        fail redweft.Diagnostic { code: "unknown_operation", message: "Unknown operation." }
+    let value = call.decode<std.json.Value>() ??
+        fail redweft.Diagnostic { code: "invalid_arguments", message: "Expected an argument object." }
+    let arguments = selected.decode_arguments(value)?
+    Invocation { action: selected, arguments }
+}
