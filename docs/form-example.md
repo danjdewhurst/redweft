@@ -121,4 +121,4 @@ test "a stale form omits the required recipient" {
 
 Run the same commands again. The rendered input and inspection now show `recipient`. The typed example still returns the same greeting because the encoder follows the alias. A form opened before the rename sends only the old key and receives HTTP 400.
 
-Blood ignores extra form keys. To check the media type and reject unexpected keys before a write, see the [tracker’s request layer](../examples/tracker/src/requests.blood). For a record with separate form and JSON names, see the [CLI guide](cli.md#inspect-a-post-form).
+Blood ignores extra form keys. In the current checkout, you can [check the media type and reject extra keys](request-checks.md) before the handler runs. The [tracker’s request layer](../examples/tracker/src/requests.blood) also checks the editor role. For a record with separate form and JSON names, see the [CLI guide](cli.md#inspect-a-post-form).

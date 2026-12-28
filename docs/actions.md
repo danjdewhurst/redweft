@@ -130,6 +130,8 @@ The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and p
 
 Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. Any explicit route limit must fit the object with all values set to empty strings. Allow more space for real inputs and check the server's own limits.
 
+To enforce the HTTP media type and declared byte limit during local tests, [check the request before dispatch](request-checks.md). MCP calls bypass the HTTP layer. Keep permissions and business rules in the operation shared by both interfaces.
+
 A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
 
 ### Edit a record by ID
