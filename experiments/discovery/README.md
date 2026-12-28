@@ -90,14 +90,17 @@ Send the second prompt in the same session. Time it separately.
 
 > Continue in `<directory>` only. The implementation is desk.Current.list in src/inbox.blood with `project: u64` and `state: Option<str>`. Add an optional assigned-to query filter to GET /api/inbox/projects/7/issues for every project. Match the assignee exactly and case-sensitively. An empty value selects unassigned issues. No matches returns an empty list. Combine with state, preserve order and existing validation, and leave the archive unchanged. Mention assigned-to in the service operation summary. Blood supports `@http.query_params(assigned_to: "assigned-to")` on the operation. Keep the change small. Add at least one regression test. The project has its original sources and README. Use only the source files and the three required verification commands. Do not use a lookup binary, build an application, or run other checks or requests. Run `blood check --frozen`, `blood lint --frozen` and `blood test --frozen`, in that order. You may fix errors and retry. Report what changed and the check results. Work offline with `BLOOD_OFFLINE=1`. Do not inspect other directories, change dependencies, install, start a server, delegate, ask questions, commit or push. Use only the current Codex GPT-6.3 Astra medium session. Finish within 210 seconds.
 
-Compare each diff against the reference. Check for a new test, unrelated edits and changes to dependencies or the archive. Review command histories for extra builds and retries. After all eight sessions, grade every submission offline.
+Compare each diff against the reference. Check for a new test, unrelated edits and changes to dependencies or the archive. Review command histories for extra builds and retries. After all eight sessions, grade every submission offline. The final check fails if any submission failed.
 
 ```sh
+failures=0
 for id in d01 d02 d03 d04 d05 d06 d07 d08; do
   if python3 experiments/trial.py --case inbox grade "$trials/$id"; then
     echo "$id passed"
   else
     echo "$id failed"
+    failures=$((failures + 1))
   fi
 done
+test "$failures" -eq 0
 ```
