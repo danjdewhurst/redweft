@@ -10,7 +10,7 @@ priv fn add_release(mut site: redweft.StaticSite, latest: str, release: Release,
     needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
     let tag = release.tag_name
     let ref = "refs/tags/$tag"
-    let files = run("git", ["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
+    let files = git_output(["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
     let entries = pages(files)
     let docs = [item.file.clone() for item in entries]
     let images = [file.clone() for file in files if file.starts_with("docs/") && file.ends_with(".png")]

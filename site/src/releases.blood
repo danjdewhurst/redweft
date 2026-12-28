@@ -54,23 +54,20 @@ priv fn published(releases: Vec<Release>) -> Vec<Release> {
     result
 }
 
-priv fn source_command(program: str, move args: Vec<str>) -> std.sys.Command {
-    let cmd = std.sys.command(program)
+priv fn git_command(move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("git")
     cmd.args = args
     // An inherited Git index or work tree can override -C, including in a test.
-    // Leave the GitHub CLI's environment intact for authenticated release reads.
-    if program == "git" {
-        cmd.env = .Some(["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"])
-    }
+    cmd.env = .Some(["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"])
     cmd
 }
 
-priv fn run(program: str, move args: Vec<str>) -> str
+priv fn git_output(move args: Vec<str>) -> str
     needs { std.sys.Process } fails { std.sys.IoError, redweft.Diagnostic } {
-    let cmd = source_command(program, move args)
+    let cmd = git_command(move args)
     try { std.sys.Process.run(cmd)?.stdout } catch {
         std.sys.Nonzero { .. } => fail redweft.Diagnostic {
-            code: "source_unavailable", message: "Check $program and the requested source: ${std.text.join(cmd.args, " ")}",
+            code: "source_unavailable", message: "Check Git and the requested source: ${std.text.join(cmd.args, " ")}",
         },
         _ => ?,
     }

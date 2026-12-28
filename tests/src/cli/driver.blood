@@ -105,6 +105,14 @@ priv fn desk_http(root: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs,
     integration.server.desk("$root/moved", root, "tickets", "issues")?
 }
 
+// The offline CLI must never create a database, including after a rebuild.
+priv fn check_no_database(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    for entry in std.sys.Fs.list(dir)? {
+        integration.require(!entry.name.contains(".sqlite"), "Unexpected SQLite file in the CLI workspace")?
+        if entry.kind == .Dir { check_no_database("$dir/${entry.name}")? }
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     provide { std.sys.Host, process_test.Posix } {
         try {
@@ -133,6 +141,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 "notes" => notes(root)?,
                 _ => postcards(root)?,
             }
+            check_no_database(root)?
         } catch {
             integration.Failure { message } => {
                 std.sys.Stdio.eprintln(message)

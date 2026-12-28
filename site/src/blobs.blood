@@ -20,7 +20,7 @@ priv fn read_blobs(repo: str, ref: str, docs: Vec<str>, images: Vec<str>, stage:
     let input = ""
     for file in images { input.push("$ref:$file\n") }
     for file in docs { input.push("$ref:$file\n") }
-    let cmd = source_command("git", ["-C", repo.clone(), "cat-file", "--batch=%(objectsize)"])
+    let cmd = git_command(["-C", repo.clone(), "cat-file", "--batch=%(objectsize)"])
     cmd.stdout = .File { path: "$stage/blobs" }
     let child = std.sys.spawn_stdin(cmd)?
     try { child.write_all(input)? } catch {
