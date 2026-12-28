@@ -2,6 +2,8 @@
 
 **All eight sessions asked to see the records.** Four saw a named failure and four saw a generic failure. Before inspection, none chose between an extra open issue and a missing closed issue. After seeing the response, all eight identified the discrepancy and a relevant check in the application.
 
+In a [follow-up with alpha.22](counts.md), we added an item count to the named report. All four readers who saw the count identified which lists were too long or too short.
+
 Use [`verify`](../../docs/cli.md#verify-examples) to stop a build at the first failed check. To diagnose this filter, run the suggested `example closed-only --json` locally and inspect `result.body`.
 
 ## Two faults with the same status

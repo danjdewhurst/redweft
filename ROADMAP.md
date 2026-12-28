@@ -24,7 +24,7 @@ The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, 
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. A competing edit keeps the draft available for review.
 
-## 4. Measure the development workflow · six comparisons complete
+## 4. Measure the development workflow · seven comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
@@ -38,7 +38,9 @@ In the [filter repair experiment](experiments/filter/README.md), eight sessions 
 
 In the [diagnosis experiment](experiments/diagnosis/README.md), the closed filter returned an extra issue or an empty list. Both returned HTTP 200. Four sessions saw the [name of the failed check](docs/cli.md#name-the-check-that-failed) and four saw a generic failure. None chose a single explanation from the report alone. All eight identified the discrepancy after seeing the records.
 
-[Command errors](docs/cli.md#follow-a-command-error) can now suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
+In the [follow-up](experiments/diagnosis/counts.md), four readers saw a named check with an [item count](docs/cli.md#report-a-count) and four saw the name alone. Only the readers with a count could tell whether the list was too long or too short. All eight still wanted to see the records.
+
+[Command errors](docs/cli.md#follow-a-command-error) can suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
 
 Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation). The tracker tests move the list to `/tickets` and run the same two checks by ID. The [fixture tests](redweft/src/examples_tests.blood) fail if verification calls an unrelated fixture.
 
