@@ -47,6 +47,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Check an operation and its scenarios](cli.md#check-an-operation-and-its-scenarios) and [reuse typed requests in examples](cli.md#reuse-a-request-in-an-example) | alpha.21 |
 | [Share field errors across JSON and forms](cli.md#report-a-field-error) and [report an item count on a failed check](cli.md#report-a-count) | alpha.22 |
 | [Find the file for a handler](cli.md#locate-a-layer-in-the-current-checkout) and [link a form error to its input](cli.md#connect-an-error-to-a-form-control) | alpha.23 |
+| [List checks with the handler file](cli.md#locate-a-layer-in-the-current-checkout) and [get replay arguments for a failed scenario step](cli.md#follow-a-command-error) | alpha.24 |
 
 ## Upgrade a standalone application
 
@@ -107,4 +108,6 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.23 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+Alpha.24 adds two fields to version 1. A `locate` result has `checks` with two lists of names. Empty lists mean no checks are registered. A null value means a declaration is invalid. Alpha.23 omits the field. A scenario mismatch adds `error.replay_args` to [replay the failed step](cli.md#replay-one-step). Its `error.next_args` still inspects the operation.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.24 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

@@ -151,7 +151,7 @@ Try an operation with checks after the [quick start](../README.md#quick-start).
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-In this checkout, `locate` also lists the registered checks. The tracker lists `closed-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
@@ -454,7 +454,7 @@ The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood r
 
 ### Check a competing title edit
 
-Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits an older copy of the form with a different title.
+Use the tracker from alpha.24 or later. Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits an older copy of the form with a different title.
 
 ```sh
 ./build/redweft verify --all --operation issues.rename
@@ -474,7 +474,7 @@ A handler could return 409 and still overwrite the title. The final `saved-title
 
 ### Replay one step
 
-Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. In this checkout the error also gives you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
+Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. Alpha.24 and later also give you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
 
 ```sh
 ./build/redweft scenario close-retry --step retry
@@ -550,7 +550,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `routes` | Array of operations in declaration order. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
-| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | `operation`, `file`, `verify_args` and, in this checkout, `checks` in a project CLI. |
+| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file` and `verify_args`. Alpha.24 and later also return `checks`. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
 | `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |
@@ -603,7 +603,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
-In this checkout, a scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
+With alpha.24 or later, a scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
 
 - Use `["inspect","issues.close","--json"]` from `next_args` to read the route declaration.
 - Use `["scenario","close-retry","--step","retry","--json"]` from `replay_args` to [replay the step](#replay-one-step) with the same executable. This runs the earlier steps and the retry in a fresh fixture. The response may show fixture input. Use synthetic data and run the command only when you want that output.
