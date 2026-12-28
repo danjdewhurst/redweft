@@ -42,9 +42,13 @@ class ApplicationTest(unittest.TestCase):
         return reader
 
     def invoke(self, *args, exit_code=0, body=None, stdin=None):
+        env = {"HOME": str(self.root)}
+        if args[:1] == ("locate",):
+            env.update(PATH=os.environ["PATH"], BLOOD_OFFLINE="1",
+                       XDG_CACHE_HOME=os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache"))
         proc = subprocess.run(
             [self.binary, *args], cwd=self.root, input=body, stdin=stdin, capture_output=True,
-            env={"HOME": str(self.root)}, timeout=2 if stdin is not None else 10,
+            env=env, timeout=2 if stdin is not None else 10,
         )
         proc.stdout = proc.stdout.decode()
         proc.stderr = proc.stderr.decode()
@@ -94,6 +98,44 @@ class DeskTest(ApplicationTest):
         self.addCleanup(moved.rename, source)
         self.assertEqual(locations(), [moved.relative_to(self.root).as_posix()])
         self.assertIn("fn show(", self.blood("show", handler).stdout)
+
+    def test_locate_follows_a_file_move_without_rebuilding(self):
+        source = self.root / "examples/desk/src/projects.blood"
+        moved = source.rename(source.with_name("current_projects.blood"))
+        self.addCleanup(moved.rename, source)
+        for name, file in [("projects", moved), ("issues", source.with_name("issues.blood"))]:
+            target = ("GET", f"/api/{name}/7")
+            operation = self.document("match", *target)
+            operation_id = f"{name}.show"
+            expected = {
+                "operation": operation,
+                "file": file.relative_to(self.root).as_posix(),
+                "verify_args": ["verify", "--all", "--operation", operation_id, "--json"],
+            }
+            self.assertEqual(self.document("locate", *target), expected)
+            self.assertEqual(self.document("locate", "--operation", operation_id), expected)
+            human = self.invoke("locate", *target)
+            self.assertEqual(human.stderr, "")
+            for value in (expected["file"], operation_id, operation["handler"]):
+                self.assertIn(value, human.stdout)
+
+    def test_locate_rejects_a_stale_handler(self):
+        # Rename the layer and its references, leaving only the executable stale.
+        for name in ("projects", "main", "main_tests"):
+            source = self.root / f"examples/desk/src/{name}.blood"
+            original = source.read_text()
+            self.addCleanup(source.write_text, original)
+            source.write_text(original.replace("ProjectsLive", "RenamedProjectsLive"))
+        args = ("locate", "GET", "/api/projects/private-id?token=private-query")
+        error = self.document(*args, exit_code=1)
+        self.assertEqual(error["code"], "source_unavailable")
+        human = self.invoke(*args, exit_code=1)
+        self.assertEqual(human.stdout, "")
+        self.assertIn("source_unavailable", human.stderr)
+        for value in ("private-id", "token=", "private-query", "RenamedProjectsLive",
+                      "not_found", "no directory, package or namespace", str(self.root)):
+            self.assertNotIn(value, str(error))
+            self.assertNotIn(value, human.stderr)
 
     def test_verify_requires_examples(self):
         self.assertEqual(self.document("verify", exit_code=1)["code"], "no_examples")
