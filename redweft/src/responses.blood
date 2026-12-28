@@ -100,18 +100,27 @@ priv fn invalid_response(id: str) -> Diagnostic {
     }
 }
 
-priv fn response_rows(api: Api, table: RouteTable, replies: Vec<JsonResponse>) -> Map<u64, u64> fails { Diagnostic } {
-    let rows = Map.new<u64, u64>()
+priv fn bind_responses(api: Api, table: RouteTable, mut rows: Map<u64, u64>,
+    replies: Vec<JsonResponse>, child: Option<Map<str, u64>> = .None) fails { Diagnostic } {
     for i in 0..replies.len() {
         let reply = replies[i]
-        let row = table.rows.get_cloned(reply.operation) ?? fail invalid_response(reply.operation)
+        let row = binding_row(table, child, reply.operation) ?? fail invalid_response(reply.operation)
         let endpoint = api.contract.endpoints[row]
-        if rows.contains(row) || table.owners.contains(row) || !endpoint.is_public ||
+        if rows.contains(row) || !endpoint.is_public ||
             (endpoint.method != .Get && endpoint.method != .Post) || endpoint.route_kind != .Reply ||
             !success_body(endpoint.status.to_i64()) || reply.record != endpoint.response_type {
-            fail invalid_response(reply.operation)
+            fail invalid_response(table.operations[row].id)
         }
         rows.insert(row, i)
+    }
+}
+
+priv fn response_rows(api: Api, table: RouteTable, replies: Vec<JsonResponse>) -> Map<u64, u64> fails { Diagnostic } {
+    let rows = Map.new<u64, u64>()
+    bind_responses(api, table, mut rows, replies)?
+    for mount in api.mounts {
+        if mount.json_responses.is_empty() { continue }
+        bind_responses(api, table, mut rows, mount.json_responses, .Some(child_rows(mount, table)?))?
     }
     rows
 }

@@ -187,3 +187,103 @@ test "JSON responses leave ungranted streams and upgrades out of a mixed catalog
         assert binding.code == "invalid_json_response"
     }
 }
+
+@derive(http.Api, Bindings, JsonResponses)
+@http.Api(prefix: "/dispatch")
+priv service DepotRoot {
+    @http.get(path: "/summary", public: true)
+    fn list() -> Dispatch
+
+    @http.mount(path: "/north")
+    fn north(mut r: http.At<Parcels.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/south")
+    fn south(mut r: http.At<Parcels.Http.Routes>) -> http.Response
+}
+
+priv layer Dispatchers: DepotRoot {
+    fn list() -> Dispatch { Dispatch { reference: "Head office" } }
+
+    fn north(mut r: http.At<Parcels.Http.Routes>) -> http.Response {
+        provide { Depot } { Parcels.Http.handle(mut r) }
+    }
+    fn south(mut r: http.At<Parcels.Http.Routes>) -> http.Response {
+        provide { Depot } { Parcels.Http.handle(mut r) }
+    }
+}
+
+priv fn depots() -> Api {
+    Api {
+        contract: DepotRoot.Http.contract(), handler: "redweft.Dispatchers",
+        mounts: DepotRoot.Mounts {
+            north: Binding { handler: "redweft.Depot" },
+            south: Binding {
+                handler: "redweft.Depot", scope: .Some("warehouse"),
+                json_responses: Parcels.json_responses(),
+            },
+        }.bind(),
+    }
+}
+
+priv fn depot_grants() -> CatalogOptions {
+    CatalogOptions { grants: ["parcels.list", "warehouse.list", "warehouse.send"] }
+}
+
+test "mounted responses describe only the selected binding and grant" {
+    let api = depots()
+    let published = api.catalog(depot_grants().grants)?
+    assert published.actions.len() == 3
+    let north = published.actions[0]
+    let south = published.actions[1]
+    let write = published.actions[2]
+    assert north.id == "parcels.list" && north.response_schema is .None
+    assert south.id == "warehouse.list" && south.response_schema == .Some(std.JsonSchema.json_schema<Vec<Parcel>>())
+    assert write.id == "warehouse.send" && write.status == 201
+    assert write.response_schema == .Some(std.JsonSchema.json_schema<Dispatch>())
+    let local = Cli { api: api.clone(), response_catalog: .Some(depot_grants) }
+    let result = local.execute(["inspect", "warehouse.list", "--response", "--json"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    let details = std.json.Value.parse(result.stdout)?.get("result")?
+    assert south.response_schema == .Some(details.get("schema")?.clone())
+    assert local.execute(["inspect", "parcels.list", "--response"]).stdout.contains("unavailable")
+    let reader = std.json.encode(api.catalog(["warehouse.list"])?.openapi("Warehouse", "1"))
+    assert reader.contains("/dispatch/south/parcels") && reader.contains("tracking-code")
+    for hidden in ["north", "send", "reference", "private", "Depot"] { assert !reader.contains(hidden) }
+    provide { Dispatchers, DepotRoot.Http.App } {
+        let res = http.call(.Get, south.path)
+        assert res.status == 200 && std.text.from_utf8_slice(res.body.as_bytes())?.contains("tracking-code")
+        let sent = http.call(.Post, write.path)
+        assert sent.status == 201 && std.text.from_utf8_slice(sent.body.as_bytes())?.contains("reference")
+    }
+}
+
+test "mounted responses keep the parent and each child's binding indexes separate" {
+    let api = depots()
+    let replies = Parcels.json_responses()
+    api.mounts[0].json_responses = [replies[1].clone(), replies[0].clone()]
+    let catalog = api.catalog(["depotroot.list", "parcels.list", "warehouse.list"], DepotRoot.json_responses())?
+    assert catalog.actions.len() == 3
+    assert catalog.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Dispatch>())
+    for index in 1..catalog.actions.len() {
+        assert catalog.actions[index].response_schema == .Some(std.JsonSchema.json_schema<Vec<Parcel>>())
+    }
+    api.mounts[1].scope = .Some("southern")
+    assert api.catalog(["southern.send"])?.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Dispatch>())
+    assert (try api.catalog(["warehouse.send"])) is .Err
+}
+
+test "mounted responses reject stale and duplicate bindings even without grants" {
+    let api = depots()
+    assert (try api.catalog([], Parcels.json_responses())) is .Err
+    let first = Parcels.json_responses()[0]
+    for id in ["warehouse.list", "depotroot.list", "parcels.internal", "parcels.gone", "parcels.send", "parcels.list"] {
+        let broken = depots()
+        broken.mounts[1].json_responses.push(JsonResponse { operation: id.clone(), ..first.clone() })
+        let .Err(error) = try broken.catalog([]) else { fail std.NotFound {} }
+        assert error.code == "invalid_json_response"
+    }
+    api.mounts[1].json_responses[0].record = "Dispatch"
+    let .Err(stale) = try api.catalog(["parcels.list"]) else { fail std.NotFound {} }
+    assert stale.code == "invalid_json_response" && stale.message.contains("warehouse.list")
+    assert api.operation("warehouse.list")?.path == "/dispatch/south/parcels"
+}

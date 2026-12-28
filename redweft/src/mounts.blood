@@ -12,6 +12,8 @@ pub struct Mount {
     /// Attach the original child declarations before applying the scope.
     pub json_bodies: Vec<JsonBody> = [],
     pub form_bodies: Vec<FormBody> = [],
+    /// The child's original response bindings. These grant no access.
+    pub json_responses: Vec<JsonResponse> = [],
 }
 
 priv fn valid_name(name: str) -> bool {
