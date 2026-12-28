@@ -457,6 +457,11 @@ class TrackerTest(TrackerFixture):
             fields = self.edit_fields(page, path, original)
             fields["title"] = 'Fix "A" + <B> & café'
             self.board_edit(path, fields, location="/?state=closed&focus=2#issue-2")
+            filtered = self.request("GET", "/?state=closed&focus=2").decode()
+            self.assertIn('aria-current="page">Closed', filtered)
+            self.assertIn('id="issue-2"', filtered)
+            self.assertIn("&lt;B&gt; &amp; café", filtered)
+            self.assertNotIn('id="issue-1"', filtered)
             self.edit_fields(self.request("GET", path), path, fields["title"])
         self.assert_store([ISSUES[0], dict(ISSUES[1], title=fields["title"])])
 
