@@ -75,7 +75,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -87,7 +87,7 @@ priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
         let next_args: Vec<str> = match code {
             "unknown_route" | "unknown_operation" => ["routes", "--json"],
             "unknown_example" => ["examples", "--json"],
-            "unknown_scenario" => ["scenarios", "--json"],
+            "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
             _ => [],
         }
         let doc = ErrorDoc { error: CliError { code: code.clone(), message: message.clone(), next_args } }
@@ -277,7 +277,9 @@ priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
 priv fn inspect_or_example(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let selector = words.len() == 3 && words[2] != "--operation" && words[2] != "--scenario" && words[2] != "--all"
     let scoped = selector && words[1] == "--operation"
-    if ((words.len() == 1 || scoped) && words[0] == "scenarios") ||
+    let replay = words.len() == 4 && words[0] == "scenario" && words[2] == "--step" &&
+        !words[1].starts_with("-") && !words[3].starts_with("-")
+    if replay || ((words.len() == 1 || scoped) && words[0] == "scenarios") ||
         (selector && words[0] == "verify" && words[1] == "--scenario") {
         return scenarios(cli, router, routes, words, json)
     }

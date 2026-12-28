@@ -759,6 +759,8 @@ class CliTest(ApplicationTest):
             (("scenarios", "close-retry"), "usage"),
             (("scenario", "close-retry"), "usage"),
             (("scenario", "close-retry", "--step"), "usage"),
+            (("scenario", "--all", "--step", "retry"), "usage"),
+            (("scenario", "close-retry", "--step", "--operation"), "usage"),
             (("scenario", "close-retry", "--step", "retry", "read"), "usage"),
             (("verify", "closed-only", "--operation", "issues.list"), "usage"),
             (("example", "--operation", "issues.list"), "usage"),
