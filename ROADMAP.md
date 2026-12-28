@@ -16,7 +16,9 @@ The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs r
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
 
-The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
+The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
+
+The store can now recover a created issue by request ID. The next step is to expose creation to editors through JSON, an HTML form and MCP. Test a lost reply on one interface and a retry on a different one. Both calls must leave one issue and one receipt.
 
 ## 4. Measure the development workflow · three comparisons complete
 

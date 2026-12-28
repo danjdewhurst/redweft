@@ -62,6 +62,7 @@ test "persistent store and seed leave missing databases absent" {
         let path = dir.join("tracker.db")?
         provide { Persistent(path) } {
             assert (try Store.list()) is .Err(.Unavailable)
+            assert (try Store.create("key", "Title")) is .Err(.Unavailable)
             assert (try Store.close(1)) is .Err(.Unavailable)
             assert (try seed(path)) is .Err
             assert !std.sys.Fs.exists(path)?
@@ -82,12 +83,17 @@ test "persistent store rejects unrelated schemas and unsupported versions withou
         execute_sql(impostor, "CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT, state TEXT); CREATE TABLE closed_events(issue_id INTEGER); PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=1")?
         let reserved = dir.join("reserved.db")?
         execute_sql(reserved, "PRAGMA application_id=17")?
-        for path in [path, future, impostor, reserved] {
+        let wrong_receipts = dir.join("wrong_receipts.db")?
+        execute_sql(wrong_receipts, "$ISSUES_SQL; $EVENTS_SQL; CREATE TABLE create_receipts(request_id TEXT, issue_id INTEGER, title TEXT); PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=2")?
+        let extra = dir.join("extra.db")?
+        execute_sql(extra, "$ISSUES_SQL; $EVENTS_SQL; CREATE VIEW other AS SELECT id FROM issues; PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=1")?
+        for path in [path, future, impostor, reserved, wrong_receipts, extra] {
             let before = std.sys.Fs.read(path)?
             assert (try migrate(path)) is .Err(.Unsupported)
             assert (try seed(path)) is .Err(.Unsupported)
             provide { Persistent(path) } {
                 assert (try Store.list()) is .Err(.Unavailable)
+                assert (try Store.create("key", "Title")) is .Err(.Unavailable)
                 assert (try Store.close(1)) is .Err(.Unavailable)
             }
             assert std.sys.Fs.read(path)? == before
@@ -154,6 +160,132 @@ priv layer CloseCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
 
 test "closing an issue and retrying survives simulated power loss" {
     let sweep = provide { std.sim.SimDisk, std.sys.SimFs, CloseCrash } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}
+
+priv fn legacy_tracker(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    execute_sql(path, "$ISSUES_SQL; $EVENTS_SQL; PRAGMA application_id=$TRACKER_ID; PRAGMA user_version=1")?
+    execute_sql(path, "INSERT INTO issues VALUES(7,'Earlier','closed'); INSERT INTO closed_events VALUES(7)")?
+}
+
+test "v1 requires explicit migration and preserves sparse IDs and close events" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        legacy_tracker(path)?
+        let before = std.sys.Fs.read(path)?
+        provide { Persistent(path) } {
+            assert (try Store.list()) is .Err(.Unavailable)
+            assert (try Store.create("key", "Next")) is .Err(.Unavailable)
+            assert (try Store.close(7)) is .Err(.Unavailable)
+            assert (try seed(path)) is .Err(.Unsupported)
+            assert std.sys.Fs.read(path)? == before
+            migrate(path)?
+            assert Store.create("key", "Next")? == 8
+            assert Store.list()? == [
+                Issue { id: 7, title: "Earlier", state: "closed" },
+                Issue { id: 8, title: "Next", state: "open" },
+            ]
+            assert event_count(path)? == 1
+        }
+    }
+}
+
+priv fn receipt_count(path: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    let result = db.query("SELECT count(*) FROM create_receipts")?
+    result.rows[0].vals[0].as_i64() ?? fail .Corrupt
+}
+
+priv layer UpgradeCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        legacy_tracker("/issues.db") ?? fail std.sys.io(.Invalid, "v1")
+    }
+
+    fn run() fails { std.sys.IoError } {
+        migrate("/issues.db") ?? fail std.sys.io(.Invalid, "upgrade")
+    }
+
+    fn verify() -> bool {
+        // A retry accepts only the full v1 or v2 schema. Neither may lose data.
+        let path = "/issues.db"
+        migrate(path) ?? return false
+        provide { Persistent(path) } {
+            let before = Store.list() ?? return false
+            before == [Issue { id: 7, title: "Earlier", state: "closed" }] &&
+                (event_count(path) ?? 0) == 1 && (receipt_count(path) ?? -1) == 0 &&
+                (Store.create("key", "Next") ?? 0) == 8 && (receipt_count(path) ?? 0) == 1
+        }
+    }
+}
+
+test "a v1 upgrade can be retried after simulated power loss" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, UpgradeCrash } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}
+
+test "a failed or altered receipt rolls back both inserts and allows retry" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        provide { Persistent(path) } {
+            for sql in [
+                "CREATE TRIGGER sabotage BEFORE INSERT ON create_receipts BEGIN SELECT RAISE(ABORT,'blocked'); END",
+                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN DELETE FROM create_receipts; END",
+                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN UPDATE create_receipts SET title='changed'; END",
+                "CREATE TRIGGER sabotage AFTER INSERT ON create_receipts BEGIN UPDATE issues SET state='closed'; END",
+            ] {
+                execute_sql(path, sql)?
+                assert (try Store.create("key", "Title")) is .Err(.Unavailable)
+                assert Store.list()?.is_empty()
+                assert receipt_count(path)? == 0
+                execute_sql(path, "DROP TRIGGER sabotage")?
+            }
+            assert Store.create("key", "Title")? == 1
+            assert Store.create("key", "Title")? == 1
+            assert receipt_count(path)? == 1
+        }
+    }
+}
+
+priv layer CreateCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        migrate("/issues.db") ?? fail std.sys.io(.Invalid, "migrate")
+    }
+
+    fn run() fails { std.sys.IoError } {
+        provide { Persistent("/issues.db") } {
+            let _ = Store.create("key", "Title") ?? fail std.sys.io(.Invalid, "create")
+        }
+    }
+
+    fn verify() -> bool {
+        provide { Persistent("/issues.db") } {
+            let rows = Store.list() ?? return false
+            let count = receipt_count("/issues.db") ?? return false
+            let expected: Vec<Issue> = [Issue { id: 1, title: "Title", state: "open" }]
+            if !(rows.is_empty() && count == 0 || rows == expected && count == 1) { return false }
+            (Store.create("key", "Title") ?? 0) == 1 &&
+                (Store.create("key", "Title") ?? 0) == 1 &&
+                (Store.list() ?? []) == expected && (receipt_count("/issues.db") ?? 0) == 1
+        }
+    }
+}
+
+test "creating an issue and retrying survives simulated power loss" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, CreateCrash } {
         std.sim.sim_fs_cut_sweep()?
     }
     assert sweep.baseline()

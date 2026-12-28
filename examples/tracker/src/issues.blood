@@ -102,6 +102,7 @@ priv fn denied() -> http.Answered {
 priv fn store_failure(error: StoreError) -> http.Answered {
     let answer = match error {
         .Missing => http.Response.error_json(404, "issue_not_found", "Check the issue ID."),
+        .Conflict => http.Response.error_json(409, "request_conflict", "Use a different request ID."),
         .Unavailable => http.Response.error_json(503, "store_unavailable", "Check the store and retry."),
     }
     http.Answered { answer }

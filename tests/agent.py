@@ -156,7 +156,7 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
         self.assertEqual(self.content(after), {"issues": ISSUES})
 
-    def test_missing_store_has_no_fallback(self):
+    def assert_unavailable_store(self):
         tools, read, write = self.session(
             "editor", request(1, "tools/list"), call(2, "issues.list", {}),
             call(3, "issues.close", {"id": "1"}), persistent=True)
@@ -164,7 +164,19 @@ class AgentTest(TrackerFixture):
         for reply in read, write:
             self.assertEqual(self.content(reply, error=True)["code"], "store_unavailable")
             self.assertNotIn(str(self.db), json.dumps(reply))
+
+    def test_missing_store_has_no_fallback(self):
+        self.assert_unavailable_store()
         self.assertFalse(self.db.exists())
+
+    def test_v1_needs_an_explicit_upgrade(self):
+        self.legacy_store()
+        before = self.db.read_bytes()
+        self.assert_unavailable_store()
+        self.assertEqual(self.db.read_bytes(), before)
+        self.invoke("migrate", self.db)
+        listed, = self.session("reader", call(1, "issues.list", {"state": "open"}), persistent=True)
+        self.assertEqual(self.content(listed), {"issues": [dict(id=13, title="Pending", state="open")]})
 
     def test_invalid_writes_leave_sqlite_unchanged(self):
         self.seed()

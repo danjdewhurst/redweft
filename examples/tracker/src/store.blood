@@ -1,24 +1,54 @@
 namespace tracker
 
 @derive(Copy, Eq, Show)
-pub enum StoreError { Missing, Unavailable }
+pub enum StoreError { Missing, Conflict, Unavailable }
 
-/// Only a transition from open to closed returns true.
 pub service Store {
     fn list() -> Vec<Issue> fails { StoreError }
+    /// Retry with the same request ID and normalized title to recover the original ID.
+    fn create(request_id: str, title: str) -> i64 fails { StoreError }
+    /// Only a transition from open to closed returns true.
     fn close(id: i64) -> bool fails { StoreError }
 }
 
+priv struct Receipt { id: i64, title: str }
+
+priv struct MemoryState { issues: Vec<Issue>, receipts: Map<str, Receipt>, next_id: i64 }
+
+priv fn memory_state() -> MemoryState {
+    let issues = fixtures()
+    let next_id: i64 = 1
+    for issue in issues {
+        if issue.id >= next_id { next_id = issue.id + 1 }
+    }
+    MemoryState { issues, receipts: Map.new<str, Receipt>(), next_id }
+}
+
 pub layer Memory: Store {
-    let rows: std.sync.Shared<std.sync.Mutex<Vec<Issue>>> = std.sync.Shared.new_mutex<Vec<Issue>>(fixtures())
+    let state: std.sync.Shared<std.sync.Mutex<MemoryState>> = std.sync.Shared.new_mutex<MemoryState>(memory_state())
 
     fn list() -> Vec<Issue> {
-        std.sync.Shared.with_mutex(rows, { issues => issues.clone() })
+        std.sync.Shared.with_mutex(state, { data => data.issues.clone() })
+    }
+
+    fn create(request_id: str, title: str) -> i64 fails { StoreError } {
+        let created: Option<i64> = std.sync.Shared.with_mutex(state, { mut data =>
+            if (try data.receipts.get(request_id)) is .Ok(receipt) {
+                if receipt.title != title { return Option.None }
+                return Option.Some(receipt.id)
+            }
+            let id = data.next_id
+            data.next_id += 1
+            data.issues.push(Issue { id, title: title.clone(), state: "open" })
+            data.receipts.insert(request_id.clone(), Receipt { id, title: title.clone() })
+            Option.Some(id)
+        })
+        created ?? fail StoreError.Conflict
     }
 
     fn close(id: i64) -> bool fails { StoreError } {
-        let changed: Option<bool> = std.sync.Shared.with_mutex(rows, { mut issues =>
-            for item in mut issues {
+        let changed: Option<bool> = std.sync.Shared.with_mutex(state, { mut data =>
+            for item in mut data.issues {
                 if item.id == id {
                     if item.state == "closed" { return Option.Some(false) }
                     item.state = "closed"
