@@ -18,7 +18,7 @@ The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views
 
 The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
-Editors can [create issues](docs/tracker.md#create-an-issue) through JSON or MCP. The [named example](docs/cli.md#run-a-named-example) posts the same typed body offline. The next step is to let editors submit an HTML form with JavaScript disabled. A retry through any interface must leave one issue and one receipt.
+Editors can [create issues](docs/tracker.md#use-the-board) in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode one record as a form or JSON offline. Retrying the same request across interfaces leaves one issue and one receipt.
 
 ## 4. Measure the development workflow · three comparisons complete
 

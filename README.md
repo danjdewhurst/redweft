@@ -37,11 +37,11 @@ To start your own project, [copy the browser starter](starter/README.md) or [bui
 
 ## Issue tracker
 
-The [local tracker](docs/tracker.md) serves HTML and JSON from the same Blood service. Close an issue in the browser, follow **View JSON**, then restart the process. Both views read the same saved change.
+Open the [local tracker](docs/tracker.md) as an editor. Enter an issue title and choose **Create issue**. The board highlights the saved row. Select **View JSON** to see the same issue from the same Blood service.
 
-![Redweft showing one open issue, one closed issue and the editor’s close action](docs/tracker.png)
+![Redweft’s issue board with a title field, a Create issue button and two sample issues](docs/tracker.png)
 
-The browser works without JavaScript. Run the tracker as a reader to try a read-only view. Its role applies to every local client. Keep this example on a trusted machine.
+Create and close issues without JavaScript. Restart the tracker as a reader to see your saved changes without the editing controls. Its role applies to every local client. Keep this example on a trusted machine.
 
 ## Let an agent use the tracker
 
