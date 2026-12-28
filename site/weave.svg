@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-300 -230 600 460">
+  <defs>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#ffaf88"/><stop offset=".35" stop-color="#ff4b55"/>
+      <stop offset=".7" stop-color="#ce1344"/><stop offset="1" stop-color="#721634"/>
+    </linearGradient>
+    <linearGradient id="peach">
+      <stop stop-color="#982143"/><stop offset=".4" stop-color="#ff6156"/>
+      <stop offset="1" stop-color="#ffd5a3"/>
+    </linearGradient>
+    <pattern id="lines" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 0V4" stroke="#111422" stroke-opacity=".65" stroke-width="1.6"/>
+    </pattern>
+    <g id="thread">
+      <rect x="-26" y="-205" width="52" height="410" fill="url(#red)"/>
+      <rect x="-26" y="-205" width="52" height="410" fill="url(#lines)"/>
+    </g>
+    <g id="cross">
+      <rect x="-205" y="-26" width="410" height="52" fill="url(#peach)"/>
+      <rect transform="rotate(90)" x="-26" y="-205" width="52" height="410" fill="url(#lines)"/>
+    </g>
+    <g id="warp">
+      <use href="#thread" x="-86"/><use href="#thread"/><use href="#thread" x="86"/>
+    </g>
+    <clipPath id="over">
+      <path d="M-112 -116h52v60h-52zM60 -116h52v60H60zM-26 -30h52v60h-52zM-112 56h52v60h-52zM60 56h52v60H60z"/>
+    </clipPath>
+  </defs>
+  <g transform="rotate(-45)">
+    <use href="#warp"/><use href="#cross" y="-86"/><use href="#cross"/><use href="#cross" y="86"/>
+    <use href="#warp" clip-path="url(#over)"/>
+  </g>
+</svg>
