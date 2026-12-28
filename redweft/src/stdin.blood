@@ -1,0 +1,61 @@
+namespace redweft
+
+// This limit bounds local CLI input. The application can enforce smaller route limits.
+priv const MAX_STDIN_BODY: u64 = 65536
+
+priv struct BodyRequest {
+    method: http.Method,
+    target: str,
+    headers: str,
+    json: bool,
+    fixture: fn(http.Method, str, str, str) -> http.Response,
+}
+
+priv enum Command {
+    Done(Output),
+    Body(BodyRequest),
+}
+
+// Finish every validation that does not require input before reading any bytes.
+// Keep 404 and 405 responses observable through the fixture, just like request.
+priv fn prepare_body(cli: Cli, method: http.Method, target: str, mode: str, json: bool) -> Command {
+    let headers = match mode {
+        "json" => "Content-Type: application/json",
+        "form" => "Content-Type: application/x-www-form-urlencoded",
+        _ => return .Done(failure(json, 2, "usage", HELP)),
+    }
+    if !valid_target(method, target) {
+        return .Done(failure(json, 2, "invalid_target", INVALID_TARGET))
+    }
+    let .Some(fixture) = cli.body_fixture else {
+        return .Done(failure(json, 1, "missing_fixture", "Provide a body fixture to accept local request input."))
+    }
+    .Body(BodyRequest { method, target: target.clone(), headers, json, fixture })
+}
+
+priv fn stdin_required(json: bool) -> Output {
+    failure(json, 2, "stdin_required", "Redirect a synthetic request body to standard input.")
+}
+
+priv fn dispatch_body(request: BodyRequest, input: [u8]) -> Output {
+    if input.len() > MAX_STDIN_BODY {
+        return failure(request.json, 2, "body_too_large", "Limit the request body to $MAX_STDIN_BODY bytes.")
+    }
+    let body = std.text.from_utf8_slice(input) ??
+        return failure(request.json, 2, "invalid_body_encoding", "Supply a UTF-8 request body.")
+    let call = request.fixture
+    reply(request.method, call(request.method, request.target, request.headers, body), request.json)
+}
+
+priv fn read_body(request: BodyRequest) -> Output needs { std.sys.Stdio } {
+    if std.sys.Stdio.is_tty(0) { return stdin_required(request.json) }
+    // Probe one byte past the cap. Refuse overflow without waiting for EOF.
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() <= MAX_STDIN_BODY {
+        let remaining = MAX_STDIN_BODY + 1 - bytes.len()
+        let n = std.sys.Stdio.read_in_max(mut bytes, remaining) ??
+            return failure(request.json, 1, "stdin_read_failed", "Check the input stream and retry the request.")
+        if n == 0 { break }
+    }
+    dispatch_body(request, bytes.view_of())
+}

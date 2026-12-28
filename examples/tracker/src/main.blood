@@ -67,7 +67,7 @@ priv fn invalid_state(reply: http.Response) -> bool {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let cli = redweft.Cli {
-            api: api(), fixture: .Some(request),
+            api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
             examples: [
                 redweft.Example {
                     name: "close-first", operation: "issues.close",

@@ -1,0 +1,54 @@
+namespace redweft
+
+priv fn echo_request(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    http.Response.text(200, "${http.method_name(method)} $target\n$headers\n$body")
+}
+
+priv fn reject_body(_method: http.Method, _target: str, _headers: str, _body: str) -> http.Response {
+    assert false
+    http.Response.text(500, "unexpected fixture call")
+}
+
+test "input passes through unchanged only when a body is requested" {
+    let cli = Cli {
+        api: sample([get("list", "/tasks")]), fixture: .Some(forbidden_fixture), body_fixture: .Some(echo_request),
+    }
+    let args: Vec<str> = ["request", "POST", "/tasks/7?a=1", "--body-stdin", "json"]
+    let missing = cli.execute(args)
+    assert missing.exit == 2 && missing.stdout.is_empty() && missing.stderr.starts_with("stdin_required")
+    let raw = "  {invalid}\n\n"
+    let text = cli.execute_with_input(args, raw)
+    assert text.exit == 0 && text.stdout == "HTTP 200\nPOST /tasks/7?a=1\nContent-Type: application/json\n$raw\n"
+    let empty = cli.execute_with_input(args, "")
+    assert empty.stdout == "HTTP 200\nPOST /tasks/7?a=1\nContent-Type: application/json\n\n"
+    let form = cli.execute_with_input(["--json", "request", "PUT", "/tasks", "--body-stdin", "form"], "q=é+tea%25")
+    assert form.exit == 0 && form.stderr.is_empty()
+    let reply = std.json.Value.parse(form.stdout)?.get("result")?
+    assert reply.get("body")?.as_str() == .Some("PUT /tasks\nContent-Type: application/x-www-form-urlencoded\nq=é+tea%25")
+}
+
+test "body and ordinary fixtures never stand in for each other" {
+    let service = sample([get("list", "/tasks")])
+    let body_args: Vec<str> = ["request", "GET", "/tasks", "--body-stdin", "json", "--json"]
+    let cli = Cli { api: service.clone(), fixture: .Some(forbidden_fixture) }
+    let plain = cli.execute_with_input(body_args, "opaque")
+    assert plain.exit == 1 && plain.stdout.contains("missing_fixture") && !plain.stdout.contains("opaque")
+    let opted = Cli { api: service, body_fixture: .Some(reject_body) }
+    let missing = opted.execute_with_input(["request", "GET", "/tasks"], "opaque")
+    assert missing.exit == 1 && missing.stderr.starts_with("missing_fixture")
+    assert opted.execute_with_input(["routes"], "opaque").stdout == opted.execute(["routes"]).stdout
+    let duplicate = Cli { api: sample([get("left", "/"), get("right", "/")]), body_fixture: .Some(reject_body) }
+    let invalid = duplicate.execute(body_args)
+    assert invalid.exit == 1 && invalid.stdout.contains("duplicate_route")
+}
+
+test "invalid body commands refuse before dispatch" {
+    let cli = Cli { api: sample([]), body_fixture: .Some(reject_body) }
+    let args: Vec<str> = ["request", "POST", "/tasks", "--body-stdin", "json", "--json"]
+    let malformed: Vec<u8> = [120, 255]
+    let failure = cli.execute_with_input(args, malformed.view_of())
+    assert failure.exit == 2 && failure.stderr.is_empty()
+    assert std.json.Value.parse(failure.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_body_encoding")
+    let repeated = cli.execute_with_input(["--json", "request", "POST", "/", "--body-stdin", "json", "--json"], "{}")
+    assert repeated.exit == 2 && repeated.stdout.contains("usage")
+}
