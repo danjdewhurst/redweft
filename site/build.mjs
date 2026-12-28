@@ -57,7 +57,7 @@ for (const file of ['style.css', 'mark.svg', 'weave.svg', '_headers']) write(fil
 const font = import.meta.dirname + '/node_modules/@fontsource-variable/inter/'
 write('inter.woff2', readFileSync(font + 'files/inter-latin-wght-normal.woff2'))
 write('inter-license.txt', readFileSync(font + 'LICENSE'))
-if (latest) write('_redirects', `/docs/ /docs/${latest}/ 302\n`)
+if (latest) write('_redirects', `/docs /docs/${latest}/ 302\n/docs/ /docs/${latest}/ 302\n`)
 page('/404.html', 'Page not found', `<article class="release"><h1>Page not found</h1>
 <a href="/releases/">Find a published version</a></article>`)
 

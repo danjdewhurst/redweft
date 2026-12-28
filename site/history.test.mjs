@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -8,11 +8,23 @@ import assert from 'node:assert/strict'
 test('withdrawing releases leaves only examples the remaining tag supports', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'redweft-'))
   t.after(() => rmSync(cwd, { force: true, recursive: true }))
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { cwd })
+  git('init', '-q')
+  writeFileSync(join(cwd, 'README.md'), '## Quick start')
+  git('add', 'README.md')
+  git('commit', '-qm', 'First guide')
+  git('tag', 'v0.1.0-alpha.1')
+  mkdirSync(join(cwd, 'docs'))
+  writeFileSync(join(cwd, 'docs/actions.md'), '# Publish selected actions')
+  git('add', 'docs/actions.md')
+  git('commit', '-qm', 'Add actions')
+  git('tag', 'v0.1.0-alpha.7')
+  const env = { ...process.env, GIT_DIR: join(cwd, '.git') }
   for (const alpha of [7, 1, 0]) {
     const tag = 'v0.1.0-alpha.' + alpha
     const releases = alpha ? [{ tag_name: tag, published_at: '2026-12-27', assets: [] }] : []
     writeFileSync(join(cwd, 'fixture.json'), JSON.stringify(releases))
-    execFileSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), 'fixture.json'], { cwd })
+    execFileSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), 'fixture.json'], { cwd, env })
     const home = readFileSync(join(cwd, 'dist/index.html'), 'utf8')
     assert.equal(home.includes('Connect an agent'), alpha === 7)
     assert.ok(!home.includes('Build a greeting card'))
