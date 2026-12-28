@@ -314,7 +314,7 @@ Use the exact ID, including case. Choose either a name or `--operation ID` for `
 
 ## Verify a retry
 
-Build the tracker from this checkout. Packages through alpha.16 lack scenarios. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
+Use alpha.17 or later. Build the tracker from this checkout. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
 
 ```sh
 ./build/redweft scenarios --json
