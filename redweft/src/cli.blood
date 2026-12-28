@@ -64,7 +64,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  examples [--json]\n  example NAME [--json]\n  verify [NAME] [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -82,6 +82,10 @@ priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
         return Output { exit, stdout: "${std.json.encode(doc)}\n" }
     }
     Output { exit, stdout: "", stderr: "$code  $message" }
+}
+
+priv fn unknown_operation(json: bool) -> Output {
+    failure(json, 2, "unknown_operation", "Use the same executable with `routes` to find an operation ID.")
 }
 
 priv fn describe(op: Operation) -> str {
@@ -138,6 +142,8 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
     let rows = Map.new<str, u64>()
     for row in 0..routes.len() { rows.insert(routes[row].id.clone(), row) }
     let names = Set.new<str>()
+    let by_operation = words.len() == 3
+    let entries: Vec<ExampleInfo> = []
     let selected: Vec<ExampleCall> = []
     for i in 0..cli.examples.len() {
         let item = cli.examples[i]
@@ -153,7 +159,10 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
         }
         let method = cli.api.contract.endpoints[row].method
         if (try route_index(router, method, item.target)) is .Ok(found) && found == row {
-            if words[0] != "examples" && (words.len() == 1 || item.name == words[1]) {
+            if by_operation && item.operation != words[2] { continue }
+            if words[0] == "examples" {
+                entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
+            } else if words.len() != 2 || item.name == words[1] {
                 selected.push(ExampleCall { index: i, method, expected })
             }
         } else {
@@ -161,12 +170,15 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
         }
     }
     // Delay dispatch until every declaration has passed validation.
+    if by_operation && rows.get_cloned(words[2]) is .None { return unknown_operation(json) }
     if words[0] == "examples" {
-        let entries = [ExampleInfo { name: e.name.clone(), operation: e.operation.clone() } for e in cli.examples]
         let lines = ["${e.name}  ${e.operation}" for e in entries]
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() {
+        if by_operation {
+            return failure(json, 1, "no_examples", "Add a named example for this operation to Cli.examples before running verify.")
+        }
         if words.len() == 1 {
             return failure(json, 1, "no_examples", "Add a named example to Cli.examples before running verify.")
         }
@@ -188,8 +200,10 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     let (router, routes) = try { validated_routes(cli.api)? } catch {
         error => return failure(json, 1, error.code, error.message),
     }
-    if (words.len() == 1 && words[0] == "examples") || (words.len() == 2 && words[0] == "example") ||
-        ((words.len() == 1 || words.len() == 2) && words[0] == "verify") {
+    let scoped = words.len() == 3 && words[1] == "--operation" && words[2] != "--operation"
+    if (words.len() == 2 && words[0] == "example") ||
+        (words.len() == 2 && words[0] == "verify" && words[1] != "--operation") ||
+        ((words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify")) {
         return examples(cli, router, routes, words, json)
     }
     if words.len() == 1 && words[0] == "routes" {
@@ -200,7 +214,7 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
         for op in routes {
             if op.id == words[1] { return success(json, op, describe(op)) }
         }
-        return failure(json, 2, "unknown_operation", "Use the same executable with `routes` to find an operation ID.")
+        return unknown_operation(json)
     }
     if words.len() == 3 && (words[0] == "match" || words[0] == "request") {
         let .Some(verb) = http.derive.method_named(words[1]) else {
