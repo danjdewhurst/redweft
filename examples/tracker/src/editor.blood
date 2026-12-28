@@ -1,5 +1,15 @@
 namespace tracker
 
+// A concurrent close can move the row out of the selected filter. A failed
+// navigation lookup after a successful write must still return a redirect.
+priv fn board_after_edit(id: i64, state: Option<str>) -> str needs { Store } {
+    let url = Issues.Http.Url {}
+    if state is .Some && (try Store.get(id)) is .Ok(issue) && matches(issue, state) {
+        return url.board(state)
+    }
+    url.board(.None)
+}
+
 priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
     status: u16 = 200, message: str = "") -> http.Response {
     let service = api()

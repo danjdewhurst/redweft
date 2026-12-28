@@ -1,0 +1,35 @@
+namespace tracker
+
+test "the title form refuses direct reads and writes without an editor role" {
+    let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "New" }
+    for role in [Role.Reader, Role.Anonymous] {
+        provide { Memory, FixtureIds, Handlers(role), Issues.Http.App, Requests(role) } {
+            assert Issues.editor("1", .None).status == 403
+            assert Issues.rename("1", .None, input).status == 403
+            let route = Issues.Http.Url {}.rename("1", .None)
+            assert http.call(.Post, route, "X-Role: editor", "%xx").status == 403
+            assert Store.list()? == fixtures()
+        }
+    }
+}
+
+test "a close during an edit returns to a board that includes the saved issue" {
+    let open = Option.Some("open")
+    let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
+    provide { Memory, NoIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        let form = Issues.editor("1", open)
+        assert form.status == 200
+        assert close_issue(.Editor, "1")?.changed
+        let route = Issues.Http.Url {}.rename("1", open)
+        let header = "Content-Type: application/x-www-form-urlencoded"
+        for _ in 0..2 {
+            let reply = http.call(.Post, route, header, http.format_query(input))
+            assert reply.status == 303 && reply.header("Location") == .Some("/#issue-1")
+        }
+        let issue = Store.list()?[0]
+        assert issue.title == input.title && issue.state == "closed"
+        let reopened = Issues.editor("1", open)
+        let page = std.text.from_utf8_slice(reopened.body.as_bytes())?
+        assert page.contains("href=\"/#issue-1\"") && !page.contains("state=open")
+    }
+}

@@ -111,10 +111,11 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
     fn editor(id: str, state: Option<str>) -> http.Response {
         if !can_edit(role) { return board_error(role, 403) }
         try {
+            validate_state(state)?
             let number = issue_id("issues.editor", id)?
-            let rows = load_issues(role, state)?
-            let issue = rows.find({ row => row.id == number }) ?? return board_error(role, 404)
-            edit_page(role, id, state, EditIssue { expected_title: issue.title.clone(), title: issue.title })
+            let issue = try { Store.get(number)? } catch { error => fail store_failure(error) }
+            let selected = if matches(issue, state) { state } else { Option<str>.None }
+            edit_page(role, id, selected, EditIssue { expected_title: issue.title.clone(), title: issue.title })
         } catch { error => board_error(role, error.answer.status) }
     }
 
@@ -123,7 +124,7 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
         if (try validate_state(state)) is .Err { return board_error(role, 400) }
         try {
             let edited = edit_issue(role, id, input)?
-            let board = Issues.Http.Url {}.board(state)
+            let board = board_after_edit(edited.id, state)
             http.Response.status(303).with_header("Location", "$board#issue-${edited.id}")
         } catch { error => edit_error(role, id, state, input, error.answer) }
     }
