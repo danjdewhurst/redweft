@@ -65,7 +65,12 @@ def check_preview_request(run, binary, command, key):
     body = sample.replace("display-name", key)
     assert request(body, 200)["body"] == greeting
     request(body, 415, other)
-    request(body.replace("Lea", "x" * 257), 413)
+    padding = "+" if media == "form" else " "
+    request(body.ljust(256, padding), 200)
+    request(body.ljust(257, padding), 413)
+    request(body.ljust(65_536, padding), 413)
+    overflow = json.loads(run([*args, media, "--json"], exit_code=2, stdin=body.ljust(65_537, padding)))
+    assert overflow["version"] == 1 and overflow["error"]["code"] == "body_too_large"
     if key == "recipient":
         request(sample, stale)
     if media == "form":

@@ -99,7 +99,9 @@ printf '%s' '{"display-name":"Lea","greeting":"Hello"}' | ./cards request POST /
 
 Expect HTTP 200 and `"Hello, Lea!"` in `result.body`. Omit `greeting` to see the JSON decoder return HTTP 422. Change `--body-stdin json` to `--body-stdin form` in the original command to get HTTP 415.
 
-The sample and custom requests both call `send`. The [request layer](request-checks.md#choose-how-to-answer) checks the 256-byte limit and the media type before decoding. A larger body gets HTTP 413. Each CLI invocation prepares checks for one request. In a server, prepare them once at startup.
+The sample and custom requests both call `send`. The [request layer](request-checks.md#choose-how-to-answer) checks the body size and media type before decoding. Each CLI invocation prepares checks for one request. In a server, prepare them once at startup.
+
+The route accepts up to 256 bytes. A UTF-8 body of 257 to 65,536 bytes gets HTTP 413. Above that, the [CLI](cli.md#send-json-or-a-form-from-stdin) stops before dispatch with `body_too_large` and exits 2.
 
 ## Change the wire name
 
