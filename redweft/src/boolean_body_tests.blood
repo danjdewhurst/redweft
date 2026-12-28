@@ -91,10 +91,18 @@ test "boolean body publication requires a native JSON boolean and excludes forms
 
 test "boolean body publication fits exactly the shortest JSON record" {
     let api = revisions()
-    let minimum = std.json.encode(Revision { title: "", is_closed: true }).len()
+    let shortest = std.json.encode(Revision { title: "", is_closed: true })
+    let longer = std.json.encode(Revision { title: "", is_closed: false })
+    let minimum = shortest.len()
     api.contract.endpoints[0].max_body = .Some(minimum - 1)
     let .Err(tight) = try api.catalog(["revisions.edit"]) else { fail std.NotFound {} }
     assert tight.code == "unsupported_input"
     api.contract.endpoints[0].max_body = .Some(minimum)
     assert api.catalog(["revisions.edit"])?.actions.len() == 1
+    let checks = api.body_checks()?
+    let json = "Content-Type: application/json"
+    provide { RevisionHandlers, Revisions.Http.App, CheckedBodies(checks) } {
+        assert http.call(.Post, "/issues/7", json, shortest).status == 200
+        assert http.call(.Post, "/issues/7", json, longer).status == 413
+    }
 }
