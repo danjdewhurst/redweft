@@ -13,7 +13,7 @@ priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
     document(status, role, html"""
     <form class="create editor" method="post" action="$action" aria-label="Edit title">
       <input type="hidden" name="$expected" value="${input.expected_title}">
-      <label for="issue-title">Issue title</label>
+      <label for="issue-title">Title for issue #$id</label>
       <p id="issue-error" role="alert">$message</p>
       <div>
         <input type="text" id="issue-title" name="$key" value="${input.title}" required
@@ -22,7 +22,7 @@ priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
       </div>
     </form>
     <a class="back" href="$cancel#issue-$id">Cancel</a>
-    """, "Edit issue #$id")
+    """, "Edit title")
 }
 
 priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, error: http.Response) -> http.Response {
@@ -34,14 +34,14 @@ priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, er
         let board = url.board(state)
         return document(409, role, html"""
         <section class="conflict">
-          <h2>The title has changed</h2>
+          <h2>The title of issue #$id has changed</h2>
           <p>Your edit was not saved. Copy your draft before you review the current title.</p>
           <label for="draft">Your draft</label>
           <textarea id="draft" rows="3" readonly>${input.title}</textarea>
           <a class="back" href="$reload">Review current title</a>
           <a class="back" href="$board#issue-$id">Return to issues</a>
         </section>
-        """, "Edit issue #$id")
+        """, "Edit title")
     }
     if error.status == 503 {
         return edit_page(role, id, state, input, 503, "The store is unavailable. Retry with the same title.")
