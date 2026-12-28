@@ -23,8 +23,8 @@ test('all local pages, images and section links resolve', () => {
 })
 
 test('every version offers matching source downloads and documentation', () => {
-  const tags = readdirSync('dist/docs')
-  assert.ok(tags.length)
+  const tags = readdirSync('dist/docs').filter(name => name !== 'index.html')
+  if (!tags.length) assert.match(readFileSync('dist/index.html', 'utf8'), /No releases/)
   const index = readFileSync('dist/releases/index.html', 'utf8')
   for (const tag of tags) {
     assert.ok(index.includes(`href="/releases/${tag}/"`))
@@ -41,5 +41,5 @@ test('publication time selects the default, including alphas and excluding draft
   assert.deepEqual(published([
     release, { ...next, draft: true }, { ...next, tag_name: 'preview' }, next,
   ]), [next, release])
-  assert.throws(() => published([]), /No published/)
+  assert.deepEqual(published([]), [])
 })
