@@ -55,13 +55,15 @@ def verify(root):
     assert locked and (project / "package.lock").read_bytes() == locked
     routes, matched, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
-    assert "greet.Handlers" in inspect and "name" in inspect
+    assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
     assert matched == inspect
     assert "fn hello(" in run(["blood", "show", "greet.Handlers"])
     assert greeting == "HTTP 200\nHello, Ada!\n"
     assert json.loads(missing)["result"]["status"] == 400
     route, = json.loads(run(["./greet", "routes", "--json"]))["result"]
     assert route["id"] == "greetings.hello"
+    field, = route["inputs"]
+    assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
 
     (project / "src/main.blood").write_text(source.replace("/hello", "/welcome"))
