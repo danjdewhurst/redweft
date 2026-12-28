@@ -251,7 +251,7 @@ For a negative example, set `expected_status: .Some(400)`. Use a status from 100
 
 A check sees the response. For a write, test the resulting state separately. The [tracker storage tests](../examples/tracker/src/sqlite_tests.blood) check saved rows after an interruption and retry.
 
-By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
+By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies. To include retry scenarios, [run all checks](#run-all-checks).
 
 ### Name the check that failed
 
@@ -390,6 +390,20 @@ Each scenario needs at least one step. Names follow the [example rules](#run-a-n
 
 Run a scenario by name to preserve the order of its steps. Plain `verify`, `verify NAME` and `verify --operation ID` select examples only.
 
+## Run all checks
+
+Build the tracker from this checkout. Packages through alpha.18 require a separate command for each scenario. Use this command to run the full set in CI.
+
+```sh
+./build/redweft verify --all --json
+```
+
+The tracker runs six examples and two retry scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+
+Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
+
+Either list can be empty. If both are empty, the command exits 1 with `no_checks`. Register at least one example or scenario. Use `--all` on its own or with `--json`.
+
 ## Output contract
 
 The last argument can be `--json`. Standard output then holds exactly one JSON document followed by a newline. Success has `version` and `result`. Failure has `version` and `error`, with stable `code` and human-readable `message` fields. Human command errors go to standard error.
@@ -407,6 +421,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `verify --operation ID` | Same array for the selected operation. |
 | `scenarios`, `scenarios --operation ID` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
+| `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
@@ -421,7 +436,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | --- | --- | --- |
 | 0 | The command completed. A request or example can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
-| 1 | Verification has no examples or a check failed. | `no_examples`, `unexpected_status`, `unexpected_response` |
+| 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |

@@ -54,46 +54,74 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
     ScenarioReport { outcome: .Ok(group) }
 }
 
-priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
-    let rows = check_routes(cli.api, routes)
-    let listing = words[0] == "scenarios"
-    let scoped = listing && words.len() == 3
+priv enum ScenarioSelection { List, ByOperation(str), Named(str), All }
+
+priv struct CheckedScenario {
+    index: u64,
+    calls: Vec<CheckedCall>,
+}
+
+priv fn checked_scenarios(cli: Cli, router: http.Router, rows: Map<str, CheckRoute>, selection: ScenarioSelection)
+    -> Vec<CheckedScenario> fails { InvalidCall } {
     let names = Set.new<str>()
-    let entries: Vec<Sequence<ExampleInfo>> = []
-    let selected: Option<u64> = .None
-    let calls: Vec<CheckedCall> = []
+    let selected: Vec<CheckedScenario> = []
     for i in 0..cli.scenarios.len() {
         let item = cli.scenarios[i]
         let position = i + 1
         if !register_name(mut names, item.name) {
-            return failure(json, 1, "invalid_scenario", "Check the name and uniqueness of scenario $position.")
+            fail InvalidCall { message: "Check the name and uniqueness of scenario $position." }
         }
         if item.steps.is_empty() {
-            return failure(json, 1, "invalid_scenario", "Add at least one step to scenario $position.")
+            fail InvalidCall { message: "Add at least one step to scenario $position." }
         }
-        let chosen = !listing && item.name == words[2]
-        if chosen { selected = .Some(i) }
+        let run = match selection {
+            .All => true,
+            .Named(name) => name == item.name,
+            _ => false,
+        }
+        let include = run || selection is .List
         let steps = Set.new<str>()
-        let include = listing && !scoped
+        let calls: Vec<CheckedCall> = []
         for j in 0..item.steps.len() {
             let step = item.steps[j]
             let location = "scenario $position step ${j + 1}"
-            let call = try {
-                check_names(mut steps, step.name, step.check is .Some, step.expectations, location)?
-                checked_call(router, rows, j, step.operation, step.target, step.expected_status, location)?
-            } catch {
-                error => return failure(json, 1, "invalid_scenario", error.message),
-            }
-            if chosen { calls.push(call) }
-            if scoped && step.operation == words[2] { include = true }
+            check_names(mut steps, step.name, step.check is .Some, step.expectations, location)?
+            let call = checked_call(router, rows, j, step.operation, step.target, step.expected_status, location)?
+            if run { calls.push(call) }
+            if selection is .ByOperation(id) && step.operation == id { include = true }
         }
-        if include {
+        if include { selected.push(CheckedScenario { index: i, calls }) }
+    }
+    selected
+}
+
+priv fn run_scenario(cli: Cli, selected: CheckedScenario) -> Sequence<Verified> fails { Mismatch } {
+    let item = cli.scenarios[selected.index]
+    let fixture = item.fixture
+    let plan = ScenarioPlan { name: item.name.clone(), steps: item.steps.clone(), calls: selected.calls.clone() }
+    match fixture(plan).outcome {
+        .Err(error) => fail error.clone(),
+        .Ok(group) => group.clone(),
+    }
+}
+
+priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
+    let rows = check_routes(cli.api, routes)
+    let listing = words[0] == "scenarios"
+    let selection: ScenarioSelection = if !listing { .Named(words[2].clone()) }
+        else if words.len() == 3 { .ByOperation(words[2].clone()) }
+        else { .List }
+    let selected = try { checked_scenarios(cli, router, rows, selection)? } catch {
+        error => return failure(json, 1, "invalid_scenario", error.message),
+    }
+    if listing {
+        if selection is .ByOperation(id) && rows.get_cloned(id) is .None { return unknown_operation(json) }
+        let entries: Vec<Sequence<ExampleInfo>> = []
+        for match_row in selected {
+            let item = cli.scenarios[match_row.index]
             let descriptions = [ExampleInfo { name: s.name.clone(), operation: s.operation.clone() } for s in item.steps]
             entries.push(Sequence { name: item.name.clone(), steps: descriptions })
         }
-    }
-    if listing {
-        if scoped && rows.get_cloned(words[2]) is .None { return unknown_operation(json) }
         let lines: Vec<str> = []
         if !json {
             for entry in entries {
@@ -103,15 +131,10 @@ priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: 
         }
         return success(json, entries, std.text.join(lines, "\n"))
     }
-    let index = selected ?? return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.")
-    let item = cli.scenarios[index]
-    let fixture = item.fixture
-    let plan = ScenarioPlan { name: item.name.clone(), steps: item.steps.clone(), calls }
-    match fixture(plan).outcome {
-        .Err(error) => failed_check(error, json),
-        .Ok(group) => {
-            let text = if json { "" } else { "${group.name}\n${verified_lines(group.steps)}" }
-            success(json, group, text)
-        },
+    if selected.is_empty() { return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.") }
+    let group = try { run_scenario(cli, selected[0])? } catch {
+        error => return failed_check(error, json),
     }
+    let text = if json { "" } else { "${group.name}\n${verified_lines(group.steps)}" }
+    success(json, group, text)
 }
