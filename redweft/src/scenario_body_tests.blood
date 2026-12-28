@@ -101,7 +101,10 @@ priv fn missing_body(_reply: http.Response) -> Option<ScenarioBody> { .None }
 
 test "a request body error suggests replay of the preceding reply without reporting its contents" {
     let edit = ScenarioStep { body_from: .Some(missing_body), check: .Some(forbidden_check), ..delayed_body() }
-    let cli = note_cli([note_step(), edit, save_step()])
+    let cli = Cli {
+        api: notes(),
+        scenarios: [Scenario { name: "demo", steps: [note_step(), edit, save_step()], fixture: create_only_session }],
+    }
     let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
     assert error.code == "unresolved_body" && error.name == .Some("edit")
     assert error.scenario == .Some("demo") && error.operation == .Some("notes.edit")
