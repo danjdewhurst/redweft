@@ -21,11 +21,11 @@ def verify(root):
     (project / "src/main.blood").write_text(source)
     env = os.environ.copy()
 
-    def run(args):
+    def run(args, exit_code=0):
         proc = subprocess.run(
             args, cwd=project, env=env, text=True, capture_output=True, timeout=180,
         )
-        assert proc.returncode == 0, (args, proc.stdout, proc.stderr)
+        assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
         if args[0] == "./greet":
             assert not proc.stderr, proc.stderr
         return proc.stdout
@@ -53,14 +53,30 @@ def verify(root):
             output.append(result)
 
     assert locked and (project / "package.lock").read_bytes() == locked
-    routes, inspect, greeting, missing = output
+    routes, matched, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
-    assert "greet.Handlers" in inspect and "name" in inspect
+    assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
+    assert matched == inspect
+    assert "fn hello(" in run(["blood", "show", "greet.Handlers"])
     assert greeting == "HTTP 200\nHello, Ada!\n"
     assert json.loads(missing)["result"]["status"] == 400
     route, = json.loads(run(["./greet", "routes", "--json"]))["result"]
     assert route["id"] == "greetings.hello"
+    field, = route["inputs"]
+    assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
+
+    (project / "src/main.blood").write_text(source.replace("/hello", "/welcome"))
+    run(["blood", "test", "--frozen"])
+    run(["blood", "build", "greet.main", "--frozen", "-o", "./greet"])
+    moved = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
+    assert moved["result"] == dict(route, path="/welcome")
+    gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
+    assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
+    assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
+    assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
+    assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
+    assert (project / "package.lock").read_bytes() == locked
 
 
 if __name__ == "__main__":
