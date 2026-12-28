@@ -30,6 +30,7 @@ ISSUES = [
     {"id": 2, "title": "Update the handbook", "state": "closed"},
 ]
 EDIT = {"expected_title": ISSUES[0]["title"], "title": "Fix shortcuts"}
+LONG_TITLE = '"><em>draft</em>&' + "é" * 80
 
 
 def form_body(draft):
@@ -147,6 +148,7 @@ class TrackerFixture(unittest.TestCase):
         self.assertCountEqual([i["name"] for i in form.inputs], [hidden, "title"])
         fields = {i["name"]: i for i in form.inputs}
         self.assertEqual(fields["title"].get("type", "text").lower(), "text")
+        self.assertNotIn("readonly", fields["title"])
         self.assertEqual(fields["title"].get("value", ""), title)
         self.assertEqual(fields[hidden]["type"].lower(), "hidden")
         return {name: field.get("value", "") for name, field in fields.items()}
@@ -490,17 +492,41 @@ class TrackerTest(TrackerFixture):
                     self.assertNotIn(b"<form", page)
         self.assert_store()
 
+    def test_invalid_ids_take_precedence_over_invalid_title(self):
+        self.seed()
+        with self.serve("editor"):
+            draft = dict(request_id="bad.id", title=LONG_TITLE)
+            self.assertEqual(self.create_issue(draft, 400)["field"], "request_id")
+            page = self.board_create(draft, 400)
+            self.assertIn(b"Open a fresh form", page)
+            self.assertNotIn(b"<form", page)
+
+            edit = dict(EDIT, title=LONG_TITLE)
+            self.assertEqual(self.edit_issue(edit, 400, "/issues/01/title")["field"], "id")
+            fields = {"expected-title": edit["expected_title"], "title": edit["title"]}
+            page = self.board_edit("/board/01/edit", fields, 400)
+            self.assertIn(b"positive issue number", page)
+            self.assertNotIn(b"<form", page)
+        self.assert_store()
+
+    def assert_long_title_error(self, problem, page):
+        self.assertEqual(problem["code"], "invalid_field")
+        self.assertEqual(problem["field"], "title")
+        self.assertEqual(problem["message"], "Use 1 to 160 UTF-8 bytes after trimming spaces.")
+        self.assertIn(problem["message"].encode(), page)
+        self.assertIn(b'aria-invalid="true"', page)
+        self.assertIn(b'aria-describedby="issue-error"', page)
+        self.assertNotIn(b"<em>", page)
+
     def test_board_edit_correction_and_busy_retry(self):
         self.seed()
         with self.serve("editor"):
             original = EDIT["expected_title"]
             fields = self.edit_fields(self.request("GET", BOARD_EDIT), BOARD_EDIT, original)
-            invalid = '"><em>draft</em>' + "é" * 80
-            page = self.board_edit(BOARD_EDIT, dict(fields, title=invalid), 400)
-            self.assertIn(b'aria-invalid="true"', page)
-            self.assertIn(b"160 UTF-8 bytes", page)
-            self.assertNotIn(b"<em>", page)
-            fields = self.edit_fields(page, BOARD_EDIT, original, invalid)
+            problem = self.edit_issue(dict(EDIT, title=LONG_TITLE), 400)
+            page = self.board_edit(BOARD_EDIT, dict(fields, title=LONG_TITLE), 400)
+            self.assert_long_title_error(problem, page)
+            fields = self.edit_fields(page, BOARD_EDIT, original, LONG_TITLE)
             self.assert_store()
             fields["title"] = EDIT["title"]
             with closing(sqlite3.connect(self.db)) as db:
@@ -572,13 +598,12 @@ class TrackerTest(TrackerFixture):
         self.seed()
         with self.serve("editor"):
             key = self.form_key(self.request("GET", "/"))
-            invalid = '"><em>draft</em>&' + "é" * 80
-            page = self.board_create(dict(request_id=key, title=invalid), 400)
+            draft = dict(request_id=key, title=LONG_TITLE)
+            problem = self.create_issue(draft, 400)
+            page = self.board_create(draft, 400)
             self.assertIn(b"<title>Issue error", page)
-            self.assertIn(b'aria-invalid="true"', page)
-            self.assertIn(b'aria-describedby="issue-error"', page)
-            self.assertNotIn(b"<em>draft</em>", page)
-            self.assertEqual(self.form_key(page, invalid), key)
+            self.assert_long_title_error(problem, page)
+            self.assertEqual(self.form_key(page, LONG_TITLE), key)
             self.assert_store()
             draft = dict(request_id=key, title="Fix \"A\" & <B>")
             with closing(sqlite3.connect(self.db)) as db:
