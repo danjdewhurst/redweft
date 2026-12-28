@@ -1,0 +1,5 @@
+namespace desk.notes
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } { desk.note_checks().run_in_project()? }
+}

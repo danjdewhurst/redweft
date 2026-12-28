@@ -270,6 +270,8 @@ Pass `mounts` to `Api.mounts`. With `api.catalog(["parcels.list", "warehouse.lis
 
 Keep the child’s derived IDs unchanged. Redweft applies the scope on each mount. Passing the child’s records as the second argument of the parent catalog returns `invalid_json_response`.
 
+[Try the notebook](cli.md#try-the-notebook) for a working example. Its local CLI can run both edits. The catalog grants only `notes.edit`. Run `./build/notes inspect notes.edit --response` to see the `note-id` and `title` fields. For `drafts.edit` the same command reports `unpublished_action` and exits 1. Plain `inspect drafts.edit` still shows the local inputs.
+
 ## Supported shape
 
 This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
