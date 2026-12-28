@@ -195,9 +195,9 @@ class CliTest(ApplicationTest):
         generic = original.replace("Draft", "Draft<str>").replace("struct Draft<str>", "struct Draft<Tag>")
         for edited, reason in [
             (original.replace("@std.Json(deny_unknown_fields)", ""), "Draft: Use a nonempty record"),
-            (original.replace("pub title: str,", "pub title: Option<str>,"), "title: Use a public required str"),
-            (original.replace("pub title: str,", "pub title: Option<bool>,"), "title: Use a public required str or bool"),
-            (original.replace("pub title: str,", "@std.Json(raw) pub title: str,"), "title: Use a public required str"),
+            (original.replace("pub title: str,", "pub title: Option<u64>,"), "title: Use a public str, bool"),
+            (original.replace("pub title: str,", "pub title: Option<bool> = .None,"), "title: Use a public str, bool"),
+            (original.replace("pub title: str,", "@std.Json(raw) pub title: str,"), "title: Use a public str, bool"),
             (generic, "input: Use a non-generic JSON body record"),
         ]:
             with self.subTest(reason=reason):

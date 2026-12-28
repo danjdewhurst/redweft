@@ -600,7 +600,7 @@ These names describe decoding. Blood 0.0.25 rejects missing required fields and 
 
 ### Read a checkbox
 
-Build from this checkout for [optional form fields](../redweft/src/optional_form_tests.blood). Packages through alpha.19 require every form field. The form parameter itself stays required. If you also derive `JsonBodies`, keep the optional fields in a separate form record.
+Build from this checkout for [optional form fields](../redweft/src/optional_form_tests.blood). Packages through alpha.19 require every form field. The form parameter itself stays required. A shared record can use different names for [optional JSON fields](actions.md#omit-a-json-field).
 
 For a checkbox named `done`, declare `@http.Query(name: "done") pub is_closed: Option<bool>,` in the record. Use `value="true"` on the checkbox. The default browser value `on` fails decoding.
 

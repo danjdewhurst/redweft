@@ -63,7 +63,7 @@ If you already have a version 1 tracker file, [upgrade it](tracker.md#upgrade-an
 - `issues.create` requires strings `request_id` and `title`. Use a fresh ID for a new issue. Follow the [same rules as HTTP](tracker.md#create-an-issue). A different title for the same ID returns `request_conflict`.
 - `issues.close` requires a positive decimal string `id` without leading zeroes.
 - `issues.edit` requires the same kind of `id` and two strings, `expected_title` and `title`. Copy the current title exactly from `issues.list`. On `title_conflict`, read the issue again. See [edit and retry rules](tracker.md#edit-a-title).
-- Unknown or repeated argument names, missing required fields, nulls and wrong types return JSON-RPC error `-32602`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
+- Unknown or repeated argument names, missing required fields and wrong types return JSON-RPC error `-32602`. None of the tracker’s arguments accept `null`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
 - Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. A disconnected output pipe can lose a reply after a commit. Retry the same write against the same store, even through HTTP. Standard output is reserved for protocol messages during a session.
 
 The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/agent.py) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
@@ -126,7 +126,7 @@ Use the same service for both generated calls. The derive reads the actual param
 
 Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `application/json`. The MCP tool accepts the same object, for example `{"request-id":"abc","title":"One"}`. The object has no outer `input` key. After `redweft.mcp.decode` checks the grant and arguments, `call.decode<Draft>()?` reads the typed record. Check permission and validate the values inside the shared operation.
 
-The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` or `bool` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
+The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)`. Use public `str` or `bool` fields, [optional fields](#omit-a-json-field) and individual `rename` annotations. Generic records, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
 
 Use alpha.18 or later for Boolean fields. In the [profile example](../redweft-mcp/src/tools_tests.blood), `label` is a string and `is-public` is a Boolean. Send this body to `POST /profiles/7`.
 
@@ -136,11 +136,25 @@ Use alpha.18 or later for Boolean fields. In the [profile example](../redweft-mc
 
 For MCP, include `"id":"7"` in the same object. After checking the grant, call `decode_body<Preference>()` on the invocation to recover both field types. The decoder leaves the path ID out of the record.
 
-Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. A route limit must fit the smallest object, with empty strings and `true` for each Boolean. Allow another byte for each `false`, plus room for real text and formatting. Check the server's own limits.
+Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. A route limit must fit the smallest object. Count only required fields, with empty strings and `true` for each Boolean. Allow space for real text, `false`, optional fields and formatting. Check the server's own limits.
 
 To enforce the HTTP media type and declared byte limit during local tests, [check the request before dispatch](request-checks.md). MCP calls bypass the HTTP layer. Keep permissions and business rules in the operation shared by both interfaces.
 
 A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
+
+### Omit a JSON field
+
+Build from this checkout for `Option<str>` and `Option<bool>` in a JSON record. Packages through alpha.19 require every JSON field. The [profile tests](../redweft/src/optional_json_tests.blood) use a required `label` and two optional fields.
+
+| JSON body | Decoded name | Decoded visibility |
+| --- | --- | --- |
+| `{"label":"A"}` | `.None` | `.None` |
+| `{"label":"A","display-name":null,"is-public":null}` | `.None` | `.None` |
+| `{"label":"A","display-name":"","is-public":false}` | `.Some("")` | `.Some(false)` |
+
+Omission and `null` have the same meaning. Use a separate operation if an edit needs to distinguish clearing a value from leaving it unchanged. Repeated keys still fail, even if the first value is `null`.
+
+The HTTP body must be an object. Send `{}` when all fields are optional and none have values. An empty body or top-level `null` fails. OpenAPI and MCP allow `null` only for optional JSON fields. The [MCP adapter](../redweft-mcp/src/optional_body_tests.blood) leaves absent and null fields out of `Invocation.arguments`. Use `decode_body` to read the typed record.
 
 ### Edit a record by ID
 
@@ -167,13 +181,15 @@ if invocation.action.id == "notes.edit" {
 }
 ```
 
-`decode_body` uses only the declared JSON fields. Decoding the whole call as `Draft` would fail because `id` is an extra field. A missing body or a record that fails decoding returns `invalid_arguments`.
+`decode_body` uses only the declared JSON fields. Decoding the whole call as `Draft` would fail because `id` is an extra field. An operation without a JSON body or a record that fails decoding returns `invalid_arguments`. For a record with only optional fields, the path ID alone produces an empty object.
 
 Check permission and validate both the ID and the record inside the operation. The HTTP body limit applies only to HTTP requests. Enforce any length limit that both clients must respect in the shared operation.
 
 ## Supported shape
 
 This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
+
+Supply the following values for path and query arguments. JSON fields accept text and Booleans, with [omission and null](#omit-a-json-field) available for optional fields.
 
 | Blood type | Argument kind | Value in an MCP call |
 | --- | --- | --- |
@@ -197,7 +213,7 @@ Pass the same values to the MCP tool as JSON.
 
 The optional `hidden` key uses the query alias. Leaving it out gives the handler `.None`. Sending `false` gives it `.Some(false)`.
 
-HTTP also accepts `1` and `0`. In an MCP call, strings such as `"false"`, numbers and `null` fail with `invalid_arguments`. After validation, `Action.decode_arguments` and `Invocation.arguments` store each supplied Boolean as `"true"` or `"false"`. Read one as a Blood value with the same parser as the handler.
+HTTP also accepts `1` and `0`. For these path and query arguments, strings such as `"false"`, numbers and `null` in an MCP call fail with `invalid_arguments`. After validation, `Action.decode_arguments` and `Invocation.arguments` store each supplied Boolean as `"true"` or `"false"`. Read one as a Blood value with the same parser as the handler.
 
 ```blood
 let active = http.ParamValue.from_param<bool>(text)?

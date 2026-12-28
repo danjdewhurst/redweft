@@ -1,0 +1,131 @@
+namespace redweft
+
+@derive(std.Json, std.JsonSchema, http.Query)
+@std.Json(deny_unknown_fields)
+priv struct ProfileUpdate {
+    pub label: str,
+    @std.Json(rename: "display-name")
+    @http.Query(name: "display")
+    pub name: Option<str>,
+    @std.Json(rename: "is-public")
+    pub visible: Option<bool>,
+}
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Filters {
+    pub text: Option<str>,
+    pub closed: Option<bool>,
+}
+
+@derive(http.Api, JsonBodies, FormBodies)
+priv service Preferences {
+    @http.post(path: "/profile", public: true)
+    @http.body(input)
+    fn save(input: ProfileUpdate) -> str
+
+    @http.post(path: "/form")
+    @http.form(input)
+    fn submit(input: ProfileUpdate) -> str
+
+    @http.post(path: "/filter", public: true)
+    @http.body(input)
+    fn filter(input: Filters) -> str
+}
+
+priv layer PreferenceHandlers: Preferences {
+    fn save(input: ProfileUpdate) -> str { std.json.encode(input) }
+    fn submit(input: ProfileUpdate) -> str { std.json.encode(input) }
+    fn filter(input: Filters) -> str { std.json.encode(input) }
+}
+
+priv fn preferences() -> Api {
+    Api {
+        contract: Preferences.Http.contract(), handler: "redweft.PreferenceHandlers",
+        json_bodies: Preferences.json_bodies(), form_bodies: Preferences.form_bodies(),
+    }
+}
+
+test "optional JSON fields use the declared decoder and keep the record required" {
+    let api = preferences()
+    assert api.json_name("preferences.save", "name")? == "display-name"
+    assert api.form_name("preferences.submit", "name")? == "display"
+    let cli = Cli { api }
+    let human = cli.execute(["inspect", "preferences.save"])
+    assert human.exit == 0 && human.stdout.contains("field  is-public  Option<bool>  optional  member visible")
+    let result = cli.execute(["match", "POST", "/profile", "--json"])
+    let input = std.json.Value.parse(result.stdout)?.get("result")?.get("inputs")?.at(0)?
+    assert input.get("required")?.as_bool() == .Some(true)
+    let fields = input.get("fields")?
+    assert fields.at(0)?.get("required")?.as_bool() == .Some(true)
+    assert fields.at(1)?.get("type_name")?.as_str() == .Some("Option<str>")
+    assert fields.at(1)?.get("required")?.as_bool() == .Some(false)
+    assert fields.at(2)?.get("required")?.as_bool() == .Some(false)
+}
+
+test "optional JSON schemas match Blood with and without required fields" {
+    let api = preferences()
+    for (name, path, expected) in [
+        ("save", "/profile", std.JsonSchema.json_schema<ProfileUpdate>()),
+        ("filter", "/filter", std.JsonSchema.json_schema<Filters>()),
+    ] {
+        let catalog = api.catalog(["preferences.$name"])?
+        let action = catalog.actions[0]
+        assert action.input_schema() == expected
+        let doc = catalog.openapi("Preferences", "1")
+        let body = doc.get("paths")?.get(path)?.get("post")?.get("requestBody")?
+        assert body.get("required")?.as_bool() == .Some(true)
+        assert body.get("content")?.get("application/json")?.get("schema")? == expected
+    }
+}
+
+test "optional JSON values agree across HTTP, forms and published arguments" {
+    let api = preferences()
+    let action = api.catalog(["preferences.save"])?.actions[0]
+    let checks = api.body_checks()?
+    let json = "Content-Type: application/json"
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    provide { PreferenceHandlers, Preferences.Http.App, CheckedBodies(checks) } {
+        for (wire, data, present) in [
+            (r#"{"label":"A"}"#, "label=A", false),
+            (r#"{"label":"A","display-name":null,"is-public":null}"#, "label=A", false),
+            (r#"{"label":"A","display-name":"","is-public":false}"#, "label=A&display=&visible=false", true),
+        ] {
+            let reply = http.call(.Post, "/profile", json, wire)
+            let submitted = http.call(.Post, "/form", form, data)
+            assert reply.status == 200 && submitted.status == 200
+            let value = std.json.decode_bytes<ProfileUpdate>(reply.body.as_bytes())?
+            let args = action.decode_arguments(std.json.Value.parse(wire)?)?
+            assert args.get("label")? == "A" && value.label == "A"
+            assert std.text.from_utf8_slice(submitted.body.as_bytes())? == std.json.encode(value)
+            if present {
+                assert value.name == .Some("") && value.visible == .Some(false)
+                assert args.get("display-name")? == "" && args.get("is-public")? == "false"
+            } else {
+                assert value.name is .None && value.visible is .None && args.len() == 1
+            }
+        }
+        for bad in [
+            "{}", r#"{"label":null}"#, r#"{"label":"A","name":null}"#, r#"{"label":"A","display":null}"#,
+            r#"{"label":"A","display-name":false}"#, r#"{"label":"A","is-public":"false"}"#,
+            r#"{"label":"A","is-public":null,"is-public":null}"#,
+        ] {
+            assert http.call(.Post, "/profile", json, bad).status == 422
+            assert (try action.decode_arguments(std.json.Value.parse(bad)?)) is .Err
+        }
+        assert http.call(.Post, "/filter", json, "{}").status == 200
+        assert http.call(.Post, "/filter", json, "null").status == 422
+        assert http.call(.Post, "/filter", json, "").status == 422
+    }
+}
+
+test "optional JSON fields do not count toward the minimum record size" {
+    let api = preferences()
+    for (row, name, minimum) in [(0u64, "save", r#"{"label":""}"#.len()), (2u64, "filter", 2u64)] {
+        api.contract.endpoints[row].max_body = .Some(minimum - 1)
+        let .Err(tight) = try api.catalog(["preferences.$name"]) else { fail std.NotFound {} }
+        assert tight.code == "unsupported_input"
+        api.contract.endpoints[row].max_body = .Some(minimum)
+        assert api.catalog(["preferences.$name"])?.actions.len() == 1
+    }
+}

@@ -77,7 +77,7 @@ priv fn bind_body(endpoint: http.EndpointContract, mut operation: Operation, loc
         let supported = if key.required {
             key.type_name == "str" || key.type_name == "bool"
         } else {
-            location == .Form && (key.type_name == "Option<str>" || key.type_name == "Option<bool>")
+            key.type_name == "Option<str>" || key.type_name == "Option<bool>"
         }
         if key.name.is_empty() || key.member.is_empty() || !supported ||
             !members.insert(key.member.clone()) || !names.insert(key.name.clone()) {
@@ -107,12 +107,12 @@ priv fn body_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.D
     for f in fields {
         let inner = std.meta.instance_item(s, f.ty, "std.Option")
         let field_type = std.meta.ty_node(s, inner ?? f.ty)
-        if (!form && inner is .Some) || (!(field_type is .Str) && !(field_type is .Bool)) ||
+        if (!(field_type is .Str) && !(field_type is .Bool)) ||
             f.private || !(f.default is .Required) || f.refined is .Some ||
             (f.attrs.any { a => a.key != rename }) {
-            fail std.meta.Refused { field: f.name.clone(), reason: if form {
-                "Use a public str, bool, Option<str> or Option<bool> field without a default. Only @http.Query(name: ...) is supported."
-            } else { "Use a public required str or bool field with an optional @std.Json(rename: ...)." } }
+            let alias = if form { "@http.Query(name: ...)" } else { "@std.Json(rename: ...)" }
+            fail std.meta.Refused { field: f.name.clone(), reason:
+                "Use a public str, bool, Option<str> or Option<bool> field without a default. Only $alias is supported." }
         }
         let key = std.meta.attr_str(f.attrs, rename, f.name)?
         if key.is_empty() { fail std.meta.Refused { field: f.name.clone(), reason: "Give the field a nonempty $kind name." } }
