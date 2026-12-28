@@ -1,0 +1,1 @@
+For a form, `api().query_name("greetings.card", "name")` resolves the input’s wire name. Handle a missing declaration as a configuration error. For validation, `api().invalid_field("greetings.card", "name", message).answer` returns an error with the current wire name.

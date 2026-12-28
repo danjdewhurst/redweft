@@ -1,0 +1,25 @@
+namespace greet
+
+priv fn page(display: str, value: str) -> http.Response {
+    let url = Greetings.Http.Url {}
+    let document = html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Greeting</title>
+      </head>
+      <body>
+        <h1>Hello, $display!</h1>
+        <form method="get" action="${url.card(.None)}">
+          <label for="name">Your name</label>
+          <input id="name" name="name" value="$value">
+          <button>Say hello</button>
+        </form>
+        <a href="${url.hello(display)}">Plain text</a>
+      </body>
+    </html>
+    """
+    http.Response.html(200, move document)
+}
