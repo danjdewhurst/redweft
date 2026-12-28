@@ -27,6 +27,10 @@ ISSUES = [
 ]
 
 
+def form_body(draft):
+    return urlencode({"request-id": draft["request_id"], "title": draft["title"]})
+
+
 class CreateForm(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -145,8 +149,7 @@ class TrackerFixture(unittest.TestCase):
 
     def board_create(self, draft=CREATE, status=303):
         headers = {"Origin": self.origin, "Content-Type": FORM_TYPE}
-        body = urlencode({"request-id": draft["request_id"], "title": draft["title"]})
-        return self.request("POST", BOARD_CREATE, status, headers, body=body,
+        return self.request("POST", BOARD_CREATE, status, headers, body=form_body(draft),
                             content_type="text/html" if status in (400, 503) else None,
                             location="/#issue-3" if status == 303 else None)
 

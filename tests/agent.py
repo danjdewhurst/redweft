@@ -12,7 +12,7 @@ import sys
 import unittest
 
 from server import HOST
-from tracker import CREATE, ISSUES, TrackerFixture
+from tracker import BOARD_CREATE, CREATE, FORM_TYPE, ISSUES, TrackerFixture, form_body
 
 
 def request(number, method, **params):
@@ -253,11 +253,18 @@ class AgentTest(TrackerFixture):
             self.assertEqual(self.create_issue(), {"id": 3})
         self.assert_created()
 
-    def test_board_create_then_agent(self):
+    def lose_reply(self, path, media, body):
+        with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+            conn.request("POST", path, body=body,
+                         headers={"Origin": self.origin, "Content-Type": media})
+            # Disconnect once the reply is available, without consuming it.
+            self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+
+    def test_lost_board_redirect_then_agent(self):
         self.seed()
         with self.serve("editor"):
             draft = dict(CREATE, request_id=self.form_key(self.request("GET", "/")))
-            self.board_create(draft)
+            self.lose_reply(BOARD_CREATE, FORM_TYPE, form_body(draft))
         self.assert_created(draft)
         retry, conflict = self.session(
             "editor", call(1, "issues.create", draft),
@@ -269,11 +276,7 @@ class AgentTest(TrackerFixture):
     def test_create_lost_http_reply_then_agent(self):
         self.seed()
         with self.serve("editor"):
-            with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
-                conn.request("POST", "/issues", body=json.dumps(CREATE),
-                             headers={"Origin": self.origin, "Content-Type": "application/json"})
-                # Wait for the server to reply, then disconnect without consuming the response.
-                self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+            self.lose_reply("/issues", "application/json", json.dumps(CREATE))
             self.assert_created()
         retry, conflict = self.session(
             "editor", call(1, "issues.create", dict(CREATE, title="Add filters ")),
