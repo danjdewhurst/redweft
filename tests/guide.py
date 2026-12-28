@@ -37,9 +37,44 @@ def check_wrong_greeting(run, path, entry, binary, example, template):
     assert json.loads(run([binary, *error["next_args"]]))["result"] == reply
 
 
+def check_preview_request(run, binary, command, key):
+    if binary == "./cards":
+        media, other, stale = "json", "form", 422
+        sample = '{"display-name":"Lea","greeting":"Hello"}'
+        greeting = "Hello, Lea!"
+    else:
+        media, other, stale = "form", "json", 400
+        sample = "display-name=Lea+%26+Bo"
+        greeting = "Welcome, Lea & Bo!"
+
+    line, = command.splitlines()
+    producer, pipe, consumer = line.partition(" | ")
+    args = [binary, "request", "POST", "/preview", "--body-stdin"]
+    if not pipe or shlex.split(producer) != ["printf", "%s", sample]:
+        raise ValueError("Unexpected preview request pipeline")
+    if shlex.split(consumer) != [*args, media, "--json"]:
+        raise ValueError("Unexpected preview request command")
+
+    def request(body, status, mode=media):
+        document = json.loads(run([*args, mode, "--json"], stdin=body))
+        assert document["version"] == 1
+        result = document["result"]
+        assert result["status"] == status, result
+        return result
+
+    body = sample.replace("display-name", key)
+    assert request(body, 200)["body"] == greeting
+    request(body, 415, other)
+    request(body.replace("Lea", "x" * 257), 413)
+    if key == "recipient":
+        request(sample, stale)
+    if media == "form":
+        request(body + "&extra=x", 400)
+
+
 def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
-    commands, = blocks(guide, "sh")
+    commands, pipeline = blocks(guide, "sh")
     path = project / f"src/{name}.blood"
     binary = f"./{name}"
     alias = "rename" if name == "cards" else "name"
@@ -72,6 +107,7 @@ def check_preview(run, project, guide, name):
         assert f"field  {key}  str  required  member display_name" in inspection
         result = json.loads(reply)["result"]
         assert result["status"] == 200 and result["body"] == greeting
+        check_preview_request(run, binary, pipeline, key)
         error = json.loads(run([binary, "example", "absent", "--json"], exit_code=2))
         assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
     if name == "cards":
