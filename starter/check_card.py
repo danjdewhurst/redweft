@@ -49,6 +49,10 @@ class CardForm(HTMLParser):
             if (self.key is not None or not attr.get("name") or kind != "text" or
                     "disabled" in attr or "readonly" in attr):
                 raise CardError("Expected one editable #name input with a name.")
+            if "dirname" in attr:
+                raise CardError("Remove dirname. It submits an extra direction field.")
+            if any(key in attr for key in ("pattern", "minlength", "maxlength")):
+                raise CardError("Use a browser to check input patterns and length limits.")
             self.key = attr["name"]
             self.value = attr.get("value", "")
             self.fields.append((self.key, None))

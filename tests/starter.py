@@ -31,7 +31,8 @@ def check_controls():
         page(field).replace("<form ", '<form action="/wrong" '),
         page(field).replace("<button ", '<button type="button" '),
     ]
-    for attribute in ("disabled", "readonly", 'form="other"', 'name="another"', 'type="hidden"'):
+    for attribute in ("disabled", "readonly", 'form="other"', 'name="another"', 'type="hidden"',
+                      'dirname="direction"', 'pattern="[A-Z]+"', 'minlength="80"', 'maxlength="1"'):
         invalid_pages.append(page(field.replace("<input ", f"<input {attribute} ")))
     for invalid in invalid_pages:
         try:
