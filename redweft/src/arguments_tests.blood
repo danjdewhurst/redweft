@@ -1,0 +1,26 @@
+namespace redweft
+
+test "the advertised object schema and argument decoder use the same wire names" {
+    let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
+    let filter = http.ParamContract { name: "search", wire_name: "q", location: .Query, type_name: "Option<str>", required: false }
+    let api = sample([published("get", "/tasks/{id}", [id, filter])])
+    let catalog = api.catalog(["tasks.get"])?
+    let read = catalog.actions[0]
+    let schema = read.input_schema()
+    assert schema.get("properties")?.get("q")?.get("type")?.as_str() == .Some("string")
+    assert std.json.encode(schema.get("required")?) == r#"["id"]"#
+    assert schema.get("additionalProperties")?.as_bool() == .Some(false)
+    let minimal = read.decode_arguments(std.json.Value.parse(r#"{"id":"3"}"#)?)?
+    assert minimal.get("id")? == "3" && !minimal.contains("q")
+    let complete = read.decode_arguments(std.json.Value.parse(r#"{"id":"3","q":""}"#)?)?
+    assert complete.get("q")? == ""
+    for invalid in [
+        "false", "[]", "{}", r#"{"id":null}"#, r#"{"id":1}"#, r#"{"id":"1","q":null}"#,
+        r#"{"id":"1","search":"private"}"#, r#"{"id":"1","\u0069d":"2"}"#,
+    ] {
+        let value = std.json.Value.parse(invalid)?
+        let .Err(error) = try read.decode_arguments(value) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments"
+        assert !error.message.contains("private")
+    }
+}

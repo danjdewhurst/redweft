@@ -1,0 +1,41 @@
+namespace redweft
+
+/// Project the published wire names into a flat JSON Schema for tool clients.
+pub fn Action.input_schema(action: Action) -> std.json.Value {
+    let properties = std.json.object()
+    let required = std.buf.new<std.json.Value>()
+    for argument in action.arguments {
+        properties.push(argument.name, string_schema())
+        if argument.required { required.push(.Str(argument.name.clone())) }
+    }
+    let schema = std.json.object()
+    schema.push("type", .Str("object"))
+    schema.push("properties", std.json.ObjectBuilder.finish(move properties))
+    schema.push("required", .List(required))
+    schema.push("additionalProperties", .Bool(false))
+    std.json.ObjectBuilder.finish(move schema)
+}
+
+priv fn bad_arguments(message: str) -> Diagnostic {
+    Diagnostic { code: "invalid_arguments", message: message.clone() }
+}
+
+/// Validate shape and preserve omitted arguments. The operation validates domain values.
+pub fn Action.decode_arguments(action: Action, value: std.json.Value) -> Map<str, str> fails { Diagnostic } {
+    let .Object { keys, values } = value else { fail bad_arguments("Expected an object of string arguments.") }
+    let args = Map.new<str, str>()
+    for index in 0..keys.len() {
+        let key = keys[index]
+        if !(action.arguments.any { arg => arg.name == key }) || args.contains(key) {
+            fail bad_arguments("Use each declared argument at most once.")
+        }
+        let text = values[index].as_str() ?? fail bad_arguments("Expected a string for $key.")
+        args.insert(key.clone(), move text)
+    }
+    for arg in action.arguments {
+        if arg.required && !args.contains(arg.name) {
+            fail bad_arguments("Supply ${arg.name}.")
+        }
+    }
+    args
+}
