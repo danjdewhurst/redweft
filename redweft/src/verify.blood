@@ -82,15 +82,8 @@ priv fn verified_lines(results: Vec<Verified>) -> str {
 priv fn run_examples(cli: Cli, selected: Vec<CheckedExample>) -> Vec<Verified> fails { Mismatch } {
     let results: Vec<Verified> = []
     for example in selected {
-        let step = example.call
-        let result = dispatch_example(cli, example) { response =>
-            if example.fixture is .Callback {
-                let item = cli.examples[step.index]
-                try assess(item.name, item.operation, step.expected, response, item.check, item.expectations)
-            } else {
-                let item = cli.request_examples[step.index]
-                try assess(item.name, item.operation, step.expected, response, item.check, item.expectations)
-            }
+        let result = dispatch_example(cli, example) { response, name, operation, check, expectations =>
+            try assess(name, operation, example.call.expected, response, check, expectations)
         }
         results.push(result?)
     }
