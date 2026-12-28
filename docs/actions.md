@@ -48,6 +48,8 @@ The first close returns `{"id":1,"changed":true}`. The retry returns `{"id":1,"c
 
 To share state with the board, [migrate and seed a temporary database](tracker.md#start-with-a-temporary-database). In the shell where you set `dir`, run `./build/tracker-agent sqlite "$dir/issues.sqlite" reader < examples/tracker/reader.jsonl`. For an interactive client, pass `sqlite`, the absolute database path and the role as three separate arguments. Choose `editor` only when the client should be able to write. Discovery needs no database access. A missing or busy store returns `store_unavailable` on the affected operation. The agent never runs migrations or substitutes sample data for a missing file.
 
+If you already have a version 1 tracker file, [upgrade it](tracker.md#upgrade-an-existing-tracker) before calling a tool that uses the file.
+
 ### Inputs and errors
 
 - `issues.list` accepts an optional string `state` of `open` or `closed`. Omit the key to get all issues.

@@ -1,0 +1,43 @@
+namespace tracker
+
+priv fn check_creates() needs { Store } fails { StoreError } {
+    let title = "Don't drop 'issues' – café"
+    assert Store.create("a'?", title)? == 3
+    assert Store.create("a'?", title)? == 3
+    let expected = fixtures()
+    expected.push(Issue { id: 3, title: title.clone(), state: "open" })
+    assert Store.list()? == expected
+    assert Store.close(3)?
+    expected[2].state = "closed"
+    assert Store.create("a'?", title)? == 3
+    assert (try Store.create("a'?", "Don't drop 'issues' – Café")) is .Err(.Conflict)
+    assert Store.list()? == expected
+    assert Store.create("A'?", title)? == 4
+    expected.push(Issue { id: 4, title, state: "open" })
+    assert Store.list()? == expected
+}
+
+test "memory binds a create request to one issue even after close" {
+    provide { Memory } { check_creates()? }
+}
+
+test "persistent create receipts survive close and a fresh provider" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        provide { Persistent(path) } { check_creates()? }
+        migrate(path)?
+        provide { Persistent(path) } {
+            let before = std.sys.Fs.read(path)?
+            assert (try Store.create("a'?", "Different")) is .Err(.Conflict)
+            assert Store.create("a'?", "Don't drop 'issues' – café")? == 3
+            assert std.sys.Fs.read(path)? == before
+            assert !Store.close(3)?
+            assert Store.list()?.len() == 4
+            assert event_count(path)? == 1
+        }
+    }
+}

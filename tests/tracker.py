@@ -45,11 +45,22 @@ class TrackerFixture(unittest.TestCase):
         self.invoke("migrate", self.db)
         self.invoke("seed", self.db)
 
+    def legacy_store(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                PRAGMA application_id=1381451348;
+                PRAGMA user_version=1;
+                CREATE TABLE issues(id INTEGER PRIMARY KEY CHECK(id>0), title TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('open','closed')));
+                CREATE TABLE closed_events(issue_id INTEGER PRIMARY KEY REFERENCES issues(id));
+                INSERT INTO issues VALUES(8,'Archived','closed'),(13,'Pending','open');
+                INSERT INTO closed_events VALUES(8);
+            """)
+
     def assert_store(self, issues=ISSUES, events=()):
         with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (1,))
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
             self.assertEqual(db.execute("PRAGMA application_id").fetchone(), (0x52574654,))
             rows = db.execute("SELECT id,title,state FROM issues ORDER BY id")
             self.assertEqual(rows.fetchall(), [(i["id"], i["title"], i["state"]) for i in issues])
@@ -91,6 +102,28 @@ class TrackerTest(TrackerFixture):
         self.invoke("seed", self.db)
         self.invoke("seed", self.db, exit_code=1)
         self.assert_store()
+
+    def test_migrate_v1(self):
+        self.legacy_store()
+        before = self.db.read_bytes()
+        self.invoke("seed", self.db, exit_code=1)
+        self.invoke("serve", self.db, "editor", exit_code=1)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.invoke("migrate", self.db, exit_code=1)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.invoke("migrate", self.db)
+        self.invoke("migrate", self.db)
+        self.assert_store([dict(id=8, title="Archived", state="closed"),
+                           dict(id=13, title="Pending", state="open")], (8,))
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT * FROM create_receipts").fetchall(), [])
+            insert = "INSERT INTO create_receipts(request_id,issue_id,title) VALUES(?,?,?)"
+            db.execute(insert, ("first", 8, "Archived"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, ("first", 13, "Pending"))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, ("second", 8, "Archived"))
 
     def test_reader(self):
         self.seed()
@@ -224,14 +257,13 @@ class TrackerTest(TrackerFixture):
     def test_failed_event_rolls_back_close(self):
         self.seed()
         with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
-            db.execute("CREATE TRIGGER reject_event BEFORE INSERT ON closed_events "
-                       "BEGIN SELECT RAISE(ABORT,'blocked'); END")
+            db.execute("INSERT INTO closed_events VALUES(1)")
         with self.serve("editor"):
             self.close_issue(status=503)
             self.assertEqual(self.get(), ISSUES)
-            self.assert_store()
+            self.assert_store(events=(1,))
             with closing(sqlite3.connect(self.db, isolation_level=None)) as db:
-                db.execute("DROP TRIGGER reject_event")
+                db.execute("DELETE FROM closed_events")
             self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
         self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
 

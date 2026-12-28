@@ -18,6 +18,18 @@ The last command starts the [local server](cli.md#serve-the-same-routes-locally)
 
 **Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
 
+## Upgrade an existing tracker
+
+If your file came from alpha.8 or earlier, stop all tracker and MCP processes that use it. Keep a backup before you upgrade. Build the new tracker as above. Replace the sample path with your file and run the migration once.
+
+```sh
+./build/tracker migrate /path/to/issues.sqlite
+```
+
+The migration accepts the original Redweft version 1 schema. It keeps the issue IDs, titles, states and close events, adds an empty `create_receipts` table and sets the database version to 2. Both versions require the original schema. The tracker refuses files with custom tables, indexes, views or triggers. If the command is interrupted, run it again. Leave out the seed step.
+
+Start the upgraded programs together. The old tracker cannot use a version 2 file. Neither HTTP nor MCP upgrades a database automatically. MCP can still list tools before the upgrade, but a call that needs the old store returns `store_unavailable`.
+
 ## Use the board
 
 Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
@@ -52,4 +64,6 @@ The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsql
 
 Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
 
-Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during the transaction and check that a retry always leaves one event.
+The [store interface](../examples/tracker/src/store.blood) also supports issue creation. It writes the issue and a receipt together. The same request ID and normalized title return the original issue ID, even after a close. Reusing the ID for a different title returns `StoreError.Conflict`. At this stage creation is available only to code that uses the store.
+
+Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during migration, creation and closing. They check the resulting rows after a retry.
