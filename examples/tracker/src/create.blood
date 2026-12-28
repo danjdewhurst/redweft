@@ -1,0 +1,51 @@
+namespace tracker
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct CreateIssue {
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(Copy, std.Json, Eq, Show)
+pub struct Created { pub id: i64 }
+
+priv fn invalid_create(member: str, message: str) -> http.Answered {
+    let key = api().json_name("issues.create", member) ??
+        return http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the issue fields.") }
+    redweft.invalid(key, message)
+}
+
+priv fn valid_request_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 64 { return false }
+    for index in 0..id.len() {
+        let byte = id.byte(index)
+        if !std.text.is_ascii_alnum(byte) && byte != '-' && byte != '_' { return false }
+    }
+    true
+}
+
+priv fn normalized_title(value: str) -> str fails { http.Answered } {
+    for index in 0..value.len() {
+        let byte = value.byte(index)
+        if byte < 32 || byte == 127 {
+            fail invalid_create("title", "Use one line without control characters.")
+        }
+    }
+    let title = value.trim()
+    if title.is_empty() || title.len() > 160 {
+        fail invalid_create("title", "Use 1 to 160 UTF-8 bytes after trimming spaces.")
+    }
+    title
+}
+
+/// The same request ID and normalized title recover the first issue ID, even after a close.
+pub fn create_issue(role: Role, input: CreateIssue) -> Created needs { Store } fails { http.Answered } {
+    if !can_edit(role) { fail denied() }
+    if !valid_request_id(input.request_id) {
+        fail invalid_create("request_id", "Use 1 to 64 ASCII letters, digits, hyphens or underscores.")
+    }
+    let title = normalized_title(input.title)?
+    let id = try { Store.create(input.request_id, title)? } catch { error => fail store_failure(error) }
+    Created { id }
+}

@@ -6,7 +6,7 @@ Redweft starts with one test. Can a coding agent make a correct, reviewable chan
 
 The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on a Blood 0.0.25 service. The generated `Issues.Http.contract()` supplies method, path, parameters and response metadata. The same derive supplies the app for `http.call`. Redweft adds a stable operation ID, a resolvable layer symbol and optional service information. [Design notes](docs/cli.md#connect-a-service) explain the limits of the generated metadata.
 
-[An executable test](tests/cli.py) changes the route to `/tickets` and proves the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
+[An executable test](tests/cli.py) moves the list to `GET /tickets`. The old `GET /issues` returns 405 because the create operation still uses `POST /issues`. A separate test moves the close operation and checks that the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
 
 ## 2. A change from the terminal · implemented
 
@@ -18,7 +18,7 @@ The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views
 
 The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
-The store can now recover a created issue by request ID. The next step is to expose creation to editors through JSON, an HTML form and MCP. Test a lost reply on one interface and a retry on a different one. Both calls must leave one issue and one receipt.
+Editors can [create issues](docs/tracker.md#create-an-issue) through JSON or MCP. The [named example](docs/cli.md#run-a-named-example) posts the same typed body offline. The next step is to let editors submit an HTML form with JavaScript disabled. A retry through any interface must leave one issue and one receipt.
 
 ## 4. Measure the development workflow · three comparisons complete
 
@@ -34,7 +34,7 @@ The next test should make a mistake easier to see. Change a query key in a servi
 
 The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.
 
-The [adapter tests](tests/agent.py) check anonymous discovery, direct reader denial and editor retries. They close an issue through MCP, verify it on the board and retry over HTTP. They also start at the form and retry through MCP. Both paths leave one event in SQLite.
+The [adapter tests](tests/agent.py) check anonymous discovery, direct reader denial and editor retries. They drop a create reply and recover its ID through the other interface, in both directions. They also close an issue through MCP, verify it on the board and retry over HTTP. Starting at the form and retrying through MCP also leaves one event in SQLite.
 
 ## Before a public runtime release
 

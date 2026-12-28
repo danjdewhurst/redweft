@@ -49,14 +49,35 @@ curl "$origin/issues?state=closed"
 
 If you closed issue 1 in the browser, the first request returns `[]` and the close returns `{"id":1,"changed":false}`. With a freshly seeded database, the first request lists issue 1 and the close returns `{"id":1,"changed":true}`. In both cases the final request lists both closed issues. Use a positive decimal ID without leading zeroes.
 
-The [local HTTP layer](../redweft/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
+The [local HTTP layer](../redweft/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. The [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
+
+### Create an issue
+
+Use the same `origin` and an editor process. Send this request twice.
+
+```sh
+curl -H "Origin: $origin" -H 'Content-Type: application/json' \
+  --data '{"request_id":"demo-1","title":"Add filters"}' "$origin/issues"
+```
+
+On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board shows one new issue. To try this without a database, use `./build/redweft example create-issue --json`. Each CLI invocation gets a fresh store.
+
+- Choose a new `request_id` per issue. Use 1 to 64 ASCII letters, digits, hyphens or underscores. IDs apply to the whole store. Reuse the same ID and title when a reply is lost, including when retrying [through MCP](actions.md#use-the-tracker-over-stdio).
+- The [create operation](../examples/tracker/src/create.blood) removes leading and trailing spaces from `title`. The result must contain 1 to 160 UTF-8 bytes. ASCII control characters are invalid anywhere in the submitted title.
+- Send both keys exactly once as strings. The [request layer](../examples/tracker/src/requests.blood) checks the media type and keeps unrecognized keys out of error messages. The route limits the entire body to 8192 bytes.
+
+### HTTP errors
 
 | Status | Meaning |
 | --- | --- |
-| 400 | Check the state filter or issue ID. |
+| 400 | Check the field and constraint in the response. |
 | 403 | Check the process role, host and origin. A request cannot change the role. |
 | 404 | Check the route and issue ID. |
-| 503 | The store is unavailable. Check the file and retry after other writers finish. |
+| 409 | `request_conflict` means the request ID already belongs to a different title. |
+| 413 | Reduce the size of the request body. |
+| 415 | Supply one `Content-Type: application/json` header when creating an issue. |
+| 422 | `invalid_body` means the JSON is malformed or has the wrong fields or types. |
+| 503 | The store is unavailable. Check the file and retry when other transactions finish. |
 
 ## What persists
 
@@ -64,6 +85,6 @@ The [SQLite provider](../examples/tracker/src/sqlite.blood) uses Blood’s `bsql
 
 Closing an open issue updates its state and inserts one event in the same transaction. If the event insert fails, both changes roll back. If the process stops before a client sees the response, reopen the database and repeat the close. A committed change survives and the retry adds no event. The initially closed fixture has no close event.
 
-The [store interface](../examples/tracker/src/store.blood) also supports issue creation. It writes the issue and a receipt together. The same request ID and normalized title return the original issue ID, even after a close. Reusing the ID for a different title returns `StoreError.Conflict`. At this stage creation is available only to code that uses the store.
+The [store](../examples/tracker/src/store.blood) writes each new issue and its receipt together. The same request ID and normalized title return the original issue ID, even after a restart or close. Reusing the ID for a different title leaves both records unchanged. The tests check that a failed commit leaves neither a new issue nor a receipt.
 
 Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) use temporary databases, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate power loss during migration, creation and closing. They check the resulting rows after a retry.

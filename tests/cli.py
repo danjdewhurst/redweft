@@ -174,7 +174,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("match", "POST", "/issues/7/close"),
                          self.document("inspect", "issues.close"))
         for verb, path, code in [
-            ("POST", target, "wrong_method"),
+            ("PUT", target, "wrong_method"),
             ("GET", "/example-value", "unknown_route"),
             ("GET", "/issues?example-value=%", "invalid_target"),
             ("GET", "https://example-value.test/", "invalid_target"),
@@ -216,6 +216,18 @@ class CliTest(ApplicationTest):
             {"in": "query", "name": "state", "required": False, "schema": {"type": "string"}},
         ])
         self.assertIn("200", op["responses"])
+        create = spec["paths"]["/issues"]["post"]
+        self.assertEqual(create["operationId"], "issues.create")
+        self.assertEqual(create["parameters"], [
+            {"in": "header", "name": "Origin", "required": True, "schema": {"type": "string"}},
+        ])
+        self.assertIn("201", create["responses"])
+        body = create["requestBody"]
+        self.assertIs(body["required"], True)
+        self.assertEqual(body["content"]["application/json"]["schema"], {
+            "type": "object", "additionalProperties": False, "required": ["request_id", "title"],
+            "properties": {"request_id": {"type": "string"}, "title": {"type": "string"}},
+        })
         write = spec["paths"]["/issues/{id}/close"]["post"]
         self.assertEqual(write["operationId"], "issues.close")
         self.assertEqual(write["parameters"], [
@@ -236,7 +248,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(invalid["body"]["code"], "invalid_field")
         self.assertNotIn("hidden", str(invalid))
         self.assertEqual(self.document("request", "GET", "/gone")["status"], 404)
-        self.assertEqual(self.document("request", "POST", "/issues")["status"], 405)
+        self.assertEqual(self.document("request", "PUT", "/issues")["status"], 405)
+        self.assertEqual(self.document("request", "POST", "/issues")["status"], 415)
         self.assertIsNone(self.document("request", "HEAD", "/issues")["body"])
 
     def test_fixture_writes_do_not_persist(self):
@@ -252,13 +265,17 @@ class CliTest(ApplicationTest):
     def test_named_examples_run_with_fresh_state(self):
         self.assertIn("example NAME", self.invoke("--help").stdout)
         names = self.document("examples")
-        self.assertEqual(names, [{"name": "close-first", "operation": "issues.close"}])
-        self.assertEqual(self.invoke("examples").stdout, "close-first  issues.close\n")
+        self.assertEqual(names, [{"name": "close-first", "operation": "issues.close"},
+                                 {"name": "create-issue", "operation": "issues.create"}])
+        self.assertEqual(self.invoke("examples").stdout, "close-first  issues.close\ncreate-issue  issues.create\n")
         direct = self.document("request", "POST", "/issues/1/close")
         self.assertEqual(direct["body"], {"id": 1, "changed": True})
         for _ in range(2):
             self.assertEqual(self.document("example", "close-first"), direct)
-        self.assertEqual(self.document("request", "GET", "/issues")["body"][0]["state"], "open")
+            created = self.document("example", "create-issue")
+            self.assertEqual((created["status"], created["body"]), (201, {"id": 3}))
+        self.assertEqual([row["state"] for row in self.document("request", "GET", "/issues")["body"]],
+                         ["open", "closed"])
         denied = self.invoke("example", "CLOSE-FIRST", exit_code=2)
         self.assertEqual(denied.stdout, "")
         self.assertIn("unknown_example", denied.stderr)
@@ -321,14 +338,15 @@ class CliTest(ApplicationTest):
             source.write_text(original.replace(declaration, declaration.replace("/issues", "/tickets")))
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             self.assertEqual(self.document("inspect", "issues.list")["path"], "/tickets")
-            self.assertNotIn("/issues", [op["path"] for op in self.document("routes")])
-            self.assertEqual(self.document("request", "GET", "/issues")["status"], 404)
+            self.assertEqual([op["method"] for op in self.document("routes") if op["path"] == "/issues"], ["POST"])
+            self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)
+            self.assertEqual(self.document("example", "create-issue")["status"], 201)
             self.assertEqual(self.document("request", "GET", "/tickets")["status"], 200)
             board = self.document("request", "GET", "/?state=open")["body"]
             self.assertIn('href="/tickets?state=open"', board)
             self.assertNotIn('href="/issues', board)
             spec = self.document("request", "GET", "/openapi.json")["body"]
-            self.assertNotIn("/issues", spec["paths"])
+            self.assertEqual(list(spec["paths"]["/issues"]), ["post"])
             self.assertEqual(spec["paths"]["/tickets"]["get"]["operationId"], "issues.list")
             source.write_text(original.replace(declaration, '@http.get(path: "/issues")'))
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
@@ -347,33 +365,63 @@ class CliTest(ApplicationTest):
             source.write_text(original)
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
 
+    def tool_examples(self, role, name, *arguments):
+        agent = self.root / "tracker-agent"
+        self.blood("build", "tracker.agent.main", "--dev", "-o", str(agent))
+        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}}
+        lines = [{"id": 1, "method": "tools/list", "params": {"_meta": meta}}]
+        for index, args in enumerate(arguments, 2):
+            lines.append({"id": index, "method": "tools/call", "params": {
+                "_meta": meta, "name": name, "arguments": args}})
+        proc = subprocess.run(
+            [agent, "memory", role], cwd=self.root, env={"HOME": str(self.root)},
+            input="".join(json.dumps(dict(line, jsonrpc="2.0")) + "\n" for line in lines),
+            text=True, capture_output=True, check=True, timeout=10,
+        )
+        self.assertEqual(proc.stderr, "")
+        replies = list(map(json.loads, proc.stdout.splitlines()))
+        self.assertEqual([reply["id"] for reply in replies], [line["id"] for line in lines])
+        return replies
+
+    def test_body_rename_updates_inspection_example_schema_calls_and_errors(self):
+        source = self.root / "examples/tracker/src/create.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        member = "pub request_id: str,"
+        self.assertEqual(original.count(member), 1)
+        source.write_text(original.replace(member, '@std.Json(rename: "client-key") ' + member))
+        self.binary = self.root / "renamed-body"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        operation = self.document("match", "POST", "/issues")
+        self.assertEqual(operation, self.document("inspect", "issues.create"))
+        field = operation["inputs"][0]["fields"][0]
+        self.assertEqual(field, {"member": "request_id", "name": "client-key",
+                                 "required": True, "type_name": "str"})
+        self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
+        spec = self.document("request", "GET", "/openapi.json")["body"]
+        body = spec["paths"]["/issues"]["post"]["requestBody"]
+        schema = body["content"]["application/json"]["schema"]
+        self.assertEqual(schema["required"], ["client-key", "title"])
+        listing, stale, invalid, created = self.tool_examples(
+            "editor", "issues.create", {"request_id": "demo", "title": "Old key"},
+            {"client-key": "!", "title": "Incorrect"}, {"client-key": "demo", "title": "New key"})
+        tools = {tool["name"]: tool["inputSchema"] for tool in listing["result"]["tools"]}
+        self.assertEqual(tools["issues.create"], schema)
+        self.assertNotIn("request_id", json.dumps([spec, listing]))
+        self.assertEqual(stale["error"]["code"], -32602)
+        self.assertEqual(invalid["result"]["structuredContent"]["field"], "client-key")
+        self.assertEqual(created["result"]["structuredContent"], {"id": 3})
+
     def test_alias_is_visible_locally_and_clients_use_only_the_wire_name(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         annotation = '@http.get(path: "/issues", public: true)'
         self.assertEqual(original.count(annotation), 1)
-        agent = self.root / "tracker-agent"
         try:
             source.write_text(original.replace(annotation, annotation + '\n    @http.query_params(state: "filter")'))
-            self.blood("build", "tracker.agent.main", "--dev", "-o", str(agent))
-            meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": {}}
-            lines = [
-                {"id": 1, "method": "tools/list", "params": {"_meta": meta}},
-                {"id": 2, "method": "tools/call", "params": {
-                    "_meta": meta, "name": "issues.list", "arguments": {"filter": "closed"}}},
-                {"id": 3, "method": "tools/call", "params": {
-                    "_meta": meta, "name": "issues.list", "arguments": {"state": "closed"}}},
-                {"id": 4, "method": "tools/call", "params": {
-                    "_meta": meta, "name": "issues.list", "arguments": {"filter": "pending"}}},
-            ]
-            proc = subprocess.run(
-                [agent, "memory", "reader"], cwd=self.root, env={"HOME": str(self.root)},
-                input="".join(json.dumps(dict(line, jsonrpc="2.0")) + "\n" for line in lines),
-                text=True, capture_output=True, check=True, timeout=10,
-            )
-            self.assertEqual(proc.stderr, "")
-            listing, filtered, stale, invalid = map(json.loads, proc.stdout.splitlines())
+            listing, filtered, stale, invalid = self.tool_examples(
+                "reader", "issues.list", {"filter": "closed"}, {"state": "closed"}, {"filter": "pending"})
             schema = listing["result"]["tools"][0]["inputSchema"]
             self.assertEqual(list(schema["properties"]), ["filter"])
             rows = filtered["result"]["structuredContent"]["issues"]

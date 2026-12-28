@@ -2,11 +2,11 @@
 
 Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, form handler, tab icon and discovery endpoint stay out of both catalogs.
 
-| Process role | Published actions | Direct close attempt |
+| Process role | Published actions | Write attempt |
 | --- | --- | --- |
 | `anonymous` | None | No tools capability. The tracker also rejects direct calls. |
 | `reader` | `issues.list` | MCP reports an unknown tool. HTTP returns 403. |
-| `editor` | `issues.list`, `issues.close` | A valid close succeeds once. Retries return `changed: false`. |
+| `editor` | `issues.list`, `issues.create`, `issues.close` | Replaying a create returns the original ID. Repeating a close returns `changed: false`. |
 
 The role applies to the **whole process**. Use private test data on a trusted machine. Anyone who controls the process arguments can select the role. The example has no login or per-user identity.
 
@@ -18,7 +18,7 @@ Build the [offline CLI](../README.md#quick-start). Run the following from the ch
 ./build/redweft request GET /openapi.json --json
 ```
 
-The CLI uses the editor fixtures and wraps the document in `result.body`. On the [local tracker](tracker.md), request `/openapi.json` on the printed origin to get the document directly. A reader sees `GET /issues` with the optional `state` query parameter. An editor also sees `POST /issues/{id}/close` with a required ID and `Origin` header. Use the server’s origin without a trailing slash. The HTTP process accepts only `reader` and `editor`. The [anonymous test provider](../examples/tracker/src/issues_tests.blood) sees an empty `paths` object.
+The CLI uses the editor fixtures and wraps the document in `result.body`. On the [local tracker](tracker.md), request `/openapi.json` on the printed origin to get the document directly. A reader sees `GET /issues` with the optional `state` query parameter. An editor also sees `POST /issues` with a required JSON body and `POST /issues/{id}/close` with a required ID. Both writes require the server’s `Origin` without a trailing slash. The HTTP process accepts only `reader` and `editor`. The [anonymous test provider](../examples/tracker/src/issues_tests.blood) sees an empty `paths` object.
 
 ## Use the tracker over stdio
 
@@ -39,12 +39,14 @@ To try a write on disposable data, run the following session.
 ./build/tracker-agent memory editor <<'JSON'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"1"}}}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"1"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"issues.create","arguments":{"request_id":"demo-1","title":"Add filters"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"issues.create","arguments":{"request_id":"demo-1","title":"Add filters"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"3"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"3"}}}
 JSON
 ```
 
-The first close returns `{"id":1,"changed":true}`. The retry returns `{"id":1,"changed":false}`. Both results include compact JSON text for clients that display only text.
+Both create calls return `{"id":3}`. Each JSON-RPC message has its own `id`. The repeated `request_id` identifies a single write. The first close returns `{"id":3,"changed":true}`. The retry returns `{"id":3,"changed":false}`. Each result includes compact JSON text for clients that display only text.
 
 To share state with the board, [migrate and seed a temporary database](tracker.md#start-with-a-temporary-database). In the shell where you set `dir`, run `./build/tracker-agent sqlite "$dir/issues.sqlite" reader < examples/tracker/reader.jsonl`. For an interactive client, pass `sqlite`, the absolute database path and the role as three separate arguments. Choose `editor` only when the client should be able to write. Discovery needs no database access. A missing or busy store returns `store_unavailable` on the affected operation. The agent never runs migrations or substitutes sample data for a missing file.
 
@@ -53,9 +55,10 @@ If you already have a version 1 tracker file, [upgrade it](tracker.md#upgrade-an
 ### Inputs and errors
 
 - `issues.list` accepts an optional string `state` of `open` or `closed`. Omit the key to get all issues.
+- `issues.create` requires strings `request_id` and `title`. Use a fresh ID for a new issue. Follow the [same rules as HTTP](tracker.md#create-an-issue). A different title for the same ID returns `request_conflict`.
 - `issues.close` requires a positive decimal string `id` without leading zeroes.
 - Unknown or repeated argument names, missing required fields, nulls and wrong types return JSON-RPC error `-32602`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
-- Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. A disconnected output pipe can lose a reply after a commit. Check the saved state or retry the same close. Standard output is reserved for protocol messages during a session.
+- Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. A disconnected output pipe can lose a reply after a commit. Retry the same write against the same store, even through HTTP. Standard output is reserved for protocol messages during a session.
 
 The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/agent.py) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
 

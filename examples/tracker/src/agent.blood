@@ -5,9 +5,13 @@ priv const HELP: str = "tracker-agent memory anonymous|reader|editor\ntracker-ag
 @derive(std.Json)
 priv struct Listed { issues: Vec<tracker.Issue> }
 
-// Each tracker operation takes one argument. Bind by its published wire name
-// and stop at startup if the operation no longer matches this adapter.
+// Stop at startup if a published operation no longer matches its adapter.
 priv fn supports(action: redweft.Action) -> bool {
+    if action.id == "issues.create" {
+        return action.method == "POST" &&
+            (action.arguments.all { arg => arg.location == "body" && arg.required && arg.kind == .Text }) &&
+            action.input_schema() == std.JsonSchema.json_schema<tracker.CreateIssue>()
+    }
     if action.arguments.len() != 1 { return false }
     let arg = action.arguments[0]
     if arg.kind != .Text { return false }
@@ -41,9 +45,16 @@ priv fn problem(error: http.Answered) -> mcp.Tool.Result fails { mcp.Error } {
     mcp.Tool.Result { status: .Error, content: [.Text(text)], structured: .Some(body) }
 }
 
-priv fn invoke(role: tracker.Role, action: redweft.Action, args: Map<str, str>) -> mcp.Tool.Result
-    needs { tracker.Store } fails { mcp.Error } {
-    let arg = args.get_cloned(action.arguments[0].name)
+priv fn invoke(role: tracker.Role, request: redweft.mcp.Invocation, call: mcp.Tool.Call) -> mcp.Tool.Result
+    needs { tracker.Store } fails { mcp.Error, std.json.Bad } {
+    let action = request.action
+    if action.id == "issues.create" {
+        let input = call.decode<tracker.CreateIssue>()?
+        let created = try { tracker.create_issue(role, input)? }
+            catch { error => return problem(error)? }
+        return mcp.Tool.Result.structured(created)?
+    }
+    let arg = request.arguments.get_cloned(action.arguments[0].name)
     if action.id == "issues.list" {
         let issues = try { tracker.list_issues(role, arg)? }
             catch { error => return problem(error)? }
@@ -62,8 +73,10 @@ priv fn dispatch(mut session: mcp.Session, visible: redweft.Catalog, role: track
     let request = try { redweft.mcp.decode(visible, call)? } catch {
         error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
     }
-    let result = invoke(role, request.action, request.arguments) ??
-        return session.reply_error(call.id, jsonrpc.RpcError.internal_error("Could not encode the result."))
+    let result = try { invoke(role, request, call)? } catch {
+        std.json.Bad { .. } => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Check the issue fields.")),
+        mcp.Error { .. } => return session.reply_error(call.id, jsonrpc.RpcError.internal_error("Could not encode the result.")),
+    }
     session.reply_tool(call.id, move result)
 }
 

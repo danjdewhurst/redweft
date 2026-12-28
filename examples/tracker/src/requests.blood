@@ -1,0 +1,51 @@
+namespace tracker
+
+// Request.header() returns only the first value. Reject a second Content-Type
+// instead of letting clients disagree on how to read the same body.
+priv fn json_media(req: http.Request) -> bool {
+    let bytes = req.rx.view_of()
+    let lines = req.head.headers
+    let first = http.header_in(bytes, lines, "Content-Type") ?? return false
+    let end = first.off + first.len
+    let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
+    if (try http.header_in(bytes, rest, "Content-Type")) is .Ok(_) { return false }
+    let value = req.header("Content-Type") ?? return false
+    !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case("application/json")
+}
+
+priv fn json_request(role: Role, mut req: http.Request, limit: Option<u64>) -> http.Response needs { http.App } {
+    if !can_edit(role) { return denied().answer }
+    // The live server applies this policy before dispatch. http.call does not.
+    if limit is .Some(size) && req.body_bytes().len() > size { return http.Response.status(413) }
+    if !json_media(req) {
+        return http.Response.error_json(415, "unsupported_media_type", "Use application/json.")
+    }
+    let result = http.App.handle(mut req)
+    // Blood's 422 decoder diagnostic can include caller-supplied field names.
+    if result.status == 422 {
+        return http.Response.error_json(422, "invalid_body", "Supply the required fields once as strings.")
+    }
+    result
+}
+
+/// Apply the same JSON policy to the tracker CLI and the local HTTP process.
+pub layer Requests(role: Role): http.App needs { http.App } {
+    let contract: http.ApiContract = Issues.Http.contract()
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_pattern() is .Some(pattern) {
+            for endpoint in contract.endpoints {
+                if endpoint.method == req.method() && endpoint.path == pattern &&
+                    (endpoint.params.any { p => p.location == .Body }) {
+                    let limit = endpoint.body_plan.effective_max_body(endpoint.max_body)
+                    return json_request(role, mut req, limit)
+                }
+            }
+        }
+        http.App.handle(mut req)
+    }
+}
