@@ -375,7 +375,43 @@ redweft.Expectation {
 
 Only the first failed check runs its counter. It receives the same response and decodes the list once more. A status mismatch skips all checks and counters. If the counter is absent or returns `.None`, both reports omit the count. This keeps a decoding failure distinct from an empty list. The same rules apply to scenario steps.
 
-One item can still have the wrong ID. To see the records, run `./build/redweft example closed-only --json` locally. Compare the IDs in `result.body` with the expected `[2]`. If you see `[1, 2]`, check why the filter accepted open issue 1. If you see `[]`, check why it dropped closed issue 2.
+### Report fixture IDs
+
+A list with one closed issue can still contain the wrong record. The [tracker](../examples/tracker/src/main.blood) expects issue 2. If its fixture returns issue 7, `./build/redweft verify closed-only --json` exits 1. You can see the substitution in the error without printing titles or running the request again.
+
+| Field | Value |
+| --- | --- |
+| `error.expectation` | `issue-2-only` |
+| `error.expected_ids` | `[2]` |
+| `error.observed_ids` | `[7]` |
+| `error.observed_count` | `1` |
+
+Use this only for synthetic numeric IDs that are safe to log. In this checkout, replace `issue_two_only` above with these functions. The check and its failure report use the same expected list.
+
+```blood
+priv fn closed_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
+    .Some(redweft.FixtureIds { expected: [2], observed: rows.map { row => row.id } })
+}
+
+priv fn issue_two_only(reply: http.Response) -> bool {
+    let ids = closed_ids(reply) ?? return false
+    ids.expected == ids.observed
+}
+```
+
+Replace the two entries in `expectations`. Each entry can supply either `fixture_ids` or `observed_count`. Supplying both stops validation before the fixture runs.
+
+```blood
+redweft.Expectation {
+    name: "only-closed-issues", check: only_closed_issues, fixture_ids: .Some(closed_ids),
+},
+redweft.Expectation {
+    name: "issue-2-only", check: issue_two_only, fixture_ids: .Some(closed_ids),
+},
+```
+
+Only the first failed expectation calls its reporter. It receives the same response as the check. Returning `.None` omits both lists and the count. A decoded empty array gives `observed_ids: []` and `observed_count: 0`. Use `example closed-only --json` locally if you need the full response.
 
 ### Check one operation
 
@@ -639,6 +675,8 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. It can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
+
+An application can [report fixture IDs](#report-fixture-ids) in `error.expected_ids` and `error.observed_ids`. Each array contains up to the first 16 signed 64-bit integers, in order, including duplicates. If either list is longer, the report adds `error.ids_truncated: true`. The observed count still covers the whole list. These fields also apply to failed scenario steps.
 
 The raw request `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 

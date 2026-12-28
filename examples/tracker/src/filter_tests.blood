@@ -51,14 +51,15 @@ test "closed-only expectations distinguish record identity from state" {
     let other = Issue { id: 7, title: "Another", state: "closed" }
     let wrong = query([other.clone()], "/issues")
     assert only_closed_issues(wrong) && !issue_two_only(wrong)
-    assert issue_count(wrong) == .Some(1)
+    let ids = closed_ids(wrong) ?? fail std.NotFound {}
+    assert ids.expected == [2] && ids.observed == [7]
     let extra = query([second.clone(), other], "/issues")
     assert only_closed_issues(extra) && !issue_two_only(extra)
     let open = query([Issue { state: "open", ..second }], "/issues")
     assert !only_closed_issues(open) && issue_two_only(open)
     let malformed = http.Response.text(200, "missing list")
     assert !only_closed_issues(malformed) && !issue_two_only(malformed)
-    assert issue_count(malformed) == .None
+    assert closed_ids(malformed) is .None
 }
 
 test "the board uses the same state constraint" {
