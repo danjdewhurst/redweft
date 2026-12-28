@@ -72,6 +72,12 @@ class DeskTest(ApplicationTest):
         self.assertEqual(locations(), [moved.relative_to(self.root).as_posix()])
         self.assertIn("fn show(", self.blood("show", handler).stdout)
 
+    def test_verify_requires_examples(self):
+        self.assertEqual(self.document("verify", exit_code=1)["code"], "no_examples")
+        failed = self.invoke("verify", exit_code=1)
+        self.assertEqual(failed.stdout, "")
+        self.assertIn("no_examples", failed.stderr)
+
     def test_match_precedes_typed_argument_extraction(self):
         self.assertEqual(self.document("examples"), [])
         target = "/api/projects/not-a-number"
@@ -263,14 +269,27 @@ class CliTest(ApplicationTest):
             self.assertEqual(closed["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("request", "GET", "/issues")["body"][0]["state"], "open")
 
+    examples = [
+        ("close-first", "issues.close", 200),
+        ("create-issue", "issues.create", 201),
+        ("submit-issue", "issues.submit", 303),
+        ("closed-only", "issues.list", 200),
+        ("invalid-state", "issues.list", 400),
+    ]
+
     def test_named_examples_run_with_fresh_state(self):
         self.assertIn("example NAME", self.invoke("--help").stdout)
-        names = self.document("examples")
-        self.assertEqual(names, [{"name": "close-first", "operation": "issues.close"},
-                                 {"name": "create-issue", "operation": "issues.create"},
-                                 {"name": "submit-issue", "operation": "issues.submit"}])
-        self.assertEqual(self.invoke("examples").stdout,
-                         "close-first  issues.close\ncreate-issue  issues.create\nsubmit-issue  issues.submit\n")
+        self.assertEqual(self.document("examples"), [
+            {"name": name, "operation": operation} for name, operation, _ in self.examples
+        ])
+        self.assertEqual(self.invoke("examples").stdout, "".join(
+            f"{name}  {operation}\n" for name, operation, _ in self.examples
+        ))
+        closed = self.document("example", "closed-only")
+        self.assertEqual(closed["status"], 200)
+        self.assertEqual([(row["id"], row["state"]) for row in closed["body"]], [(2, "closed")])
+        invalid = self.document("example", "invalid-state")
+        self.assertEqual((invalid["status"], invalid["body"]["code"]), (400, "invalid_field"))
         direct = self.document("request", "POST", "/issues/1/close")
         self.assertEqual(direct["body"], {"id": 1, "changed": True})
         for _ in range(2):
@@ -286,6 +305,53 @@ class CliTest(ApplicationTest):
         self.assertNotIn("CLOSE-FIRST", denied.stderr)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_verify_all_and_named(self):
+        expected = [
+            {"name": name, "operation": operation, "status": status, "response_checked": True}
+            for name, operation, status in self.examples
+        ]
+        results = self.document("verify")
+        self.assertEqual(results, expected)
+        for result in results:
+            self.assertIs(result["response_checked"], True)
+        self.assertEqual(self.document("verify", "invalid-state"), expected[-1:])
+        self.assertIn("verify [NAME]", self.invoke("--help").stdout)
+        report = self.invoke("verify")
+        self.assertEqual(report.stderr, "")
+        for name, operation, status in self.examples:
+            for value in (name, operation, str(status)):
+                self.assertIn(value, report.stdout)
+        for private in ("demo-1", "Add filters", "Content-Type", "/issues", "handbook"):
+            self.assertNotIn(private, report.stdout)
+
+    def test_verify_rejects_wrong_closed_issues_at_expected_status(self):
+        source = self.root / "examples/tracker/src/issues.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        predicate = "return issue.state == value"
+        self.assertEqual(original.count(predicate), 1)
+        source.write_text(original.replace(predicate, 'return value == "closed" || issue.state == value'))
+        self.binary = self.root / "wrong-filter"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+
+        reply = self.document("request", "GET", "/issues?state=closed")
+        self.assertEqual(reply["status"], 200)
+        self.assertEqual([row["id"] for row in reply["body"]], [1, 2])
+        self.assertEqual(self.document("example", "closed-only"), reply)
+        self.assertEqual(self.document("verify", "invalid-state")[0]["status"], 400)
+        error = self.document("verify", exit_code=1)
+        self.assertTrue(error["message"])
+        self.assertEqual(error, {
+            "code": "unexpected_response", "message": error["message"],
+            "name": "closed-only", "operation": "issues.list", "status": 200, "expected_status": 200,
+        })
+        failed = self.invoke("verify", "closed-only", exit_code=1)
+        self.assertEqual(failed.stdout, "")
+        for value in ("unexpected_response", "closed-only", "issues.list", "200"):
+            self.assertIn(value, failed.stderr)
+        for private in ("/issues", "state=closed", "Fix keyboard navigation", "Update the handbook"):
+            self.assertNotIn(private, failed.stderr + error["message"])
+
     def test_example_target_must_match_its_operation_after_a_rebuild(self):
         source = self.root / "examples/tracker/src/main.blood"
         original = source.read_text()
@@ -295,7 +361,7 @@ class CliTest(ApplicationTest):
         source.write_text(original.replace(target, '"/board/1/close?state=example-value"'))
         self.binary = self.root / "wrong-example"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
-        for args in [("examples",), ("example", "close-first")]:
+        for args in [("examples",), ("example", "close-first"), ("verify",), ("verify", "create-issue")]:
             error = self.document(*args, exit_code=1)
             self.assertEqual(error["code"], "invalid_example")
             self.assertIn("example 1", error["message"])
@@ -318,6 +384,8 @@ class CliTest(ApplicationTest):
         for args, code in (
             (("inspect", "not-an-id"), "unknown_operation"),
             (("example", "missing"), "unknown_example"),
+            (("verify", "missing"), "unknown_example"),
+            (("verify", "close-first", "create-issue"), "usage"),
             (("example",), "usage"),
             (("examples", "unexpected"), "usage"),
             (("request", "INVALID", "/"), "invalid_method"),
