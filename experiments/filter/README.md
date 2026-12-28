@@ -35,7 +35,7 @@ Diagnosis time runs from the start of the session to the modification time of it
 
 ## Why use different records?
 
-The [extra tests](../../examples/tracker/src/filter_tests.blood) use the tracker’s HTTP handlers with a separate in-memory store. Issue 2 is open in this data. The tests check exact rows in store order, several closed issues, an empty result, a missing filter, an encoded value, invalid and repeated keys, and which issue IDs appear on the closed board. No server or database is needed.
+The [three extra tests](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.12/examples/tracker/src/filter_tests.blood) use the tracker’s HTTP handlers with a separate in-memory store. Issue 2 is open in this data. The tests check exact rows in store order, several closed issues, an empty result, a missing filter, an encoded value, invalid and repeated keys, and which issue IDs appear on the closed board. No server or database is needed.
 
 We tried three faulty predicates and the original implementation. Each control used the same alpha.11 tree.
 
@@ -50,13 +50,15 @@ Two existing [Python integration tests](../../tests/tracker.py) also rejected th
 
 ## Repeat the exercise
 
-Use Bash, Git and Blood 0.0.25 on Linux. Start in this repository’s root and keep the same shell. Fetch the tag and dependencies once. The two commands that check the broken filter must both exit 1.
+Use Bash, Git and Blood 0.0.25 on Linux. Start in this repository’s root and keep the same shell. Use alpha.11 for the application and alpha.12 for the three extra tests. Later versions of the tests call functions that alpha.11 lacks. The two commands that check the broken filter must both exit 1.
 
 ```bash
 set -eu
 unset BLOOD_OFFLINE
 tag=v0.1.0-alpha.11
+grader=v0.1.0-alpha.12
 git show-ref --verify --quiet "refs/tags/$tag" || git fetch origin tag "$tag"
+git show-ref --verify --quiet "refs/tags/$grader" || git fetch origin tag "$grader"
 trials=$(mktemp -d)
 case_dir=experiments/filter
 mkdir "$trials/reference"
@@ -102,7 +104,7 @@ for id in f01 f02 f03 f04 f05 f06 f07 f08; do
   dir="$trials/grade-$id"
   mkdir "$dir"
   cp -R "$trials/$id"/{package.lock,workspace.blood,examples,redweft,redweft-mcp} "$dir/"
-  cp examples/tracker/src/filter_tests.blood "$dir/examples/tracker/src/acceptance_tests.blood"
+  git show "$grader:examples/tracker/src/filter_tests.blood" > "$dir/examples/tracker/src/acceptance_tests.blood"
   (
     cd "$dir" &&
     blood check --frozen &&
