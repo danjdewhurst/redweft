@@ -163,9 +163,11 @@ def check_session(run, sample, key, rejected):
     request = json.loads(sample.splitlines()[-1])
     request["id"] = 4
     request["params"]["arguments"] = rejected
-    output = run(["./greet-agent"], stdin=sample + json.dumps(request) + "\n")
+    retry = json.loads(sample.splitlines()[-1])
+    retry["id"] = 5
+    output = run(["./greet-agent"], stdin=sample + json.dumps(request) + "\n" + json.dumps(retry) + "\n")
     replies = [json.loads(line) for line in output.splitlines()]
-    assert [reply["id"] for reply in replies] == [1, 2, 3, 4]
+    assert [reply["id"] for reply in replies] == [1, 2, 3, 4, 5]
     assert replies[0]["result"]["serverInfo"]["name"] == "greet"
     tool, = replies[1]["result"]["tools"]
     assert tool["name"] == "greetings.hello"
@@ -173,6 +175,7 @@ def check_session(run, sample, key, rejected):
     assert schema["properties"] == {key: {"type": "string"}} and schema["required"] == [key]
     assert replies[2]["result"]["content"] == [{"type": "text", "text": "Hello, Ada!"}]
     assert replies[3]["error"]["code"] == -32602
+    assert replies[4]["result"]["content"] == replies[2]["result"]["content"]
 
 
 def verify(root):
@@ -192,7 +195,7 @@ def verify(root):
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
         if expected_stderr is not None:
             assert expected_stderr in proc.stderr, proc.stderr
-        if args[0] in ("./greet", "./cards", "./forms", "./greet-agent"):
+        elif args[0] in ("./greet", "./cards", "./forms", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
@@ -330,6 +333,12 @@ def verify(root):
     run(["blood", "build", "greet.agent.main", "--dev", "--frozen", "-o", "./greet-agent"])
     renamed_sample = sample.replace('"name":"Ada"', '"display-name":"Ada"')
     check_session(run, renamed_sample, "display-name", {"name": "Ada"})
+
+    # This is still a valid public route, but the binding expects a query parameter.
+    path_input = source.replace('path: "/hello"', 'path: "/hello/{name}"')
+    (project / "src/main.blood").write_text(path_input)
+    run(["blood", "build", "greet.agent.main", "--dev", "--frozen", "-o", "./greet-agent"])
+    assert not run(["./greet-agent"], stdin=sample, exit_code=1, expected_stderr="unsupported_tool  ")
     assert (project / "package.lock").read_bytes() == updated
 
 

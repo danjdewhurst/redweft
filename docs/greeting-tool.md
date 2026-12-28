@@ -11,7 +11,7 @@ Insert these entries in the `deps` list of `package.blood`. Keep the existing de
 ```blood
         Dep {
             name: "redweft.mcp"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.25", path: "redweft-mcp" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.27", path: "redweft-mcp" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "mcp", source: .Blood, caps: [] }
@@ -23,18 +23,15 @@ Blood checks the capabilities of the whole dependency chain, including Redweftâ€
 
 ## 2. Connect the handler
 
-Keep `src/main.blood`. Save the following as `src/agent.blood`. The program selects one tool and checks that its handler still takes a required text query argument. It reads the argumentâ€™s public name from the selected action.
+Keep `src/main.blood`. Save the following as `src/agent.blood`. The [typed binding](actions.md#bind-a-typed-tool) checks that the route takes one required text query parameter. It uses the current public name for both discovery and calls. Moving the name from the query into the path stops startup with `unsupported_tool`.
 
 ```blood
 namespace greet.agent
 
-priv fn reply(mut session: mcp.Session, visible: redweft.Catalog, call: mcp.Tool.Call) -> mcp.ReplyStatus {
-    let request = try { redweft.mcp.decode(visible, call)? } catch {
+priv fn reply(mut session: mcp.Session, hello: redweft.mcp.TextTool, call: mcp.Tool.Call) -> mcp.ReplyStatus {
+    let name = try { hello.decode(call)? } catch {
         error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
     }
-    let key = request.action.arguments[0].name
-    let name = request.arguments.get_cloned(key) ??
-        return session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Supply a name."))
     let greeting = provide { greet.Handlers } { greet.Greetings.hello(name) }
     session.reply_tool(call.id, mcp.Tool.Result.text(move greeting))
 }
@@ -42,18 +39,13 @@ priv fn reply(mut session: mcp.Session, visible: redweft.Catalog, call: mcp.Tool
 priv fn serve() -> u8 needs { std.sys.Stdio }
     fails { redweft.Diagnostic, mcp.Error, mcp.stdio.Error } {
     let visible = greet.api().catalog(["greetings.hello"])?
-    let action = visible.actions[0]
-    if action.method != "GET" || action.arguments.len() != 1 ||
-        action.arguments[0].location != "query" || action.arguments[0].kind != .Text ||
-        !action.arguments[0].required {
-        fail redweft.Diagnostic { code: "unsupported_tool", message: "Check the greeting argument." }
-    }
-    let tools = mcp.Catalog.new(tools: [redweft.mcp.tool(action)?])?
+    let hello = redweft.mcp.get_text_query(visible, "greetings.hello")?
+    let tools = mcp.Catalog.new(tools: [hello.tool()?])?
     let session = mcp.Session.new(mcp.Session.Config.new("greet", "1"), move tools)?
     let runner = mcp.stdio.Runner.new()
     while runner.next(mut session)? is .Some(event) {
         if event is .CallTool(call) {
-            let _ = reply(mut session, visible, call)
+            let _ = reply(mut session, hello, call)
         }
     }
     if runner.stop_reason() is .BrokenPipe { return 1 }
@@ -63,6 +55,10 @@ priv fn serve() -> u8 needs { std.sys.Stdio }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try { serve()? } catch {
+            redweft.Diagnostic { code, message } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                1u8
+            },
             _ => {
                 std.sys.Stdio.eprintln("Check the greeting action and standard I/O.")
                 1u8
