@@ -6,12 +6,12 @@ The [tracker](../../examples/tracker/src/main.blood) starts with issue 1 open an
 
 ## What the count tells you
 
-The new [counter](../../docs/cli.md#report-a-count) reads the same response as the failed predicate. It returns the number of issues if it can decode the list. The verification report omits the issue records.
+The [counter](../../docs/cli.md#report-a-count) reads the same response as the failed check. If it can decode the list, the report includes the number of issues in `error.observed_count`. The records stay out of the report.
 
-| Actual IDs | First failed expectation | `error.observed_count` | What to check |
-| --- | --- | ---: | --- |
-| `[1, 2]` | `only-closed-issues` | 2 | Why did a second issue get through? |
-| `[]` | `issue-2-only` | 0 | Why did the filter drop the only closed issue? |
+| IDs | First failed check | Count |
+| --- | --- | ---: |
+| `[1, 2]` | `only-closed-issues` | 2 |
+| `[]` | `issue-2-only` | 0 |
 
 A count of two cannot tell you whether a record was duplicated. Even a count of one can hide a wrong ID. Run `./build/redweft example closed-only --json` locally to see the records. If decoding fails, the tracker omits the count. Treat a missing count as unknown.
 
@@ -21,12 +21,12 @@ We used four pairs of fresh Codex GPT-6.3 Astra sessions at medium reasoning. Ea
 
 We set the scoring rules before the first session. A correct answer had to favour too many or too few records, as appropriate. A list of possible explanations without a preference counted as insufficient evidence. We also checked for unsupported certainty about identity, order or cause.
 
-A fresh grader saw the expected and actual IDs alongside shuffled answers. We removed check names and group labels. The wording could still reveal the group when an answer mentioned a number.
+A fresh grader saw the expected and actual IDs alongside shuffled answers. We replaced check names with `[check]` and withheld group labels. The wording could still reveal the group when an answer mentioned a number.
 
-| Report | Correct direction | Insufficient evidence | Wrong direction | Suggested inspecting records |
-| --- | ---: | ---: | ---: | ---: |
-| Check name | 0/4 | 4/4 | 0/4 | 4/4 |
-| Check name and count | 4/4 | 0/4 | 0/4 | 4/4 |
+| Report | Correct | Unsure | Wrong |
+| --- | ---: | ---: | ---: |
+| Name | 0/4 | 4/4 | 0/4 |
+| Name and count | 4/4 | 0/4 | 0/4 |
 
 One reader without a count suspected that open issue 1 appeared. They could not tell whether it replaced issue 2 or arrived alongside it. We scored that as insufficient evidence. No answer claimed certainty about an unsupported cause or identity. All finished within the time and word limits.
 
