@@ -324,6 +324,26 @@ class CliTest(ApplicationTest):
         for private in ("demo-1", "Add filters", "Content-Type", "/issues", "handbook"):
             self.assertNotIn(private, report.stdout)
 
+    def test_operation_selection_follows_inspection(self):
+        operation = self.document("match", "GET", "/issues?state=closed")["id"]
+        self.assertEqual(operation, "issues.list")
+        expected = [row for row in self.document("examples") if row["operation"] == operation]
+        self.assertEqual([row["name"] for row in expected], ["closed-only", "invalid-state"])
+        self.assertEqual(self.document("examples", "--operation", operation), expected)
+        results = self.document("verify", "--operation", operation)
+        self.assertEqual(results, [dict(row, status=status, response_checked=True)
+                                   for row, status in zip(expected, [200, 400])])
+        self.assertEqual(self.invoke("examples", "--operation", operation).stdout,
+                         "closed-only  issues.list\ninvalid-state  issues.list\n")
+        self.assertEqual(self.document("verify", "--operation", "issues.submit"),
+                         self.document("verify", "submit-issue"))
+        self.assertIn("verify --operation ID", self.invoke("--help").stdout)
+        self.assertEqual(self.document("examples", "--operation", "issues.board"), [])
+        missing = self.document("verify", "--operation", "issues.board", exit_code=1)
+        self.assertEqual(missing["code"], "no_examples")
+        self.assertNotIn("next_args", missing)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
     def test_verify_rejects_wrong_closed_issues_at_expected_status(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
@@ -340,6 +360,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("example", "closed-only"), reply)
         self.assertEqual(self.document("verify", "invalid-state")[0]["status"], 400)
         error = self.document("verify", exit_code=1)
+        self.assertEqual(self.document("verify", "--operation", "issues.list", exit_code=1), error)
+        self.assertEqual(self.document("verify", "--operation", "issues.create")[0]["status"], 201)
         self.assertTrue(error["message"])
         self.assertEqual(error, {
             "code": "unexpected_response", "message": error["message"],
@@ -366,7 +388,10 @@ class CliTest(ApplicationTest):
         source.write_text(original.replace(target, '"/board/1/close?state=example-value"'))
         self.binary = self.root / "wrong-example"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
-        for args in [("examples",), ("example", "close-first"), ("verify",), ("verify", "create-issue")]:
+        for args in [
+            ("examples",), ("example", "close-first"), ("verify",), ("verify", "create-issue"),
+            ("examples", "--operation", "issues.list"), ("verify", "--operation", "issues.list"),
+        ]:
             error = self.document(*args, exit_code=1)
             self.assertEqual(error["code"], "invalid_example")
             self.assertIn("example 1", error["message"])
@@ -392,6 +417,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(help_text, self.document("--help") + "\n")
         for args, code, command in (
             (("inspect", "absent"), "unknown_operation", "routes"),
+            (("examples", "--operation", "absent"), "unknown_operation", "routes"),
+            (("verify", "--operation", "absent"), "unknown_operation", "routes"),
             (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
             (("example", "absent"), "unknown_example", "examples"),
             (("verify", "absent"), "unknown_example", "examples"),
@@ -413,6 +440,10 @@ class CliTest(ApplicationTest):
     def test_errors(self):
         for args, code in (
             (("verify", "close-first", "create-issue"), "usage"),
+            (("verify", "--operation"), "usage"),
+            (("examples", "--operation"), "usage"),
+            (("verify", "closed-only", "--operation", "issues.list"), "usage"),
+            (("example", "--operation", "issues.list"), "usage"),
             (("example",), "usage"),
             (("examples", "unexpected"), "usage"),
             (("request", "INVALID", "/"), "invalid_method"),
@@ -427,6 +458,7 @@ class CliTest(ApplicationTest):
             self.assertNotIn("next_args", error)
 
     def test_route_edit(self):
+        checks = self.document("verify", "--operation", "issues.list")
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         declaration = '@http.get(path: "/issues", public: true)'
@@ -435,6 +467,7 @@ class CliTest(ApplicationTest):
             source.write_text(original.replace(declaration, declaration.replace("/issues", "/tickets")))
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             self.assertEqual(self.document("inspect", "issues.list")["path"], "/tickets")
+            self.assertEqual(self.document("verify", "--operation", "issues.list"), checks)
             self.assertEqual([op["method"] for op in self.document("routes") if op["path"] == "/issues"], ["POST"])
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)
             self.assertEqual(self.document("example", "create-issue")["status"], 201)
