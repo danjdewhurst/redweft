@@ -20,3 +20,98 @@ test "a scenario target follows the ID returned by the preceding step" {
     let result = std.json.Value.parse(replay.stdout)?.get("result")?
     assert result.get("body")?.as_str() == .Some("demo/updated")
 }
+
+priv fn forbidden_target(_reply: http.Response) -> Option<str> {
+    assert false
+    .None
+}
+
+priv fn follow_edit(reply: http.Response) -> Option<str> {
+    if reply.body is .Text("demo/updated") { return .Some("/notes/next") }
+    .None
+}
+
+priv fn checked_next(reply: http.Response) -> bool { reply.body is .Text("next/updated") }
+
+test "a scenario target sees only the last checked response across scopes and replays" {
+    let again = ScenarioStep {
+        name: "again", target_from: .Some(follow_edit), check: .Some(checked_next), ..follow_note()
+    }
+    let end = ScenarioStep { name: "end", ..note_step() }
+    let cli = note_cli([note_step(), follow_note(), again, end])
+    let report = cli.verify(.Operation("notes.edit"))?
+    let steps = report.scenarios[0].steps
+    assert steps.len() == 4 && steps[2].response_checked && steps[3].status == 201
+    let all = cli.execute(["verify", "--all", "--handler", "redweft.NoteHandlers", "--json"])
+    assert all.exit == 0 && !all.stdout.contains("private") && !all.stdout.contains("updated")
+    assert std.json.Value.parse(all.stdout)?.get("result")? == std.json.Value.parse(std.json.encode(report))?
+    let named = cli.execute(["verify", "--scenario", "demo", "--json"])
+    assert named.exit == 0 && std.json.Value.parse(named.stdout)?.get("result")? ==
+        std.json.Value.parse(std.json.encode(report.scenarios[0]))?
+    assert cli.execute(["scenario", "demo", "--step", "again"]).stdout == "HTTP 200\nnext/updated\n"
+}
+
+test "a scenario target cannot run during discovery, after an earlier failure or beyond replay" {
+    let next = ScenarioStep { target_from: .Some(forbidden_target), ..follow_note() }
+    let idle = Cli { api: notes(), scenarios: [unused_scenario("idle", [save_step(), next.clone()])] }
+    assert idle.execute(["scenarios", "--operation", "notes.edit"]).stdout ==
+        "idle\n  save  notes.add\n  edit  notes.edit\n"
+    assert idle.execute(["routes", "--unchecked"]).exit == 0
+    let bad = ScenarioStep { check: .Some(reject_response), ..note_step() }
+    let cli = note_cli([bad, next])
+    assert cli.execute(["scenario", "demo", "--step", "create"]).exit == 0
+    let blocked = cli.execute(["scenario", "demo", "--step", "edit"])
+    assert blocked.exit == 1 && blocked.stderr.contains("unexpected_response")
+    assert cli.execute(["verify", "--all"]).stderr == blocked.stderr
+}
+
+test "a scenario target needs a preceding step, a known operation, a valid status and no fixed path" {
+    let next = ScenarioStep { target_from: .Some(forbidden_target), ..follow_note() }
+    let invalid_steps: Vec<Vec<ScenarioStep>> = [
+        [next.clone()],
+        [save_step(), ScenarioStep { target: "/notes/demo", ..next.clone() }],
+        [save_step(), ScenarioStep { operation: "notes.removed", ..next.clone() }],
+        [save_step(), ScenarioStep { expected_status: .Some(42), ..next.clone() }],
+    ]
+    for steps in invalid_steps {
+        let cli = Cli {
+            api: notes(), scenarios: [unused_scenario("idle", [save_step()]), unused_scenario("bad", steps)],
+        }
+        let invalid = cli.execute(["verify", "--scenario", "idle"])
+        assert invalid.exit == 1 && invalid.stderr.contains("invalid_scenario") && invalid.stderr.contains("scenario 2 step")
+        assert cli.execute(["scenarios"]).stderr == invalid.stderr
+    }
+    let example = ScenarioStep { target: "/notes/demo", ..next }
+    let cli = Cli { api: notes(), examples: [save_example()], request_examples: [example] }
+    let invalid = cli.execute(["verify", "--operation", "notes.add"])
+    assert invalid.exit == 1 && invalid.stderr.contains("invalid_example") && invalid.stderr.contains("example 2")
+}
+
+priv fn no_target(_reply: http.Response) -> Option<str> { .None }
+priv fn wrong_target(_reply: http.Response) -> Option<str> { .Some("/notes?secret=private") }
+priv fn bad_target(_reply: http.Response) -> Option<str> { .Some("/notes/42#private") }
+
+test "a scenario target error gives a safe next command without inventing an HTTP status" {
+    let resolvers: Vec<fn(http.Response) -> Option<str>> = [no_target, wrong_target, bad_target]
+    for index in 0..resolvers.len() {
+        let next = ScenarioStep { target_from: .Some(resolvers[index]), check: .Some(forbidden_check), ..follow_note() }
+        let cli = note_cli([note_step(), next, save_step()])
+        let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+        assert error.name == .Some("edit") && error.operation == .Some("notes.edit") && error.scenario == .Some("demo")
+        let doc = cli.execute(["verify", "--scenario", "demo", "--json"])
+        assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private") && !doc.stdout.contains("status")
+        assert std.json.Value.parse(doc.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+        assert cli.execute(["scenario", "demo", "--step", "edit", "--json"]).stdout == doc.stdout
+        assert cli.execute(["verify", "--all", "--operation", "notes.edit", "--json"]).stdout == doc.stdout
+        let human = cli.execute(["verify", "--all"])
+        assert human.exit == 1 && human.stdout.is_empty() && human.stderr == "${error.code}  ${error.message}"
+        if index == 0 {
+            assert error.code == "unresolved_target"
+            assert error.next_args == ["scenario", "demo", "--step", "create", "--json"]
+        } else {
+            assert error.code == "unexpected_target"
+            assert error.next_args == ["inspect", "notes.edit", "--json"]
+        }
+        assert cli.execute(error.next_args).exit == 0
+    }
+}
