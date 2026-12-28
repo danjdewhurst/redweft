@@ -1,0 +1,94 @@
+namespace redweft
+
+@derive(std.Json)
+priv struct SubmissionErrors { problems: Vec<Problem> }
+
+priv fn submission_issues() -> Vec<InvalidMember> {
+    [
+        InvalidMember { member: "title", message: "Enter a title." },
+        InvalidMember { member: "request_id", message: "Enter an ID." },
+    ]
+}
+
+test "multiple problems follow validator order and the selected decoder" {
+    let api = submissions()
+    let issues = submission_issues()
+    let form = api.operation("submissions.submit")?.field_problems(issues)?
+    assert form.len() == 2 && form[0].field == "title" && form[1].field == "ticket"
+    let reply = api.invalid_members("submissions.create", issues).answer
+    assert reply.status == 400
+    let json = std.json.decode_bytes<SubmissionErrors>(reply.body.as_bytes())?.problems
+    assert json.len() == 2 && json[0].field == "title" && json[1].field == "request-id"
+    for i in 0..issues.len() {
+        assert form[i].code == "invalid_field" && json[i].code == "invalid_field"
+        assert form[i].message == issues[i].message && json[i].message == issues[i].message
+    }
+}
+
+test "the multiple error response keeps its list when one field remains" {
+    let api = submissions()
+    let issue = submission_issues()[1]
+    let reply = api.invalid_members("submissions.submit", [issue.clone()]).answer
+    let problems = std.json.decode_bytes<SubmissionErrors>(reply.body.as_bytes())?.problems
+    assert reply.status == 400 && problems.len() == 1 && problems[0].field == "ticket"
+    let single = api.invalid_member("submissions.submit", issue).answer
+    assert std.json.decode_bytes<Problem>(single.body.as_bytes())?.field == "ticket"
+}
+
+test "multiple form errors clear independently when a member is corrected" {
+    let form = submissions().operation("submissions.submit")?
+    let issues = submission_issues()
+    let both = form.form_controls(issues)?
+    let request = both.control("request_id", "ref")?
+    let title = both.control("title", "subject")?
+    assert request.name == "ticket" && request.id == "ref" && request.error_id == "ref-error"
+    assert request.aria_invalid == "true" && request.message == issues[1].message
+    assert title.aria_invalid == "true" && title.message == issues[0].message
+
+    let corrected = form.form_controls([issues[1].clone()])?
+    let valid = corrected.control("title", "subject")?
+    let invalid = corrected.control("request_id", "ref")?
+    assert valid.aria_invalid == "false" && valid.message == ""
+    assert invalid.aria_invalid == "true" && invalid.message == issues[1].message
+}
+
+test "fresh forms with multiple controls check the decoder, member and ID" {
+    let api = submissions()
+    let fresh = api.operation("submissions.submit")?.form_controls()?
+    let request = fresh.control("request_id", "ref")?
+    assert request.name == "ticket" && request.aria_invalid == "false" && request.message == ""
+    let .Err(member) = try fresh.control("ticket", "ref") else { fail std.NotFound {} }
+    let .Err(id) = try fresh.control("title", "bad id") else { fail std.NotFound {} }
+    let json = api.operation("submissions.create")?
+    let .Err(body) = try json.form_controls() else { fail std.NotFound {} }
+    assert member.code == "unknown_input" && id.code == "invalid_control_id"
+    assert body.code == "unknown_input"
+}
+
+test "multiple issues reject a later stale or duplicate member before exposing any errors" {
+    let api = submissions()
+    let form = api.operation("submissions.submit")?
+    let issues = submission_issues()
+    let stale: Vec<InvalidMember> = [issues[0].clone(), InvalidMember { member: "ticket", message: "Private." }]
+    let duplicate: Vec<InvalidMember> = [issues[0].clone(), InvalidMember { member: "title", message: "Private." }]
+    let .Err(stale_problem) = try form.field_problems(stale) else { fail std.NotFound {} }
+    let .Err(stale_form) = try form.form_controls(stale) else { fail std.NotFound {} }
+    assert stale_problem.code == "unknown_input" && stale_form.code == stale_problem.code
+    let .Err(repeat_problem) = try form.field_problems(duplicate) else { fail std.NotFound {} }
+    let .Err(repeat_form) = try form.form_controls(duplicate) else { fail std.NotFound {} }
+    assert repeat_problem.code == "duplicate_member" && repeat_form.code == repeat_problem.code
+
+    let missing = Api { form_bodies: [], ..api.clone() }
+    for result in [
+        api.invalid_members(form.id, []),
+        api.invalid_members(form.id, stale),
+        api.invalid_members(form.id, duplicate),
+        api.invalid_members("submissions.removed", issues),
+        missing.invalid_members(form.id, issues),
+    ] {
+        assert result.answer.status == 500
+        let text = std.text.from_utf8_slice(result.answer.body.as_bytes())?
+        assert text.contains("unknown_input") && !text.contains("problems")
+        assert !text.contains("Enter") && !text.contains("Private") && !text.contains("ticket")
+    }
+}

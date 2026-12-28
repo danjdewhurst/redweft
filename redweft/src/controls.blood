@@ -9,6 +9,29 @@ pub struct FormControl {
     pub message: str,
 }
 
+/// A form and its validated messages for one render.
+pub struct FormControls {
+    operation: Operation,
+    problems: Vec<Problem>,
+}
+
+/// Resolve even errors for controls that the current page does not display.
+pub fn Operation.form_controls(op: Operation, issues: Vec<InvalidMember> = []) -> FormControls fails { Diagnostic } {
+    if !(op.inputs.any { input => input.location == "form" && !input.fields.is_empty() }) {
+        fail Diagnostic { code: "unknown_input", message: "Check the form declaration on ${op.id}." }
+    }
+    let problems = op.field_problems(issues)?
+    FormControls { operation: op.clone(), problems }
+}
+
+pub fn FormControls.control(controls: FormControls, member: str, id: str) -> FormControl fails { Diagnostic } {
+    let field = controls.operation.form_control(member, id)?
+    if controls.problems.find({ problem => problem.field == field.name }) is .Some(problem) {
+        return FormControl { aria_invalid: "true", message: problem.message.clone(), ..field }
+    }
+    field
+}
+
 /// Supply a unique element ID. Pass the same validation error to each control.
 pub fn Operation.form_control(op: Operation, member: str, id: str, error: Option<InvalidMember> = .None)
     -> FormControl fails { Diagnostic } {

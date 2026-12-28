@@ -90,6 +90,33 @@ pub fn Api.invalid_member(api: Api, id: str, error: InvalidMember) -> http.Answe
     http.Answered { answer: http.Response.json(400, problem) }
 }
 
+/// Resolve the whole list in validator order. Allow one message per member.
+pub fn Operation.field_problems(op: Operation, issues: Vec<InvalidMember>) -> Vec<Problem> fails { Diagnostic } {
+    let problems: Vec<Problem> = []
+    let seen = Set.new<str>()
+    for issue in issues {
+        if !seen.insert(issue.member.clone()) {
+            fail Diagnostic {
+                code: "duplicate_member",
+                message: "Supply one message for ${issue.member} on ${op.id}.",
+            }
+        }
+        problems.push(op.field_problem(issue)?)
+    }
+    problems
+}
+
+@derive(std.Json)
+priv struct ProblemList { problems: Vec<Problem> }
+
+/// Return all validation errors as JSON. Do not send a partial or empty report.
+pub fn Api.invalid_members(api: Api, id: str, issues: Vec<InvalidMember>) -> http.Answered {
+    if issues.is_empty() { return unknown_input() }
+    let op = api.operation(id) ?? return unknown_input()
+    let problems = op.field_problems(issues) ?? return unknown_input()
+    http.Answered { answer: http.Response.json(400, ProblemList { problems }) }
+}
+
 /// Resolve a record member on a direct JSON body to the key accepted by the decoder.
 pub fn Api.json_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
     let op = find_operation(validated_routes(api)?, id) ?? fail missing_member(id, member, "body")

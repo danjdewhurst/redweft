@@ -788,6 +788,42 @@ Use `field_problem` with a selected operation to get the field name and message 
 
 The [tracker](../examples/tracker/src/create.blood) checks permission before validating the draft. Its [form handler](../examples/tracker/src/issues.blood) keeps the title for correction. If the hidden request ID is invalid, it asks the user to open a fresh form. Neither case writes to the store.
 
+### Report several field errors
+
+Use the workspace package for this example. A user who leaves two fields blank can correct both in one pass. Collect one `InvalidMember` per failed field in the order you want to show them. Use the Blood member names from [the shared record](#inspect-a-post-form).
+
+```blood
+let issues: Vec<redweft.InvalidMember> = [
+    redweft.InvalidMember { member: "request_id", message: "Enter an ID." },
+    redweft.InvalidMember { member: "title", message: "Enter a title." },
+]
+let controls = form.form_controls(issues)?
+let reference = controls.control("request_id", "draft-ticket")?
+let subject = controls.control("title", "draft-title")?
+assert reference.name == "ticket" && reference.message == "Enter an ID."
+assert subject.aria_invalid == "true" && subject.message == "Enter a title."
+
+let problems = json.field_problems(issues)?
+assert problems[0].field == "request-id" && problems[1].field == "title"
+let reply = api.invalid_members("submissions.create", issues)
+assert reply.answer.status == 400
+```
+
+For HTML, prepare `form.form_controls()?` for a fresh page. After a submission, pass the current issues and [render each control](#connect-an-error-to-a-form-control) with the submitted draft. A corrected field has an empty message and `aria_invalid` set to `"false"`.
+
+For JSON, use `fail api.invalid_members(id, issues)` only when the list has errors. The HTTP 400 body keeps its `problems` array even when one error remains.
+
+```json
+{
+  "problems": [
+    {"code":"invalid_field","field":"request-id","message":"Enter an ID."},
+    {"code":"invalid_field","field":"title","message":"Enter a title."}
+  ]
+}
+```
+
+A repeated member gives `duplicate_member`. An unknown member gives `unknown_input`. Check the entire list before writing anything. The HTTP helper returns a generic 500 for either configuration error or an empty list. A handler that already sends a single problem can keep using `invalid_member`.
+
 ### Connect an error to a form control
 
 Use alpha.23 or later. An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
