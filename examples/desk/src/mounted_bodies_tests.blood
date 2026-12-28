@@ -1,68 +1,5 @@
 namespace desk
 
-@derive(std.Json, std.JsonSchema, http.Query)
-@std.Json(deny_unknown_fields)
-priv struct Rename {
-    @std.Json(rename: "new-title")
-    @http.Query(name: "heading")
-    pub title: str,
-}
-
-@derive(http.Api, redweft.JsonBodies, redweft.FormBodies)
-@http.Api(prefix: "/notes")
-priv service Notes {
-    @http.post(path: "/{id}", public: true, max_body: 64)
-    @http.body(input)
-    fn edit(id: str, input: Rename) -> str
-
-    @http.post(path: "/preview", max_body: 32)
-    @http.form(input)
-    fn preview(input: Rename) -> str
-
-    @http.post(path: "/context", public: true)
-    @http.body(input)
-    @http.request(req)
-    fn context(input: Rename, req: http.Request) -> str
-}
-
-priv layer Writer: Notes {
-    fn edit(id: str, input: Rename) -> str { "$id/${input.title}" }
-    fn preview(input: Rename) -> str { input.title.clone() }
-    fn context(input: Rename, req: http.Request) -> str { req.header("X-Title") ?? input.title.clone() }
-}
-
-@derive(http.Api, redweft.Bindings)
-@http.Api(prefix: "/v1")
-priv service Notebook {
-    @http.mount(path: "/team")
-    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response
-
-    @http.mount(path: "/mine")
-    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response
-}
-
-priv layer NotebookLive: Notebook {
-    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response {
-        provide { Writer } { Notes.Http.handle(mut r) }
-    }
-    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response {
-        provide { Writer } { Notes.Http.handle(mut r) }
-    }
-}
-
-priv fn notebook() -> redweft.Api {
-    let writer = redweft.Binding {
-        handler: "desk.Writer", json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
-    }
-    redweft.Api {
-        contract: Notebook.Http.contract(), handler: "desk.NotebookLive",
-        mounts: Notebook.Mounts {
-            team: writer.clone(),
-            mine: redweft.Binding { scope: .Some("drafts"), ..writer },
-        }.bind(),
-    }
-}
-
 test "mounted records follow both decoders and the scoped ID" {
     let api = notebook()
     let checks = api.body_checks()?
@@ -88,7 +25,8 @@ test "mounted records follow both decoders and the scoped ID" {
         assert std.text.from_utf8_slice(invalid.answer.body.as_bytes())?.contains("\"field\":\"heading\"")
         provide { NotebookLive, Notebook.Http.App, redweft.CheckedBodies(checks) } {
             let edited = http.call(.Post, "$prefix/7", json, "{\"$key\":\"Art\"}")
-            assert edited.status == 200 && edited.body is .Text("7/Art")
+            assert edited.status == 200
+            assert redweft.check_json<Proposal>(edited) { note => note.id == "7" && note.title == "Art" }
             let submitted = http.call(.Post, "$prefix/preview", form, "$field=Art")
             assert submitted.status == 200 && submitted.body is .Text("Art")
             assert http.call(.Post, "$prefix/preview", form, "title=Art").status == 400
@@ -102,16 +40,18 @@ test "mounted records publish only a granted JSON operation with a supported sig
     // The same index names different signatures on the two mounts.
     let records = Notes.json_bodies()
     api.mounts[1].json_bodies = [records[1].clone(), records[0].clone()]
-    let catalog = api.catalog(["notes.edit"])?
+    let catalog = api.catalog(note_catalog().grants)?
     assert catalog.actions.len() == 1
     let action = catalog.actions[0]
     assert action.id == "notes.edit" && action.path == "/v1/team/notes/{id}"
     let result = action.decode_arguments(std.json.Value.parse(r#"{"id":"7","new-title":"Art"}"#)?)?
     assert result.get("new-title")? == "Art"
     let doc = std.json.encode(catalog.openapi("Notes", "1"))
+    assert doc.contains("note-id")
     assert doc.contains("new-title") && !doc.contains("heading") && !doc.contains("drafts")
     assert !doc.contains("/mine") && !doc.contains("desk.Writer")
-    assert api.catalog(["drafts.edit"])?.actions[0].path == "/v1/mine/notes/{id}"
+    let draft = api.catalog(["drafts.edit"])?.actions[0]
+    assert draft.path == "/v1/mine/notes/{id}" && draft.response_schema is .None
     let .Err(hidden) = try api.catalog(["drafts.preview"]) else { fail std.NotFound {} }
     assert hidden.code == "unpublished_action"
     // The HTTP contract omits req. Keep the same signature check as a root service.

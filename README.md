@@ -85,6 +85,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Service](examples/tracker/src/issues.blood) | Declares the routes, their inputs and return values. Shared operations validate filters and check permissions. |
 | [Inspection](redweft/src/api.blood) | [Find an operation](docs/cli.md#find-a-handler-from-a-url) by ID, URL or route pattern. Read its handler, inputs and declared services from Blood’s generated contract and the application’s bindings. |
 | [Local requests](examples/tracker/src/main.blood) | Starts each example with two issues in memory. [Reuse one draft](docs/cli.md#reuse-a-request-in-an-example) for a JSON request and a form submission. |
+| [Mounted services](docs/cli.md#try-the-notebook) | Run one notes service at two paths. Try a JSON edit and a form preview. Check both mounts by handler name. |
 | [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [Field errors](examples/postcards/README.md) | Preview a postcard in HTML or JSON. One validator reports every field that needs attention. The form keeps the draft while you correct it. |
 | Optional fields | Read an [unchecked checkbox](docs/cli.md#read-a-checkbox) or [omit a JSON field](docs/actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |

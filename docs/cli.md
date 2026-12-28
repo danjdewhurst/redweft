@@ -54,14 +54,17 @@ The layer name and dependencies are application declarations. Verify the layer w
 
 ### Inspect a mounted body
 
-In this checkout, attach the child's `json_bodies()` and `form_bodies()` to its binding. Keep the parent’s own records on `Api`. The [notebook test](../examples/desk/src/mounted_bodies_tests.blood) mounts one service at two paths. Both mounts accept the same JSON and form keys.
+The [notebook](../examples/desk/src/notebook.blood) mounts the same notes service for a team and for personal drafts. Both accept JSON and forms. Only the team binding includes [response schemas](actions.md#choose-a-response-schema-per-mount).
+
+Attach the child’s records to its binding. Keep the parent’s own records on `Api`.
 
 ```blood
 let writer = redweft.Binding {
-    handler: "desk.Writer", json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
+    handler: "desk.Writer", effects: .Some([]),
+    json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
 }
 let mounts = Notebook.Mounts {
-    team: writer.clone(),
+    team: redweft.Binding { json_responses: Notes.json_responses(), ..writer.clone() },
     mine: redweft.Binding { scope: .Some("drafts"), ..writer },
 }.bind()
 ```
@@ -74,7 +77,29 @@ Pass `mounts` to `Api.mounts`. Leave the IDs in the derived records unchanged. U
 | `api.json_name("drafts.edit", "title")?` | `new-title` |
 | `api.form_name("drafts.preview", "title")?` | `heading` |
 
-Use `api.catalog(["notes.edit"])?` to publish only the team edit. The draft route remains available to local inspection. Each operation must check permission on every call. For a [manual mount](#manual-bindings), put the same two lists on `redweft.Mount`.
+Use `api.catalog(["notes.edit"])?` to publish only the team edit. The draft route remains available to local inspection. Each operation must check permission on every call. For a [manual mount](#manual-bindings), put the child’s records on `redweft.Mount`.
+
+### Try the notebook
+
+From the workspace root, build the [notebook CLI](../examples/desk/src/notes.blood). It trims a proposed title without saving it. These requests use local examples and need no running server.
+
+```sh
+blood build desk.notes.main --dev --frozen -o ./build/notes
+./build/notes locate POST /v1/team/notes/7
+printf '%s' '{"new-title":" Art & design "}' | ./build/notes request POST /v1/team/notes/7 --body-stdin json
+printf '%s' 'heading=+Art+%26+design+' | ./build/notes request POST /v1/mine/notes/preview --body-stdin form
+```
+
+The team edit returns `{"note-id":"7","title":"Art & design"}`. The draft preview returns the text `Art & design`. Both take their input from the same Blood member, `Rename.title`.
+
+```sh
+./build/notes inspect notes.edit --response
+./build/notes inspect drafts.edit
+./build/notes verify --all --handler desk.Writer
+./build/notes routes --unchecked
+```
+
+The handler check runs four examples across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
 
 ### Manual bindings
 

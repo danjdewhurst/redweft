@@ -1,0 +1,126 @@
+namespace desk
+
+@derive(std.Json, std.JsonSchema, http.Query)
+@std.Json(deny_unknown_fields)
+pub struct Rename {
+    @std.Json(rename: "new-title")
+    @http.Query(name: "heading")
+    pub title: str,
+}
+
+@derive(std.Json, std.JsonSchema)
+pub struct Proposal {
+    @std.Json(rename: "note-id")
+    pub id: str,
+    pub title: str,
+}
+
+@derive(http.Api, redweft.JsonBodies, redweft.FormBodies, redweft.JsonResponses)
+@http.Api(prefix: "/notes")
+pub service Notes {
+    /// Preview an edit without saving the note.
+    @http.post(path: "/{id}", public: true, max_body: 64)
+    @http.body(input)
+    fn edit(id: str, input: Rename) -> Proposal
+
+    /// Trim the title supplied by the form.
+    @http.post(path: "/preview", max_body: 32)
+    @http.form(input)
+    fn preview(input: Rename) -> str
+
+    /// Prefer a title from an HTTP header. This signature needs the original request.
+    @http.post(path: "/context", public: true)
+    @http.body(input)
+    @http.request(req)
+    fn context(input: Rename, req: http.Request) -> str
+}
+
+priv layer Writer: Notes {
+    fn edit(id: str, input: Rename) -> Proposal {
+        Proposal { id: id.clone(), title: input.title.trim() }
+    }
+    fn preview(input: Rename) -> str { input.title.trim() }
+    fn context(input: Rename, req: http.Request) -> str { req.header("X-Title") ?? input.title.clone() }
+}
+
+@derive(http.Api, redweft.Bindings)
+@http.Api(prefix: "/v1")
+pub service Notebook {
+    @http.mount(path: "/team")
+    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/mine")
+    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response
+}
+
+priv layer NotebookLive: Notebook {
+    fn team(mut r: http.At<Notes.Http.Routes>) -> http.Response {
+        provide { Writer } { Notes.Http.handle(mut r) }
+    }
+    fn mine(mut r: http.At<Notes.Http.Routes>) -> http.Response {
+        provide { Writer } { Notes.Http.handle(mut r) }
+    }
+}
+
+priv fn notebook() -> redweft.Api {
+    let writer = redweft.Binding {
+        handler: "desk.Writer", effects: .Some([]),
+        json_bodies: Notes.json_bodies(), form_bodies: Notes.form_bodies(),
+    }
+    let mounts = Notebook.Mounts {
+        team: redweft.Binding { json_responses: Notes.json_responses(), ..writer.clone() },
+        mine: redweft.Binding { scope: .Some("drafts"), ..writer },
+    }.bind()
+    redweft.Api { contract: Notebook.Http.contract(), handler: "desk.NotebookLive", mounts }
+}
+
+priv fn note_catalog() -> redweft.CatalogOptions {
+    redweft.CatalogOptions { grants: ["notes.edit"] }
+}
+
+priv fn send_note(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    let checks = notebook().body_checks() ?? return http.Response.status(500)
+    provide { NotebookLive, Notebook.Http.App, redweft.CheckedBodies(checks) } {
+        http.call(method, target, headers, body)
+    }
+}
+
+priv fn request_note(method: http.Method, target: str) -> http.Response {
+    send_note(method, target, "", "")
+}
+
+priv fn proposed(reply: http.Response) -> bool {
+    redweft.check_json<Proposal>(reply) { note => note.id == "7" && note.title == "Art & design" }
+}
+
+priv fn previewed(reply: http.Response) -> bool {
+    reply.body is .Text("Art & design")
+}
+
+pub fn note_checks() -> redweft.Cli {
+    let root = Notebook.Http.Url {}
+    let notes = Notes.Http.Url {}
+    let draft = Rename { title: " Art & design " }
+    redweft.Cli {
+        api: notebook(), fixture: .Some(request_note), body_fixture: .Some(send_note),
+        response_catalog: .Some(note_catalog),
+        request_examples: [
+            redweft.ScenarioStep {
+                name: "team-edit", operation: "notes.edit",
+                target: root.team(notes.edit("7")), check: .Some(proposed),
+            }.with_json(draft),
+            redweft.ScenarioStep {
+                name: "team-preview", operation: "notes.preview",
+                target: root.team(notes.preview()), check: .Some(previewed),
+            }.with_form(draft),
+            redweft.ScenarioStep {
+                name: "draft-edit", operation: "drafts.edit",
+                target: root.mine(notes.edit("7")), check: .Some(proposed),
+            }.with_json(draft),
+            redweft.ScenarioStep {
+                name: "draft-preview", operation: "drafts.preview",
+                target: root.mine(notes.preview()), check: .Some(previewed),
+            }.with_form(draft),
+        ],
+    }
+}
