@@ -1,8 +1,8 @@
 namespace redweft
 
-priv fn collection(path: str) -> http.EndpointContract {
+priv fn collection(path: str, wire: str = "q") -> http.EndpointContract {
     let search = http.ParamContract {
-        name: "term", wire_name: "q", location: .Query, type_name: "Option<str>", required: false,
+        name: "term", wire_name: wire.clone(), location: .Query, type_name: "Option<str>", required: false,
     }
     published("list", path, [search])
 }
@@ -15,22 +15,22 @@ priv fn books() -> Mount {
     }
 }
 
-priv fn music() -> Mount {
+priv fn music(wire: str = "q") -> Mount {
     Mount {
-        contract: http.ApiContract { name: "Music", endpoints: [collection("/all")] },
+        contract: http.ApiContract { name: "Music", endpoints: [collection("/all", wire)] },
         handler: "library.MusicHandlers", at: { path => "/music$path" },
     }
 }
 
-priv fn library(mounts: Vec<Mount>) -> Api {
+priv fn library(mounts: Vec<Mount>, music_wire: str = "q") -> Api {
     Api {
         mounts: mounts.clone(), effects: .Some([]),
-        ..sample([collection("/books/all"), get("about", "/"), collection("/music/all")])
+        ..sample([collection("/books/all"), get("about", "/"), collection("/music/all", music_wire)])
     }
 }
 
 test "mounts follow the parent contract and share IDs with validation and publication" {
-    let api = library([music(), books()])
+    let api = library([music("title"), books()], "title")
     let ops = api.routes()?
     assert ops.len() == 3
     assert ops[0].id == "books.list" && ops[0].handler == "library.BookHandlers"
@@ -40,7 +40,9 @@ test "mounts follow the parent contract and share IDs with validation and public
     assert ops[2].id == "music.list" && ops[2].effects == .None
     let err = api.invalid_field("music.list", "term", "Give a title.")
     assert err.answer.status == 400
-    assert std.json.Value.parse_bytes(err.answer.body.as_bytes())?.get("field")?.as_str() == .Some("q")
+    assert std.json.Value.parse_bytes(err.answer.body.as_bytes())?.get("field")?.as_str() == .Some("title")
+    let book = api.invalid_field("books.list", "term", "Give a title.")
+    assert std.json.Value.parse_bytes(book.answer.body.as_bytes())?.get("field")?.as_str() == .Some("q")
     let visible = api.catalog(["music.list"])?
     assert visible.actions.len() == 1 && visible.actions[0].path == "/music/all"
     let spec = std.json.encode(visible.openapi("Library", "1"))
@@ -63,7 +65,7 @@ test "a repeated mount needs its own stable scope" {
     assert named.catalog(["audiobooks.list"])?.actions[0].path == "/music/all"
 }
 
-test "a stale mount cannot redirect inspection or publish a changed operation" {
+test "a different path or changed contract fails before inspection and publication" {
     let stale = Mount { at: { path => "/missing$path" }, ..books() }
     let changed = http.EndpointContract { is_public: false, ..collection("/all") }
     let mismatch = Mount { contract: http.ApiContract { name: "Books", endpoints: [changed] }, ..books() }
@@ -78,6 +80,30 @@ test "a stale mount cannot redirect inspection or publish a changed operation" {
     }
     let .Err(overlap) = try library([books(), books()]).routes() else { fail std.NotFound {} }
     assert overlap.code == "duplicate_mount" && overlap.message.contains("GET /books/all")
+}
+
+test "the URL helper declares identity when two children have identical metadata" {
+    let a = Mount { at: music().at, ..books() }
+    let b = Mount { at: books().at, ..music() }
+    let swapped = library([a.clone(), b])
+    assert swapped.routes()?[0].handler == "library.MusicHandlers"
+    assert swapped.catalog(["books.list"])?.actions[0].path == "/music/all"
+    let distinct = library([a, Mount { at: books().at, ..music("title") }], "title")
+    let .Err(error) = try distinct.routes() else { fail std.NotFound {} }
+    assert error.code == "unmatched_mount"
+}
+
+test "duplicate child routes identify both candidate bindings" {
+    let other = Mount { at: books().at, ..music() }
+    let api = Api {
+        mounts: [books(), other],
+        ..sample([collection("/books/all"), collection("/books/all")])
+    }
+    let .Err(error) = try api.routes() else { fail std.NotFound {} }
+    assert error.code == "duplicate_route" && error.message.contains("GET /books/all")
+    assert error.message.contains("books.list (library.BookHandlers)")
+    assert error.message.contains("music.list (library.MusicHandlers)")
+    assert !error.message.contains("tasks.list")
 }
 
 test "mount labels and handler symbols cannot be empty" {

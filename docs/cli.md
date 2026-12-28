@@ -42,7 +42,9 @@ redweft.Mount {
 }
 ```
 
-Use the generated mount URL helper for `at`. Redweft checks the projected method, path and endpoint metadata against the root contract. A stale or overlapping binding fails before inspection, publication or a CLI request. The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown.
+Use the generated mount URL helper for `at`. Redweft checks each method, path and endpoint against the root contract. A missing row, different metadata or two bindings for the same row fail before inspection, publication or a CLI request.
+
+**Check each binding against a fixture.** Blood drops the child identity when it combines routes. If two children have identical metadata, swapping their URL helpers can point inspection and a grant at the wrong child. Verify each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown.
 
 Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. Unbound endpoints keep the root service name and handler. Update any [action grants](actions.md) that use an old ID.
 

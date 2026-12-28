@@ -65,11 +65,20 @@ priv fn operation_id(scope: str, endpoint: http.EndpointContract) -> str {
 priv fn conflict(api: Api, error: http.RouteConflict) -> Diagnostic {
     if error is .Duplicate { method, first, second, path } {
         let endpoints = api.contract.endpoints.view_of()
+        if !api.mounts.is_empty() {
+            let a = endpoints[first]
+            let b = endpoints[second]
+            let hint = mount_hint(api, a, b)
+            return Diagnostic {
+                code: "duplicate_route",
+                message: "${http.method_name(method)} $path conflicts in ${api.handler} at contract rows ${first + 1} (${a.operation}) and ${second + 1} (${b.operation}).$hint Change one method or path.",
+            }
+        }
         let a = operation_id(api.contract.name, endpoints[first])
         let b = operation_id(api.contract.name, endpoints[second])
         return Diagnostic {
             code: "duplicate_route",
-            message: "${http.method_name(method)} $path is declared by $a (row ${first + 1}) and $b (row ${second + 1}). Change one method or path.",
+            message: "${http.method_name(method)} $path is declared by $a and $b. Change one method or path.",
         }
     }
     Diagnostic { code: "invalid_route", message: "Check the route declarations in ${api.handler}. $error" }
@@ -90,8 +99,7 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
         let endpoint = api.contract.endpoints[row]
         let (id, handler, effects) = if owners.get_cloned(row) is .Some(index) {
             let mount = api.mounts[index]
-            let scope = mount.scope.clone() ?? mount.contract.name.clone()
-            (operation_id(scope, endpoint), mount.handler.clone(), mount.effects.clone())
+            (mount_id(mount, endpoint), mount.handler.clone(), mount.effects.clone())
         } else {
             (operation_id(api.contract.name, endpoint), api.handler.clone(), api.effects.clone())
         }

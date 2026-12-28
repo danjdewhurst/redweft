@@ -20,6 +20,27 @@ priv fn valid_scope(name: str) -> bool {
     true
 }
 
+priv fn mount_id(mount: Mount, endpoint: http.EndpointContract) -> str {
+    operation_id(mount.scope.clone() ?? mount.contract.name.clone(), endpoint)
+}
+
+// A duplicate has no unique owner. Name all matching bindings without guessing their order.
+priv fn mount_hint(api: Api, a: http.EndpointContract, b: http.EndpointContract) -> str {
+    let candidates: Vec<str> = []
+    for mount in api.mounts {
+        let project = mount.at
+        for leaf in mount.contract.endpoints {
+            let full = http.EndpointContract { path: project(leaf.path).clone(), ..leaf.clone() }
+            if full == a || full == b {
+                candidates.push("${mount_id(mount, leaf)} (${mount.handler})")
+            }
+        }
+    }
+    if candidates.is_empty() { return "" }
+    let labels = std.text.join(candidates, ", ")
+    " Check $labels."
+}
+
 priv fn unmatched(api: Api, mount: Mount, key: str) -> Diagnostic {
     Diagnostic {
         code: "unmatched_mount",
