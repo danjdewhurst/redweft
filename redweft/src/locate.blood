@@ -10,10 +10,43 @@ priv struct Definition {
 }
 
 @derive(std.Json)
+priv struct RegisteredChecks {
+    examples: Vec<str>,
+    scenarios: Vec<str>,
+}
+
+@derive(std.Json)
 priv struct Location {
     operation: Operation,
     file: str,
+    checks: Option<RegisteredChecks>,
     verify_args: Vec<str>,
+}
+
+// Invalid declarations must not hide the handler or look like an empty registry.
+priv fn registered_checks(cli: Cli, table: RouteTable, id: str) -> Option<RegisteredChecks> {
+    let selection = CheckSelection.ByOperation(id.clone())
+    let examples = checked_examples(cli, table, .List, selection) ?? return .None
+    let scenarios = checked_scenarios(cli, table, selection, true) ?? return .None
+    .Some(RegisteredChecks {
+        examples: [item.name.clone() for item in examples.entries],
+        scenarios: [cli.scenarios[item.index].name.clone() for item in scenarios],
+    })
+}
+
+priv fn prepare_location(cli: Cli, table: RouteTable, op: Operation, json: bool) -> Command {
+    .Locate { operation: op.clone(), checks: registered_checks(cli, table, op.id), json }
+}
+
+priv fn describe_checks(checks: Option<RegisteredChecks>, id: str) -> str {
+    let run = "Check  verify --all --operation $id"
+    let .Some(names) = checks else { return "Checks  unavailable\n$run" }
+    if names.examples.is_empty() && names.scenarios.is_empty() { return "Checks  none registered" }
+    let lines: Vec<str> = []
+    if !names.examples.is_empty() { lines.push("Examples  ${std.text.join(names.examples, ", ")}") }
+    if !names.scenarios.is_empty() { lines.push("Scenarios  ${std.text.join(names.scenarios, ", ")}") }
+    lines.push(run)
+    std.text.join(lines, "\n")
 }
 
 priv fn project_required(json: bool) -> Output {
@@ -52,7 +85,7 @@ priv fn qualified_handler(name: str) -> bool {
     true
 }
 
-priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
+priv fn locate_layer(op: Operation, checks: Option<RegisteredChecks>, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
     if !qualified_handler(op.handler) { return source_unavailable(json) }
     let env: Vec<str> = ["BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN_AUTO=0"]
     for key in ["HOME", "PATH", "XDG_CACHE_HOME", "BLOOD_PKG_CACHE"] {
@@ -65,8 +98,8 @@ priv fn locate_layer(op: Operation, json: bool) -> Output needs { std.sys.Env, s
     let result = std.sys.Process.run(cmd) ?? return source_unavailable(json)
     let file = layer_file(op.handler, result.stdout) ?? return source_unavailable(json)
     let check: Vec<str> = ["verify", "--all", "--operation", op.id.clone(), "--json"]
-    let location = Location { operation: op.clone(), file: file.clone(), verify_args: check }
-    success(json, location, "${describe(op)}\nFile  $file\nCheck  verify --all --operation ${op.id}")
+    let location = Location { operation: op.clone(), file: file.clone(), checks: checks.clone(), verify_args: check }
+    success(json, location, "${describe(op)}\nFile  $file\n${describe_checks(checks, op.id)}")
 }
 
 /// Like run, with an optional local lookup through blood map in the current checkout.
@@ -74,7 +107,7 @@ pub fn Cli.run_in_project(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio, st
     let output = match prepare(cli, std.os.args(), "$HELP$LOCATE_HELP") {
         .Done(done) => done,
         .Body(body) => read_body(body),
-        .Locate { operation, json } => locate_layer(operation, json),
+        .Locate { operation, checks, json } => locate_layer(operation, checks, json),
     }
     write_output(output)?
 }

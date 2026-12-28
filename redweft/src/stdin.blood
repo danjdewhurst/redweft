@@ -17,7 +17,7 @@ priv struct BodyRequest {
 priv enum Command {
     Done(Output),
     Body(BodyRequest),
-    Locate { operation: Operation, json: bool },
+    Locate { operation: Operation, checks: Option<RegisteredChecks>, json: bool },
 }
 
 // Finish every validation that does not require input before reading any bytes.
