@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.9](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.9). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.10](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.10). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 

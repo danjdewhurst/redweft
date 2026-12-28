@@ -225,7 +225,7 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 
 ### Inspect a POST form
 
-Use `redweft.FormBodies` from the workspace to keep a form’s HTML names in sync with `@http.form`. This excerpt uses one record for a [form and a JSON endpoint](../redweft/src/forms_tests.blood).
+Use `redweft.FormBodies` to keep HTML input names in sync with `@http.form`. The [form tutorial](form-example.md) runs a submission offline and tests a renamed field. This excerpt uses one record for a [form and a JSON endpoint](../redweft/src/forms_tests.blood).
 
 ```blood
 @derive(http.Query, std.Json, std.JsonSchema)

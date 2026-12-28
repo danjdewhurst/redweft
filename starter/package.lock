@@ -23,10 +23,10 @@ Lock {
     LockedDep {
       name: "redweft"
       url: "https://github.com/danjdewhurst/redweft.git"
-      version: "0.1.0-alpha.9"
-      ref: "refs/tags/v0.1.0-alpha.9"
-      commit: "c89ad6dd5aa860a1438d861275259f38c71d14af"
-      hash: "blake3:eb06a9ae7bf5c4a1c91347f9bd116dcddfbf49aade657e9f4632a5fc6ffc48a4"
+      version: "0.1.0-alpha.10"
+      ref: "refs/tags/v0.1.0-alpha.10"
+      commit: "24a2f40234e07a11cc76b7c75a3ae3d986b57d47"
+      hash: "blake3:a0135df7e132eb4cb712d56d48ecb2b3a785375f59a37b4eb223244a9c5d297f"
       path: "redweft"
       deps: ["http"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
