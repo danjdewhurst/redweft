@@ -61,8 +61,9 @@ class ApplicationTest(unittest.TestCase):
         self.assertEqual(set(doc), {"version", key})
         return doc[key]
 
-    def assert_body_error(self, args, code, *, exit_code=2, body=None):
-        stdin = self.unwritten_pipe() if body is None else None
+    def assert_body_error(self, args, code, *, exit_code=2, body=None, stdin=None):
+        if body is None and stdin is None:
+            stdin = self.unwritten_pipe()
         error = self.document(*args, exit_code=exit_code, body=body, stdin=stdin)
         self.assertEqual(error["code"], code)
         self.assertNotIn("sample-value", str(error))
@@ -293,7 +294,7 @@ class CliTest(ApplicationTest):
     def test_stdin_writes_use_fresh_editor_fixtures(self):
         original = self.document("request", "GET", "/issues")
         create = ("request", "POST", "/issues", "--body-stdin", "json")
-        draft = '{"request_id":"cli-7","title":"Fix café search"}'.encode()
+        draft = (ROOT / "examples/tracker/issue.json").read_bytes()
         created = self.document(*create, body=draft.ljust(8192))
         self.assertEqual((created["status"], created["body"]), (201, {"id": 3}))
         human = self.invoke(*create, body=draft)
@@ -337,12 +338,25 @@ class CliTest(ApplicationTest):
         self.assert_body_error(args, "body_too_large", body=oversized)
         self.assert_body_error(args, "invalid_body_encoding", body=b"sample-value\xff")
 
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_body_input_refuses_a_terminal_and_reports_io_failures(self):
+        args = ("request", "POST", "/issues", "--body-stdin", "json")
+        master, terminal = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, terminal)
+        self.assert_body_error(args, "stdin_required", stdin=terminal)
+        # A directory can be opened on POSIX but reading it as a stream fails.
+        directory = os.open(self.root, os.O_RDONLY)
+        self.addCleanup(os.close, directory)
+        self.assert_body_error(args, "stdin_read_failed", stdin=directory, exit_code=1)
+
     def test_only_valid_body_commands_read_stdin(self):
         request = ("request", "POST", "/issues", "--body-stdin")
         for args, code in [
             (request, "usage"),
             ((*request, "sample-value"), "usage"),
             ((*request, "json", "extra"), "usage"),
+            ((*request, "form", "--body-stdin", "json"), "usage"),
             (("match", "POST", "/issues", "--body-stdin", "json"), "usage"),
             (("request", "sample-value", "/issues", "--body-stdin", "json"), "invalid_method"),
         ]:

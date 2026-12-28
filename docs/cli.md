@@ -135,7 +135,7 @@ Use a local path with an optional query string. Blood checks syntax with the def
 
 ## Run a named example
 
-Use a named example to repeat a request with known inputs. The application supplies a local target and a fixture. The CLI takes the HTTP method from the declared operation. No request body goes into your shell history.
+Use a named example to repeat a request with known inputs. The application supplies a local target and a fixture. The CLI takes the HTTP method from the declared operation. No request body goes into your shell history. To vary the input without rebuilding, [send a request body from stdin](#send-json-or-a-form-from-stdin).
 
 After the [quick start](../README.md#quick-start), try the tracker’s editor fixture.
 
@@ -168,6 +168,44 @@ Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Metho
 Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. The CLI validates all example declarations before listing, running or verifying examples. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
 
 Listing never calls a fixture. The `example` command calls only the selected fixture. The router cannot check how the callback uses its arguments. Pass them through to `http.call`, provide fresh in-memory state and keep permission checks in the operation. Use synthetic data throughout. The `example` command prints the fixture response, which can include echoed inputs. Keep secrets out of names, targets, bodies and headers.
+
+## Send JSON or a form from stdin
+
+Build the tracker from this checkout with the [quick start](../README.md#quick-start). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
+
+```sh
+./build/redweft request POST /issues --body-stdin json --json \
+  < examples/tracker/issue.json
+printf '%s' 'request-id=demo-8&title=Focus+styles' | \
+  ./build/redweft request POST /board/issues --body-stdin form
+./build/redweft request GET /issues
+```
+
+The JSON request returns HTTP 201 with `{"id":3}` in `result.body`. The form returns HTTP 303. The last command still lists two issues. To try a failure, change `json` to `form` in the first command. The tracker returns HTTP 415. The CLI still exits 0 because it received a response.
+
+`--body-stdin` sets the request media type. `--json` selects the output format. The CLI passes UTF-8 text to the fixture unchanged, including a final newline. Use `printf '%s'` to avoid adding one to a form. The application decodes the body.
+
+Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. The tracker’s write routes have a smaller limit of 8,192 bytes and can return HTTP 413. Bad paths and methods that reach the application can return HTTP 404 or 405.
+
+Use synthetic inputs. Commands and URLs can appear in shell history. Responses can echo submitted values. Command diagnostics omit the body.
+
+### Connect a body fixture
+
+Register a separate callback on `redweft.Cli`. This [tracker example](../examples/tracker/src/main.blood) gives each call a fresh store, deterministic IDs and the same request checks as the HTTP process.
+
+```blood
+priv fn fixture(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        http.call(method, target, headers, body)
+    }
+}
+```
+
+Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Keep permission and size checks in the application. Blood’s in-memory `http.call` skips the server’s body limit.
+
+The ordinary `fixture` and `body_fixture` callbacks work independently. A missing callback gives `missing_fixture`. Only a valid body command with a configured callback can read stdin. It requires a syntactically valid local HTTP target. Matching and dispatch stay with the fixture.
+
+In Blood tests, use `cli.execute_with_input(args, bytes)` to supply the same bytes without host services. The method ignores the input on other commands. With `--body-stdin`, `cli.execute(args)` gives `stdin_required` after the other checks pass.
 
 ## Verify examples
 
@@ -235,6 +273,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
+| `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
 | `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |
 | `example NAME` | Same HTTP result as `request`. |
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
@@ -252,7 +291,9 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 0 | The command completed. A request or example can return HTTP 400, 404 or 500. Verification requires every selected example to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 1 | Verification has no examples or a check failed. | `no_examples`, `unexpected_status`, `unexpected_response` |
+| 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
+| 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Successful entries before a failure are omitted.
 
