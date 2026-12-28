@@ -1,0 +1,7 @@
+namespace desk.local
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, desk.RootLive, desk.Root.Http.App } {
+        redweft.serve_local()?
+    }
+}

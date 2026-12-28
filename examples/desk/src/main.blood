@@ -10,7 +10,7 @@ pub service Root {
     fn projects(mut r: http.At<Projects.Http.Routes>) -> http.Response
 }
 
-priv layer RootLive: Root {
+pub layer RootLive: Root {
     fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {
         provide { IssuesLive } { Issues.Http.handle(mut r) }
     }

@@ -58,7 +58,7 @@ class TrackerFixture(unittest.TestCase):
             self.assertEqual(rows.fetchall(), [(i,) for i in events])
 
     @contextmanager
-    def serve(self, role, *, crash=False):
+    def serve(self, role, *, stop=signal.SIGTERM):
         proc = subprocess.Popen([self.binary, "serve", self.db, role], **self.options)
         try:
             # A partial line must not block readline indefinitely.
@@ -78,17 +78,14 @@ class TrackerFixture(unittest.TestCase):
             yield
             self.assertIsNone(proc.poll(), "server exited before shutdown")
         finally:
-            if crash:
-                proc.kill()
-            else:
-                proc.terminate()
+            proc.send_signal(stop)
             try:
                 stdout, stderr = proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.communicate(timeout=5)
-                self.fail("server did not stop on SIGTERM")
-        self.assertEqual(proc.returncode, -signal.SIGKILL if crash else 0, stderr)
+                self.fail(f"server did not stop on {stop.name}")
+        self.assertEqual(proc.returncode, -signal.SIGKILL if stop == signal.SIGKILL else 0, stderr)
         self.assertEqual(stdout, b"")
         self.assertEqual(stderr, b"")
 
@@ -185,10 +182,16 @@ class TrackerTest(TrackerFixture):
             self.close_issue("/issues/3/close", 404)
         self.assert_store()
 
+    def test_keyboard_interrupt_stops_the_local_server_cleanly(self):
+        self.seed()
+        with self.serve("reader", stop=signal.SIGINT):
+            self.assertEqual(self.get(), ISSUES)
+        self.assert_store()
+
     def test_retry_after_restart(self):
         self.seed()
         closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
-        with self.serve("editor", crash=True):
+        with self.serve("editor", stop=signal.SIGKILL):
             self.assertEqual(self.close_issue(), {"id": 1, "changed": True})
             self.assert_store(closed, (1,))
         with self.serve("editor"):

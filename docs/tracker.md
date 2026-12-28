@@ -14,7 +14,7 @@ dir=$(mktemp -d)
 ./build/tracker serve "$dir/issues.sqlite" editor
 ```
 
-The last command prints a loopback URL with a free port. Leave the terminal open. Press Ctrl+C to stop the process. To restart, repeat only the last command. Use `reader` in place of `editor` to deny writes.
+The last command starts the [local server](cli.md#serve-the-same-routes-locally) and prints a loopback URL with a free port. Leave the terminal open. Press Ctrl+C to stop the process. To restart, repeat only the last command. Use `reader` in place of `editor` to deny writes.
 
 **Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
 

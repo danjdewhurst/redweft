@@ -67,6 +67,33 @@ Use the generated mount URL helper for `at`. Redweft checks each method, path an
 
 **Manual binding limit.** If two children have identical metadata, swapping their URL helpers can point inspection and a grant at the wrong child. Deriving `Bindings` removes that choice of URL helper.
 
+## Serve the same routes locally
+
+Use a separate entry point when you need a browser or an HTTP client. The [desk server](../examples/desk/src/local.blood) supplies the same layer and generated app as its [fixture](../examples/desk/src/main.blood).
+
+```blood
+namespace desk.local
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, desk.RootLive, desk.Root.Http.App } {
+        redweft.serve_local()?
+    }
+}
+```
+
+From this workspace, after the first fetch, run these commands.
+
+```sh
+blood build desk.local.main --dev --frozen -o ./build/desk-server
+./build/desk-server
+```
+
+Open `/api/issues/7` and `/api/projects/7` on the printed URL. Expect `issue-7` and `project-7`. The desk has no route at `/`. Press Ctrl+C to stop the process. The CLI remains available in a separate terminal.
+
+[`serve_local`](../redweft/src/local.blood) binds to `127.0.0.1` on a free port, writes the bound URL to stdout and drains on SIGINT or SIGTERM. It expects the printed host and port in `Host`. For methods other than GET, HEAD and OPTIONS, send the same `Origin` without a trailing slash. The helper sets `Cache-Control: no-store` on application responses.
+
+Use test data on a trusted machine. Any local program can send those headers. Check permissions inside the operation. The [tracker](tracker.md) supplies a role and an explicit store before it calls the same helper.
+
 ## Find a handler from a URL
 
 Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`. For example, `./build/desk match GET /api/projects/7` returns `projects.show`, the template `/api/projects/{id}` and the layer `desk.ProjectsLive`. Open it with `blood show desk.ProjectsLive`. Blood applications can call `api.lookup(.Get, "/api/projects/7")?` directly.
