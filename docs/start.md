@@ -94,6 +94,7 @@ blood --version
 blood pkg lock
 blood pkg fetch
 export BLOOD_OFFLINE=1
+blood pkg info redweft --frozen --json
 blood check --frozen
 blood lint --frozen
 blood test --frozen
@@ -104,6 +105,8 @@ blood build greet.main --frozen -o ./greet
 ./greet request GET '/hello?name=Ada'
 ./greet request GET '/hello' --json
 ```
+
+Check `version` and `source.tag` in the package information. The tag should be the version with a leading `v`. The `source.commit` field identifies the exact revision from the lock file.
 
 `match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter. Use `blood show greet.Handlers` to read the implementation.
 

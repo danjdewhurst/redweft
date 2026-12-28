@@ -32,6 +32,7 @@ def verify(root):
 
     output = []
     locked = None
+    installed = None
     for line in commands.splitlines():
         if line == "export BLOOD_OFFLINE=1":
             env["BLOOD_OFFLINE"] = "1"
@@ -51,8 +52,16 @@ def verify(root):
             env["BLOOD_PKG_CACHE"] = str(root / "empty-cache")
         if args[0] == "./greet":
             output.append(result)
+        if args[:4] == ["blood", "pkg", "info", "redweft"]:
+            installed = json.loads(result)
 
     assert locked and (project / "package.lock").read_bytes() == locked
+    assert installed and installed["source"]["kind"] == "git"
+    tag = installed["source"]["tag"]
+    assert tag == "v" + installed["version"]
+    assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
+    revision = installed["source"]["commit"]
+    assert revision and f'commit: "{revision}"'.encode() in locked
     routes, matched, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
