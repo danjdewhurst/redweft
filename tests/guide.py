@@ -40,12 +40,12 @@ def check_wrong_greeting(run, path, entry, binary, example, template):
 def check_preview_request(run, binary, command, key):
     if binary == "./cards":
         media, other, stale = "json", "form", 422
-        sample = '{"display-name":"Lea","greeting":"Hello"}'
-        greeting = "Hello, Lea!"
+        sample = '{"display-name":"Lea","greeting":"Hello","ending":""}'
+        greeting = "Hello, Lea"
     else:
         media, other, stale = "form", "json", 400
-        sample = "display-name=Lea+%26+Bo"
-        greeting = "Welcome, Lea & Bo!"
+        sample = "display-name=Lea+%26+Bo&formal=true"
+        greeting = "Dear Lea & Bo,"
 
     line, = command.splitlines()
     producer, pipe, consumer = line.partition(" | ")
@@ -65,17 +65,27 @@ def check_preview_request(run, binary, command, key):
     body = sample.replace("display-name", key)
     assert request(body, 200)["body"] == greeting
     request(body, 415, other)
-    padding = "+" if media == "form" else " "
-    request(body.ljust(256, padding), 200)
-    request(body.ljust(257, padding), 413)
-    request(body.ljust(65_536, padding), 413)
-    overflow = json.loads(run([*args, media, "--json"], exit_code=2, stdin=body.ljust(65_537, padding)))
+    # Pad the guest name, not the Boolean. JSON allows trailing whitespace.
+    base, padding = (body.split("&")[0], "+") if media == "form" else (body, " ")
+    request(base.ljust(256, padding), 200)
+    request(base.ljust(257, padding), 413)
+    request(base.ljust(65_536, padding), 413)
+    overflow = json.loads(run([*args, media, "--json"], exit_code=2, stdin=base.ljust(65_537, padding)))
     assert overflow["version"] == 1 and overflow["error"]["code"] == "body_too_large"
     if key == "recipient":
         request(sample, stale)
     if media == "form":
+        for suffix in ("", "&formal=false"):
+            assert request(base + suffix, 200)["body"] == "Welcome, Lea & Bo!"
+        request(base + "&formal=on", 400)
+        request(body + "&formal=false", 400)
         request(body + "&extra=x", 400)
     else:
+        card = {key: "Lea", "greeting": "Hello"}
+        for fields in (card, dict(card, ending=None)):
+            assert request(json.dumps(fields), 200)["body"] == "Hello, Lea!"
+        assert request(json.dumps(dict(card, ending="...")), 200)["body"] == "Hello, Lea..."
+        request(json.dumps(dict(card, ending=False)), 422)
         request(json.dumps({key: "Lea"}), 422)
 
 
@@ -100,6 +110,7 @@ def check_preview(run, project, guide, name):
                 output.append(result)
         if name == "cards":
             inspection, listing, reply, report = output
+            assert "field  ending  Option<str>  optional" in inspection
             assert listing == "welcome  cards.preview\n"
             check_verification(report, "welcome", "cards.preview")
             greeting = "Welcome, Ada!"
@@ -110,6 +121,8 @@ def check_preview(run, project, guide, name):
             assert '<form method="post" action="/preview">' in page
             assert '<label for="guest">Guest name</label>' in page
             assert f'<input id="guest" name="{key}" required' in page
+            assert '<input type="checkbox" name="formal" value="true"' in page
+            assert "field  formal  Option<bool>  optional" in inspection
             greeting = "Welcome, Ada & Sam!"
         assert f"field  {key}  str  required  member display_name" in inspection
         assert "max 256 bytes" in inspection
@@ -119,7 +132,7 @@ def check_preview(run, project, guide, name):
         error = json.loads(run([binary, "example", "absent", "--json"], exit_code=2))
         assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
     if name == "cards":
-        check_wrong_greeting(run, path, "greet.cards.main", binary, "welcome", "${input.greeting}, ${input.display_name}!")
+        check_wrong_greeting(run, path, "greet.cards.main", binary, "welcome", "${input.greeting}, ${input.display_name}$ending")
     else:
         check_wrong_greeting(run, path, "greet.forms.main", binary, "guests", "Welcome, ${input.display_name}!")
     path.unlink()
