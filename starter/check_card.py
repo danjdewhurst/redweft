@@ -23,6 +23,9 @@ class CardForm(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
+        # HTML keeps the first duplicate attribute. A dict would keep the last.
+        if tag in ("form", "input", "button") and len(attr) != len(attrs):
+            raise CardError("Remove duplicate attributes from the form and its controls.")
         if tag == "h1":
             self.in_heading = True
         if tag in ("base", "fieldset", "select", "textarea", "template") or "form" in attr:
@@ -39,8 +42,8 @@ class CardForm(HTMLParser):
             self.submit = True
         if tag != "input":
             return
-        if not self.in_form or len(attrs) != len(attr):
-            raise CardError("Check input ownership and duplicate attributes.")
+        if not self.in_form:
+            raise CardError("Place the input inside the card form.")
         kind = (attr.get("type") or "text").lower()
         if attr.get("id") == "name":
             if (self.key is not None or not attr.get("name") or kind != "text" or

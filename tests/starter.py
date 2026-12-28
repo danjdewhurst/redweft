@@ -18,19 +18,24 @@ from check_card import CardError, read_card
 
 
 def check_controls():
-    def form(controls):
-        return read_card(f'<form action="/" method="GET">{controls}<button type="submit">OK</button></form>')
+    def page(controls):
+        return f'<form action="/" method="GET">{controls}<button type="submit">OK</button></form>'
 
     field = '<input name="guest-label" id="name">'
     hidden = '<input type="hidden" name="guest-label" value="B &amp; C">'
-    assert form(field + hidden).target("A+") == "/?guest-label=A%2B&guest-label=B+%26+C"
-    assert form(hidden + field).target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
-    invalid_inputs = ['<input id="name">', field + field, field.replace("name=", "data-name=")]
+    assert read_card(page(field + hidden)).target("A+") == "/?guest-label=A%2B&guest-label=B+%26+C"
+    assert read_card(page(hidden + field)).target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
+    invalid_pages = [
+        page('<input id="name">'), page(field + field), page(field.replace("name=", "data-name=")),
+        page(field).replace("<form ", '<form method="post" '),
+        page(field).replace("<form ", '<form action="/wrong" '),
+        page(field).replace("<button ", '<button type="button" '),
+    ]
     for attribute in ("disabled", "readonly", 'form="other"', 'name="another"', 'type="hidden"'):
-        invalid_inputs.append(field.replace("<input ", f"<input {attribute} "))
-    for invalid in invalid_inputs:
+        invalid_pages.append(page(field.replace("<input ", f"<input {attribute} ")))
+    for invalid in invalid_pages:
         try:
-            form(invalid)
+            read_card(invalid)
         except CardError:
             continue
         raise AssertionError(invalid)
