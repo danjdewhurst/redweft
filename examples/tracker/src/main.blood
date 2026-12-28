@@ -106,6 +106,6 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 },
             ],
         }
-        cli.run()?
+        cli.run_in_project()?
     }
 }

@@ -133,6 +133,28 @@ Matching needs no fixture. It checks the HTTP target and uses Blood's router to 
 
 Use a local path with an optional query string. Blood checks syntax with the default HTTP/1.1 head limit and a synthetic `Host: localhost` header. Absolute URLs, fragments, `OPTIONS *` and CONNECT targets are outside this command's scope. Parameter parsing and authorization happen later. For example, `/api/projects/abc` matches `projects.show` but the fixture returns 404 because `abc` is not a `u64`. Use `request` to check the response.
 
+### Locate a layer in the current checkout
+
+Build the desk or tracker from this checkout. Run `locate` from the workspace root to find the file and the command to check an edit.
+
+```sh
+./build/desk locate GET /api/projects/7
+./build/desk locate --operation projects.show --json
+```
+
+Both commands point to `desk.ProjectsLive` in `examples/desk/src/projects.blood`. The JSON result includes the same `operation` as `match` or `inspect`, a workspace-relative `file` and a `verify_args` array. Pass those arguments to the same executable after rebuilding. A lookup does not run any checks or promise coverage. The desk has no checks for this operation, so verification returns `no_checks`.
+
+Try an operation with checks after the [quick start](../README.md#quick-start).
+
+```sh
+./build/redweft locate GET '/issues?state=closed'
+./build/redweft verify --all --operation issues.list --json
+```
+
+To enable this in your own CLI, call `cli.run_in_project()?` with `std.sys.Host` as in [desk](../examples/desk/src/main.blood). It needs `std.sys.Process` in addition to the environment and standard I/O providers. The regular `cli.run()?` and in-memory calls can still match and inspect routes without process access.
+
+Only `locate` runs `blood map --frozen --json` offline. It passes the declared layer symbol and keeps the request target out of compiler arguments. Install Blood and fetch locked dependencies first. The location identifies the file that contains the layer. A file move needs no rebuild. If the symbol changes, update its binding and rebuild. An unavailable compiler, stale symbol or ambiguous result gives `source_unavailable`. Local file paths stay out of OpenAPI and MCP.
+
 ## Run a named example
 
 Use a named example to repeat a request with known inputs. The application supplies a local target and a fixture. The CLI takes the HTTP method from the declared operation. No request body goes into your shell history. To vary the input without rebuilding, [send a request body from stdin](#send-json-or-a-form-from-stdin).
@@ -504,6 +526,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `routes` | Array of operations in declaration order. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
+| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | `operation`, `file` and `verify_args` in a project CLI. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
 | `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |
@@ -531,6 +554,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
+| 1 | The CLI could not resolve a unique handler layer in this checkout. | `source_unavailable` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 

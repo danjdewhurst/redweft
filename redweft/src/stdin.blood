@@ -17,15 +17,16 @@ priv struct BodyRequest {
 priv enum Command {
     Done(Output),
     Body(BodyRequest),
+    Locate { operation: Operation, json: bool },
 }
 
 // Finish every validation that does not require input before reading any bytes.
 // Keep 404 and 405 responses observable through the fixture, just like request.
-priv fn prepare_body(cli: Cli, method: http.Method, target: str, mode: str, json: bool) -> Command {
+priv fn prepare_body(cli: Cli, method: http.Method, target: str, mode: str, json: bool, help: str) -> Command {
     let headers = match mode {
         "json" => JSON_HEADER,
         "form" => FORM_HEADER,
-        _ => return .Done(failure(json, 2, "usage", HELP)),
+        _ => return .Done(failure(json, 2, "usage", help)),
     }
     if !valid_target(method, target) {
         return .Done(failure(json, 2, "invalid_target", INVALID_TARGET))
