@@ -51,6 +51,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Find routes without checks](cli.md#find-routes-without-checks), [diagnose a stale check](cli.md#follow-a-command-error) and [verify the tracker’s close form](cli.md#check-the-close-form) | alpha.25 |
 | [Report several field errors](cli.md#report-several-field-errors), [preview a postcard](../examples/postcards/README.md) and [check a handler across routes](cli.md#check-a-handler-across-routes) | alpha.26 |
 | [Reject stale query keys](cli.md#reject-stale-query-keys) and [bind typed MCP inputs](actions.md#bind-a-typed-tool) | alpha.27 |
+| [Run registered checks in Blood tests](cli.md#keep-a-fixture-check-as-a-test), [check typed JSON](cli.md#name-the-check-that-failed) and [report fixture IDs](cli.md#report-fixture-ids) | alpha.28 |
 
 ## Upgrade a standalone application
 
@@ -102,6 +103,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A failed named check has no `observed_count` | Use alpha.22 or later. Check that the failed expectation [supplies a counter](cli.md#report-a-count) and that it returned `.Some`. A missing count does not mean zero. |
+| A failed check shows a count but no IDs | With alpha.28 or later, supply [`fixture_ids`](cli.md#report-fixture-ids) in place of `observed_count`. Use only synthetic IDs that are safe to print. |
+| A Blood test prints only a verification error tag | Use [`assert_verified`](cli.md#keep-a-fixture-check-as-a-test) to print the failing check. Use `verify` to inspect the structured result. Both require alpha.28 or later. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
 | A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |
 | A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. |
@@ -115,4 +118,6 @@ Alpha.24 adds two fields to version 1. A `locate` result has `checks` with two l
 
 **Tracker links.** From alpha.27, the [board and JSON list](tracker.md#try-the-json-endpoints) return HTTP 400 for unknown query keys. For example, change `/issues?status=closed` to `/issues?state=closed`. Remove unrelated tracking parameters. Other applications opt in by selecting operations with `query_checks`.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.27 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Starter links.** The [starter in alpha.28](../starter/README.md#rename-a-form-field) returns a fresh form with HTTP 400 for an unknown card key. Enter a name to rebuild the link. Updating the package alone leaves an existing application’s query policy unchanged.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.28 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
