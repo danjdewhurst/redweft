@@ -73,6 +73,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Service](examples/tracker/src/issues.blood) | Declares the routes, their inputs and return values. Shared operations validate filters and check permissions. |
 | [Inspection](redweft/src/api.blood) | [Find an operation](docs/cli.md#find-a-handler-from-a-url) by ID, URL or route pattern. Read its handler, inputs and declared services from Blood’s generated contract and the application’s bindings. |
 | [Local requests](examples/tracker/src/main.blood) | Runs requests against two sample issues. Each example starts with fresh in-memory data. |
+| [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
 | [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. See how to [edit a record by ID](docs/actions.md#edit-a-record-by-id) through HTTP and MCP. |

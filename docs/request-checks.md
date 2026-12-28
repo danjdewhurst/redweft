@@ -2,7 +2,7 @@
 
 A browser posts `ticket=42&title=New`. An API client sends `{"request-id":"42","title":"New"}`. Both use the same Blood record. A form that sends the JSON key or an extra field should fail before the handler runs.
 
-Use `api.body_checks()` from this checkout. Packages through alpha.14 lack this method. The [tracker](../examples/tracker/src/requests.blood) uses it for both the HTTP process and [local requests from stdin](cli.md#send-json-or-a-form-from-stdin).
+Use `api.body_checks()` with [alpha.15 or later](versions.md#find-a-feature). The [tracker](../examples/tracker/src/requests.blood) uses it for both the HTTP process and [local requests from stdin](cli.md#send-json-or-a-form-from-stdin).
 
 ## Prepare one set of checks
 
