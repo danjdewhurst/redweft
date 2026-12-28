@@ -29,6 +29,13 @@ priv fn number_request(target: str) -> http.TestRes {
     }
 }
 
+test "a form submits the generated query key to the handler" {
+    let field = number_api().query_name("numbers.show", "page_size")?
+    assert field == "limit"
+    assert number_request("/numbers/7?$field=3").body_text()? == "7/3"
+    assert number_request("/numbers/7?page_size=3").body_text()? == "7"
+}
+
 test "decoded decimal inputs follow the Blood HTTP parser" {
     let op = number_api().routes()?[0]
     assert op.inputs[0].type_name == "u64"
