@@ -65,7 +65,7 @@ The first request returns HTTP 200. The second omits the required name and retur
 
 The [Blood test](src/main_tests.blood) runs the same two examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
 
-The last command runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
+`./build/greet verify --all --operation greetings.card --json` runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
 
 | `error.expectation` | What to check in the card |
 | --- | --- |
@@ -73,7 +73,7 @@ The last command runs the `card` example and any scenario that calls `greetings.
 | `input-name` | The input starts with `<input id="name" name="…"` and uses the declared query key. |
 | `plain-text-link` | The link starts with `<a href="…"` and uses the generated URL for the same name. |
 
-A failed check exits 1 even when the response is HTTP 200. For example, changing `HELLO` to `"Welcome,"` and rebuilding makes the last command report `escaped-greeting`. Use `./build/greet example card` to read the HTML. The single `hello` check reports the example name without `error.expectation`.
+A failed check exits 1 even when the response is HTTP 200. Try changing `HELLO` to `"Welcome,"`. The Blood test stops at `hello`, which has no named expectation. Rebuild the CLI and run `./build/greet verify card --json` to see `escaped-greeting` in `error.expectation`. Use `./build/greet example card` to read the HTML. Restore `HELLO` and rebuild when finished.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
 
