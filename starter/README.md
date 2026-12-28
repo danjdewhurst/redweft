@@ -6,7 +6,7 @@ This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lo
 
 ## Make a copy
 
-From the root of a fresh Redweft checkout, copy the starter to an unused directory beside the checkout. If you already have a copy, start in its directory and skip these two commands.
+From the root of a current Redweft checkout, copy the starter to an unused directory beside the checkout. If you already have a copy, skip these commands and check its version below.
 
 ```sh
 cp -R starter ../greet
@@ -15,10 +15,18 @@ cd ../greet
 
 ## Run the app
 
-Fetch the locked dependencies once with network access. Keep the lock file in your project. You can now build and test offline.
+Fetch the locked dependencies in your copy and check the Redweft version.
 
 ```sh
 blood pkg fetch
+blood pkg info redweft --frozen --json
+```
+
+The `--operation` option below needs alpha.12 or later. The starter in the alpha.12 release tag still pins alpha.11. If `version` shows an older package, [upgrade your copy](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.12/docs/versions.md#upgrade-a-standalone-application) before continuing.
+
+Keep the lock file in your project. You can now build and test offline.
+
+```sh
 export BLOOD_OFFLINE=1
 blood check --frozen
 blood lint --frozen
