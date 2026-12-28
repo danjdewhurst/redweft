@@ -1,6 +1,7 @@
-"""Build a fresh copy of the browser starter and follow a route edit over HTTP."""
+"""Follow a renamed route and a renamed form field in a fresh starter."""
 
 from contextlib import closing
+from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 import os
@@ -8,8 +9,26 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.parse import urlencode
 
 from server import HOST, running
+
+
+class CardForm(HTMLParser):
+    in_card = False
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "form" and attributes.get("action") == "/":
+            self.in_card = True
+            self.method = attributes["method"]
+            self.action = attributes["action"]
+        if self.in_card and tag == "input" and attributes.get("id") == "name":
+            self.key = attributes["name"]
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.in_card = False
 
 
 def verify(root):
@@ -29,7 +48,7 @@ def verify(root):
     def cli(*args, code=0):
         return json.loads(run("./build/greet", *args, "--json", code=code))
 
-    def exercise(path, missing):
+    def exercise(path, missing, key):
         for command in ("check", "lint", "test"):
             run("blood", command, "--frozen")
         run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
@@ -39,10 +58,16 @@ def verify(root):
         assert route["handler"] == "greet.Handlers" and route["path"] == path
         assert cli("match", "GET", missing, code=2)["error"]["code"] == "unknown_route"
 
+        field, = cli("match", "GET", "/")["result"]["inputs"]
+        assert field["name"] == key and field.get("parameter", key) == "name"
+        form = CardForm()
+        form.feed(cli("request", "GET", "/")["result"]["body"])
+        assert form.method == "get" and form.key == key
+        card = form.action + "?" + urlencode({form.key: "Ada & Lin"})
         target = path + "?name=Ada%20%26%20Lin"
-        card = "/?name=Ada+%26+Lin"
+        stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
         with running(["./build/web"], app) as (port, _):
-            for url, status in [(card, 200), (target, 200), (path, 400), (missing, 404)]:
+            for url, status in [(card, 200), (target, 200), (path, 400), (missing, 404), (stale, 200)]:
                 fixture = cli("request", "GET", url)["result"]
                 with closing(HTTPConnection(HOST, port, timeout=5)) as client:
                     client.request("GET", url)
@@ -51,6 +76,8 @@ def verify(root):
                     assert reply.status == status == fixture["status"]
                     if url == card:
                         assert f'href="{target}"' in body and "Ada &amp; Lin!" in body
+                    if url == stale:
+                        assert "world!" in body and "Ada!" not in body
                     if url == target:
                         assert body == "Hello, Ada & Lin!"
                     if url == path:
@@ -64,11 +91,15 @@ def verify(root):
         assert (app / "package.lock").read_bytes() == locked
     env["BLOOD_OFFLINE"] = "1"
     run("blood", "pkg", "fetch", "--offline", "--frozen")
-    exercise("/hello", "/welcome")
+    exercise("/hello", "/welcome", "name")
     for filename in ("main.blood", "main_tests.blood"):
         file = app / "src" / filename
         file.write_text(file.read_text().replace("/hello", "/welcome"))
-    exercise("/welcome", "/hello")
+    service = app / "src/main.blood"
+    declaration = '@http.get(path: "/")'
+    alias = '@http.query_params(name: "display-name")'
+    service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
+    exercise("/welcome", "/hello", "display-name")
 
 
 if __name__ == "__main__":
