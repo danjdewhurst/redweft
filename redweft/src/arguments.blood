@@ -1,8 +1,20 @@
 namespace redweft
 
-priv fn argument_schema(kind: ArgumentKind) -> std.json.Value {
+priv fn accepts_null(arg: Argument) -> bool {
+    arg.location == "body" && !arg.required
+}
+
+priv fn argument_schema(kind: ArgumentKind, nullable: bool = false) -> std.json.Value {
     let schema = std.json.object()
-    schema.push("type", .Str(if kind is .Boolean { "boolean" } else { "string" }))
+    let scalar = if kind is .Boolean { "boolean" } else { "string" }
+    if nullable {
+        let types = std.buf.new<std.json.Value>()
+        types.push(.Str(scalar))
+        types.push(.Str("null"))
+        schema.push("type", .List(types))
+    } else {
+        schema.push("type", .Str(scalar))
+    }
     if kind is .Unsigned64 {
         schema.push("pattern", .Str("^[+]?[0-9]+$"))
         schema.push("description", .Str("Decimal digits from 0 through ${std.u64.MAX}. A leading plus sign and leading zeros are allowed."))
@@ -20,13 +32,16 @@ priv fn object_schema(action: Action, body_only: bool) -> std.json.Value {
     let required = std.buf.new<std.json.Value>()
     for argument in action.arguments {
         if body_only && argument.location != "body" { continue }
-        properties.push(argument.name, argument_schema(argument.kind))
+        properties.push(argument.name, argument_schema(argument.kind, accepts_null(argument)))
         if argument.required { required.push(.Str(argument.name.clone())) }
     }
     let schema = std.json.object()
     schema.push("type", .Str("object"))
     schema.push("properties", std.json.ObjectBuilder.finish(move properties))
-    schema.push("required", .List(required))
+    // Match Blood's JSON record schema without changing existing query-only tools.
+    if required.len() > 0 || !action.arguments.any({ arg => arg.location == "body" }) {
+        schema.push("required", .List(required))
+    }
     schema.push("additionalProperties", .Bool(false))
     std.json.ObjectBuilder.finish(move schema)
 }
@@ -35,17 +50,24 @@ priv fn bad_arguments(message: str) -> Diagnostic {
     Diagnostic { code: "invalid_arguments", message: message.clone() }
 }
 
-/// Preserve omissions and return booleans as the HTTP spellings "true" and "false".
+/// Normalize null optional JSON fields to omissions. Booleans use "true" and "false".
 /// The operation validates domain values.
 pub fn Action.decode_arguments(action: Action, value: std.json.Value) -> Map<str, str> fails { Diagnostic } {
     let .Object { keys, values } = value else { fail bad_arguments("Expected an argument object.") }
     let args = Map.new<str, str>()
+    // Only null fields need separate tracking. The result already holds the other keys.
+    let nulls: Vec<u64> = []
     for index in 0..keys.len() {
         let key = keys[index]
         let position = action.arguments.find_index({ arg => arg.name == key }) ??
             fail bad_arguments("Use only declared arguments.")
-        if args.contains(key) { fail bad_arguments("Supply $key only once.") }
-        let kind = action.arguments[position].kind
+        if args.contains(key) || nulls.any({ seen => seen == position }) { fail bad_arguments("Supply $key only once.") }
+        let argument = action.arguments[position]
+        if values[index] is .Null && accepts_null(argument) {
+            nulls.push(position)
+            continue
+        }
+        let kind = argument.kind
         let text = if kind is .Boolean {
             let flag = values[index].as_bool() ?? fail bad_arguments("Expected a boolean for $key.")
             if flag { "true" } else { "false" }

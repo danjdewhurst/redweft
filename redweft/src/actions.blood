@@ -93,6 +93,7 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
             if value.max_bytes is .Some(limit) {
                 let smallest = std.json.object()
                 for key in value.fields {
+                    if !key.required { continue }
                     // JSON true needs one byte less than false.
                     smallest.push(key.name, if key.type_name == "bool" { .Bool(true) } else { .Str("") })
                 }
@@ -108,8 +109,8 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                 if !names.insert(key.name.clone()) {
                     fail Diagnostic { code: "unsupported_input", message: "Use distinct argument names for ${op.id}. Check ${key.name}." }
                 }
-                let kind: ArgumentKind = if key.type_name == "bool" { .Boolean } else { .Text }
-                arguments.push(Argument { name: key.name.clone(), location: "body", required: true, kind })
+                let kind: ArgumentKind = if key.type_name == "bool" || key.type_name == "Option<bool>" { .Boolean } else { .Text }
+                arguments.push(Argument { name: key.name.clone(), location: "body", required: key.required, kind })
             }
             continue
         }

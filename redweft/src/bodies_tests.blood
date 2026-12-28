@@ -179,6 +179,9 @@ test "stale or ambiguous JSON body bindings fail before inspection and publicati
         [JsonBody { parameter: "old", ..entry.clone() }],
         [JsonBody { record: "Old", ..entry.clone() }],
         [JsonBody { fields: [], ..entry.clone() }],
+        [JsonBody { fields: [JsonField { required: false, ..field.clone() }], ..entry.clone() }],
+        [JsonBody { fields: [JsonField { type_name: "Option<str>", ..field.clone() }], ..entry.clone() }],
+        [JsonBody { fields: [JsonField { type_name: "Option<u64>", required: false, ..field.clone() }], ..entry.clone() }],
         [JsonBody { fields: [field.clone(), field.clone()], ..entry.clone() }],
         [entry.clone(), entry.clone()],
     ]
