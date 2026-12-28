@@ -28,7 +28,7 @@ priv fn prepare() -> redweft.BodyChecks fails { redweft.Diagnostic } {
 
 Prepare the checks once when you set up the service. Use the same service for the bindings, contract and generated app. Rebuild the checks after changing the service.
 
-Preparation validates the whole route table. Each JSON or form parameter needs a direct record binding with required fields. Use alpha.18 or later for Boolean fields in [forms](cli.md#inspect-a-post-form) and [JSON](actions.md#describe-a-json-request-body). Earlier versions of the layer support strings only. Blood decodes the values after the layer checks the request.
+Preparation validates the whole route table. Each JSON or form parameter needs a direct record binding. Use alpha.18 or later for required Boolean fields in [forms](cli.md#inspect-a-post-form) and [JSON](actions.md#describe-a-json-request-body). Build from this checkout for [optional form fields](cli.md#read-a-checkbox). Blood decodes the values after the layer checks the request.
 
 A missing binding, raw body parameter or streamed record gives `unsupported_input`. Ordinary route inspection still works without bindings. If preparation fails, report the diagnostic and stop setup.
 
@@ -43,7 +43,7 @@ For custom HTML or JSON errors, use `checks.select(req)` in your own layer as th
 1. `WrongRoute` (500). The method and matched pattern must still belong to this record. Reusing a check on another route is a programming error.
 2. `TooLarge` (413). The body must fit the smaller of the declared byte limits. If neither the route nor its buffer sets a limit, this step imposes none. Set `max_body` on the route to apply a cap in `http.call` too. The server may reject a large request earlier.
 3. `UnsupportedMedia` (415). Send one `Content-Type` header. Use `application/json` or `application/x-www-form-urlencoded`. Matching ignores case and parameters after a semicolon. Repeated headers and comma-separated values fail.
-4. `InvalidForm` (400). Each decoded form key must appear exactly once. Missing, extra, repeated or malformed keys fail. Blood decodes the record after these checks, including JSON field validation.
+4. `InvalidForm` (400). Send each required form key once and each optional key at most once. Unknown, repeated or malformed keys fail. If all fields are optional, an empty form body with the correct media type passes.
 
 You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` to choose an error response. Use `field.name` for the wire name. Keep caller values out of diagnostics.
 

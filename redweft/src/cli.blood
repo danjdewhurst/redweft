@@ -109,7 +109,8 @@ priv fn describe(op: Operation) -> str {
         if field.parameter is .Some(name) { text.push("  parameter $name") }
         if field.max_bytes is .Some(limit) { text.push("  max $limit bytes") }
         for key in field.fields {
-            text.push("\n  field  ${key.name}  ${key.type_name}  required")
+            let presence = if key.required { "required" } else { "optional" }
+            text.push("\n  field  ${key.name}  ${key.type_name}  $presence")
             if key.member != key.name { text.push("  member ${key.member}") }
         }
     }

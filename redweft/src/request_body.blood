@@ -86,16 +86,16 @@ priv fn has_media(req: http.Request, expected: str) -> bool {
 priv fn valid_form(body: RequestBody, req: http.Request) -> bool {
     let raw = std.bytes.to_str(req.body_bytes()) ?? return false
     let pairs = http.parse_query_pairs(raw) ?? return false
-    if pairs.len() != body.fields.len() { return false }
+    if pairs.len() > body.fields.len() { return false }
     let names = Set.new<str>()
     for field in body.fields { names.insert(field.name.clone()) }
     for (name, _) in pairs {
         if !names.remove(name) { return false }
     }
-    true
+    names.is_empty() || !(body.fields.any { field => field.required && names.contains(field.name) })
 }
 
-/// Enforce the declared byte cap, one matching media type and exact form keys.
+/// Enforce the declared byte cap, one matching media type and the declared form keys.
 /// The application controls authorization. Blood still decodes the record.
 pub fn RequestBody.check(body: RequestBody, req: http.Request) fails { BodyProblem } {
     if !applies(body, req) { fail BodyProblem.WrongRoute }
