@@ -130,8 +130,12 @@ priv fn unknown_operation(json: bool) -> Output {
 priv fn describe(op: Operation) -> str {
     let text = "${op.id}  ${op.method} ${op.path}\n${op.summary}\nHandler  ${op.handler}"
     for field in op.inputs {
-        let required = if field.required { "required" } else { "optional" }
-        text.push("\n${field.location}  ${field.name}  ${field.type_name}  $required")
+        if field.location == "query" && !field.fields.is_empty() {
+            text.push("\nquery record  ${field.name}  ${field.type_name}")
+        } else {
+            let required = if field.required { "required" } else { "optional" }
+            text.push("\n${field.location}  ${field.name}  ${field.type_name}  $required")
+        }
         if field.parameter is .Some(name) { text.push("  parameter $name") }
         if field.max_bytes is .Some(limit) { text.push("  max $limit bytes") }
         for key in field.fields {

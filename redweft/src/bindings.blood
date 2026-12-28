@@ -19,6 +19,8 @@ pub struct Binding {
     /// Use the child's derives, including when this mount overrides its scope.
     pub json_bodies: Vec<JsonBody> = [],
     pub form_bodies: Vec<FormBody> = [],
+    /// Optional local URL keys from the service's query_records().
+    pub query_records: Vec<QueryRecord> = [],
     /// Opt in to success schemas on this mount's granted actions.
     pub json_responses: Vec<JsonResponse> = [],
 }
@@ -31,7 +33,7 @@ pub fn child_binding<R: http.ApiTable>(name: str, base: str, binding: Binding) -
         contract: http.ApiContract { name: name.clone(), endpoints: rows },
         handler: binding.handler.clone(), scope: binding.scope.clone(), effects: binding.effects.clone(),
         json_bodies: binding.json_bodies.clone(), form_bodies: binding.form_bodies.clone(),
-        json_responses: binding.json_responses.clone(),
+        query_records: binding.query_records.clone(), json_responses: binding.json_responses.clone(),
         at: { path => path.clone() },
     }
 }

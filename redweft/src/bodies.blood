@@ -18,7 +18,24 @@ pub trait JsonBodies {}
 )
 pub trait FormBodies {}
 
-/// A string or Boolean in a JSON or form record. Clients see the wire name.
+/// Derive the keys of explicit @http.query_struct parameters alongside http.Api.
+@deriver(
+    derive_query_records,
+    attr_owner: http.Query,
+    outputs: ["fn {T}.query_records"],
+    uses: [http.query_struct, std.Vec, QueryRecord, JsonField],
+)
+pub trait QueryRecords {}
+
+/// The record is one parameter in the contract. Only its members are URL keys.
+pub struct QueryRecord {
+    pub operation: str,
+    pub parameter: str,
+    pub record: str,
+    pub fields: Vec<JsonField>,
+}
+
+/// A string or Boolean in a JSON, form or query record. Clients see the wire name.
 @derive(std.Json)
 pub struct JsonField {
     pub name: str,
@@ -55,8 +72,8 @@ priv fn invalid_body(operation: str, parameter: str, kind: str) -> Diagnostic {
 }
 
 priv fn bind_records(api: Api, mut table: RouteTable, owner: Option<u64>,
-    json: Vec<JsonBody>, forms: Vec<FormBody>) fails { Diagnostic } {
-    if json.is_empty() && forms.is_empty() { return }
+    json: Vec<JsonBody>, forms: Vec<FormBody>, queries: Vec<QueryRecord>) fails { Diagnostic } {
+    if json.is_empty() && forms.is_empty() && queries.is_empty() { return }
     let child: Option<ChildRows> = if owner is .Some(index) {
         .Some(child_rows(api.mounts[index], table)?)
     } else { .None }
@@ -71,6 +88,11 @@ priv fn bind_records(api: Api, mut table: RouteTable, owner: Option<u64>,
         let row = binding_row(table, child, body.operation)
             ?? fail missing_binding(child, body.operation, invalid_body(body.operation, body.parameter, "form"))
         bind_body(api.contract.endpoints[row], mut table.operations[row], .Form, body.parameter, body.record, body.fields)?
+    }
+    for query in queries {
+        let row = binding_row(table, child, query.operation)
+            ?? fail missing_binding(child, query.operation, invalid_query_record(query.operation, query.parameter))
+        bind_query(api.contract.endpoints[row], mut table.operations[row], query)?
     }
 }
 
@@ -88,9 +110,14 @@ priv fn bind_body(endpoint: http.EndpointContract, mut operation: Operation, loc
     let param = endpoint.params[index]
     if !param.required || param.wildcard ||
         param.name != parameter || param.wire_name != param.name || param.type_name != record ||
-        !operation.inputs[index].fields.is_empty() || fields.is_empty() {
+        !operation.inputs[index].fields.is_empty() || !valid_record_fields(fields) {
         fail invalid_body(operation.id, parameter, kind)
     }
+    operation.inputs[index].fields = fields.clone()
+}
+
+priv fn valid_record_fields(fields: Vec<JsonField>) -> bool {
+    if fields.is_empty() { return false }
     let members = Set.new<str>()
     let names = Set.new<str>()
     for key in fields {
@@ -101,36 +128,40 @@ priv fn bind_body(endpoint: http.EndpointContract, mut operation: Operation, loc
         }
         if key.name.is_empty() || key.member.is_empty() || !supported ||
             !members.insert(key.member.clone()) || !names.insert(key.name.clone()) {
-            fail invalid_body(operation.id, parameter, kind)
+            return false
         }
     }
-    operation.inputs[index].fields = fields.clone()
+    true
 }
 
-priv fn body_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.Def, form: bool) -> std.meta.Expr fails { std.meta.Refused } {
+priv enum RecordSource { Json, Form, Query }
+
+priv fn record_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.Def, source: RecordSource)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let kind = match source { .Json => "JSON", .Form => "form", .Query => "query" }
+    let url_encoded = !(source is .Json)
     let record = std.meta.def_info(s, def)
     let header = std.meta.def_attrs(s, def)
     let .Struct { fields, .. } = record.shape else {
-        fail std.meta.Refused { field: record.name.clone(), reason: if form { "Use a form record." } else { "Use a JSON object." } }
+        fail std.meta.Refused { field: record.name.clone(), reason: if url_encoded { "Use a $kind record." } else { "Use a JSON object." } }
     }
-    if form {
+    if url_encoded {
         if fields.is_empty() || !header.is_empty() {
-            fail std.meta.Refused { field: record.name.clone(), reason: "Use a nonempty form record without header options." }
+            fail std.meta.Refused { field: record.name.clone(), reason: "Use a nonempty $kind record without header options." }
         }
     } else if fields.is_empty() || !std.meta.attr_bool(header, "deny_unknown_fields")? || header.len() != 1 {
         fail std.meta.Refused { field: record.name.clone(), reason: "Use a nonempty record with @std.Json(deny_unknown_fields) and no other JSON header options." }
     }
     let ty = std.meta.declared_use(s, "redweft.JsonField")?
     let items: Vec<std.meta.ListItem> = []
-    let rename = if form { "name" } else { "rename" }
-    let kind = if form { "form" } else { "JSON" }
+    let rename = if url_encoded { "name" } else { "rename" }
     for f in fields {
         let inner = std.meta.instance_item(s, f.ty, "std.Option")
         let field_type = std.meta.ty_node(s, inner ?? f.ty)
         if (!(field_type is .Str) && !(field_type is .Bool)) ||
             f.private || !(f.default is .Required) || f.refined is .Some ||
             (f.attrs.any { a => a.key != rename }) {
-            let alias = if form { "@http.Query(name: ...)" } else { "@std.Json(rename: ...)" }
+            let alias = if url_encoded { "@http.Query(name: ...)" } else { "@std.Json(rename: ...)" }
             fail std.meta.Refused { field: f.name.clone(), reason:
                 "Use a public str, bool, Option<str> or Option<bool> field without a default. Only $alias is supported." }
         }
@@ -152,19 +183,21 @@ priv fn body_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.D
     std.meta.push_expr(mut b, .List { items, clause: .None })
 }
 
-priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
-    let kind = if form { "form" } else { "JSON" }
-    let method = if form { "form_bodies" } else { "json_bodies" }
-    let derive = if form { "FormBodies" } else { "JsonBodies" }
+priv fn record_plan(s: std.meta.Schema, source: RecordSource) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let (kind, method, derive, attr_name, binding) = match source {
+        .Json => ("JSON body", "json_bodies", "JsonBodies", "http.body", "redweft.JsonBody"),
+        .Form => ("form body", "form_bodies", "FormBodies", "http.form", "redweft.FormBody"),
+        .Query => ("query", "query_records", "QueryRecords", "http.query_struct", "redweft.QueryRecord"),
+    }
     let info = std.meta.def_info(s, s.target)
     let .Service { ops, .. } = info.shape else {
         fail std.meta.Refused { field: "", reason: "Apply $derive to an HTTP service." }
     }
-    let attr = std.meta.declared_use(s, if form { "http.form" } else { "http.body" })?
-    let body = std.meta.declared_use(s, if form { "redweft.FormBody" } else { "redweft.JsonBody" })?
+    let attr = std.meta.declared_use(s, attr_name)?
+    let record_type = std.meta.declared_use(s, binding)?
     let list = std.meta.declared_use(s, "std.Vec")?
     let b = std.meta.builder(s)
-    let item = std.meta.push_ty(mut b, .Named { def: body, args: [] })
+    let item = std.meta.push_ty(mut b, .Named { def: record_type, args: [] })
     let result = std.meta.push_ty(mut b, .Named { def: list, args: [item] })
     let entries: Vec<std.meta.ListItem> = []
     for op in ops {
@@ -172,17 +205,17 @@ priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails {
             if a.by.id != attr.id { continue }
             for arg in a.args {
                 let param = op.sig.params.find({ p => p.name == arg.key }) ??
-                    fail std.meta.Refused { field: op.sig.name.clone(), reason: "Check the $kind body parameter name." }
+                    fail std.meta.Refused { field: op.sig.name.clone(), reason: "Check the $kind parameter name." }
                 let .Named { def, args } = std.meta.ty_node(s, param.ty) else {
-                    fail std.meta.Refused { field: param.name.clone(), reason: "Use a record for this $kind body." }
+                    fail std.meta.Refused { field: param.name.clone(), reason: "Use a record for this $kind." }
                 }
                 // Blood includes type arguments in the HTTP contract, even if
                 // the record's fields never refer to the type parameter.
                 let model = std.meta.def_info(s, def)
                 if !args.is_empty() || !model.type_args.is_empty() {
-                    fail std.meta.Refused { field: param.name.clone(), reason: "Use a non-generic $kind body record." }
+                    fail std.meta.Refused { field: param.name.clone(), reason: "Use a non-generic $kind record." }
                 }
-                let fields = body_fields(s, mut b, def, form)?
+                let fields = record_fields(s, mut b, def, source)?
                 let id = std.meta.str_lit(mut b, "${std.text.ascii_lower_str(info.name)}.${op.sig.name}")
                 let parameter = std.meta.str_lit(mut b, param.name)
                 let record = std.meta.str_lit(mut b, model.name)
@@ -192,7 +225,7 @@ priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails {
                     std.meta.FieldInit { name: "record", value: record },
                     std.meta.FieldInit { name: "fields", value: fields },
                 ]
-                if !form {
+                if source is .Json {
                     let sole_input = std.meta.bool_lit(mut b, op.sig.params.len() == 1)
                     values.push(std.meta.FieldInit { name: "sole_input", value: sole_input })
                     if op.sig.params.len() == 2 {
@@ -201,7 +234,7 @@ priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails {
                         values.push(std.meta.FieldInit { name: "other_parameter", value: name })
                     }
                 }
-                let value = std.meta.push_expr(mut b, .StructInit { ty: body, type_args: [], fields: values })
+                let value = std.meta.push_expr(mut b, .StructInit { ty: record_type, type_args: [], fields: values })
                 entries.push(.Value { expr: value })
             }
         }
@@ -217,13 +250,19 @@ priv fn body_plan(s: std.meta.Schema, form: bool) -> std.meta.DerivePlan fails {
 }
 
 pub fn derive_bodies(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { body_plan(s, false)? } catch {
+    try { record_plan(s, .Json)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+pub fn derive_query_records(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { record_plan(s, .Query)? } catch {
         std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
     }
 }
 
 pub fn derive_forms(s: std.meta.Schema) -> std.meta.DerivePlan {
-    try { body_plan(s, true)? } catch {
+    try { record_plan(s, .Form)? } catch {
         std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
     }
 }

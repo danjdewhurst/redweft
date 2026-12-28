@@ -1,0 +1,187 @@
+namespace redweft
+
+@derive(http.Query)
+priv struct ProductFilter {
+    @http.Query(name: "q")
+    pub term: Option<str>,
+    pub available: Option<bool>,
+}
+
+@derive(http.Api, QueryRecords)
+priv service Products {
+    @http.get(path: "/products", public: true)
+    @http.query_struct(filter)
+    @http.query_params(page: "p")
+    fn list(filter: ProductFilter, page: Option<str>) -> str
+
+    @http.get(path: "/count")
+    @http.query_struct(filter)
+    fn count(filter: ProductFilter) -> str
+}
+
+priv fn products_api() -> Api {
+    Api {
+        contract: Products.Http.contract(), handler: "redweft.ProductHandlers",
+        query_records: Products.query_records(),
+    }
+}
+
+test "a query record exposes the keys accepted by both routes" {
+    let api = products_api()
+    let selected = api.lookup(.Get, "/products?q=sky&available=true")?
+    let input = selected.inputs[0]
+    assert input.location == "query" && input.name == "filter" && input.fields.len() == 2
+    assert input.fields[0].name == "q" && input.fields[0].member == "term"
+    assert input.fields[1].type_name == "Option<bool>" && !input.fields[1].required
+    assert selected.query_member_name("filter", "term")? == "q"
+    assert api.query_member_name("products.count", "filter", "term")? == "q"
+    assert api.query_name("products.list", "page")? == "p"
+    assert (try api.query_name("products.list", "filter")) is .Err
+    assert (try selected.query_member_name("page", "term")) is .Err
+    assert (try selected.query_member_name("filter", "q")) is .Err
+    assert (try selected.form_name("term")) is .Err
+}
+
+priv layer ProductHandlers: Products {
+    fn list(filter: ProductFilter, page: Option<str>) -> str {
+        let term = filter.term ?? "all"
+        let state = if filter.available == .Some(true) { "in" } else { "any" }
+        let number = page ?? "1"
+        "$term/$state/$number"
+    }
+    fn count(filter: ProductFilter) -> str { filter.term.clone() ?? "all" }
+}
+
+test "query checks accept generated URLs and reject stale member names on selected routes" {
+    let api = products_api()
+    let checks = api.query_checks(["products.list"])?
+    let input = ProductFilter { term: .Some("red & blue"), available: .Some(true) }
+    let url = Products.Http.Url {}
+    let target = url.list(input, .Some("2"))
+    assert target.contains("q=") && !target.contains("term=")
+    provide { ProductHandlers, Products.Http.App, CheckedQueries(checks) } {
+        assert http.call(.Get, target).body is .Text("red & blue/in/2")
+        assert http.call(.Get, "/products?%71=red&available=true&p=3").body is .Text("red/in/3")
+        assert http.call(.Get, "/products").body is .Text("all/any/1")
+        assert http.call(.Get, "/products?filter=red").status == 400
+        assert http.call(.Get, "/products?term=red").status == 400
+        assert http.call(.Get, "/products?q=red&q=blue").status == 400
+        assert http.call(.Get, "/products?available=bad").status == 400
+        assert http.call(.Head, "/products?q=red").status == 200
+        assert http.call(.Head, "/products?term=red").status == 400
+        assert http.call(.Get, "/count?term=red").body is .Text("all")
+        assert http.call(.Get, url.count(input)).body is .Text("red & blue")
+    }
+}
+
+test "local query inspection describes a record without publishing it" {
+    let api = products_api()
+    let cli = Cli { api: api.clone() }
+    let info = cli.execute(["inspect", "products.list"])
+    assert info.exit == 0 && info.stdout.contains("query record  filter  ProductFilter")
+    assert info.stdout.contains("field  q  Option<str>  optional  member term")
+    assert info.stdout.contains("query  p  Option<str>  optional  parameter page")
+    let item = cli.execute(["inspect", "products.list", "--json"])
+    assert item.exit == 0 && item.stdout == cli.execute(["match", "GET", "/products?q=red", "--json"]).stdout
+    assert !item.stdout.contains("q=red")
+    assert api.catalog([])?.actions.is_empty()
+    let .Err(problem) = try api.catalog(["products.list"]) else { fail std.NotFound {} }
+    assert problem.code == "unsupported_input"
+}
+
+@derive(http.Api, Bindings)
+priv service Stores {
+    @http.mount(path: "/a")
+    fn first(mut r: http.At<Products.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/b")
+    fn second(mut r: http.At<Products.Http.Routes>) -> http.Response
+}
+
+priv layer StoreHandlers: Stores {
+    fn first(mut r: http.At<Products.Http.Routes>) -> http.Response {
+        provide { ProductHandlers } { Products.Http.handle(mut r) }
+    }
+    fn second(mut r: http.At<Products.Http.Routes>) -> http.Response {
+        provide { ProductHandlers } { Products.Http.handle(mut r) }
+    }
+}
+
+test "query record metadata follows its child through a scope change" {
+    let api = Api {
+        contract: Stores.Http.contract(), handler: "redweft.StoreHandlers",
+        mounts: Stores.Mounts {
+            first: Binding { handler: "redweft.ProductHandlers" },
+            second: Binding {
+                scope: .Some("sale"), handler: "redweft.ProductHandlers", query_records: Products.query_records(),
+            },
+        }.bind(),
+    }
+    assert api.lookup(.Get, "/b/products")?.id == "sale.list"
+    assert api.query_member_name("sale.count", "filter", "term")? == "q"
+    assert (try api.query_member_name("products.count", "filter", "term")) is .Err
+    assert (try api.query_checks(["products.list"])) is .Err
+    let checks = api.query_checks(["sale.list", "sale.count"])?
+    provide { StoreHandlers, Stores.Http.App, CheckedQueries(checks) } {
+        assert http.call(.Get, "/a/products?term=red").status == 200
+        assert http.call(.Get, "/b/products?term=red").status == 400
+        assert http.call(.Get, "/b/count?term=red").status == 400
+        assert http.call(.Get, "/b/products?q=red").body is .Text("red/any/1")
+    }
+}
+
+@derive(http.Query)
+priv struct Shelf {
+    @http.Query(name: "section")
+    pub group: str,
+    pub visible: bool,
+}
+
+@derive(http.Api, QueryRecords)
+priv service Sections {
+    @http.get(path: "/browse")
+    @http.query_struct(shelf, filter)
+    fn browse(shelf: Shelf, filter: ProductFilter) -> str
+}
+
+test "query records distinguish required members from optional values and reject overlapping keys" {
+    let records = Sections.query_records()
+    let api = Api {
+        contract: Sections.Http.contract(), handler: "redweft.SectionsLive", query_records: records.clone(),
+    }
+    let op = api.operation("sections.browse")?
+    assert op.query_member_name("shelf", "group")? == "section"
+    assert op.query_member_name("filter", "term")? == "q"
+    assert op.inputs[0].fields[0].required && op.inputs[0].fields[1].required
+    assert op.inputs[0].fields[1].type_name == "bool"
+    let _ = api.query_checks(["sections.browse"])?
+    let partial = Api { query_records: [records[0].clone()], ..api.clone() }
+    assert partial.operation("sections.browse")?.inputs[1].fields.is_empty()
+    assert (try partial.query_checks(["sections.browse"])) is .Err
+    let repeated = QueryRecord {
+        fields: [JsonField { name: "section", ..records[1].fields[0].clone() }], ..records[1].clone()
+    }
+    let invalid = Api { query_records: [records[0].clone(), repeated], ..api }
+    let .Err(error) = try invalid.routes() else { fail std.NotFound {} }
+    assert error.code == "invalid_query_record"
+}
+
+test "query records reject stale or ambiguous bindings before inspection" {
+    let record = Products.query_records()[0]
+    let term = record.fields[0]
+    let conflicts: Vec<Vec<QueryRecord>> = [
+        [record.clone(), record.clone()],
+        [QueryRecord { operation: "products.deleted", ..record.clone() }],
+        [QueryRecord { parameter: "renamed", ..record.clone() }],
+        [QueryRecord { parameter: "page", record: "Option<str>", ..record.clone() }],
+        [QueryRecord { record: "Different", ..record.clone() }],
+        [QueryRecord { fields: [], ..record.clone() }],
+        [QueryRecord { fields: [JsonField { name: "p", ..term.clone() }], ..record.clone() }],
+        [QueryRecord { fields: [term.clone(), JsonField { member: "extra", ..term.clone() }], ..record.clone() }],
+    ]
+    for queries in conflicts {
+        let api = Api { query_records: queries.clone(), ..products_api() }
+        let .Err(error) = try api.routes() else { fail std.NotFound {} }
+        assert error.code == "invalid_query_record" && error.message.contains("products.")
+    }
+}
