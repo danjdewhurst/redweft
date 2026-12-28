@@ -86,13 +86,13 @@ priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Out
     Output { exit: 0, stdout: "$body\n" }
 }
 
-priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
+priv fn failure(json: bool, exit: u8, code: str, message: str, suggestion: Vec<str> = []) -> Output {
     if json {
         let next_args: Vec<str> = match code {
             "unknown_route" | "unknown_operation" => ["routes", "--json"],
             "unknown_example" => ["examples", "--json"],
             "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
-            _ => [],
+            _ => suggestion.clone(),
         }
         let doc = ErrorDoc { error: CliError { code: code.clone(), message: message.clone(), next_args } }
         return Output { exit, stdout: "${std.json.encode(doc)}\n" }
@@ -161,7 +161,10 @@ priv fn register_name(mut names: Set<str>, name: str) -> bool {
     valid_name(name) && !name.starts_with("-") && names.insert(name.clone())
 }
 
-priv struct InvalidCall { message: str }
+priv struct InvalidCall {
+    message: str,
+    next_args: Vec<str> = [],
+}
 
 priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectations: Vec<Expectation>, location: str) fails { InvalidCall } {
     if !register_name(mut names, name) {
@@ -180,8 +183,10 @@ priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectation
 
 priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, target: str,
                      status: Option<u16>, location: str, verify_status: bool = true) -> CheckedCall fails { InvalidCall } {
-    let row = table.rows.get_cloned(operation) ??
-        fail InvalidCall { message: "Use the same executable with `routes` to check the operation ID of $location." }
+    let row = table.rows.get_cloned(operation) ?? fail InvalidCall {
+        message: "Use the same executable with `routes` to check the operation ID of $location.",
+        next_args: ["routes", "--json"],
+    }
     let route = api.contract.endpoints[row]
     let expected = status ?? route.status
     if (verify_status || status is .Some) && (expected < 100 || expected > 599) {
@@ -190,7 +195,11 @@ priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, ta
     if (try route_index(table.router, route.method, target)) is .Ok(found) && found == row {
         return CheckedCall { index, method: route.method, expected }
     }
-    fail InvalidCall { message: "Check the local target of $location against its operation." }
+    // Only a registered ID may appear in a hint. The target may contain fixture data.
+    fail InvalidCall {
+        message: "The target of $location does not match its operation. Use `inspect $operation` to check the route.",
+        next_args: ["inspect", operation.clone(), "--json"],
+    }
 }
 
 priv enum CheckSelection { All, ByOperation(str), Named(str) }
@@ -276,7 +285,7 @@ priv fn checked_examples(cli: Cli, table: RouteTable, command: ExampleCommand, s
 
 priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
     let plan = try { checked_examples(cli, table, command, selection)? } catch {
-        error => return failure(json, 1, "invalid_example", error.message),
+        error => return failure(json, 1, "invalid_example", error.message, error.next_args),
     }
     let ExamplePlan { entries, selected, missing_fixture, .. } = plan
     // Delay dispatch until every declaration has passed validation.

@@ -601,7 +601,10 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_route`, `unknown_operation` | `["routes","--json"]` |
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
+| `invalid_example`, `invalid_scenario` | In this checkout, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
+
+For example, if you move the close route and an example still uses the old path, follow `["inspect","issues.close","--json"]`. Compare the declared path with the target at the position in the error message. Use a generated URL to keep them in sync. The report omits the target. A duplicate example name or an invalid status has no route suggestion.
 
 With alpha.24 or later, a scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
 
