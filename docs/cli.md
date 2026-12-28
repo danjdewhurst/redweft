@@ -136,7 +136,7 @@ After the [quick start](../README.md#quick-start), try the tracker’s editor fi
 
 `create-issue` posts a JSON record to `issues.create` and returns HTTP 201 with `{"id":3}`. `submit-issue` encodes the same record as a [browser form](tracker.md#use-the-board) for `issues.submit`. The CLI reports HTTP 303 without following the redirect. Applications without examples list an empty array in JSON.
 
-The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example.
+The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example. Here is the minimal declaration without a response check.
 
 ```blood
 redweft.Example {
@@ -147,9 +147,47 @@ redweft.Example {
 
 Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Method` and a target string and returns an `http.Response`. The ordinary `request` callback is optional. The [card preview tutorial](json-example.md) shows how to give an example its own callback to supply a JSON body.
 
-Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. Both commands validate every declaration before running any fixture. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
+Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. The CLI validates all example declarations before listing, running or verifying examples. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
 
-Listing never calls a fixture. Execution calls only the selected fixture. The router cannot check how the callback uses its arguments. Pass them through to `http.call`, provide fresh in-memory state and keep permission checks in the operation. Use synthetic data throughout. The CLI prints the fixture response, which can include echoed inputs. Keep secrets out of names, targets, bodies and headers.
+Listing never calls a fixture. The `example` command calls only the selected fixture. The router cannot check how the callback uses its arguments. Pass them through to `http.call`, provide fresh in-memory state and keep permission checks in the operation. Use synthetic data throughout. The `example` command prints the fixture response, which can include echoed inputs. Keep secrets out of names, targets, bodies and headers.
+
+## Verify examples
+
+Use `verify` after an edit or in CI. Rebuild the application first. The tracker checks that a closed-issue filter returns just issue 2. It also expects an invalid filter to produce HTTP 400 with the correct field name.
+
+```sh
+./build/redweft verify closed-only --json
+./build/redweft verify invalid-state
+./build/redweft verify
+```
+
+The first command emits one document.
+
+```json
+{"version":1,"result":[{"name":"closed-only","operation":"issues.list","status":200,"response_checked":true}]}
+```
+
+By default, `verify` checks the operation's declared success status. Without a `check` callback it reports `status only` and sets `response_checked` to false. It does not parse the body. The [tracker](../examples/tracker/src/main.blood) supplies a callback to check the filtered list.
+
+```blood
+priv fn closed_only(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.len() == 1 && rows[0].id == 2 && rows[0].state == "closed"
+}
+```
+
+Pass it in `Cli.examples` with the request you want to check.
+
+```blood
+redweft.Example {
+    name: "closed-only", operation: "issues.list",
+    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request, check: .Some(closed_only),
+}
+```
+
+For a negative example, set `expected_status: .Some(400)`. Use a status from 100 to 599. The CLI compares the status first. Only a match runs the optional check. As with the fixture, the callback cannot require host services.
+
+With no name, `verify` runs examples in declaration order. It stops at the first mismatch and exits 1. Suppose the filter starts returning both issues. The error identifies `closed-only`, gives code `unexpected_response` and reports HTTP 200. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
 
 ## Output contract
 
@@ -163,6 +201,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `examples` | Array of `name` and `operation` pairs in declaration order. |
 | `example NAME` | Same HTTP result as `request`. |
+| `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
@@ -173,11 +212,14 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
-| 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
+| 0 | The command completed. A request or example can return HTTP 400, 404 or 500. Verification requires every selected example to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
+| 1 | Verification has no examples or a check failed. | `no_examples`, `unexpected_status`, `unexpected_response` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 
-For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.
+For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Successful entries before a failure are omitted.
+
+The raw request `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 
 ```json
 {"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_field","field":"state","message":"Expected open or closed."}}}

@@ -379,6 +379,7 @@ class CliTest(ApplicationTest):
         moved = self.document("request", "POST", "/tickets/1/close")
         self.assertEqual(moved["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("example", "close-first"), moved)
+        self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
 
     def test_errors(self):
         for args, code in (
@@ -414,6 +415,7 @@ class CliTest(ApplicationTest):
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)
             self.assertEqual(self.document("example", "create-issue")["status"], 201)
             self.assertEqual(self.document("request", "GET", "/tickets")["status"], 200)
+            self.assertEqual(self.document("verify", "closed-only")[0]["status"], 200)
             board = self.document("request", "GET", "/?state=open")["body"]
             self.assertIn('href="/tickets?state=open"', board)
             self.assertNotIn('href="/issues', board)
@@ -551,6 +553,9 @@ class CliTest(ApplicationTest):
             self.assertEqual(http["status"], 400)
             self.assertEqual(invalid["result"]["structuredContent"], http["body"])
             self.assertEqual(http["body"]["field"], "filter")
+            self.assertEqual(self.document("example", "invalid-state"), http)
+            self.assertEqual(self.document("verify", "invalid-state")[0]["status"], 400)
+            self.assertEqual(self.document("verify", "closed-only")[0]["status"], 200)
         finally:
             source.write_text(original)
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))

@@ -61,6 +61,7 @@ test "one invalid example blocks listing and dispatch without exposing its value
         let output = cli.execute(["example", "run", "--json"])
         assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
         assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+        assert cli.execute(["verify", "run", "--json"]).stdout == output.stdout
         assert cli.execute(["routes"]).exit == 0
     }
 }
@@ -74,4 +75,72 @@ test "examples follow operation and path changes after a rebuild" {
     let current = Cli { api: sample([get("show", "/text")]), examples: [item] }
     let reply = current.execute(["example", "read"])
     assert reply.exit == 0 && reply.stdout == "HTTP 500\noffline\n"
+}
+
+priv fn forbidden_check(_reply: http.Response) -> bool {
+    assert false
+    false
+}
+
+test "verify derives the status from the selected operation and reports status-only coverage" {
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [
+            unused_example("other", "notes.edit", "/notes/1"),
+            Example { name: "save", operation: "notes.add", target: "/notes?source=sample", fixture: add_note },
+        ],
+    }
+    let result = cli.execute(["--json", "verify", "save"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    assert std.json.Value.parse(result.stdout)? == std.json.Value.parse(
+        r#"{"version":1,"result":[{"name":"save","operation":"notes.add","status":201,"response_checked":false}]}"#)?
+    assert cli.execute(["verify", "save"]).stdout == "save  notes.add  HTTP 201  status only\n"
+}
+
+test "verify stops at the first wrong status without checking a body or running later fixtures" {
+    let cli = Cli {
+        api: sample([get("show", "/text")]),
+        examples: [
+            Example {
+                name: "read", operation: "tasks.show", target: "/text",
+                fixture: response_fixture, check: .Some(forbidden_check),
+            },
+            unused_example("later", "tasks.show", "/text"),
+        ],
+    }
+    assert cli.execute(["example", "read"]).stdout == "HTTP 500\noffline\n"
+    let human = cli.execute(["verify"])
+    assert human.exit == 1 && human.stdout.is_empty()
+    let result = cli.execute(["verify", "read", "--json"])
+    assert result.exit == 1 && result.stderr.is_empty()
+    let error = std.json.Value.parse(result.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_status")
+    assert error.get("status")?.as_u64() == .Some(500)
+    assert error.get("expected_status")?.as_u64() == .Some(200)
+    assert error.get("name")?.as_str() == .Some("read")
+    assert error.get("operation")?.as_str() == .Some("tasks.show")
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert !message.is_empty() && human.stderr.contains(message)
+    assert !result.stdout.contains("offline") && !result.stdout.contains("/text")
+}
+
+test "invalid example statuses are refused before dispatch" {
+    for status in [99u16, 600u16] {
+        let cli = Cli {
+            api: notes(),
+            examples: [
+                unused_example("first", "notes.add", "/notes"),
+                Example { expected_status: .Some(status), ..unused_example("bad", "notes.edit", "/notes/2") },
+            ],
+        }
+        let bad = cli.execute(["verify", "first", "--json"])
+        assert bad.exit == 1 && bad.stderr.is_empty()
+        assert bad.stdout.contains("invalid_example") && bad.stdout.contains("example 2")
+        let manual = Cli {
+            api: sample([http.EndpointContract { status, ..get("show", "/text") }]),
+            examples: [unused_example("read", "tasks.show", "/text")],
+        }
+        assert manual.execute(["examples"]).exit == 0
+        assert manual.execute(["verify"]).stderr.contains("invalid_example")
+    }
 }
