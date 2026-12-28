@@ -19,16 +19,20 @@ priv struct Mismatch {
     next_args: Vec<str>,
     @std.Json(omit_empty: true) scenario: Option<str>,
     @std.Json(omit_empty: true) expectation: Option<str>,
+    @std.Json(omit_empty: true) observed_count: Option<u64>,
 }
 
-// Keep both reports independent of the request target, headers and body.
+// Never include raw targets, headers or bodies in a verification report.
 priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario: Option<str>,
-                 expectation: Option<str> = .None) -> Mismatch {
+                 expectation: Option<str> = .None, observed_count: Option<u64> = .None) -> Mismatch {
     let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
     let reason = if status != expected {
         "Expected HTTP $expected."
     } else if expectation is .Some(label) {
-        "Expectation `$label` failed."
+        let detail = if observed_count is .Some(n) {
+            if n == 1 { " Observed 1 item." } else { " Observed $n items." }
+        } else { "" }
+        "Expectation `$label` failed.$detail"
     } else {
         "The response check failed."
     }
@@ -41,7 +45,7 @@ priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario
     }
     Mismatch {
         code, message, name: name.clone(), operation: operation.clone(), expected_status: expected,
-        status, scenario: scenario.clone(), expectation: expectation.clone(), next_args,
+        status, scenario: scenario.clone(), expectation: expectation.clone(), observed_count, next_args,
     }
 }
 
@@ -61,7 +65,8 @@ priv fn assess(name: str, operation: str, expected: u16, response: http.Response
     for expectation in expectations {
         let predicate = expectation.check
         if !predicate(response) {
-            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()))
+            let count: Option<u64> = if expectation.observed_count is .Some(measure) { measure(response) } else { .None }
+            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()), count)
         }
     }
     Verified {

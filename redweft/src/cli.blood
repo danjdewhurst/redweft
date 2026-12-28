@@ -3,6 +3,8 @@ namespace redweft
 pub struct Expectation {
     pub name: str,
     pub check: fn(http.Response) -> bool,
+    /// Optional non-sensitive item count. Called only when this check fails.
+    pub observed_count: Option<fn(http.Response) -> Option<u64>> = .None,
 }
 
 /// A local request with synthetic inputs supplied by its own fixture.

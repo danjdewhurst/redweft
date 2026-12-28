@@ -52,6 +52,11 @@ priv fn issue_two_only(reply: http.Response) -> bool {
     rows.len() == 1 && rows[0].id == 2
 }
 
+priv fn issue_count(reply: http.Response) -> Option<u64> {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
+    .Some(rows.len())
+}
+
 priv fn invalid_state(reply: http.Response) -> bool {
     let problem = std.json.decode_bytes<redweft.Problem>(reply.body.as_bytes()) ?? return false
     let key = api().query_name("issues.list", "state") ?? return false
@@ -86,8 +91,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     name: "closed-only", operation: "issues.list",
                     target: Issues.Http.Url {}.list(.Some("closed")),
                     expectations: [
-                        redweft.Expectation { name: "only-closed-issues", check: only_closed_issues },
-                        redweft.Expectation { name: "issue-2-only", check: issue_two_only },
+                        redweft.Expectation {
+                            name: "only-closed-issues", check: only_closed_issues, observed_count: .Some(issue_count),
+                        },
+                        redweft.Expectation {
+                            name: "issue-2-only", check: issue_two_only, observed_count: .Some(issue_count),
+                        },
                     ],
                 },
                 redweft.ScenarioStep {
