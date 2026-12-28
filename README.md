@@ -31,7 +31,7 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
-Run `./build/redweft verify closed-only` to [check the filter](docs/cli.md#verify-examples). If the handler returns both issues with HTTP 200, the command exits 1. Omit the name to check all five examples.
+Run `./build/redweft verify --operation issues.list` to [check both filter cases](docs/cli.md#check-one-operation). If the handler returns both issues with HTTP 200 for the closed filter, the command exits 1. Use `verify closed-only` for that case or `verify` for all five examples.
 
 To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues.
 

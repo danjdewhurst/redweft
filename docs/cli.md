@@ -250,7 +250,7 @@ Use the version and code for branching. Ignore extra fields and do not parse the
 
 ### Follow a command error
 
-This checkout adds an optional `error.next_args` array to version 1. Packages through alpha.11 omit it. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
+Starting with alpha.12, a version 1 error can include an optional `error.next_args` array. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
 
 | Error code | Suggested arguments |
 | --- | --- |
