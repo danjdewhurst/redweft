@@ -14,7 +14,39 @@ For a standalone project, start with the [installation guide](start.md). The ste
 
 Blood 0.0.25 exposes the method, path, operation name, summary, wire parameters, success status, response type and typed errors on each generated endpoint. A plain `http.Endpoint` loses the operation and type information. Redweft uses `http.ApiContract` directly. There is no source parser or second route list.
 
-The local operation ID is the lower-case service name followed by a dot and the operation name. Changing a path preserves the ID. Renaming a service or operation changes it. The handler symbol identifies a layer because `blood show` can resolve a layer and a service operation, but cannot resolve a method on a layer. For a mounted service, supply a navigable root layer and keep operation names unique in the flattened contract.
+The local operation ID is the lower-case service name followed by a dot and the operation name. Changing a path preserves the ID. Renaming a service or operation changes it. The handler symbol identifies a layer because `blood show` can resolve a layer and a service operation, but cannot resolve a method on a layer.
+
+## Inspect mounted services
+
+The [desk example](../examples/desk/src/main.blood) mounts [Issues](../examples/desk/src/issues.blood) and [Projects](../examples/desk/src/projects.blood) under `/api`. Both services implement `show`. From the workspace root, after fetching the locked dependencies, run these commands.
+
+```sh
+blood build desk.main --dev --frozen -o ./build/desk
+./build/desk routes
+./build/desk inspect issues.show --json
+blood show desk.IssuesLive
+./build/desk request GET /api/issues/7
+./build/desk request GET /api/projects/7
+```
+
+The first request returns `issue-7`. The second returns `project-7`. Move the issues mount to `/tickets` and rebuild. The operation is still `issues.show` and the handler is still `desk.IssuesLive`. Only its path changes.
+
+Blood combines the child endpoints in the root contract. It keeps the operation name but omits the child service name. Add a `redweft.Mount` to `Api.mounts` for each child you want to identify separately.
+
+```blood
+redweft.Mount {
+    contract: Issues.Http.contract(),
+    handler: "desk.IssuesLive",
+    at: { path => Root.Http.Url {}.issues(path) },
+    effects: .Some([]),
+}
+```
+
+Use the generated mount URL helper for `at`. Redweft checks each method, path and endpoint against the root contract. A missing row, different metadata or two bindings for the same row fail before inspection, publication or a CLI request.
+
+**Check each binding against a fixture.** Blood drops the child identity when it combines routes. If two children have identical metadata, swapping their URL helpers can point inspection and a grant at the wrong child. Verify each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown.
+
+Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. Unbound endpoints keep the root service name and handler. Update any [action grants](actions.md) that use an old ID.
 
 ## Output contract
 
@@ -32,7 +64,7 @@ Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
-| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `binary_response`, `invalid_json` |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `binary_response`, `invalid_json` |
 | 2 | The invocation was invalid. | `usage`, `unknown_operation`, `invalid_method`, `invalid_target` |
 
 For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.

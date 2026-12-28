@@ -1,0 +1,108 @@
+namespace redweft
+
+/// Bind a child service's generated contract to the parent's generated URL helper.
+pub struct Mount {
+    pub contract: http.ApiContract,
+    pub handler: str,
+    pub at: fn(str) -> str,
+    /// Defaults to the child service name. Supply a distinct scope for a second mount.
+    pub scope: Option<str> = .None,
+    /// The complete dependencies for this mount, including any parent layer.
+    pub effects: Option<Vec<str>> = .None,
+}
+
+priv fn valid_scope(name: str) -> bool {
+    if name.is_empty() { return false }
+    for index in 0..name.len() {
+        let b = name.byte(index)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' { return false }
+    }
+    true
+}
+
+priv fn mount_id(mount: Mount, endpoint: http.EndpointContract) -> str {
+    operation_id(mount.scope.clone() ?? mount.contract.name.clone(), endpoint)
+}
+
+// A duplicate has no unique owner. Name all matching bindings without guessing their order.
+priv fn mount_hint(api: Api, a: http.EndpointContract, b: http.EndpointContract) -> str {
+    let candidates: Vec<str> = []
+    for mount in api.mounts {
+        let project = mount.at
+        for leaf in mount.contract.endpoints {
+            let full = http.EndpointContract { path: project(leaf.path).clone(), ..leaf.clone() }
+            if full == a || full == b {
+                candidates.push("${mount_id(mount, leaf)} (${mount.handler})")
+            }
+        }
+    }
+    if candidates.is_empty() { return "" }
+    let labels = std.text.join(candidates, ", ")
+    " Check $labels."
+}
+
+priv fn unmatched(api: Api, mount: Mount, key: str) -> Diagnostic {
+    Diagnostic {
+        code: "unmatched_mount",
+        message: "Check $key for ${mount.handler} against ${api.handler}.",
+    }
+}
+
+priv fn route_key(method: http.Method, path: str) -> str {
+    "${http.method_name(method)} $path"
+}
+
+// The parent contract is authoritative. A mount can only attach metadata to
+// identical rows, even if the children are listed in a different order.
+priv fn mount_owners(api: Api, router: http.Router) -> Map<u64, u64> fails { Diagnostic } {
+    let matched = Map.new<u64, u64>()
+    if api.mounts.is_empty() { return matched }
+    let paths = Map.new<str, u64>()
+    for i in 0..api.contract.endpoints.len() {
+        let endpoint = api.contract.endpoints[i]
+        paths.insert(route_key(endpoint.method, endpoint.path), i)
+    }
+    for index in 0..api.mounts.len() {
+        let mount = api.mounts[index]
+        let scope = mount.scope.clone() ?? mount.contract.name.clone()
+        if !valid_scope(scope) || mount.handler.trim().is_empty() || mount.contract.endpoints.is_empty() {
+            fail Diagnostic {
+                code: "invalid_mount",
+                message: "Check the endpoints, handler and scope for ${mount.contract.name} in ${api.handler}.",
+            }
+        }
+        let project = mount.at
+        for leaf in mount.contract.endpoints {
+            let path = project(leaf.path).clone()
+            let key = route_key(leaf.method, path)
+            let row = paths.get(key) ?? fail unmatched(api, mount, key)
+            if api.contract.endpoints[row] != (http.EndpointContract { path, ..leaf.clone() }) {
+                fail unmatched(api, mount, key)
+            }
+            // Blood omits captures introduced by a mount from the leaf's parameters.
+            let names = Set.new<str>()
+            for param in leaf.params {
+                if param.location == .Path { let _ = names.insert(param.wire_name.clone()) }
+            }
+            let count = names.len()
+            for slot in 0..count {
+                if !names.remove(router.param_name(row, slot)) { fail unmatched(api, mount, key) }
+            }
+            if !router.param_name(row, count).is_empty() {
+                fail Diagnostic {
+                    code: "invalid_mount",
+                    message: "Use a static mount path for $key in ${api.handler}.",
+                }
+            }
+            if matched.get_cloned(row) is .Some(owner) {
+                let previous = api.mounts[owner]
+                fail Diagnostic {
+                    code: "duplicate_mount",
+                    message: "$key belongs to both ${previous.handler} and ${mount.handler}. Keep one binding.",
+                }
+            }
+            matched.insert(row, index)
+        }
+    }
+    matched
+}

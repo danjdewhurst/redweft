@@ -1,0 +1,12 @@
+namespace desk
+
+@derive(http.Api)
+pub service Issues {
+    /// Show the issue with this ID.
+    @http.get(path: "/{id}")
+    fn show(id: u64) -> str
+}
+
+priv layer IssuesLive: Issues {
+    fn show(id: u64) -> str { "issue-${id}" }
+}

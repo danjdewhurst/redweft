@@ -1,0 +1,49 @@
+namespace desk
+
+@derive(http.Api)
+@http.Api(prefix: "/api")
+pub service Root {
+    @http.mount(path: "/issues")
+    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/projects")
+    fn projects(mut r: http.At<Projects.Http.Routes>) -> http.Response
+}
+
+priv layer RootLive: Root {
+    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {
+        provide { IssuesLive } { Issues.Http.handle(mut r) }
+    }
+    fn projects(mut r: http.At<Projects.Http.Routes>) -> http.Response {
+        provide { ProjectsLive } { Projects.Http.handle(mut r) }
+    }
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Root.Http.contract(), handler: "desk.RootLive",
+        mounts: [
+            redweft.Mount {
+                contract: Issues.Http.contract(), handler: "desk.IssuesLive",
+                at: { path => Root.Http.Url {}.issues(path) },
+                effects: .Some([]),
+            },
+            redweft.Mount {
+                contract: Projects.Http.contract(), handler: "desk.ProjectsLive",
+                at: { path => Root.Http.Url {}.projects(path) },
+                effects: .Some([]),
+            },
+        ],
+    }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { RootLive, Root.Http.App } { http.call(method, target) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let cli = redweft.Cli { api: api(), fixture: .Some(request) }
+        cli.run()?
+    }
+}

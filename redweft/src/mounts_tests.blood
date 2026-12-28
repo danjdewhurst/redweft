@@ -1,0 +1,127 @@
+namespace redweft
+
+priv fn collection(path: str, wire: str = "q") -> http.EndpointContract {
+    let search = http.ParamContract {
+        name: "term", wire_name: wire.clone(), location: .Query, type_name: "Option<str>", required: false,
+    }
+    published("list", path, [search])
+}
+
+priv fn books() -> Mount {
+    Mount {
+        contract: http.ApiContract { name: "Books", endpoints: [collection("/all")] },
+        handler: "library.BookHandlers", at: { path => "/books$path" },
+        effects: .Some(["library.ReadBooks"]),
+    }
+}
+
+priv fn music(wire: str = "q") -> Mount {
+    Mount {
+        contract: http.ApiContract { name: "Music", endpoints: [collection("/all", wire)] },
+        handler: "library.MusicHandlers", at: { path => "/music$path" },
+    }
+}
+
+priv fn library(mounts: Vec<Mount>, music_wire: str = "q") -> Api {
+    Api {
+        mounts: mounts.clone(), effects: .Some([]),
+        ..sample([collection("/books/all"), get("about", "/"), collection("/music/all", music_wire)])
+    }
+}
+
+test "mounts follow the parent contract and share IDs with validation and publication" {
+    let api = library([music("title"), books()], "title")
+    let ops = api.routes()?
+    assert ops.len() == 3
+    assert ops[0].id == "books.list" && ops[0].handler == "library.BookHandlers"
+    assert ops[0].effects == .Some(["library.ReadBooks"])
+    assert ops[1].id == "tasks.about" && ops[1].handler == "app.Handlers"
+    assert ops[1].effects == .Some([])
+    assert ops[2].id == "music.list" && ops[2].effects == .None
+    let err = api.invalid_field("music.list", "term", "Give a title.")
+    assert err.answer.status == 400
+    assert std.json.Value.parse_bytes(err.answer.body.as_bytes())?.get("field")?.as_str() == .Some("title")
+    let book = api.invalid_field("books.list", "term", "Give a title.")
+    assert std.json.Value.parse_bytes(book.answer.body.as_bytes())?.get("field")?.as_str() == .Some("q")
+    let visible = api.catalog(["music.list"])?
+    assert visible.actions.len() == 1 && visible.actions[0].path == "/music/all"
+    let spec = std.json.encode(visible.openapi("Library", "1"))
+    assert spec.contains("music.list") && !spec.contains("books") && !spec.contains("Handlers")
+    let .Err(stale) = try api.catalog(["tasks.list"]) else { fail std.NotFound {} }
+    assert stale.code == "unpublished_action"
+}
+
+test "a repeated mount needs its own stable scope" {
+    let second = Mount { at: { path => "/music$path" }, ..books() }
+    let api = library([books(), second.clone()])
+    let .Err(error) = try api.routes() else { fail std.NotFound {} }
+    assert error.code == "duplicate_operation"
+    assert error.message.contains("books.list")
+    assert error.message.contains("/books/all") && error.message.contains("/music/all")
+    assert api.invalid_field("books.list", "term", "Check the title.").answer.status == 500
+    let special = Mount { scope: .Some("Audiobooks"), ..second }
+    let named = library([books(), special])
+    assert named.routes()?[2].id == "audiobooks.list"
+    assert named.catalog(["audiobooks.list"])?.actions[0].path == "/music/all"
+}
+
+test "a different path or changed contract fails before inspection and publication" {
+    let stale = Mount { at: { path => "/missing$path" }, ..books() }
+    let changed = http.EndpointContract { is_public: false, ..collection("/all") }
+    let mismatch = Mount { contract: http.ApiContract { name: "Books", endpoints: [changed] }, ..books() }
+    for mount in [stale, mismatch] {
+        let api = library([mount.clone()])
+        let .Err(error) = try api.catalog([]) else { fail std.NotFound {} }
+        assert error.code == "unmatched_mount" && error.message.contains("library.BookHandlers")
+        let cli = Cli { api }
+        let failure = cli.execute(["request", "GET", "/books/all", "--json"])
+        assert failure.exit == 1 && failure.stderr.is_empty()
+        assert std.json.Value.parse(failure.stdout)?.get("error")?.get("code")?.as_str() == .Some("unmatched_mount")
+    }
+    let .Err(overlap) = try library([books(), books()]).routes() else { fail std.NotFound {} }
+    assert overlap.code == "duplicate_mount" && overlap.message.contains("GET /books/all")
+}
+
+test "the URL helper declares identity when two children have identical metadata" {
+    let a = Mount { at: music().at, ..books() }
+    let b = Mount { at: books().at, ..music() }
+    let swapped = library([a.clone(), b])
+    assert swapped.routes()?[0].handler == "library.MusicHandlers"
+    assert swapped.catalog(["books.list"])?.actions[0].path == "/music/all"
+    let distinct = library([a, Mount { at: books().at, ..music("title") }], "title")
+    let .Err(error) = try distinct.routes() else { fail std.NotFound {} }
+    assert error.code == "unmatched_mount"
+}
+
+test "duplicate child routes identify both candidate bindings" {
+    let other = Mount { at: books().at, ..music() }
+    let api = Api {
+        mounts: [books(), other],
+        ..sample([collection("/books/all"), collection("/books/all")])
+    }
+    let .Err(error) = try api.routes() else { fail std.NotFound {} }
+    assert error.code == "duplicate_route" && error.message.contains("GET /books/all")
+    assert error.message.contains("books.list (library.BookHandlers)")
+    assert error.message.contains("music.list (library.MusicHandlers)")
+    assert !error.message.contains("tasks.list")
+}
+
+test "mount labels and handler symbols cannot be empty" {
+    for invalid in ["", " ", "name.more", "first name", "a/b"] {
+        let bad = Mount { scope: .Some(invalid.clone()), ..books() }
+        let .Err(error) = try library([bad]).routes() else { fail std.NotFound {} }
+        assert error.code == "invalid_mount"
+    }
+    let .Err(error) = try library([Mount { handler: "", ..books() }]).routes() else { fail std.NotFound {} }
+    assert error.code == "invalid_mount"
+    let empty = Mount { contract: http.ApiContract { name: "Books" }, ..books() }
+    let .Err(no_rows) = try library([empty]).routes() else { fail std.NotFound {} }
+    assert no_rows.code == "invalid_mount"
+}
+
+test "a captured mount cannot hide a required input" {
+    let mount = Mount { at: { path => "/{owner}/books$path" }, ..books() }
+    let api = Api { mounts: [mount], ..sample([collection("/{owner}/books/all")]) }
+    let .Err(error) = try api.routes() else { fail std.NotFound {} }
+    assert error.code == "invalid_mount" && error.message.contains("static mount path")
+}

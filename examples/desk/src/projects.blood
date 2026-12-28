@@ -1,0 +1,12 @@
+namespace desk
+
+@derive(http.Api)
+pub service Projects {
+    /// Show the project with this ID.
+    @http.get(path: "/{id}")
+    fn show(id: u64) -> str
+}
+
+priv layer ProjectsLive: Projects {
+    fn show(id: u64) -> str { "project-${id}" }
+}

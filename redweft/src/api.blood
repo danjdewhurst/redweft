@@ -6,6 +6,8 @@ pub struct Api {
     pub handler: str,
     /// None means unknown. Some([]) explicitly declares no services.
     pub effects: Option<Vec<str>> = .None,
+    /// Optional navigation for the children of a generated HTTP service.
+    pub mounts: Vec<Mount> = [],
 }
 
 @derive(std.Json)
@@ -54,8 +56,8 @@ priv fn input(param: http.ParamContract) -> Input {
     }
 }
 
-priv fn operation_id(api: Api, endpoint: http.EndpointContract) -> str {
-    "${std.text.ascii_lower_str(api.contract.name)}.${endpoint.operation}"
+priv fn operation_id(scope: str, endpoint: http.EndpointContract) -> str {
+    "${std.text.ascii_lower_str(scope)}.${endpoint.operation}"
 }
 
 // Blood rejects duplicates on a single derived service during expansion. Mounted
@@ -63,8 +65,17 @@ priv fn operation_id(api: Api, endpoint: http.EndpointContract) -> str {
 priv fn conflict(api: Api, error: http.RouteConflict) -> Diagnostic {
     if error is .Duplicate { method, first, second, path } {
         let endpoints = api.contract.endpoints.view_of()
-        let a = operation_id(api, endpoints[first])
-        let b = operation_id(api, endpoints[second])
+        if !api.mounts.is_empty() {
+            let a = endpoints[first]
+            let b = endpoints[second]
+            let hint = mount_hint(api, a, b)
+            return Diagnostic {
+                code: "duplicate_route",
+                message: "${http.method_name(method)} $path conflicts in ${api.handler} at contract rows ${first + 1} (${a.operation}) and ${second + 1} (${b.operation}).$hint Change one method or path.",
+            }
+        }
+        let a = operation_id(api.contract.name, endpoints[first])
+        let b = operation_id(api.contract.name, endpoints[second])
         return Diagnostic {
             code: "duplicate_route",
             message: "${http.method_name(method)} $path is declared by $a and $b. Change one method or path.",
@@ -81,27 +92,37 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
     } catch {
         error => fail conflict(api, error),
     }
-    let ids = Set.new<str>()
+    let owners = mount_owners(api, router)?
+    let ids = Map.new<str, u64>()
     let routes: Vec<Operation> = []
-    for endpoint in api.contract.endpoints {
-        let id = operation_id(api, endpoint)
-        if !ids.insert(id.clone()) {
+    for row in 0..api.contract.endpoints.len() {
+        let endpoint = api.contract.endpoints[row]
+        let (id, handler, effects) = if owners.get_cloned(row) is .Some(index) {
+            let mount = api.mounts[index]
+            (mount_id(mount, endpoint), mount.handler.clone(), mount.effects.clone())
+        } else {
+            (operation_id(api.contract.name, endpoint), api.handler.clone(), api.effects.clone())
+        }
+        let method = http.method_name(endpoint.method)
+        if ids.get_cloned(id) is .Some(previous) {
+            let first = routes[previous]
             fail Diagnostic {
                 code: "duplicate_operation",
-                message: "Rename one of the operations with ID $id in ${api.contract.name}.",
+                message: "$id identifies both ${first.method} ${first.path} and $method ${endpoint.path}. Rename an operation or give each mount a distinct scope.",
             }
         }
+        ids.insert(id.clone(), row)
         routes.push(Operation {
             id,
-            method: http.method_name(endpoint.method),
+            method,
             path: endpoint.path.clone(),
             summary: endpoint.summary.clone(),
-            handler: api.handler.clone(),
+            handler,
             inputs: [input(param) for param in endpoint.params],
             status: endpoint.status,
             response_type: endpoint.response_type.clone(),
             errors: endpoint.errors.clone(),
-            effects: api.effects.clone(),
+            effects,
         })
     }
     (router, routes)

@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class CliTest(unittest.TestCase):
+class ApplicationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         project = tempfile.TemporaryDirectory(prefix="redweft-")
@@ -25,7 +25,7 @@ class CliTest(unittest.TestCase):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
         cls.binary = cls.root / "app"
-        cls.blood("build", "tracker.main", "--dev", "-o", str(cls.binary))
+        cls.blood("build", cls.entry, "--dev", "-o", str(cls.binary))
 
     @classmethod
     def blood(cls, *args, check=True):
@@ -51,6 +51,42 @@ class CliTest(unittest.TestCase):
         key = "error" if exit_code else "result"
         self.assertEqual(set(doc), {"version", key})
         return doc[key]
+
+
+class DeskTest(ApplicationTest):
+    entry = "desk.main"
+
+    def test_moving_a_mount_preserves_child_ids_and_handlers(self):
+        issues = self.document("inspect", "issues.show")
+        projects = self.document("inspect", "projects.show")
+        self.assertEqual(self.document("routes"), [issues, projects])
+        for op, handler, name in [(issues, "desk.IssuesLive", "issue"),
+                                  (projects, "desk.ProjectsLive", "project")]:
+            self.assertEqual(op["handler"], handler)
+            self.assertEqual(op["effects"], [])
+            self.assertIn("fn show(", self.blood("show", handler).stdout)
+            self.assertEqual(op["path"], "/api/" + name + "s/{id}")
+            self.assertEqual(self.document("request", "GET", op["path"].replace("{id}", "7"))["body"],
+                             name + "-7")
+        self.assertEqual(self.document("inspect", "root.show", exit_code=2)["code"], "unknown_operation")
+        source = self.root / "examples/desk/src/main.blood"
+        original = source.read_text()
+        declaration = '@http.mount(path: "/issues")'
+        self.assertEqual(original.count(declaration), 1)
+        self.addCleanup(source.write_text, original)
+        self.binary = self.root / "moved"
+        source.write_text(original.replace(declaration, '@http.mount(path: "/tickets")'))
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        updated = dict(issues, path="/api/tickets/{id}")
+        self.assertEqual(self.document("inspect", issues["id"]), updated)
+        self.assertEqual(self.document("routes"), [updated, projects])
+        self.assertEqual(self.document("request", "GET", "/api/issues/7")["status"], 404)
+        self.assertEqual(self.document("request", "GET", "/api/tickets/7")["body"], "issue-7")
+        self.assertEqual(self.document("request", "GET", "/api/projects/7")["body"], "project-7")
+
+
+class CliTest(ApplicationTest):
+    entry = "tracker.main"
 
     def test_inspect(self):
         routes = self.document("routes")

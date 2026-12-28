@@ -1,0 +1,15 @@
+namespace desk
+
+test "same leaf name reaches each child" {
+    let root = Root.Http.Url {}
+    let issues = Issues.Http.Url {}
+    let projects = Projects.Http.Url {}
+    let a = root.issues(issues.show(7u64))
+    let b = root.projects(projects.show(7u64))
+    assert a == "/api/issues/7"
+    assert b == "/api/projects/7"
+    provide { RootLive, Root.Http.App } {
+        assert http.call_req(http.TestReq.get(a)).body_text()? == "issue-7"
+        assert http.call_req(http.TestReq.get(b)).body_text()? == "project-7"
+    }
+}
