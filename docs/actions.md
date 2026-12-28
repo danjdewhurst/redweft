@@ -1,6 +1,6 @@
 # Publish selected actions
 
-Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, its forms, the tab icon and the discovery endpoint stay out of both catalogs.
+Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes requests and successful JSON responses. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, its forms, the tab icon and the discovery endpoint stay out of both catalogs.
 
 - `anonymous` has no tools capability. The tracker rejects direct calls.
 - `reader` can call `issues.list`. A write returns HTTP 403 or an unknown tool error in MCP.
@@ -17,6 +17,8 @@ Build the [offline CLI](../README.md#quick-start). Run the following from the ch
 ```
 
 The CLI uses the editor fixtures and wraps the document in `result.body`. On the [local tracker](tracker.md), request `/openapi.json` on the printed origin to get the document directly.
+
+Open `paths` → `/issues` → `get` → `responses` → `200`. Under `content` → `application/json`, the [schema](#describe-a-json-response) describes an array. Each item has an integer `id` and strings `title` and `state`. A successful create returns HTTP 201 with just the new ID.
 
 A reader sees `GET /issues` with the optional `state` query parameter. An editor also sees `POST /issues`, `POST /issues/{id}/close` and `POST /issues/{id}/title`. The edit takes the ID from the path and the two titles from the JSON body. Every write requires the server’s `Origin` without a trailing slash. The HTTP process accepts only `reader` and `editor`. The [anonymous test provider](../examples/tracker/src/issues_tests.blood) sees an empty `paths` object.
 
@@ -218,6 +220,23 @@ if invocation.action.id == "notes.edit" {
 
 Check permission and validate both the ID and the record inside the operation. The HTTP body limit applies only to HTTP requests. Enforce any length limit that both clients must respect in the shared operation.
 
+## Describe a JSON response
+
+In this checkout, the [tracker](../examples/tracker/src/issues.blood) uses the service return types to describe successful replies. Changing a field's `@std.Json(rename: ...)` updates the encoded key and the schema together.
+
+1. Derive `std.Json` and `std.JsonSchema` on each response record.
+2. Add [`redweft.JsonResponses`](../redweft/src/responses.blood) alongside `http.Api` on the service.
+3. Pass the generated bindings to the catalog for that service. Keep the usual permission checks.
+
+```blood
+let visible = api().catalog(grants, Issues.json_responses())?
+let document = visible.openapi("Redweft issue tracker", "1", true)
+```
+
+Only granted public GET and POST operations can publish a schema. Use a record or a vector of records with required public `str`, `bool` and `i64` fields. The derive supports individual field renames and `@std.Json(deny_unknown_fields)`. Use the standard derived codecs. A custom encoder can disagree with its schema.
+
+Other replies keep their status description. These include text, raw responses, records with optional fields, HTTP 204 and 205, and error statuses. Omit the second catalog argument to keep all responses status-only. A repeated or stale binding returns `invalid_json_response`. Pair bindings with their original service. Two types with the same short name can be indistinguishable in the HTTP contract.
+
 ## Supported shape
 
 This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
@@ -260,4 +279,4 @@ Use an ASCII URI path starting with a single slash. Percent-encode spaces and no
 
 Blood skips raw request and request-head arguments in the generated parameter list. `JsonBodies` checks the full signature, so a JSON body handler with either argument stays available for inspection and fails publication with `unsupported_input`. For other handlers, an extra header or body read through the raw request can go undetected. Publish only operations whose client inputs are explicit in the contract. Test each published operation using the described inputs.
 
-The description omits handler symbols, internal service dependencies and Blood type names. Summaries and parameter names are public text. Keep them suitable for the client. The application validates the values. The document does not infer domain rules, success payload schemas or error payloads.
+The description omits handler symbols, internal service dependencies and Blood type names. Summaries, parameter names and published response keys are public text. Keep them suitable for the client. The application validates the values. The document does not infer domain rules or error payloads.

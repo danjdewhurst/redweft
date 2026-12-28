@@ -8,7 +8,7 @@ pub struct CreateIssue {
     pub title: str,
 }
 
-@derive(Copy, std.Json, Eq, Show)
+@derive(Copy, std.Json, std.JsonSchema, Eq, Show)
 pub struct Created { pub id: i64 }
 
 priv fn valid_request_id(id: str) -> bool {

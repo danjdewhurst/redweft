@@ -9,6 +9,14 @@ priv fn parameter(name: str, location: str, required: bool, kind: ArgumentKind =
     std.json.ObjectBuilder.finish(move param)
 }
 
+priv fn json_content(schema: std.json.Value) -> std.json.Value {
+    let media = std.json.object()
+    media.push("schema", schema)
+    let content = std.json.object()
+    content.push("application/json", std.json.ObjectBuilder.finish(move media))
+    std.json.ObjectBuilder.finish(move content)
+}
+
 priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value {
     let params = std.buf.new<std.json.Value>()
     for input in action.arguments {
@@ -20,6 +28,9 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
     }
     let response = std.json.object()
     response.push("description", .Str("HTTP ${action.status}"))
+    if action.response_schema is .Some(schema) {
+        response.push("content", json_content(schema))
+    }
     let responses = std.json.object()
     responses.push("${action.status}", std.json.ObjectBuilder.finish(move response))
     let operation = std.json.object()
@@ -27,13 +38,9 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
     operation.push("summary", .Str(action.summary.clone()))
     operation.push("parameters", .List(params))
     if action.arguments.any({ input => input.location == "body" }) {
-        let media = std.json.object()
-        media.push("schema", object_schema(action, true))
-        let content = std.json.object()
-        content.push("application/json", std.json.ObjectBuilder.finish(move media))
         let body = std.json.object()
         body.push("required", .Bool(true))
-        body.push("content", std.json.ObjectBuilder.finish(move content))
+        body.push("content", json_content(object_schema(action, true)))
         operation.push("requestBody", std.json.ObjectBuilder.finish(move body))
     }
     operation.push("responses", std.json.ObjectBuilder.finish(move responses))

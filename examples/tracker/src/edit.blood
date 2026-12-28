@@ -8,7 +8,7 @@ pub struct EditIssue {
     pub title: str,
 }
 
-@derive(Copy, std.Json, Eq, Show)
+@derive(Copy, std.Json, std.JsonSchema, Eq, Show)
 pub struct Edited { pub id: i64, pub changed: bool }
 
 pub fn edit_issue(role: Role, id: str, input: EditIssue) -> Edited needs { Store } fails { http.Answered } {
