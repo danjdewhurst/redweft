@@ -51,12 +51,21 @@ priv fn check_hello(reply: http.Response) -> bool {
     body == "Hello, $EXAMPLE_NAME!"
 }
 
-priv fn check_card(reply: http.Response) -> bool {
-    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+priv fn escaped_greeting(reply: http.Response) -> bool {
+    let .Text(body) = reply.body else { return false }
+    body.contains("<span>Hello,</span> Ada &amp; Lin!")
+}
+
+priv fn input_name(reply: http.Response) -> bool {
+    let .Text(body) = reply.body else { return false }
     let key = api().query_name("greetings.card", "name") ?? return false
+    body.contains("<input id=\"name\" name=\"$key\"")
+}
+
+priv fn plain_text_link(reply: http.Response) -> bool {
+    let .Text(body) = reply.body else { return false }
     let link = Greetings.Http.Url {}.hello(EXAMPLE_NAME)
-    body.contains("<span>Hello,</span> Ada &amp; Lin!") &&
-        body.contains("name=\"$key\"") && body.contains("href=\"$link\"")
+    body.contains("<a href=\"$link\"")
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -71,7 +80,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 },
                 redweft.Example {
                     name: "card", operation: "greetings.card",
-                    target: url.card(.Some(EXAMPLE_NAME)), fixture: request, check: .Some(check_card),
+                    target: url.card(.Some(EXAMPLE_NAME)), fixture: request,
+                    expectations: [
+                        redweft.Expectation { name: "escaped-greeting", check: escaped_greeting },
+                        redweft.Expectation { name: "input-name", check: input_name },
+                        redweft.Expectation { name: "plain-text-link", check: plain_text_link },
+                    ],
                 },
             ],
         }.run()?

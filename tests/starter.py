@@ -48,10 +48,13 @@ def verify(root):
     def cli(*args, code=0):
         return json.loads(run("./build/greet", *args, "--json", code=code))
 
+    def build_cli():
+        run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
+
     def exercise(path, missing, key):
         for command in ("check", "lint", "test"):
             run("blood", command, "--frozen")
-        run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
+        build_cli()
         run("blood", "build", "greet.web.main", "--dev", "--frozen", "-o", "./build/web")
         route = cli("match", "GET", path)["result"]
         assert route == cli("inspect", "greetings.hello")["result"]
@@ -118,17 +121,37 @@ def verify(root):
     service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
     exercise("/welcome", "/hello", "display-name")
 
-    # Keep both HTTP statuses at 200 but break the greeting in both views.
-    service.write_text(service.read_text().replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
-    run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
-    for name in ("hello", "card"):
+    def mismatch(name, expectation, evidence):
         actual = cli("example", name)["result"]
-        assert actual["status"] == 200 and "Welcome," in actual["body"]
+        assert actual["status"] == 200 and evidence in actual["body"]
         error = cli("verify", name, code=1)["error"]
         assert error["code"] == "unexpected_response" and error["name"] == name
         assert error["status"] == 200 and "body" not in error
+        if expectation is None:
+            assert "expectation" not in error
+        else:
+            assert error["expectation"] == expectation
         assert error["next_args"] == ["example", name, "--json"]
         assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual
+
+    # Keep both HTTP statuses at 200 but break the greeting in both views.
+    original = service.read_text()
+    service.write_text(original.replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
+    build_cli()
+    mismatch("hello", None, "Welcome,")
+    mismatch("card", "escaped-greeting", "Welcome,")
+    service.write_text(original)
+
+    page = app / "src/page.blood"
+    template = page.read_text()
+    # A data attribute contains the same text but cannot submit a name or open a link.
+    page.write_text(template.replace('name="$field"', 'data-name="$field"'))
+    build_cli()
+    mismatch("card", "input-name", 'data-name="display-name"')
+    page.write_text(template.replace('href="${url.hello(display)}"', 'data-href="${url.hello(display)}"'))
+    build_cli()
+    mismatch("card", "plain-text-link", 'data-href="/welcome?')
+    assert (app / "package.lock").read_bytes() == locked
 
 
 if __name__ == "__main__":
