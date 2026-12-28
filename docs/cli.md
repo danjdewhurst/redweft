@@ -326,7 +326,33 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 | `error.status` | `200` |
 | `error.next_args` | `["example","closed-only","--json"]` |
 
-To see which records are wrong, run `./build/redweft example closed-only --json` locally. Compare the IDs in `result.body` with the expected `[2]`. If you see `[1, 2]`, check why the filter accepted open issue 1. If you see `[]`, check why it dropped closed issue 2. A [failed check](../experiments/diagnosis/README.md) alone cannot tell you the exact rows.
+### Report a count
+
+Build from this checkout. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker now adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
+
+To include the count in your own checks, give each expectation a function that counts the items in its response. Use synthetic data and report only counts that are safe to log.
+
+```blood
+priv fn issue_count(reply: http.Response) -> Option<u64> {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
+    .Some(rows.len())
+}
+```
+
+Replace the two entries in `expectations` above.
+
+```blood
+redweft.Expectation {
+    name: "only-closed-issues", check: only_closed_issues, observed_count: .Some(issue_count),
+},
+redweft.Expectation {
+    name: "issue-2-only", check: issue_two_only, observed_count: .Some(issue_count),
+},
+```
+
+Only the first failed check runs its counter. It receives the same response and decodes the list once more. A status mismatch skips all checks and counters. If the counter is absent or returns `.None`, both reports omit the count. This keeps a decoding failure distinct from an empty list. The same rules apply to scenario steps.
+
+One item can still have the wrong ID. To see the records, run `./build/redweft example closed-only --json` locally. Compare the IDs in `result.body` with the expected `[2]`. If you see `[1, 2]`, check why the filter accepted open issue 1. If you see `[]`, check why it dropped closed issue 2.
 
 ### Check one operation
 
@@ -508,7 +534,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
-For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
+For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. It can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
 
 The raw request `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 

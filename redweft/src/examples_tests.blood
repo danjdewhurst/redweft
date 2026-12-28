@@ -131,6 +131,11 @@ priv fn forbidden_check(_reply: http.Response) -> bool {
     false
 }
 
+priv fn forbidden_count(_reply: http.Response) -> Option<u64> {
+    assert false
+    .None
+}
+
 test "verify derives the status from the selected operation and reports status-only coverage" {
     let cli = Cli {
         api: notes(), fixture: .Some(forbidden_fixture),
@@ -216,7 +221,7 @@ test "verify response hint uses the failing declaration without running later fi
     assert report.exit == 1 && report.stderr.is_empty()
     let error = std.json.Value.parse(report.stdout)?.get("error")?
     assert error.get("code")?.as_str() == .Some("unexpected_response")
-    assert !report.stdout.contains("expectation")
+    assert !report.stdout.contains("expectation") && !report.stdout.contains("observed_count")
     assert error.get("next_args")? == std.json.Value.parse(r#"["example","read-2","--json"]"#)?
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
     assert message.contains("same executable with `example read-2`") && cli.execute(["verify"]).stderr.contains(message)
@@ -245,9 +250,9 @@ test "verify reports only the first failed expectation and keeps fixture data pr
             Example {
                 name: "read", operation: "tasks.show", target: "/text?sample=private", fixture: private_reply,
                 expectations: [
-                    Expectation { name: "sample", check: has_sample },
+                    Expectation { name: "sample", check: has_sample, observed_count: .Some(forbidden_count) },
                     Expectation { name: "body-2", check: reject_response },
-                    Expectation { name: "after", check: forbidden_check },
+                    Expectation { name: "after", check: forbidden_check, observed_count: .Some(forbidden_count) },
                 ],
             },
             unused_example("later", "tasks.show", "/text"),
@@ -263,8 +268,33 @@ test "verify reports only the first failed expectation and keeps fixture data pr
     assert error.get("expectation")?.as_str() == .Some("body-2")
     assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
-    assert message.contains("body-2")
+    assert message.contains("body-2") && !report.stdout.contains("observed_count")
     assert human.stderr == "unexpected_response  $message"
+}
+
+priv fn sample_count(reply: http.Response) -> Option<u64> {
+    if has_sample(reply) { .Some(1) } else { .None }
+}
+
+test "only the failed expectation can report a count from the checked response" {
+    let check = Expectation { name: "empty", check: reject_response, observed_count: .Some(sample_count) }
+    let item = Example {
+        name: "read", operation: "tasks.show", target: "/text?sample=private",
+        fixture: private_reply, expectations: [check],
+    }
+    let cli = Cli { api: sample([get("show", "/text")]), examples: [item.clone()] }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("private")
+    let error = std.json.Value.parse(report.stdout)?.get("error")?
+    assert error.get("observed_count")?.as_u64() == .Some(1)
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("1 item.") && cli.execute(["verify"]).stderr == "unexpected_response  $message"
+
+    let unreadable = Example { fixture: response_fixture, target: "/text", expected_status: .Some(500), ..item }
+    let no_count = Cli { examples: [unreadable], ..cli }
+    let missing = no_count.execute(["verify", "--json"])
+    assert missing.exit == 1 && missing.stdout.contains("unexpected_response")
+    assert !missing.stdout.contains("observed_count") && !missing.stdout.contains("items")
 }
 
 test "expectation names are local to each example and both check styles report coverage" {
@@ -289,7 +319,7 @@ test "expectation names are local to each example and both check styles report c
 test "listing, example and a status mismatch skip named checks" {
     let item = Example {
         name: "read", operation: "tasks.show", target: "/text", fixture: response_fixture,
-        expectations: [Expectation { name: "body", check: forbidden_check }],
+        expectations: [Expectation { name: "body", check: forbidden_check, observed_count: .Some(forbidden_count) }],
     }
     let cli = Cli { api: sample([get("show", "/text")]), examples: [item.clone()] }
     assert cli.execute(["examples"]).stdout == "read  tasks.show\n"
