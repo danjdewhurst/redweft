@@ -92,6 +92,8 @@ Open `/api/issues/7` and `/api/projects/7` on the printed URL. Expect `issue-7` 
 
 [`serve_local`](../redweft/src/local.blood) binds to `127.0.0.1` on a free port, writes the bound URL to stdout and drains on SIGINT or SIGTERM. It expects the printed host and port in `Host`. For methods other than GET, HEAD and OPTIONS, send the same `Origin` without a trailing slash. The helper sets `Cache-Control: no-store` on application responses.
 
+The URL reports the bound port. A route conflict can still stop the process during startup. To check readiness in a script, request a known route and check its status.
+
 Use test data on a trusted machine. Any local program can send those headers. Check permissions inside the operation. The [tracker](tracker.md) supplies a role and an explicit store before it calls the same helper.
 
 ## Find a handler from a URL
