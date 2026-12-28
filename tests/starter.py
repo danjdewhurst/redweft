@@ -68,9 +68,22 @@ def verify(root):
         assert form.method == "get" and form.key == key
         card = form.action + "?" + urlencode({form.key: "Ada & Lin"})
         target = path + "?name=Ada%20%26%20Lin"
+        location = cli("locate", "GET", target)
+        expected = {
+            "operation": route,
+            "file": "src/main.blood",
+            "verify_args": ["verify", "--all", "--operation", "greetings.hello", "--json"],
+        }
+        assert location == {"version": 1, "result": expected}
+        if missing == "/hello":
+            assert cli("locate", "--operation", "greetings.hello") == location
+            gone = cli("locate", "GET", missing, code=2)
+            assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
         examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card")]
         assert cli("examples")["result"] == examples
         checks = [dict(item, status=200, response_checked=True) for item in examples]
+        replay = json.loads(run("./build/greet", *location["result"]["verify_args"]))
+        assert replay == {"version": 1, "result": {"examples": [checks[0]], "scenarios": []}}
         assert cli("verify")["result"] == checks
         assert cli("verify", "--all") == {"version": 1, "result": {"examples": checks, "scenarios": []}}
         for item, check in zip(examples, checks):

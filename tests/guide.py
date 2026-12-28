@@ -242,7 +242,7 @@ def verify(root):
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
     for name in ("mcp", "mcp.stdio", "jsonrpc", "redweft.mcp"):
         assert f'name: "{name}"' not in locked.decode()
-    routes, matched, inspect, greeting, missing, report = output
+    routes, matched, inspect, located, greeting, missing, report = output
     check_verification(report, "hello", "greetings.hello")
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
@@ -255,6 +255,19 @@ def verify(root):
     field, = route["inputs"]
     assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
+
+    def check_location(output, operation):
+        location = json.loads(output)
+        expected = {
+            "operation": operation,
+            "file": "src/main.blood",
+            "verify_args": ["verify", "--all", "--operation", operation["id"], "--json"],
+        }
+        assert location == {"version": 1, "result": expected}
+        replay = json.loads(run(["./greet", *location["result"]["verify_args"]]))
+        assert replay == {"version": 1, "result": {"examples": json.loads(report)["result"], "scenarios": []}}
+
+    check_location(located, route)
 
     for name, guide in [("cards", "json-example.md"), ("forms", "form-example.md")]:
         check_preview(run, project, (docs / guide).read_text(), name)
@@ -272,6 +285,8 @@ def verify(root):
     rebuild(renamed)
     moved = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert moved["result"] == dict(route, path="/welcome")
+    assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == moved["result"]
+    check_location(run(["./greet", "locate", "GET", "/welcome?name=Ada", "--json"]), moved["result"])
     gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
     assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
     assert gone["error"]["next_args"] == ["routes", "--json"]
