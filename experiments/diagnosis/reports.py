@@ -70,8 +70,12 @@ def collect(archive, fault, named):
 
 
 def main():
-    assert os.environ.get("BLOOD_OFFLINE") == "1"
-    assert subprocess.check_output(["git", "rev-parse", TAG + "^{}"], text=True).strip() == REV
+    if not __debug__:
+        sys.exit("Run Python without optimization to enable the report checks.")
+    if os.environ.get("BLOOD_OFFLINE") != "1":
+        sys.exit("Fetch the dependencies first, then run with BLOOD_OFFLINE=1.")
+    if subprocess.check_output(["git", "rev-parse", TAG + "^{}"], text=True).strip() != REV:
+        sys.exit(f"Expected {TAG} to point to {REV}.")
     archive = subprocess.check_output([
         "git", "archive", REV, "package.lock", "workspace.blood", "redweft", "redweft-mcp", "examples",
     ])
