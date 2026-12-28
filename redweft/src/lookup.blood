@@ -46,7 +46,7 @@ priv fn route_index(router: http.Router, method: http.Method, target: str) -> u6
             code: "wrong_method", message: "Choose a method allowed for this path. Allowed methods are $allow.",
         },
         .NotFound => fail Diagnostic {
-            code: "unknown_route", message: "Run redweft routes to find a declared path.",
+            code: "unknown_route", message: "Use the same executable with `routes` to find a declared path.",
         },
         .BadTarget | .OptionsStar { .. } => fail invalid,
     }

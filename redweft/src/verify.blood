@@ -16,17 +16,18 @@ priv struct Mismatch {
     operation: str,
     expected_status: u16,
     status: u16,
+    next_args: Vec<str>,
 }
 
 // Keep both reports independent of the request target, headers and body.
 priv fn mismatch(item: Example, expected: u16, status: u16, json: bool) -> Output {
     let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
     let reason = if status != expected { "Expected HTTP $expected." } else { "The response check failed." }
-    let message = "${item.name} (${item.operation}) returned HTTP $status. $reason Inspect it with redweft example ${item.name}."
+    let message = "${item.name} (${item.operation}) returned HTTP $status. $reason Use the same executable with `example ${item.name}` to run the example again."
     if !json { return failure(false, 1, code, message) }
     let error = Mismatch {
         code: code.clone(), message, name: item.name.clone(), operation: item.operation.clone(),
-        expected_status: expected, status,
+        expected_status: expected, status, next_args: ["example", item.name.clone(), "--json"],
     }
     Output { exit: 1, stdout: "${std.json.encode(ErrorDoc { error })}\n" }
 }

@@ -35,7 +35,11 @@ test "example selection is explicit and never falls back to request" {
     assert std.json.Value.parse(cli.execute(["examples", "--json"]).stdout)?.get("result")? == std.json.Value.parse("[]")?
     let unknown = cli.execute(["example", "private", "--json"])
     assert unknown.exit == 2 && unknown.stderr.is_empty() && !unknown.stdout.contains("private")
-    assert std.json.Value.parse(unknown.stdout)?.get("error")?.get("code")?.as_str() == .Some("unknown_example")
+    let error = std.json.Value.parse(unknown.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unknown_example")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["examples","--json"]"#)?
+    let hint = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert hint.contains("same executable with `examples`") && cli.execute(["verify", "private"]).stderr.contains(hint)
     assert cli.execute(["example"]).exit == 2
     assert cli.execute(["example", "add", "private"]).exit == 2
 }
@@ -61,6 +65,7 @@ test "one invalid example blocks listing and dispatch without exposing its value
         let output = cli.execute(["example", "run", "--json"])
         assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
         assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+        assert !output.stdout.contains("next_args")
         assert cli.execute(["verify", "run", "--json"]).stdout == output.stdout
         assert cli.execute(["routes"]).exit == 0
     }
@@ -120,7 +125,8 @@ test "verify stops at the first wrong status without checking a body or running 
     assert error.get("name")?.as_str() == .Some("read")
     assert error.get("operation")?.as_str() == .Some("tasks.show")
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
-    assert !message.is_empty() && human.stderr.contains(message)
+    assert message.contains("same executable with `example read`") && human.stderr.contains(message)
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
     assert !result.stdout.contains("offline") && !result.stdout.contains("/text")
 }
 
@@ -142,5 +148,35 @@ test "invalid example statuses are refused before dispatch" {
         }
         assert manual.execute(["examples"]).exit == 0
         assert manual.execute(["verify"]).stderr.contains("invalid_example")
+    }
+}
+
+priv fn reject_response(_reply: http.Response) -> bool { false }
+
+test "verify response hint uses the failing declaration without running later fixtures" {
+    let cli = Cli {
+        api: sample([get("show", "/valid")]), fixture: .Some(forbidden_fixture),
+        examples: [
+            Example {
+                name: "read-2", operation: "tasks.show", target: "/valid",
+                fixture: response_fixture, check: .Some(reject_response),
+            },
+            unused_example("later", "tasks.show", "/valid"),
+        ],
+    }
+    let report = cli.execute(["verify", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty()
+    let error = std.json.Value.parse(report.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read-2","--json"]"#)?
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("same executable with `example read-2`") && cli.execute(["verify"]).stderr.contains(message)
+}
+
+test "formatting a verify mismatch never reruns the suggested fixture" {
+    let item = unused_example("read", "tasks.show", "/private")
+    for json in [true, false] {
+        let output = mismatch(item, 200, 500, json)
+        assert output.exit == 1 && !output.stdout.contains("private") && !output.stderr.contains("private")
     }
 }

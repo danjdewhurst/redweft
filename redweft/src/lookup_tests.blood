@@ -63,3 +63,26 @@ test "match works without a fixture and never calls an installed one" {
     assert failure.exit == 2 && failure.stdout.is_empty()
     assert failure.stderr.contains("GET, HEAD") && !failure.stderr.contains("example")
 }
+
+test "CLI help and route hints use the same executable without dispatch" {
+    let cli = Cli { api: sample([get("show", "/tasks")]), fixture: .Some(forbidden_fixture) }
+    let help = cli.execute(["--help"])
+    assert help.exit == 0 && !help.stdout.contains("redweft")
+    let usage = cli.execute(["--json"])
+    assert usage.exit == 2 && !usage.stdout.contains("next_args")
+    let message = std.json.Value.parse(usage.stdout)?.get("error")?.get("message")?.as_str() ?? fail std.NotFound {}
+    assert help.stdout == "$message\n"
+    let cases: Vec<Vec<str>> = [["inspect", "private"], ["match", "GET", "/private"]]
+    for args in cases {
+        let human = cli.execute(args)
+        let words = args.clone()
+        words.push("--json")
+        let report = cli.execute(words)
+        assert human.exit == 2 && report.exit == 2 && !report.stdout.contains("private")
+        let error = std.json.Value.parse(report.stdout)?.get("error")?
+        assert error.get("next_args")? == std.json.Value.parse(r#"["routes","--json"]"#)?
+        let hint = error.get("message")?.as_str() ?? fail std.NotFound {}
+        assert hint.contains("same executable with `routes`") && human.stderr.contains(hint)
+    }
+    assert !cli.execute(["match", "POST", "/tasks", "--json"]).stdout.contains("next_args")
+}
