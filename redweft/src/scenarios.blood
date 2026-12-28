@@ -48,14 +48,15 @@ pub struct ScenarioReport {
 
 // Only completed checks can be combined into a verification report.
 priv enum ScenarioOutcome {
-    Verified(Sequence<Verified>),
-    Done(Output),
+    Verified(ScenarioSteps<Verified>),
+    Failed(Mismatch),
+    Replayed(Output),
 }
 
 @derive(std.Json)
-priv struct Sequence<T> {
-    name: str,
-    steps: Vec<T>,
+pub struct ScenarioSteps<T> {
+    pub name: str,
+    pub steps: Vec<T>,
 }
 
 /// Stop at the first failed check or the response selected for replay.
@@ -66,16 +67,16 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
         let step = plan.steps[call.index]
         let response = http.call(call.method, step.target, step.headers, step.body)
         if plan.replay == .Some(call.index) {
-            return ScenarioReport { outcome: .Done(reply(call.method, response, plan.json)) }
+            return ScenarioReport { outcome: .Replayed(reply(call.method, response, plan.json)) }
         }
         let result = try {
             assess(step.name, step.operation, call.expected, response, step.check, step.expectations, scenario)?
         } catch {
-            error => return ScenarioReport { outcome: .Done(failed_check(error, plan.json)) },
+            error => return ScenarioReport { outcome: .Failed(error) },
         }
         results.push(result)
     }
-    let group = Sequence { name: plan.name.clone(), steps: results }
+    let group = ScenarioSteps { name: plan.name.clone(), steps: results }
     ScenarioReport { outcome: .Verified(group) }
 }
 
@@ -139,11 +140,11 @@ priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> O
     }
     if listing {
         if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
-        let entries: Vec<Sequence<ExampleInfo>> = []
+        let entries: Vec<ScenarioSteps<ExampleInfo>> = []
         for match_row in selected {
             let item = cli.scenarios[match_row.index]
             let descriptions = [ExampleInfo { name: s.name.clone(), operation: s.operation.clone() } for s in item.steps]
-            entries.push(Sequence { name: item.name.clone(), steps: descriptions })
+            entries.push(ScenarioSteps { name: item.name.clone(), steps: descriptions })
         }
         let lines: Vec<str> = []
         if !json {
@@ -162,7 +163,8 @@ priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> O
         .Some(index)
     } else { .None }
     let group = match run_scenario(cli, selected[0], json, step) {
-        .Done(output) => return output,
+        .Replayed(output) => return output,
+        .Failed(error) => return failed_check(error, json),
         .Verified(result) => result,
     }
     let text = if json { "" } else { "${group.name}\n${verified_lines(group.steps)}" }

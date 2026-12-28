@@ -1,29 +1,29 @@
 namespace redweft
 
 @derive(std.Json)
-priv struct Verified {
-    name: str,
-    operation: str,
-    status: u16,
-    response_checked: bool,
+pub struct Verified {
+    pub name: str,
+    pub operation: str,
+    pub status: u16,
+    pub response_checked: bool,
 }
 
 @derive(std.Json)
-priv struct Mismatch {
-    code: str,
-    message: str,
-    name: str,
-    operation: str,
-    expected_status: u16,
-    status: u16,
-    next_args: Vec<str>,
-    @std.Json(omit_empty: true) replay_args: Vec<str>,
-    @std.Json(omit_empty: true) scenario: Option<str>,
-    @std.Json(omit_empty: true) expectation: Option<str>,
-    @std.Json(omit_empty: true) observed_count: Option<u64>,
-    @std.Json(omit_empty: true) expected_ids: Option<Vec<i64>>,
-    @std.Json(omit_empty: true) observed_ids: Option<Vec<i64>>,
-    @std.Json(omit_empty: true) ids_truncated: Option<bool>,
+pub struct Mismatch {
+    pub code: str,
+    pub message: str,
+    pub name: str,
+    pub operation: str,
+    pub expected_status: u16,
+    pub status: u16,
+    pub next_args: Vec<str>,
+    @std.Json(omit_empty: true) pub replay_args: Vec<str>,
+    @std.Json(omit_empty: true) pub scenario: Option<str>,
+    @std.Json(omit_empty: true) pub expectation: Option<str>,
+    @std.Json(omit_empty: true) pub observed_count: Option<u64>,
+    @std.Json(omit_empty: true) pub expected_ids: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) pub observed_ids: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) pub ids_truncated: Option<bool>,
 }
 
 priv const ID_LIMIT: u64 = 16
@@ -83,7 +83,7 @@ priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario
             ["inspect", operation.clone(), "--json"],
             ["scenario", group.clone(), "--step", name.clone(), "--json"])
     } else {
-        ("$name ($operation) returned HTTP $status. $reason Use the same executable with `example $name` to run the example again.",
+        ("$name ($operation) returned HTTP $status. $reason Run `example $name` in the application CLI to see the response.",
             ["example", name.clone(), "--json"], [])
     }
     Mismatch {
@@ -148,40 +148,103 @@ priv fn verify(cli: Cli, selected: Vec<CheckedExample>, json: bool) -> Output {
 }
 
 @derive(std.Json)
-priv struct Verification {
-    examples: Vec<Verified>,
-    scenarios: Vec<Sequence<Verified>>,
+pub struct Verification {
+    pub examples: Vec<Verified>,
+    pub scenarios: Vec<ScenarioSteps<Verified>>,
 }
 
-priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedExample>, selection: CheckSelection, json: bool) -> Output {
-    // An invalid scenario must prevent even the first example from running.
-    let plans = try { checked_scenarios(cli, table, selection)? } catch {
-        error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
+/// Select complete checks. A matching scenario includes its setup and remaining steps.
+pub enum VerifyScope { All, Operation(str), Handler(str) }
+
+/// Invalid declarations and selectors are distinct from a failed response check.
+pub enum VerificationError {
+    Invalid(CliError),
+    Failed(Mismatch),
+}
+
+/// Use the same declarations as verify --all without building an executable or parsing JSON.
+pub fn Cli.verify(cli: Cli, scope: VerifyScope = .All) -> Verification fails { VerificationError } {
+    let table = try { validated_routes(cli.api)? } catch {
+        error => fail invalid_suite(error.code, error.message),
     }
-    if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
-    if selected.is_empty() && plans.is_empty() {
+    run_suite(cli, table, scope)?
+}
+
+/// Report the same failure as the CLI, including the name of the failed expectation.
+pub fn Cli.assert_verified(cli: Cli, scope: VerifyScope = .All) needs { std.test.Asserts } {
+    let .Err(error) = try cli.verify(scope) else { return }
+    match error {
+        .Invalid(issue) => std.test.fail_msg("${issue.code}  ${issue.message}"),
+        .Failed(issue) => std.test.fail_msg("${issue.code}  ${issue.message}"),
+    }
+}
+
+priv fn invalid_suite(code: str, message: str, next_args: Vec<str> = []) -> VerificationError {
+    .Invalid(cli_error(code, message, next_args))
+}
+
+priv fn select_checks(table: RouteTable, scope: VerifyScope) -> CheckSelection {
+    match scope {
+        .All => .All,
+        .Operation(id) => .ByOperation(id.clone()),
+        .Handler(symbol) => {
+            // Include every mount that shares the handler shown by inspect.
+            let ids = Set.new<str>()
+            for op in table.operations {
+                if op.handler == symbol { ids.insert(op.id.clone()) }
+            }
+            .ByHandler(ids)
+        },
+    }
+}
+
+priv fn run_suite(cli: Cli, table: RouteTable, scope: VerifyScope) -> Verification fails { VerificationError } {
+    let selection = select_checks(table, scope)
+    let plan = try { example_plan(cli, table, .Verify, selection)? } catch {
+        error => fail VerificationError.Invalid(error),
+    }
+    // Validate every scenario before running even the first example.
+    let plans = try { checked_scenarios(cli, table, selection)? } catch {
+        error => fail invalid_suite("invalid_scenario", error.message, error.next_args),
+    }
+    if selection is .ByOperation(id) && !table.rows.contains(id) {
+        let error = missing_operation()
+        fail invalid_suite(error.code, error.message)
+    }
+    if plan.selected.is_empty() && plans.is_empty() {
         if selection is .ByHandler(ids) {
             if ids.is_empty() {
-                return failure(json, 2, "unknown_handler", "Use `routes --json` to find the exact handler symbol.")
+                fail invalid_suite("unknown_handler", "Use `routes --json` to find the exact handler symbol.")
             }
-            return failure(json, 1, "no_checks", "Add an example or a scenario step for an operation on this handler.")
+            fail invalid_suite("no_checks", "Add an example or a scenario step for an operation on this handler.")
         }
         if selection is .ByOperation {
-            return failure(json, 1, "no_checks", "Add an example or a scenario step for this operation before running verify --all.")
+            fail invalid_suite("no_checks", "Add an example or a scenario step for this operation before running verify --all.")
         }
-        return failure(json, 1, "no_checks", "Add an example or a scenario to Cli before running verify --all.")
+        fail invalid_suite("no_checks", "Add an example or a scenario to Cli before running verify --all.")
     }
-    let examples = try { run_examples(cli, selected)? } catch {
-        error => return failed_check(error, json),
+    let examples = try { run_examples(cli, plan.selected)? } catch {
+        error => fail VerificationError.Failed(error),
     }
-    let scenarios: Vec<Sequence<Verified>> = []
-    for plan in plans {
-        match run_scenario(cli, plan, json) {
-            .Done(output) => return output,
+    let scenarios: Vec<ScenarioSteps<Verified>> = []
+    for scenario in plans {
+        match run_scenario(cli, scenario, false) {
+            .Replayed(_) => fail invalid_suite("invalid_scenario", "Return the requested scenario report from its fixture."),
+            .Failed(error) => fail VerificationError.Failed(error),
             .Verified(group) => scenarios.push(group),
         }
     }
-    let report = Verification { examples, scenarios }
+    Verification { examples, scenarios }
+}
+
+priv fn verify_all(cli: Cli, table: RouteTable, scope: VerifyScope, json: bool) -> Output {
+    let report = try { run_suite(cli, table, scope)? } catch {
+        VerificationError.Invalid(error) => {
+            let exit = if error.code == "unknown_operation" || error.code == "unknown_handler" { 2u8 } else { 1u8 }
+            return failure(json, exit, error.code, error.message, error.next_args)
+        },
+        VerificationError.Failed(error) => return failed_check(error, json),
+    }
     let sections: Vec<str> = []
     if !json {
         if !report.examples.is_empty() { sections.push("Examples\n${verified_lines(report.examples)}") }
