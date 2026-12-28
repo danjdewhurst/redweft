@@ -1,0 +1,103 @@
+namespace redweft
+
+priv fn submission_request(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    assert method is .Post
+    let checks = submissions().body_checks() ?? return http.Response.status(500)
+    checked_post(checks, target, headers, body)
+}
+
+priv fn submission_returned(reply: http.Response) -> bool { reply.body is .Text("a+b/private & \"quoted\"") }
+
+priv fn form_example() -> ScenarioStep {
+    ScenarioStep {
+        name: "form", operation: "submissions.submit", target: "/submit",
+        headers: "X-Old: private", body: "old", check: .Some(submission_returned),
+    }
+}
+
+test "request examples encode typed submissions and follow callback examples" {
+    let input = Submission { request_id: "a+b", title: "private & \"quoted\"" }
+    let form = form_example().with_form(input)
+    let create = ScenarioStep { name: "json", operation: "submissions.create", target: "/api", ..form.clone() }
+    let json = create.with_json(input)
+    assert form.headers == "Content-Type: application/x-www-form-urlencoded"
+    assert form.body.contains("ticket=") && form.body == http.format_query(input)
+    assert json.headers == "Content-Type: application/json"
+    assert json.body.contains("\"request-id\"") && json.body == std.json.encode(input)
+    let cli = Cli {
+        api: submissions(), fixture: .Some(forbidden_fixture), body_fixture: .Some(submission_request),
+        examples: [Example { name: "first", operation: "submissions.submit", target: "/submit", fixture: private_reply }],
+        request_examples: [form, json],
+    }
+    assert cli.execute(["examples"]).stdout == "first  submissions.submit\nform  submissions.submit\njson  submissions.create\n"
+    assert cli.execute(["examples", "--operation", "submissions.create"]).stdout == "json  submissions.create\n"
+    assert cli.execute(["example", "form"]).stdout == "HTTP 200\na+b/private & \"quoted\"\n"
+    let reply = cli.execute(["example", "json", "--json"])
+    assert reply.exit == 0 && reply.stderr.is_empty()
+    let body = std.json.Value.parse(reply.stdout)?.get("result")?.get("body")?
+    assert body.as_str() == .Some("${input.request_id}/${input.title}")
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 0 && report.stderr.is_empty() && !report.stdout.contains("private")
+    let examples = std.json.Value.parse(report.stdout)?.get("result")?.get("examples")?
+    assert examples == std.json.Value.parse(r#"[
+        {"name":"first","operation":"submissions.submit","status":200,"response_checked":false},
+        {"name":"form","operation":"submissions.submit","status":200,"response_checked":true},
+        {"name":"json","operation":"submissions.create","status":200,"response_checked":true}
+    ]"#)?
+}
+
+test "request examples reuse a typed step inside a scenario" {
+    let step = note_step().with_json(Draft { request_id: "demo", title: "private" })
+    let cli = Cli {
+        body_fixture: .Some({ method, target, _headers, body => post_note(body, method, target) }),
+        request_examples: [step.clone()], ..note_cli([step])
+    }
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 0 && !report.stdout.contains("private")
+    let result = std.json.Value.parse(report.stdout)?.get("result")?
+    assert result.get("examples")?.at(0)? == result.get("scenarios")?.at(0)?.get("steps")?.at(0)?
+}
+
+test "request examples verify a negative status and redact a failed check" {
+    let missing = ScenarioStep {
+        headers: "Content-Type: application/x-www-form-urlencoded", body: "ticket=private",
+        expected_status: .Some(400), check: .None, ..form_example()
+    }
+    let cli = Cli { api: submissions(), body_fixture: .Some(submission_request), request_examples: [missing] }
+    let report = cli.execute(["verify", "form"])
+    assert report.exit == 0 && report.stdout == "form  submissions.submit  HTTP 400  status only\n"
+    cli.request_examples[0].check = .Some(reject_response)
+    let failed = cli.execute(["verify", "--json"])
+    assert failed.exit == 1 && failed.stderr.is_empty() && !failed.stdout.contains("private")
+    assert std.json.Value.parse(failed.stdout)?.get("error")?.get("code")?.as_str() == .Some("unexpected_response")
+}
+
+test "request examples share callback names and validate stale targets before dispatch" {
+    for bad in [ScenarioStep { name: "first", ..form_example() }, ScenarioStep { target: "/private", ..form_example() }] {
+        let cli = Cli {
+            api: submissions(), body_fixture: .Some(reject_body), request_examples: [bad.clone()],
+            examples: [unused_example("first", "submissions.create", "/api")],
+        }
+        let result = cli.execute(["example", "first", "--json"])
+        assert result.exit == 1 && result.stderr.is_empty() && !result.stdout.contains("private")
+        assert std.json.Value.parse(result.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+    }
+}
+
+test "request examples require a body fixture before any selected callback runs" {
+    let cli = Cli {
+        api: submissions(), fixture: .Some(forbidden_fixture), request_examples: [form_example()],
+        examples: [unused_example("first", "submissions.create", "/api")],
+    }
+    assert cli.execute(["examples"]).exit == 0
+    let args: Vec<Vec<str>> = [
+        ["verify"], ["verify", "--all"], ["example", "form"], ["verify", "--operation", "submissions.submit"],
+    ]
+    for command in args {
+        let missing = cli.execute(command)
+        assert missing.exit == 1 && missing.stdout.is_empty() && missing.stderr.starts_with("missing_fixture")
+    }
+    cli.examples[0].fixture = private_reply
+    assert cli.execute(["verify", "--operation", "submissions.create"]).stdout ==
+        "first  submissions.create  HTTP 200  status only\n"
+}
