@@ -47,13 +47,30 @@ priv fn only_closed_issues(reply: http.Response) -> bool {
     redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "closed" } }
 }
 
-priv fn closed_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
+priv fn only_open_issues(reply: http.Response) -> bool {
+    redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "open" } }
+}
+
+priv fn issue_ids(reply: http.Response, expected: i64) -> Option<redweft.FixtureIds> {
     let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
-    .Some(redweft.FixtureIds { expected: [2], observed: rows.map { row => row.id } })
+    .Some(redweft.FixtureIds { expected: [expected], observed: rows.map { row => row.id } })
+}
+
+priv fn closed_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
+    issue_ids(reply, 2)
+}
+
+priv fn open_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
+    issue_ids(reply, 1)
 }
 
 priv fn issue_two_only(reply: http.Response) -> bool {
     let ids = closed_ids(reply) ?? return false
+    ids.expected == ids.observed
+}
+
+priv fn issue_one_only(reply: http.Response) -> bool {
+    let ids = open_ids(reply) ?? return false
     ids.expected == ids.observed
 }
 
@@ -98,6 +115,18 @@ priv fn checks() -> redweft.Cli {
                     },
                     redweft.Expectation {
                         name: "issue-2-only", check: issue_two_only, fixture_ids: .Some(closed_ids),
+                    },
+                ],
+            },
+            redweft.ScenarioStep {
+                name: "open-only", operation: "issues.list",
+                target: Issues.Http.Url {}.list(.Some("open")),
+                expectations: [
+                    redweft.Expectation {
+                        name: "only-open-issues", check: only_open_issues, fixture_ids: .Some(open_ids),
+                    },
+                    redweft.Expectation {
+                        name: "issue-1-only", check: issue_one_only, fixture_ids: .Some(open_ids),
                     },
                 ],
             },

@@ -256,7 +256,7 @@ class CliTest(ApplicationTest):
             "operation": self.document("inspect", "issues.list"),
             "file": "examples/tracker/src/issues.blood",
             "checks": {
-                "examples": ["closed-only", "invalid-state"],
+                "examples": ["closed-only", "open-only", "invalid-state"],
                 "scenarios": ["close-retry", "create-retry", "edit-conflict"],
             },
             "verify_args": ["verify", "--all", "--operation", "issues.list", "--json"],
@@ -668,6 +668,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         ("submit-issue", "issues.submit", 303),
         ("edit-title", "issues.edit", 200),
         ("closed-only", "issues.list", 200),
+        ("open-only", "issues.list", 200),
         ("invalid-state", "issues.list", 400),
     ]
 
@@ -682,6 +683,9 @@ priv struct GenericDraft<Tag> { pub title: str, }
         closed = self.document("example", "closed-only")
         self.assertEqual(closed["status"], 200)
         self.assertEqual([(row["id"], row["state"]) for row in closed["body"]], [(2, "closed")])
+        opened = self.document("example", "open-only")
+        self.assertEqual(opened["status"], 200)
+        self.assertEqual([(row["id"], row["state"]) for row in opened["body"]], [(1, "open")])
         invalid = self.document("example", "invalid-state")
         self.assertEqual((invalid["status"], invalid["body"]["code"]), (400, "invalid_field"))
         direct = self.document("request", "POST", "/issues/1/close")
@@ -975,13 +979,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
         operation = self.document("match", "GET", "/issues?state=closed")["id"]
         self.assertEqual(operation, "issues.list")
         expected = [row for row in self.document("examples") if row["operation"] == operation]
-        self.assertEqual([row["name"] for row in expected], ["closed-only", "invalid-state"])
+        self.assertEqual([row["name"] for row in expected], ["closed-only", "open-only", "invalid-state"])
         self.assertEqual(self.document("examples", "--operation", operation), expected)
         results = self.document("verify", "--operation", operation)
         self.assertEqual(results, [dict(row, status=status, response_checked=True)
-                                   for row, status in zip(expected, [200, 400])])
+                                   for row, status in zip(expected, [200, 200, 400])])
         self.assertEqual(self.invoke("examples", "--operation", operation).stdout,
-                         "closed-only  issues.list\ninvalid-state  issues.list\n")
+                         "closed-only  issues.list\nopen-only  issues.list\ninvalid-state  issues.list\n")
         self.assertEqual(self.document("verify", "--operation", "issues.submit"),
                          self.document("verify", "submit-issue"))
         self.assertIn("verify --operation ID", self.invoke("--help").stdout)
@@ -992,6 +996,30 @@ priv struct GenericDraft<Tag> { pub title: str, }
         missing = self.document("verify", "--all", "--operation", "issues.icon", exit_code=1)
         self.assertEqual(missing["code"], "no_checks")
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_locate_check_catches_a_filter_that_always_selects_closed(self):
+        source = self.root / "examples/tracker/src/issues.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        predicate = "issues.filter { issue => matches(issue, state) }"
+        self.assertEqual(original.count(predicate), 1)
+        source.write_text(original.replace(predicate, 'issues.filter { issue => matches(issue, .Some("closed")) }'))
+        self.binary = self.root / "broken filter"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+
+        location = self.document("locate", "GET", "/issues?state=open")
+        error = self.parse_document(self.invoke(*location["verify_args"], exit_code=1))
+        self.assertEqual(error, {
+            "code": "unexpected_response", "message": error["message"],
+            "name": "open-only", "operation": "issues.list", "status": 200, "expected_status": 200,
+            "expectation": "only-open-issues", "observed_count": 1,
+            "expected_ids": [1], "observed_ids": [2],
+            "next_args": ["example", "open-only", "--json"],
+        })
+        self.assertNotIn("Update the handbook", error["message"])
+        replay = self.parse_document(self.invoke(*error["next_args"]))
+        self.assertEqual(replay, self.document("request", "GET", "/issues?state=open"))
+        self.assertEqual([(row["id"], row["state"]) for row in replay["body"]], [(2, "closed")])
 
     def test_verify_rejects_wrong_closed_issues_at_expected_status(self):
         source = self.root / "examples/tracker/src/issues.blood"

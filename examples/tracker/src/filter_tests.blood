@@ -66,6 +66,16 @@ test "closed-only expectations distinguish record identity from state" {
     assert closed_ids(malformed) is .None
 }
 
+test "open-only rejects a different open issue and an empty result" {
+    let other = query([Issue { id: 7, title: "Another", state: "open" }], "/issues")
+    assert only_open_issues(other) && !issue_one_only(other)
+    let ids = open_ids(other) ?? fail std.NotFound {}
+    assert ids.expected == [1] && ids.observed == [7]
+    assert !issue_one_only(query([], "/issues"))
+    let closed = query([Issue { id: 1, title: "First", state: "closed" }], "/issues")
+    assert !only_open_issues(closed) && issue_one_only(closed)
+}
+
 test "the board uses the same state constraint" {
     let rows: Vec<Issue> = [
         Issue { id: 10, title: "A note", state: "closed" },

@@ -31,13 +31,13 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
-Run `./build/redweft verify --operation issues.list` to [check both filter cases](docs/cli.md#check-one-operation). If the closed filter returns both issues with HTTP 200, the command exits 1. It names the [failed expectation](docs/cli.md#name-the-check-that-failed), `only-closed-issues`, and [reports two items](docs/cli.md#report-a-count) without printing the issues. Use `verify closed-only` for that case or `verify` for all six examples.
+Run `./build/redweft verify --operation issues.list` to [check open, closed and invalid states](docs/cli.md#check-one-operation). If the closed filter returns both issues with HTTP 200, the command exits 1. It names the [failed expectation](docs/cli.md#name-the-check-that-failed), `only-closed-issues`, and [reports two items](docs/cli.md#report-a-count) without printing the issues. Use `verify closed-only` for that case or `verify open-only` to check that only issue 1 comes back.
 
 To try a write, run `./build/redweft example close-first` twice. Each [example](docs/cli.md#run-a-named-example) starts with fresh issues, so both calls return `"changed":true`.
 
 Now run `./build/redweft scenario close-retry --step retry`. This [replays both requests](docs/cli.md#replay-one-step) in one in-memory store. The second returns `"changed":false` because issue 1 is already closed.
 
-Run `./build/redweft verify --all` to [check six examples and four scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
+Run `./build/redweft verify --all` to [check seven examples and four scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
 After editing the list handler, use `blood run` to build the current source and [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios) in one command.
 
