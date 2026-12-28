@@ -46,6 +46,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | Use optional text and Boolean fields in [forms](cli.md#read-a-checkbox) and [JSON records](actions.md#omit-a-json-field) | alpha.20 |
 | [Check an operation and its scenarios](cli.md#check-an-operation-and-its-scenarios) and [reuse typed requests in examples](cli.md#reuse-a-request-in-an-example) | alpha.21 |
 | [Share field errors across JSON and forms](cli.md#report-a-field-error) and [report an item count on a failed check](cli.md#report-a-count) | alpha.22 |
+| [Find the file for a handler](cli.md#locate-a-layer-in-the-current-checkout) and [link a form error to its input](cli.md#connect-an-error-to-a-form-control) | alpha.23 |
 
 ## Upgrade a standalone application
 
@@ -82,6 +83,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Symptom | What to check |
 | --- | --- |
 | Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
+| `locate` is missing from `--help` | Use alpha.23 or later. The application must [enable project lookup](cli.md#locate-a-layer-in-the-current-checkout) with `cli.run_in_project()?`. Rebuild the executable. |
+| `locate` returns `source_unavailable` | Run from the workspace root with Blood and the locked dependencies installed. Use `inspect ID` to read the handler symbol. Check that `blood map --frozen --json SYMBOL` finds exactly one matching layer. Rebuild after a symbol change. |
 | `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Plain `verify` needs alpha.11 or later. |
 | `verify --operation ID` returns `usage` and exits 2 | Packages through alpha.11 lack `--operation`. Check that `--help` lists the option. Supply one ID and omit the example name. |
 | `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, with alpha.21 or later, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
@@ -104,4 +107,4 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.22 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.23 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

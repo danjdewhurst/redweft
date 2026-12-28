@@ -135,7 +135,7 @@ Use a local path with an optional query string. Blood checks syntax with the def
 
 ### Locate a layer in the current checkout
 
-Build the desk or tracker from this checkout. Run `locate` from the workspace root to find the file and the command to check an edit.
+Build the desk or tracker from alpha.23 or later. Run `locate` from the workspace root to find the file and the command to check an edit.
 
 ```sh
 ./build/desk locate GET /api/projects/7
@@ -711,7 +711,7 @@ The [tracker](../examples/tracker/src/create.blood) checks permission before val
 
 ### Connect an error to a form control
 
-Build from this checkout. An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
+Use alpha.23 or later. An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
 
 In the [two-field example](#inspect-a-post-form), the browser sends `ticket` for the member `request_id`. The label and description use IDs you choose for the page. They stay the same if the form key changes.
 
