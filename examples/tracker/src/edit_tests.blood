@@ -54,11 +54,14 @@ test "an edit uses its path ID and the declared JSON fields only" {
             assert std.json.decode_bytes<redweft.Problem>(result.body.as_bytes())?.field == "id"
         }
         assert http.call(.Post, Issues.Http.Url {}.edit("3"), media, draft).status == 404
+        let missing = http.call(.Post, route, media, r#"{"title":"New"}"#)
+        assert missing.status == 422
+        let problem = std.json.decode_bytes<redweft.Problem>(missing.body.as_bytes())?
+        assert problem.code == "invalid_body" && problem.field == "expected_title"
         for body in [
             r#"{"expected_title":"Old","title":"New","id":"1"}"#,
             r#"{"expected_title":"Old","title":"New","title":"Other"}"#,
             r#"{"expected_title":null,"title":"New"}"#,
-            r#"{"title":"New"}"#,
         ] {
             assert http.call(.Post, route, media, body).status == 422
         }

@@ -13,18 +13,28 @@ priv fn has_media(req: http.Request, expected: str) -> bool {
     !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
 }
 
+// The router already matched this declaration. Api.lookup expects a client
+// URL and can reject literal braces in patterns such as /issues/{id}/title.
+priv fn record_input(endpoint: http.EndpointContract, location: str) -> Option<redweft.Input> {
+    let routes = api().routes() ?? return .None
+    for op in routes {
+        if op.path == endpoint.path && op.method == http.method_name(endpoint.method) {
+            return op.inputs.find({ p => p.location == location })
+        }
+    }
+    .None
+}
+
 priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> http.Response {
     // Only return field names from the route declaration. The decoder can
     // include unknown keys and other caller-supplied data in its diagnostic.
     if (try std.json.decode_bytes<http.JsonBodyProblem>(result.body.as_bytes())) is .Ok(problem) &&
-        problem.field is .Some(field) && (try api().lookup(endpoint.method, endpoint.path)) is .Ok(operation) {
-        for input in operation.inputs {
-            for key in input.fields {
-                if key.name == field {
-                    return http.Response.json(422, redweft.Problem {
-                        code: "invalid_body", field: key.name.clone(), message: "Supply this field once as a string.",
-                    })
-                }
+        problem.field is .Some(field) && record_input(endpoint, "body") is .Some(input) {
+        for key in input.fields {
+            if key.name == field {
+                return http.Response.json(422, redweft.Problem {
+                    code: "invalid_body", field: key.name.clone(), message: "Supply this field once as a string.",
+                })
             }
         }
     }
@@ -37,8 +47,7 @@ priv fn form_request(role: Role, mut req: http.Request, endpoint: http.EndpointC
     }
     // Blood requires each declared scalar exactly once but ignores extra keys.
     // Count decoded pairs, then leave field decoding to the generated handler.
-    let operation = api().lookup(endpoint.method, endpoint.path) ?? return board_error(role, 500)
-    let input = operation.inputs.find({ p => p.location == "form" }) ?? return board_error(role, 500)
+    let input = record_input(endpoint, "form") ?? return board_error(role, 500)
     if input.fields.is_empty() { return board_error(role, 500) }
     let raw = std.bytes.to_str(req.body_bytes()) ?? return bad_form(role)
     let pairs = http.parse_query_pairs(raw) ?? return bad_form(role)

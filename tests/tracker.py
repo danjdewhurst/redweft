@@ -230,12 +230,15 @@ class TrackerTest(TrackerFixture):
             self.request("POST", TITLE, 403, dict(media, Origin="https://example.invalid"), body=body)
             self.request("POST", TITLE, 415, origin, body=body)
             self.request("POST", TITLE, 413, origin | media, body=body.ljust(8193))
-            for draft in [
-                {"title": "New"}, {"expected_title": "Old"},
-                dict(EDIT, expected_title=1), dict(EDIT, title=None), dict(EDIT, state="closed"),
+            for draft, field in [
+                ({"title": "New"}, "expected_title"), ({"expected_title": "Old"}, "title"),
+                (dict(EDIT, expected_title=1), "expected_title"), (dict(EDIT, title=None), "title"),
+                (dict(EDIT, state="closed"), None), (dict(EDIT, id="2"), None),
             ]:
                 with self.subTest(draft=draft):
-                    self.assertEqual(self.edit_issue(draft, 422)["code"], "invalid_body")
+                    problem = self.edit_issue(draft, 422)
+                    self.assertEqual(problem["code"], "invalid_body")
+                    self.assertEqual(problem.get("field"), field)
             self.assertEqual(self.edit_issue(dict(EDIT, title="  "), 400)["field"], "title")
             self.assertEqual(self.edit_issue(EDIT, 400, "/issues/01/title")["field"], "id")
             self.assertEqual(self.edit_issue(EDIT, 404, "/issues/3/title")["code"], "issue_not_found")
