@@ -930,6 +930,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertIn("example 1", error["message"])
             self.assertNotIn("example-value", str(error))
         self.assertEqual(self.document("inspect", "issues.close")["method"], "POST")
+        location = self.document("locate", "--operation", "issues.close")
+        self.assertEqual(location["file"], "examples/tracker/src/issues.blood")
+        self.assertIsNone(location["checks"])
+        self.assertNotIn("example-value", str(location))
+        replay = self.invoke(*location["verify_args"], exit_code=1)
+        self.assertEqual(replay.stderr, "")
+        self.assertEqual(json.loads(replay.stdout)["error"]["code"], "invalid_example")
 
     def test_example_uses_the_moved_route(self):
         source = self.root / "examples/tracker/src/issues.blood"
