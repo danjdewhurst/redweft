@@ -87,6 +87,8 @@ test "JSON body fields follow the real decoder in local inspection" {
     assert input.location == "body" && input.type_name == "Draft" && input.fields.len() == 2
     assert input.fields[0].member == "request_id" && input.fields[0].name == "request-id"
     let key = api.json_name("notes.add", "request_id")?
+    assert api.declared(.Post, "/notes/{id}")?.json_name("request_id")? == key
+    assert api.operation("notes.edit")?.json_name("title")? == "title"
     assert api.json_name("notes.preview", "request_id")? == key
     assert (try api.json_name("notes.add", "missing")) is .Err
     let response = post_note("{\"$key\":\"k\",\"title\":\"A\"}")

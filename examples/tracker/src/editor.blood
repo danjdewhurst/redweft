@@ -9,9 +9,9 @@ priv fn issue_link(id: str, state: Option<str>) -> str {
 
 priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
     status: u16 = 200, message: str = "") -> http.Response {
-    let service = api()
-    let expected = service.form_name("issues.rename", "expected_title") ?? return board_error(role, 500)
-    let key = service.form_name("issues.rename", "title") ?? return board_error(role, 500)
+    let rename = api().operation("issues.rename") ?? return board_error(role, 500)
+    let expected = rename.form_name("expected_title") ?? return board_error(role, 500)
+    let key = rename.form_name("title") ?? return board_error(role, 500)
     let url = Issues.Http.Url {}
     let action = url.rename(id, state)
     let cancel = issue_link(id, state)

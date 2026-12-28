@@ -23,9 +23,9 @@ priv layer FixtureIds: RequestIds {
 }
 
 priv fn issue_form(input: CreateIssue, status: u16 = 200, message: str = "") -> html.Html fails { redweft.Diagnostic } {
-    let service = api()
-    let key = service.form_name("issues.submit", "request_id")?
-    let title = service.form_name("issues.submit", "title")?
+    let submit = api().operation("issues.submit")?
+    let key = submit.form_name("request_id")?
+    let title = submit.form_name("title")?
     let action = Issues.Http.Url {}.submit()
     let invalid = if status == 400 { "true" } else { "false" }
     let label = if status == 503 { "Retry" } else { "Create issue" }

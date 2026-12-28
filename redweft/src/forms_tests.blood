@@ -66,6 +66,23 @@ test "form and JSON names follow separate decoders on the same record" {
     assert created.status == 200 && std.text.from_utf8_slice(created.body.as_bytes())? == "k/A"
 }
 
+test "one selected operation resolves the names for its own decoder" {
+    let api = submissions()
+    let form = api.operation("submissions.submit")?
+    assert form.form_name("request_id")? == "ticket"
+    assert form.form_name("title")? == "title"
+    let json = api.declared(.Post, "/api")?
+    assert json.json_name("request_id")? == "request-id"
+    let .Err(wrong) = try json.form_name("request_id") else { fail std.NotFound {} }
+    let .Err(absent) = try form.form_name("ticket") else { fail std.NotFound {} }
+    let .Err(missing) = try api.json_name("submissions.removed", "title") else { fail std.NotFound {} }
+    assert wrong.code == "unknown_input" && wrong.message.contains(json.id)
+    assert absent.code == "unknown_input" && absent.message.contains(form.id)
+    assert missing.code == "unknown_input" && missing.message == "Check the JSON member title on submissions.removed."
+    let .Err(hidden) = try api.catalog([form.id]) else { fail std.NotFound {} }
+    assert hidden.code == "unpublished_action"
+}
+
 test "form inspection exposes renamed fields only locally" {
     let api = submissions()
     let input = api.lookup(.Post, "/submit")?.inputs[0]
@@ -107,6 +124,8 @@ test "a body binding for a mounted form fails explicitly" {
     })
     let .Err(mounted) = try api.routes() else { fail std.NotFound {} }
     assert mounted.code == "invalid_form_body"
+    let .Err(invalid) = try api.declared(.Post, "/api") else { fail std.NotFound {} }
+    assert invalid.code == mounted.code
 }
 
 test "invalid form bindings fail before inspection or grant selection" {
@@ -129,6 +148,9 @@ test "invalid form bindings fail before inspection or grant selection" {
         let api = Api { form_bodies: bodies.clone(), ..submissions() }
         let .Err(error) = try api.form_name("submissions.submit", "request_id") else { fail std.NotFound {} }
         assert error.code == "invalid_form_body"
+        let .Err(by_id) = try api.operation("submissions.create") else { fail std.NotFound {} }
+        let .Err(by_path) = try api.declared(.Post, "/api") else { fail std.NotFound {} }
+        assert by_id.message == error.message && by_path.message == error.message
         let .Err(empty) = try api.catalog([]) else { fail std.NotFound {} }
         let .Err(other) = try api.catalog(["submissions.create"]) else { fail std.NotFound {} }
         assert empty.code == "invalid_form_body" && other.code == "invalid_form_body"

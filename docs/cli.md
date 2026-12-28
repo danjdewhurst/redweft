@@ -102,7 +102,20 @@ Use test data on a trusted machine. Any local program can send those headers. Ch
 
 ## Find a handler from a URL
 
-Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`. Blood applications can call `api.lookup(.Get, "/api/projects/7")?` directly.
+Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`.
+
+In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways.
+
+```blood
+let desk = api()
+let project = desk.operation("projects.show")?
+assert desk.lookup(.Get, "/api/projects/7")?.id == project.id
+assert desk.declared(.Get, "/api/projects/{id}")?.id == project.id
+```
+
+Use `operation` for a stable ID and `lookup` for a request URL. Use `declared` in [middleware](../examples/tracker/src/requests.blood) that already has the method and route pattern. It needs an exact match, including parameter names. It skips URL parsing and implicit HEAD handling. A missing declaration gives `unknown_route`. A missing ID gives `unknown_operation`.
+
+All three calls validate the entire service. They return local metadata without running the handler or granting access.
 
 To go from a URL to the file you can edit, build the [desk example](#inspect-mounted-services) and run these commands from the workspace root.
 
@@ -344,7 +357,7 @@ pub service Submissions {
 }
 ```
 
-Use the same service for all three generated calls. Pass the form key to the HTML input’s `name` attribute. The JSON key can change independently.
+Use the same service for all three generated calls. Select the form operation once to read both input names. The JSON key can change independently.
 
 ```blood
 let api = redweft.Api {
@@ -353,11 +366,16 @@ let api = redweft.Api {
     form_bodies: Submissions.form_bodies(),
     json_bodies: Submissions.json_bodies(),
 }
-assert api.form_name("submissions.submit", "request_id")? == "ticket"
-assert api.json_name("submissions.create", "request_id")? == "request-id"
+let form = api.operation("submissions.submit")?
+assert form.form_name("request_id")? == "ticket"
+assert form.form_name("title")? == "title"
+let json = api.declared(.Post, "/api")?
+assert json.json_name("request_id")? == "request-id"
 ```
 
-A missing member or the wrong helper gives `unknown_input`.
+Pass each form key to the HTML input’s `name` attribute, as in the [tracker form](../examples/tracker/src/forms.blood). The operation holds a copy of the metadata. Select it again after changing the service.
+
+For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.json_name("submissions.create", "request_id")?` also work. A missing member or the wrong decoder gives `unknown_input`.
 
 The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
 

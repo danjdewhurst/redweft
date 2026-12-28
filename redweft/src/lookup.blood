@@ -34,6 +34,14 @@ priv fn valid_target(method: http.Method, target: str) -> bool {
     (try http.parse_head(request, request.len())) is .Ok(_)
 }
 
+priv fn missing_route() -> Diagnostic {
+    Diagnostic { code: "unknown_route", message: "Use the same executable with `routes` to find a declared path." }
+}
+
+priv fn missing_operation() -> Diagnostic {
+    Diagnostic { code: "unknown_operation", message: "Use the same executable with `routes` to find an operation ID." }
+}
+
 priv fn route_index(router: http.Router, method: http.Method, target: str) -> u64 fails { Diagnostic } {
     let invalid = Diagnostic {
         code: "invalid_target", message: "Use a local HTTP path. Check percent escapes and the query string.",
@@ -45,11 +53,24 @@ priv fn route_index(router: http.Router, method: http.Method, target: str) -> u6
         .WrongMethod { allow } => fail Diagnostic {
             code: "wrong_method", message: "Choose a method allowed for this path. Allowed methods are $allow.",
         },
-        .NotFound => fail Diagnostic {
-            code: "unknown_route", message: "Use the same executable with `routes` to find a declared path.",
-        },
+        .NotFound => fail missing_route(),
         .BadTarget | .OptionsStar { .. } => fail invalid,
     }
+}
+
+priv fn find_operation(routes: Vec<Operation>, id: str) -> Option<Operation> {
+    routes.find({ op => op.id == id })
+}
+
+/// Select local metadata by stable ID after validating the whole service.
+pub fn Api.operation(api: Api, id: str) -> Operation fails { Diagnostic } {
+    find_operation(api.routes()?, id) ?? fail missing_operation()
+}
+
+/// Find an exact declaration, including parameter names. Never apply implicit HEAD matching.
+pub fn Api.declared(api: Api, method: http.Method, pattern: str) -> Operation fails { Diagnostic } {
+    let verb = http.method_name(method)
+    api.routes()?.find({ op => op.method == verb && op.path == pattern }) ?? fail missing_route()
 }
 
 /// Resolve a local HTTP target to its operation without extracting values or invoking a handler.
