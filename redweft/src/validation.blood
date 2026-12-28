@@ -11,3 +11,15 @@ pub fn invalid(field: str, message: str) -> http.Answered {
     let problem = Problem { code: "invalid_field", field: field.clone(), message: message.clone() }
     http.Answered { answer: http.Response.json(400, problem) }
 }
+
+/// Resolve a declared parameter to its wire name before returning a public error.
+pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> http.Answered {
+    for endpoint in api.contract.endpoints {
+        if operation_id(api, endpoint) == id {
+            for param in endpoint.params {
+                if param.name == parameter { return invalid(param.wire_name, message) }
+            }
+        }
+    }
+    http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the operation's input declaration.") }
+}

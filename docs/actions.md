@@ -53,7 +53,7 @@ To share state with the board, [migrate and seed a temporary database](tracker.m
 - `issues.list` accepts an optional string `state` of `open` or `closed`. Omit the key to get all issues.
 - `issues.close` requires a positive decimal string `id` without leading zeroes.
 - Unknown or repeated argument names, missing required fields, nulls and wrong types return JSON-RPC error `-32602`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
-- Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. Standard output is reserved for protocol messages during a session.
+- Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. A disconnected output pipe can lose a reply after a commit. Check the saved state or retry the same close. Standard output is reserved for protocol messages during a session.
 
 The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/agent.py) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
 
@@ -65,6 +65,8 @@ The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` an
 4. Check permission again inside the operation, including when it is called outside HTTP. An OpenAPI description cannot enforce permissions.
 
 For an MCP adapter, use `action.id` as the tool name. Use [`action.input_schema()` and `action.decode_arguments(value)?`](../redweft/src/arguments.blood) together. They use the public wire names. The decoder returns a map of supplied strings. Bind the arguments to the same operation the HTTP handler uses. The tracker checks the expected argument shape before it starts serving calls.
+
+When an input has a public alias, report the name a client can use. The [validation helper](../redweft/src/validation.blood) resolves `api.invalid_field("issues.list", "state", "Expected open or closed.")` from the contract. If the query key changes to `filter`, both HTTP and MCP report `field: "filter"`. A stale operation ID or parameter name returns a generic `unknown_input` configuration error.
 
 See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog implementation](../redweft/src/actions.blood). The catalog preserves declaration order. A path change updates the [OpenAPI document](../redweft/src/openapi.blood) and keeps the operation ID. Remove a grant to hide an action. If you rename or remove the operation, update the grant too. A stale grant stops publication. The tracker then returns HTTP 500 with `catalog_error` and no internal details.
 

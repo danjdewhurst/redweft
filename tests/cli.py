@@ -178,6 +178,8 @@ class CliTest(unittest.TestCase):
                     "_meta": meta, "name": "issues.list", "arguments": {"filter": "closed"}}},
                 {"id": 3, "method": "tools/call", "params": {
                     "_meta": meta, "name": "issues.list", "arguments": {"state": "closed"}}},
+                {"id": 4, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "issues.list", "arguments": {"filter": "pending"}}},
             ]
             proc = subprocess.run(
                 [agent, "memory", "reader"], cwd=self.root, env={"HOME": str(self.root)},
@@ -185,14 +187,20 @@ class CliTest(unittest.TestCase):
                 text=True, capture_output=True, check=True, timeout=10,
             )
             self.assertEqual(proc.stderr, "")
-            listing, filtered, stale = map(json.loads, proc.stdout.splitlines())
+            listing, filtered, stale, invalid = map(json.loads, proc.stdout.splitlines())
             schema = listing["result"]["tools"][0]["inputSchema"]
             self.assertEqual(list(schema["properties"]), ["filter"])
             rows = filtered["result"]["structuredContent"]["issues"]
             self.assertEqual([row["id"] for row in rows], [2])
             self.assertEqual(stale["error"]["code"], -32602)
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+            http = self.document("request", "GET", "/issues?filter=pending")
+            self.assertEqual(http["status"], 400)
+            self.assertEqual(invalid["result"]["structuredContent"], http["body"])
+            self.assertEqual(http["body"]["field"], "filter")
         finally:
             source.write_text(original)
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
 
 
 if __name__ == "__main__":

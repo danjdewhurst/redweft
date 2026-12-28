@@ -4,6 +4,11 @@ test "the advertised object schema and argument decoder use the same wire names"
     let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
     let filter = http.ParamContract { name: "search", wire_name: "q", location: .Query, type_name: "Option<str>", required: false }
     let api = sample([published("get", "/tasks/{id}", [id, filter])])
+    let failure = api.invalid_field("tasks.get", "search", "Provide a search term.")
+    let problem = std.json.Value.parse_bytes(failure.answer.body.as_bytes())?
+    assert failure.answer.status == 400 && problem.get("field")?.as_str() == .Some("q")
+    assert api.invalid_field("tasks.get", "obsolete", "Try again.").answer.status == 500
+    assert api.invalid_field("tasks.missing", "search", "Try again.").answer.status == 500
     let catalog = api.catalog(["tasks.get"])?
     let read = catalog.actions[0]
     let schema = read.input_schema()

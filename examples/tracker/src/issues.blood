@@ -109,7 +109,7 @@ priv fn store_failure(error: StoreError) -> http.Answered {
 
 priv fn validate_state(state: Option<str>) fails { http.Answered } {
     if state is .Some(value) && value != "open" && value != "closed" {
-        fail redweft.invalid("state", "Expected open or closed.")
+        fail api().invalid_field("issues.list", "state", "Expected open or closed.")
     }
 }
 
@@ -134,7 +134,7 @@ pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.A
     if !can_close(role) { fail denied() }
     let number = std.num.parse_i64(id) ?? 0
     if number <= 0 || "$number" != id {
-        fail redweft.invalid("id", "Expected a positive decimal issue ID.")
+        fail api().invalid_field("issues.close", "id", "Expected a positive decimal issue ID.")
     }
     let changed = try { Store.close(number)? } catch { error => fail store_failure(error) }
     Closed { id: number, changed }

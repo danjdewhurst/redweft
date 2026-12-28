@@ -73,7 +73,7 @@ priv fn dispatch(mut session: mcp.Session, visible: redweft.Catalog, role: track
     session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Unknown operation."))
 }
 
-priv fn serve(role: tracker.Role) needs { std.sys.Stdio, tracker.Store }
+priv fn serve(role: tracker.Role) -> u8 needs { std.sys.Stdio, tracker.Store }
     fails { redweft.Diagnostic, mcp.Error, mcp.stdio.Error } {
     let visible = tracker.catalog(role)?
     let session = mcp.Session.new(mcp.Session.Config.new("tracker", "1"), tools(visible)?)?
@@ -83,6 +83,10 @@ priv fn serve(role: tracker.Role) needs { std.sys.Stdio, tracker.Store }
             let _ = dispatch(mut session, visible, role, call)
         }
     }
+    if runner.stop_reason() is .BrokenPipe {
+        return error("agent_failed", "The client disconnected. Check saved changes before retrying.")
+    }
+    0
 }
 
 priv fn error(code: str, message: str, status: u8 = 1) -> u8 needs { std.sys.Stdio } {
@@ -108,13 +112,12 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         if memory {
             provide { tracker.Memory } {
-                serve(role) ?? return error("agent_failed", "Check the published operations and standard I/O.")
+                return serve(role) ?? error("agent_failed", "Check the published operations and standard I/O.")
             }
         } else {
             provide { tracker.Persistent(args[1]) } {
-                serve(role) ?? return error("agent_failed", "Check the published operations and standard I/O.")
+                return serve(role) ?? error("agent_failed", "Check the published operations and standard I/O.")
             }
         }
-        0
     }
 }

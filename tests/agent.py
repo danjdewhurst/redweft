@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import json
+import os
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -22,6 +23,8 @@ def call(number, name, arguments):
 INITIALIZE = request(0, "initialize", protocolVersion="2025-11-25", capabilities={},
                      clientInfo={"name": "acceptance", "version": "1"})
 READY = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}}
 
 
 class AgentTest(TrackerFixture):
@@ -163,6 +166,35 @@ class AgentTest(TrackerFixture):
             self.assertNotIn(str(self.db), json.dumps(reply))
         self.assertFalse(self.db.exists())
 
+    def test_invalid_writes_leave_sqlite_unchanged(self):
+        self.seed()
+        wrong_type, invalid, missing = self.session(
+            "editor", call(1, "issues.close", {"id": 1}), call(2, "issues.close", {"id": "01"}),
+            call(3, "issues.close", {"id": "42"}), persistent=True)
+        self.assertEqual(wrong_type["error"]["code"], -32602)
+        self.assertEqual(self.content(invalid, error=True)["field"], "id")
+        self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
+        self.assert_store()
+
+    def test_retry_after_broken_output(self):
+        self.seed()
+        # A handshake-free call can commit before the first response detects the disconnect.
+        close = request(1, "tools/call", _meta=META, name="issues.close", arguments={"id": "1"})
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as output:
+            proc = subprocess.run(
+                [self.agent_binary, "sqlite", self.db, "editor"], cwd=self.root, env=self.options["env"],
+                input=(close + "\n").encode(), stdout=output, stderr=subprocess.PIPE, timeout=10,
+            )
+        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
+        self.assert_store(closed, (1,))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(b"agent_failed", proc.stderr)
+        retry, = self.session("editor", call(1, "issues.close", {"id": "1"}), persistent=True)
+        self.assertIs(self.content(retry)["changed"], False)
+        self.assert_store(closed, (1,))
+
     def test_agent_then_http(self):
         self.seed()
         with self.serve("editor"):
@@ -212,10 +244,8 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(good), {"issues": ISSUES})
 
     def test_modern_discovery(self):
-        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {}}
-        discovery, tools = self.exchange("reader", request(1, "server/discover", _meta=meta),
-                                         request(2, "tools/list", _meta=meta), ids=[1, 2])
+        discovery, tools = self.exchange("reader", request(1, "server/discover", _meta=META),
+                                         request(2, "tools/list", _meta=META), ids=[1, 2])
         self.assertIn("2026-07-28", discovery["result"]["supportedVersions"])
         self.assertIn("tools", discovery["result"]["capabilities"])
         self.catalog(tools)
