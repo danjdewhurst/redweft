@@ -4,6 +4,10 @@ namespace tracker
 priv layer OtherIssues(rows: Vec<Issue>): Store {
     fn list() -> Vec<Issue> { rows.clone() }
 
+    fn get(id: i64) -> Issue fails { StoreError } {
+        find_issue(rows, id) ?? fail .Missing
+    }
+
     fn create(request_id: str, title: str) -> i64 fails { StoreError } {
         fail StoreError.Unavailable
     }

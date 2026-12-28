@@ -5,12 +5,20 @@ pub enum StoreError { Missing, Conflict, TitleConflict, Unavailable }
 
 pub service Store {
     fn list() -> Vec<Issue> fails { StoreError }
+    fn get(id: i64) -> Issue fails { StoreError }
     /// Retry with the same request ID and normalized title to recover the original ID.
     fn create(request_id: str, title: str) -> i64 fails { StoreError }
     /// Compare exact titles. Retrying an applied edit returns false, even after close.
     fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError }
     /// Only a transition from open to closed returns true.
     fn close(id: i64) -> bool fails { StoreError }
+}
+
+priv fn find_issue(rows: Vec<Issue>, id: i64) -> Option<Issue> {
+    for issue in rows {
+        if issue.id == id { return .Some(issue.clone()) }
+    }
+    .None
 }
 
 priv fn should_edit(current: str, expected_title: str, title: str) -> Result<bool, StoreError> {
@@ -37,6 +45,10 @@ pub layer Memory: Store {
 
     fn list() -> Vec<Issue> {
         std.sync.Shared.with_mutex(state, { data => data.issues.clone() })
+    }
+
+    fn get(id: i64) -> Issue fails { StoreError } {
+        std.sync.Shared.with_mutex(state, { data => find_issue(data.issues, id) }) ?? fail .Missing
     }
 
     fn create(request_id: str, title: str) -> i64 fails { StoreError } {

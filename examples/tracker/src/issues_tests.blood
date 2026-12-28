@@ -8,7 +8,7 @@ priv fn issue_list(target: str) -> Vec<Issue> fails { std.json.Bad } {
 
 test "the application declares a navigable list operation" {
     let routes = api().routes()?
-    assert routes.len() == 9
+    assert routes.len() == 11
     let op = routes[0]
     assert op.id == "issues.list" && op.handler == "tracker.Handlers"
     assert op.method == "GET" && op.path == "/issues"
@@ -77,7 +77,7 @@ test "a form redirects to the selected filter after closing once" {
     provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App } {
         let url = Issues.Http.Url {}
         let state = Option.Some("open")
-        let board = http.call(.Get, url.board(state))
+        let board = http.call(.Get, url.board(state, .None))
         assert board.status == 200 && board.content_type == "text/html; charset=utf-8"
         let page = std.text.from_utf8_slice(board.body.as_bytes())?
         assert page.contains(url.resolve("1", state)) && page.contains(url.list(state))
@@ -87,7 +87,7 @@ test "a form redirects to the selected filter after closing once" {
             assert Store.list()? == fixtures()
         }
         let result = http.call(.Post, url.resolve("1", state))
-        assert result.status == 303 && result.header("Location") == .Some(url.board(state))
+        assert result.status == 303 && result.header("Location") == .Some(url.board(state, .None))
         assert list_issues(.Reader, state)?.is_empty()
         assert !close_issue(.Editor, "1")?.changed
     }

@@ -49,7 +49,7 @@ priv fn created_issue(reply: http.Response) -> bool {
 }
 
 priv fn redirected_to_issue(reply: http.Response) -> bool {
-    let board = Issues.Http.Url {}.board(.None)
+    let board = Issues.Http.Url {}.board(.None, .None)
     reply.header("Location") == .Some("$board#issue-3")
 }
 

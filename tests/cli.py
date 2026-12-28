@@ -249,7 +249,8 @@ class CliTest(ApplicationTest):
             "properties": {"expected_title": {"type": "string"}, "title": {"type": "string"}},
         })
         for local in ("Handlers", "tracker.Store", "tracker.RequestIds", "handler", "effects",
-                      "issues.board", "issues.resolve", "issues.submit", "/board/issues", "request-id"):
+                      "issues.board", "issues.resolve", "issues.submit", "issues.editor", "issues.rename",
+                      "/board/", "request-id", "expected-title"):
             self.assertNotIn(local, json.dumps(spec))
 
     def test_requests(self):
@@ -555,6 +556,39 @@ class CliTest(ApplicationTest):
         self.assertNotIn("/new-issue", spec["paths"])
         body = spec["paths"]["/issues"]["post"]["requestBody"]
         self.assertEqual(body["content"]["application/json"]["schema"]["required"], ["request_id", "title"])
+
+    def test_board_edit_follows_its_own_form_names_and_urls(self):
+        src = self.root / "examples/tracker/src"
+        for filename, old, new in [
+            ("issues.blood", '@http.get(path: "/board/{id}/edit")', '@http.get(path: "/read/{id}")'),
+            ("issues.blood", '@http.post(path: "/board/{id}/edit"', '@http.post(path: "/write/{id}"'),
+            ("edit.blood", '@http.Query(name: "expected-title")', '@http.Query(name: "previous")'),
+        ]:
+            path = src / filename
+            original = path.read_text()
+            self.assertEqual(original.count(old), 1)
+            self.addCleanup(path.write_text, original)
+            path.write_text(original.replace(old, new))
+        self.binary = self.root / "moved-editor"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        board = self.document("request", "GET", "/?state=open")["body"]
+        self.assertIn('href="/read/1?state=open"', board)
+        form = self.document("request", "GET", "/read/1?state=open")["body"]
+        self.assertIn('action="/write/1?state=open"', form)
+        self.assertIn('name="previous"', form)
+        self.assertNotIn('name="expected-title"', form)
+        for method in ("GET", "POST"):
+            self.assertEqual(self.document("request", method, "/board/1/edit")["status"], 404)
+        op = self.document("match", "POST", "/write/1")
+        self.assertEqual(op, self.document("inspect", "issues.rename"))
+        fields = next(p["fields"] for p in op["inputs"] if p["location"] == "form")
+        self.assertEqual([f["name"] for f in fields], ["previous", "title"])
+        self.assertEqual(self.document("example", "edit-title")["body"], {"id": 1, "changed": True})
+        paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
+        self.assertNotIn("/read/{id}", paths)
+        self.assertNotIn("/write/{id}", paths)
+        schema = paths["/issues/{id}/title"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        self.assertEqual(schema["required"], ["expected_title", "title"])
 
     def test_body_rename_updates_inspection_example_schema_calls_and_errors(self):
         source = self.root / "examples/tracker/src/create.blood"

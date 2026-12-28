@@ -43,14 +43,24 @@ pub service Issues {
     @http.body(input)
     fn edit(id: str, input: EditIssue) -> Edited fails { http.Answered }
 
-    /// Show the issue tracker in a browser.
+    /// Show the board. Keep a focused issue visible if it moved out of the filter.
     @http.get(path: "/")
-    fn board(state: Option<str>) -> http.Response
+    fn board(state: Option<str>, focus: Option<str>) -> http.Response
 
     /// Create an issue from the board and show the saved row.
     @http.post(path: "/board/issues", status: 303, max_body: 8192)
     @http.form(input)
     fn submit(input: CreateIssue) -> http.Response
+
+    /// Read the current title before editing an issue on the board.
+    @http.get(path: "/board/{id}/edit")
+    fn editor(id: str, state: Option<str>) -> http.Response
+
+    /// Save the title and return to the selected filter.
+    @http.post(path: "/board/{id}/edit", status: 303, max_body: 8192)
+    @http.query_params(state: "state")
+    @http.form(input)
+    fn rename(id: str, state: Option<str>, input: EditIssue) -> http.Response
 
     /// Close an issue from the board and return to the current filter.
     @http.post(path: "/board/{id}/close", status: 303)
@@ -83,9 +93,18 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
         edit_issue(role, id, input)?
     }
 
-    fn board(state: Option<str>) -> http.Response {
+    fn board(state: Option<str>, focus: Option<str>) -> http.Response {
         try {
             let issues = load_issues(role, state)?
+            // A close can land between the edit response and this request.
+            // Check the same snapshot used to render the filtered rows.
+            if focus is .Some(id) {
+                let number = issue_id("issues.board", id, "focus")?
+                let row = issues.find({ issue => issue.id == number }) ?? return board_error(role, 404)
+                if !matches(row, state) {
+                    return http.Response.status(303).with_header("Location", issue_link(id, .None))
+                }
+            }
             board_page(role, issues, state)
         } catch { error => board_error(role, error.answer.status) }
     }
@@ -93,9 +112,29 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
     fn submit(input: CreateIssue) -> http.Response {
         try {
             let created = create_issue(role, input)?
-            let board = Issues.Http.Url {}.board(.None)
+            let board = Issues.Http.Url {}.board(.None, .None)
             http.Response.status(303).with_header("Location", "$board#issue-${created.id}")
         } catch { error => submission_error(role, input, error.answer) }
+    }
+
+    fn editor(id: str, state: Option<str>) -> http.Response {
+        if !can_edit(role) { return board_error(role, 403) }
+        try {
+            validate_state(state)?
+            let number = issue_id("issues.editor", id)?
+            let issue = try { Store.get(number)? } catch { error => fail store_failure(error) }
+            let selected = if matches(issue, state) { state } else { Option<str>.None }
+            edit_page(role, id, selected, EditIssue { expected_title: issue.title.clone(), title: issue.title })
+        } catch { error => board_error(role, error.answer.status) }
+    }
+
+    fn rename(id: str, state: Option<str>, input: EditIssue) -> http.Response {
+        if !can_edit(role) { return board_error(role, 403) }
+        if (try validate_state(state)) is .Err { return board_error(role, 400) }
+        try {
+            let edited = edit_issue(role, id, input)?
+            http.Response.status(303).with_header("Location", issue_link("${edited.id}", state))
+        } catch { error => edit_error(role, id, state, input, error.answer) }
     }
 
     fn resolve(id: str, state: Option<str>) -> http.Response {
@@ -103,7 +142,7 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
             validate_state(state)?
             let _ = close_issue(role, id)?
             let url = Issues.Http.Url {}
-            http.Response.status(303).with_header("Location", url.board(state))
+            http.Response.status(303).with_header("Location", url.board(state, .None))
         } catch { error => board_error(role, error.answer.status) }
     }
 
@@ -167,10 +206,10 @@ pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store }
     issues.filter { issue => matches(issue, state) }
 }
 
-priv fn issue_id(operation: str, id: str) -> i64 fails { http.Answered } {
+priv fn issue_id(operation: str, id: str, parameter: str = "id") -> i64 fails { http.Answered } {
     let number = std.num.parse_i64(id) ?? 0
     if number <= 0 || "$number" != id {
-        fail api().invalid_field(operation, "id", "Expected a positive decimal issue ID.")
+        fail api().invalid_field(operation, parameter, "Expected a positive decimal issue ID.")
     }
     number
 }

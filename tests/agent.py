@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from urllib.parse import urlencode
 
 from server import HOST
 from tracker import BOARD_CREATE, CREATE, FORM_TYPE, ISSUES, TrackerFixture, form_body
@@ -329,6 +330,26 @@ class AgentTest(TrackerFixture):
         self.assertEqual(self.content(replay), {"id": 3})
         self.assertEqual(self.content(conflict, error=True)["code"], "request_conflict")
         self.assert_store(edited, receipts=receipts)
+
+    def test_lost_board_edit_redirect_then_agent(self):
+        self.seed()
+        path = "/board/3/edit?state=open"
+        with self.serve("editor"):
+            self.board_create()
+            fields = self.edit_fields(self.request("GET", path), path, CREATE["title"])
+            fields["title"] = EDIT["title"]
+            self.lose_reply(path, FORM_TYPE, urlencode(fields))
+        saved = ISSUES + [dict(id=3, title=fields["title"], state="open")]
+        receipts = [(CREATE["request_id"], 3, CREATE["title"])]
+        self.assert_store(saved, receipts=receipts)
+        edit = dict(id="3", expected_title=fields["expected-title"], title=fields["title"])
+        tools, retry, replay = self.session(
+            "editor", request(1, "tools/list"), call(2, "issues.edit", edit),
+            call(3, "issues.create", CREATE), persistent=True)
+        self.catalog(tools, editor=True)
+        self.assertEqual(self.content(retry), {"id": 3, "changed": False})
+        self.assertEqual(self.content(replay), {"id": 3})
+        self.assert_store(saved, receipts=receipts)
 
     def test_lost_board_redirect_then_agent(self):
         self.seed()

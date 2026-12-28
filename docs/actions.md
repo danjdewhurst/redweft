@@ -1,6 +1,6 @@
 # Publish selected actions
 
-Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, both form handlers, tab icon and discovery endpoint stay out of both catalogs.
+Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, its forms, the tab icon and the discovery endpoint stay out of both catalogs.
 
 - `anonymous` has no tools capability. The tracker rejects direct calls.
 - `reader` can call `issues.list`. A write returns HTTP 403 or an unknown tool error in MCP.

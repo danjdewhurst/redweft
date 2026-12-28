@@ -56,6 +56,22 @@ test "persistent store rolls back a close if the event insert fails" {
     }
 }
 
+test "persistent get decodes only the requested issue" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        execute_sql(path, "UPDATE issues SET title=X'FF' WHERE id=2")?
+        provide { Persistent(path) } {
+            assert Store.get(1)? == fixtures()[0]
+            assert (try Store.get(2)) is .Err(.Unavailable)
+            assert (try Store.list()) is .Err(.Unavailable)
+        }
+    }
+}
+
 test "persistent store and seed leave missing databases absent" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
@@ -63,6 +79,7 @@ test "persistent store and seed leave missing databases absent" {
         let path = dir.join("tracker.db")?
         provide { Persistent(path) } {
             assert (try Store.list()) is .Err(.Unavailable)
+            assert (try Store.get(1)) is .Err(.Unavailable)
             assert (try Store.create("key", "Title")) is .Err(.Unavailable)
             assert (try Store.edit(1, "Old", "New")) is .Err(.Unavailable)
             assert (try Store.close(1)) is .Err(.Unavailable)
@@ -95,6 +112,7 @@ test "persistent store rejects unrelated schemas and unsupported versions withou
             assert (try seed(path)) is .Err(.Unsupported)
             provide { Persistent(path) } {
                 assert (try Store.list()) is .Err(.Unavailable)
+                assert (try Store.get(1)) is .Err(.Unavailable)
                 assert (try Store.create("key", "Title")) is .Err(.Unavailable)
                 assert (try Store.edit(1, "Old", "New")) is .Err(.Unavailable)
                 assert (try Store.close(1)) is .Err(.Unavailable)
@@ -186,6 +204,7 @@ test "v1 requires explicit migration and preserves sparse IDs and close events" 
         let before = std.sys.Fs.read(path)?
         provide { Persistent(path) } {
             assert (try Store.list()) is .Err(.Unavailable)
+            assert (try Store.get(7)) is .Err(.Unavailable)
             assert (try Store.create("key", "Next")) is .Err(.Unavailable)
             assert (try Store.close(7)) is .Err(.Unavailable)
             assert (try seed(path)) is .Err(.Unsupported)
