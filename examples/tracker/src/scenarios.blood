@@ -70,3 +70,50 @@ priv fn create_retry() -> redweft.Scenario {
         ],
     }
 }
+
+priv const STALE_DRAFT: str = "Review shortcuts"
+
+priv fn redirected_to_first(reply: http.Response) -> bool {
+    let board = Issues.Http.Url {}.board(.None, .None)
+    reply.header("Location") == .Some("$board#issue-1")
+}
+
+priv fn kept_draft(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    page.contains("<textarea ") && page.contains(" readonly>$STALE_DRAFT</textarea>") &&
+        !page.contains("<form")
+}
+
+priv fn saved_title(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    let expected = fixtures()
+    expected[0].title = example_edit().title
+    rows == expected
+}
+
+priv fn edit_conflict() -> redweft.Scenario {
+    let url = Issues.Http.Url {}
+    let input = example_edit()
+    redweft.Scenario {
+        name: "edit-conflict", fixture: run_scenario,
+        steps: [
+            redweft.ScenarioStep {
+                name: "edit-json", operation: "issues.edit", target: url.edit("1"),
+                expectations: [redweft.Expectation { name: "changed", check: edited_first }],
+            }.with_json(input),
+            redweft.ScenarioStep {
+                name: "retry-form", operation: "issues.rename", target: url.rename("1", .None),
+                expectations: [redweft.Expectation { name: "redirect-to-issue-1", check: redirected_to_first }],
+            }.with_form(input),
+            redweft.ScenarioStep {
+                name: "stale-form", operation: "issues.rename", target: url.rename("1", .None),
+                expected_status: .Some(409),
+                expectations: [redweft.Expectation { name: "kept-draft", check: kept_draft }],
+            }.with_form(EditIssue { title: STALE_DRAFT, ..input }),
+            redweft.ScenarioStep {
+                name: "read", operation: "issues.list", target: url.list(.None),
+                expectations: [redweft.Expectation { name: "saved-title", check: saved_title }],
+            },
+        ],
+    }
+}

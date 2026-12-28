@@ -409,7 +409,7 @@ create-retry
 
 Both form submissions belong to the same scenario. The list shows it once, including the JSON setup and final read. Listing runs no fixtures. Use `./build/redweft verify --scenario create-retry` to [run the full sequence](#retry-a-json-create-through-a-form). Use [`verify --all --operation issues.submit`](#check-an-operation-and-its-scenarios) to include the individual example too.
 
-Use `scenarios --operation issues.list --json` to find both retry scenarios by their last step. A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
+Use `scenarios --operation issues.list --json` to find the close, create and edit scenarios by their last step. A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
 
 ## Verify a retry
 
@@ -447,6 +447,26 @@ Run this check to see whether a lost response could cause a duplicate issue.
 | `read` | 200 | The two original issues are unchanged. The list contains exactly one new open issue with the original title. |
 
 The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood record as JSON and as a form. A correct receipt and redirect can hide a second write. The final `created-once` check catches that case. For persistence after a restart, run the [SQLite tests](tracker.md#what-persists).
+
+### Check a competing title edit
+
+Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits an older copy of the form with a different title.
+
+```sh
+./build/redweft verify --all --operation issues.rename
+./build/redweft scenario edit-conflict --step read --json
+```
+
+The first command runs the whole `edit-conflict` scenario once. The form handler has no separate example. Use `issues.edit` instead of `issues.rename` to include the `edit-title` JSON example too.
+
+| Step | HTTP | What the tracker checks |
+| --- | --- | --- |
+| `edit-json` | 200 | Issue 1 reports `changed: true`. |
+| `retry-form` | 303 | The same edit redirects to issue 1. |
+| `stale-form` | 409 | The second editor can copy the draft `Review shortcuts` from a read-only field. |
+| `read` | 200 | Issue 1 keeps `Fix tab order`. Both issues are otherwise unchanged. |
+
+A handler could return 409 and still overwrite the title. The final `saved-title` check catches that mistake. The second command replays the requests in a fresh store and shows the rows. To try the conflict in a browser, [edit in two tabs](tracker.md#edit-in-two-tabs).
 
 ### Replay one step
 
@@ -498,7 +518,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs six examples and two retry scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs six examples and three scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 

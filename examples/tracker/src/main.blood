@@ -22,6 +22,10 @@ priv fn example_draft() -> CreateIssue {
     CreateIssue { request_id: "demo-1", title: "Add filters" }
 }
 
+priv fn example_edit() -> EditIssue {
+    EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
+}
+
 priv fn closed_first(reply: http.Response) -> bool {
     let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
     result.id == 1 && result.changed
@@ -66,10 +70,9 @@ priv fn invalid_state(reply: http.Response) -> bool {
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let draft = example_draft()
-        let edit = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
         let cli = redweft.Cli {
             api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
-            scenarios: [close_retry(), create_retry()],
+            scenarios: [close_retry(), create_retry(), edit_conflict()],
             request_examples: [
                 redweft.ScenarioStep {
                     name: "close-first", operation: "issues.close",
@@ -86,7 +89,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 redweft.ScenarioStep {
                     name: "edit-title", operation: "issues.edit",
                     target: Issues.Http.Url {}.edit("1"), check: .Some(edited_first),
-                }.with_json(edit),
+                }.with_json(example_edit()),
                 redweft.ScenarioStep {
                     name: "closed-only", operation: "issues.list",
                     target: Issues.Http.Url {}.list(.Some("closed")),

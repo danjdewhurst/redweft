@@ -37,9 +37,9 @@ To try a write, run `./build/redweft example close-first` twice. Each [example](
 
 Now run `./build/redweft scenario close-retry --step retry`. This [replays both requests](docs/cli.md#replay-one-step) in one in-memory store. The second returns `"changed":false` because issue 1 is already closed.
 
-Run `./build/redweft verify --all` to [check all six examples and both retry scenarios](docs/cli.md#run-all-checks). You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
+Run `./build/redweft verify --all` to [check six examples and three scenarios](docs/cli.md#run-all-checks). You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
-After changing the list handler, rebuild the executable. Then [check the filter and both scenarios that read the list](docs/cli.md#check-an-operation-and-its-scenarios). An old executable can still pass with the previous code.
+After changing the list handler, rebuild the executable. Then [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios). An old executable can still pass with the previous code.
 
 ```sh
 blood build tracker.main --frozen -o ./build/redweft
