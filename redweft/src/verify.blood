@@ -111,14 +111,17 @@ priv fn verify_all(cli: Cli, router: http.Router, rows: Map<str, CheckRoute>, se
     if selected.is_empty() && plans.is_empty() {
         return failure(json, 1, "no_checks", "Add an example or a scenario to Cli before running verify --all.")
     }
-    let report = try {
-        let examples = run_examples(cli, selected)?
-        let scenarios: Vec<Sequence<Verified>> = []
-        for plan in plans { scenarios.push(run_scenario(cli, plan)?) }
-        Verification { examples, scenarios }
-    } catch {
+    let examples = try { run_examples(cli, selected)? } catch {
         error => return failed_check(error, json),
     }
+    let scenarios: Vec<Sequence<Verified>> = []
+    for plan in plans {
+        match run_scenario(cli, plan, json) {
+            .Done(output) => return output,
+            .Verified(group) => scenarios.push(group),
+        }
+    }
+    let report = Verification { examples, scenarios }
     let sections: Vec<str> = []
     if !json {
         if !report.examples.is_empty() { sections.push("Examples\n${verified_lines(report.examples)}") }

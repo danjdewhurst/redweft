@@ -372,6 +372,28 @@ Run this check to see whether a lost response could cause a duplicate issue.
 
 The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood record as JSON and as a form. A correct receipt and redirect can hide a second write. The final `created-once` check catches that case. For persistence after a restart, run the [SQLite tests](tracker.md#what-persists).
 
+### Replay one step
+
+Build the tracker from this checkout. Packages through alpha.18 can verify a scenario but cannot show a step’s response. When verification fails, use `error.scenario` and `error.name` to replay that step.
+
+```sh
+./build/redweft scenario close-retry --step retry
+./build/redweft scenario create-retry --step read --json
+```
+
+The first command closes issue 1 and then repeats the close. Only the second response appears.
+
+```text
+HTTP 200
+{"id":1,"changed":false}
+```
+
+The second command repeats the create, form submission and conflict before reading the list. Look for IDs `[1, 2, 3]` in `result.body`. If you see a fourth issue with the same title as issue 3, check how the store handles a repeated request ID. A separate `request GET /issues` starts with just the original two issues.
+
+Each replay starts a fresh fixture. Earlier steps must pass their checks. If one fails, the command returns that verification error and exits 1. Otherwise, it shows the selected response without checking that step’s status or expectations. It skips all later steps. Like `request`, it exits 0 for a printable HTTP error response. Run `verify --scenario NAME` to check the whole sequence after a fix.
+
+Replay runs the requests again. Results can change if your fixture varies between runs. Use synthetic data. The selected response can contain echoed input. Verification still omits bodies.
+
 ### Share a fixture across steps
 
 The [tracker](../examples/tracker/src/scenarios.blood) opens one provider scope and runs the plan once inside it.
@@ -386,7 +408,7 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 
 Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples). Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings.
 
-Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Both commands validate all scenarios before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
+Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Listing, verification and replay validate all scenario declarations before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
 
 Run a scenario by name to preserve the order of its steps. Plain `verify`, `verify NAME` and `verify --operation ID` select examples only.
 
@@ -420,6 +442,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
 | `verify --operation ID` | Same array for the selected operation. |
 | `scenarios`, `scenarios --operation ID` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
+| `scenario NAME --step STEP` | Same HTTP result as `request` for the selected step. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |
 | `--help` | Usage text. |
@@ -434,11 +457,11 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
-| 0 | The command completed. A request or example can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
+| 0 | The command completed. A request, example or replay can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
-| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
+| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
@@ -459,7 +482,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | --- | --- |
 | `unknown_route`, `unknown_operation` | `["routes","--json"]` |
 | `unknown_example` | `["examples","--json"]` |
-| `unknown_scenario` | `["scenarios","--json"]` |
+| `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
 For example, build the [tracker](../README.md#quick-start) and try a missing operation. This Python 3 script checks the suggestion before passing the arguments to the same binary. It prints the available IDs.

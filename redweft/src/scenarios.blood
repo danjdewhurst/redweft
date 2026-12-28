@@ -24,10 +24,18 @@ pub struct ScenarioPlan {
     name: str,
     steps: Vec<ScenarioStep>,
     calls: Vec<CheckedCall>,
+    replay: Option<u64>,
+    json: bool,
 }
 
 pub struct ScenarioReport {
-    outcome: Result<Sequence<Verified>, Mismatch>,
+    outcome: ScenarioOutcome,
+}
+
+// Only completed checks can be combined into a verification report.
+priv enum ScenarioOutcome {
+    Verified(Sequence<Verified>),
+    Done(Output),
 }
 
 @derive(std.Json)
@@ -36,22 +44,25 @@ priv struct Sequence<T> {
     steps: Vec<T>,
 }
 
-/// Stop at the first failed step. Later steps may depend on its result.
+/// Stop at the first failed check or the response selected for replay.
 pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App } {
     let results: Vec<Verified> = []
     let scenario: Option<str> = .Some(plan.name.clone())
     for call in plan.calls {
         let step = plan.steps[call.index]
         let response = http.call(call.method, step.target, step.headers, step.body)
+        if plan.replay == .Some(call.index) {
+            return ScenarioReport { outcome: .Done(reply(call.method, response, plan.json)) }
+        }
         let result = try {
             assess(step.name, step.operation, call.expected, response, step.check, step.expectations, scenario)?
         } catch {
-            error => return ScenarioReport { outcome: .Err(error) },
+            error => return ScenarioReport { outcome: .Done(failed_check(error, plan.json)) },
         }
         results.push(result)
     }
     let group = Sequence { name: plan.name.clone(), steps: results }
-    ScenarioReport { outcome: .Ok(group) }
+    ScenarioReport { outcome: .Verified(group) }
 }
 
 priv enum ScenarioSelection { List, ByOperation(str), Named(str), All }
@@ -95,20 +106,21 @@ priv fn checked_scenarios(cli: Cli, router: http.Router, rows: Map<str, CheckRou
     selected
 }
 
-priv fn run_scenario(cli: Cli, selected: CheckedScenario) -> Sequence<Verified> fails { Mismatch } {
+priv fn run_scenario(cli: Cli, selected: CheckedScenario, json: bool, replay: Option<u64> = .None) -> ScenarioOutcome {
     let item = cli.scenarios[selected.index]
     let fixture = item.fixture
-    let plan = ScenarioPlan { name: item.name.clone(), steps: item.steps.clone(), calls: selected.calls.clone() }
-    match fixture(plan).outcome {
-        .Err(error) => fail error.clone(),
-        .Ok(group) => group.clone(),
+    let plan = ScenarioPlan {
+        name: item.name.clone(), steps: item.steps.clone(), calls: selected.calls.clone(), replay, json,
     }
+    fixture(plan).outcome.clone()
 }
 
 priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let rows = check_routes(cli.api, routes)
     let listing = words[0] == "scenarios"
-    let selection: ScenarioSelection = if !listing { .Named(words[2].clone()) }
+    let replay = words[0] == "scenario"
+    let selection: ScenarioSelection = if replay { .Named(words[1].clone()) }
+        else if !listing { .Named(words[2].clone()) }
         else if words.len() == 3 { .ByOperation(words[2].clone()) }
         else { .List }
     let selected = try { checked_scenarios(cli, router, rows, selection)? } catch {
@@ -132,8 +144,15 @@ priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: 
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() { return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.") }
-    let group = try { run_scenario(cli, selected[0])? } catch {
-        error => return failed_check(error, json),
+    let step: Option<u64> = if replay {
+        let steps = cli.scenarios[selected[0].index].steps
+        let index = steps.find_index({ s => s.name == words[3] }) ??
+            return failure(json, 2, "unknown_step", "Use the same executable with `scenarios` to find a step in this scenario.")
+        .Some(index)
+    } else { .None }
+    let group = match run_scenario(cli, selected[0], json, step) {
+        .Done(output) => return output,
+        .Verified(result) => result,
     }
     let text = if json { "" } else { "${group.name}\n${verified_lines(group.steps)}" }
     success(json, group, text)

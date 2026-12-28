@@ -1,0 +1,138 @@
+namespace redweft
+
+// A fresh fixture starts at one. An unnumbered request must never run.
+@derive(http.Api)
+priv service Replay {
+    @http.post(path: "/notes", status: 201)
+    @http.request(req)
+    @http.body(input)
+    fn add(input: Draft, req: http.Request) -> str
+}
+
+priv layer ReplayOrder: Replay {
+    let state: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn add(input: Draft, req: http.Request) -> str {
+        let order = std.sync.Shared.with_mutex(state, { mut count =>
+            count += 1
+            "$count"
+        })
+        assert req.header("X-Order") == .Some(order)
+        "${input.request_id}/${input.title}"
+    }
+}
+
+priv fn replay_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { ReplayOrder, Replay.Http.App } { plan.run() }
+}
+
+priv fn replay_cli(second: ScenarioStep) -> Cli {
+    let first = ScenarioStep { operation: "replay.add", headers: "Content-Type: application/json\r\nX-Order: 1", ..note_step() }
+    let next = ScenarioStep { operation: "replay.add", headers: "Content-Type: application/json\r\nX-Order: 2", ..second.clone() }
+    let last = ScenarioStep { name: "save", operation: "replay.add", check: .Some(forbidden_check), ..note_step() }
+    Cli {
+        api: Api { contract: Replay.Http.contract(), handler: "redweft.ReplayOrder" },
+        fixture: .Some(forbidden_fixture),
+        scenarios: [
+            unused_scenario("other", [last.clone()]),
+            Scenario { name: "demo", steps: [first, next, last], fixture: replay_session },
+        ],
+    }
+}
+
+test "scenario replay shares one fixture and returns only the selected request once" {
+    let selected = ScenarioStep {
+        name: "show", body: r#"{"request-id":"demo","title":"First"}"#,
+        target: "/notes?source=sample", check: .Some(forbidden_check), ..note_step()
+    }
+    let request = Cli { api: notes(), fixture: .Some(add_note) }
+    let human = replay_cli(selected).execute(["scenario", "demo", "--step", "show"])
+    assert human.exit == 0 && human.stderr.is_empty()
+    assert human.stdout == request.execute(["request", "POST", selected.target.clone()]).stdout
+    let unchecked = ScenarioStep {
+        expected_status: .Some(409), check: .None,
+        expectations: [Expectation { name: "never", check: forbidden_check }], ..selected
+    }
+    let json = replay_cli(unchecked).execute(["scenario", "demo", "--step", "show", "--json"])
+    assert json.exit == 0 && json.stderr.is_empty()
+    assert json.stdout == request.execute(["request", "POST", unchecked.target.clone(), "--json"]).stdout
+}
+
+priv fn empty_draft(method: http.Method, target: str) -> http.Response {
+    post_note("{}", method, target)
+}
+
+test "scenario replay exposes a first step HTTP error without checking its expectations" {
+    let first = ScenarioStep {
+        body: "{}", expected_status: .Some(422), check: .None,
+        expectations: [Expectation { name: "never", check: forbidden_check }], ..note_step()
+    }
+    let request = Cli { api: notes(), fixture: .Some(empty_draft) }
+    let expected = request.execute(["request", "POST", first.target.clone(), "--json"])
+    assert std.json.Value.parse(expected.stdout)?.get("result")?.get("status")?.as_u64() == .Some(422)
+    let output = note_cli([first, save_step()]).execute(["scenario", "demo", "--step", "create", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    assert output.stdout == expected.stdout
+}
+
+test "scenario replay stops on the first prefix mismatch and keeps both bodies private" {
+    let wrong = ScenarioStep { name: "wrong", expected_status: .Some(202), check: .Some(forbidden_check), ..note_step() }
+    let rejected = ScenarioStep {
+        name: "rejected", check: .None, expectations: [
+            Expectation { name: "saved", check: reject_response },
+            Expectation { name: "never", check: forbidden_check },
+        ], ..note_step()
+    }
+    for step in [wrong, rejected] {
+        let cli = replay_cli(step)
+        let verified = cli.execute(["verify", "--scenario", "demo", "--json"])
+        assert verified.exit == 1 && verified.stdout.contains(step.name)
+        let output = cli.execute(["scenario", "demo", "--step", "save", "--json"])
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
+        assert output.stdout == verified.stdout
+        let human = cli.execute(["scenario", "demo", "--step", "save"])
+        assert human.exit == 1 && human.stdout.is_empty() && !human.stderr.contains("private")
+        assert human.stderr == cli.execute(["verify", "--scenario", "demo"]).stderr
+    }
+}
+
+test "scenario replay validates later and unrelated steps before dispatch" {
+    let bad = ScenarioStep { name: "later", operation: "notes.edit", ..save_step() }
+    let invalid: Vec<Vec<Scenario>> = [
+        [unused_scenario("run", [save_step(), bad.clone()])],
+        [unused_scenario("run", [save_step()]), unused_scenario("other", [bad.clone()])],
+    ]
+    for scenarios in invalid {
+        let cli = Cli { api: notes(), scenarios: scenarios.clone() }
+        let output = cli.execute(["scenario", "run", "--step", "save", "--json"])
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
+        assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_scenario")
+    }
+}
+
+test "scenario replay resolves both names within scope before dispatch" {
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("run", [save_step()]), unused_scenario("other", [note_step()])] }
+    for (name, step, code) in [
+        ("private", "save", "unknown_scenario"), ("run", "private", "unknown_step"), ("run", "create", "unknown_step"),
+    ] {
+        let output = cli.execute(["scenario", name.clone(), "--step", step.clone(), "--json"])
+        assert output.exit == 2 && output.stderr.is_empty() && !output.stdout.contains("private")
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some(code.clone())
+        assert error.get("next_args")? == std.json.Value.parse(r#"["scenarios","--json"]"#)?
+    }
+}
+
+test "scenario replay requires exactly one scenario and one step" {
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("run", [save_step()])] }
+    let invalid: Vec<Vec<str>> = [
+        ["scenario"], ["scenario", "run"], ["scenario", "--step", "save"],
+        ["scenario", "run", "--step"], ["scenario", "run", "save"],
+        ["scenario", "run", "--step", "save", "--step", "save"],
+        ["scenario", "run", "--step", "save", "extra"],
+    ]
+    for args in invalid {
+        let output = cli.execute(args)
+        assert output.exit == 2 && output.stdout.is_empty() && output.stderr.contains("usage")
+    }
+}
