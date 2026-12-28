@@ -12,6 +12,7 @@ priv fn parameter(name: str, location: str, required: bool, kind: ArgumentKind =
 priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value {
     let params = std.buf.new<std.json.Value>()
     for input in action.arguments {
+        if input.location == "body" { continue }
         params.push(parameter(input.name, input.location, input.required, input.kind))
     }
     if require_origin && action.method == "POST" {
@@ -25,6 +26,16 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
     operation.push("operationId", .Str(action.id.clone()))
     operation.push("summary", .Str(action.summary.clone()))
     operation.push("parameters", .List(params))
+    if action.arguments.any({ input => input.location == "body" }) {
+        let media = std.json.object()
+        media.push("schema", action.input_schema())
+        let content = std.json.object()
+        content.push("application/json", std.json.ObjectBuilder.finish(move media))
+        let body = std.json.object()
+        body.push("required", .Bool(true))
+        body.push("content", std.json.ObjectBuilder.finish(move content))
+        operation.push("requestBody", std.json.ObjectBuilder.finish(move body))
+    }
     operation.push("responses", std.json.ObjectBuilder.finish(move responses))
     std.json.ObjectBuilder.finish(move operation)
 }
