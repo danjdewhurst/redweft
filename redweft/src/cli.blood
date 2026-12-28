@@ -196,11 +196,13 @@ priv enum CheckSelection { All, ByOperation(str), Named(str) }
 @derive(Copy)
 priv enum ExampleCommand { List, Run, Verify, VerifyAll }
 
+@derive(Copy)
 priv enum ExampleFixture {
     Callback,
     Request(fn(http.Method, str, str, str) -> http.Response),
 }
 
+@derive(Copy)
 priv struct CheckedExample {
     call: CheckedCall,
     fixture: ExampleFixture,
