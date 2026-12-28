@@ -1,6 +1,6 @@
 # Test a JSON POST without a server
 
-Complete steps 1 to 3 of the [greeting application](start.md). Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI supplies a sample JSON request and calls the handler in memory.
+Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.16 or later. Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI sends a typed sample or your own JSON to the handler in memory.
 
 ## Declare the request
 
@@ -19,7 +19,7 @@ pub struct Draft {
 
 @derive(http.Api, redweft.JsonBodies)
 pub service Cards {
-    @http.post(path: "/preview")
+    @http.post(path: "/preview", max_body: 256)
     @http.body(input)
     fn preview(input: Draft) -> str
 }
@@ -28,11 +28,23 @@ pub layer Handlers: Cards {
     fn preview(input: Draft) -> str { "${input.greeting}, ${input.display_name}!" }
 }
 
+priv fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Cards.Http.contract(), handler: "greet.cards.Handlers",
+        json_bodies: Cards.json_bodies(), effects: .Some([]),
+    }
+}
+
+priv fn send(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    let checks = api().body_checks() ?? return http.Response.status(500)
+    provide { Handlers, Cards.Http.App, redweft.CheckedBodies(checks) } {
+        http.call(method, target, headers, body)
+    }
+}
+
 priv fn sample(method: http.Method, target: str) -> http.Response {
     let card = Draft { display_name: "Ada", greeting: "Welcome" }
-    provide { Handlers, Cards.Http.App } {
-        http.call(method, target, "Content-Type: application/json", std.json.encode(card))
-    }
+    send(method, target, "Content-Type: application/json", std.json.encode(card))
 }
 
 priv fn welcomed(reply: http.Response) -> bool {
@@ -41,16 +53,12 @@ priv fn welcomed(reply: http.Response) -> bool {
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    let api = redweft.Api {
-        contract: Cards.Http.contract(), handler: "greet.cards.Handlers",
-        json_bodies: Cards.json_bodies(), effects: .Some([]),
-    }
     let example = redweft.Example {
         name: "welcome", operation: "cards.preview",
         target: Cards.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
     }
     provide { std.sys.Host } {
-        redweft.Cli { api, examples: [example] }.run()?
+        redweft.Cli { api: api(), body_fixture: .Some(send), examples: [example] }.run()?
     }
 }
 
@@ -81,6 +89,20 @@ Inspection lists two required strings. It shows the wire name `display-name` alo
 
 `example welcome` shows status 200 and the body `"Welcome, Ada!"`. The final command checks both values. It reports `"response_checked":true` on success and exits 1 on a mismatch.
 
+## Send your own JSON
+
+The `json` argument sets the request media type. The `--json` option selects the output format.
+
+```sh
+printf '%s' '{"display-name":"Lea","greeting":"Hello"}' | ./cards request POST /preview --body-stdin json --json
+```
+
+Expect HTTP 200 and `"Hello, Lea!"` in `result.body`. Omit `greeting` to see the JSON decoder return HTTP 422. Change `--body-stdin json` to `--body-stdin form` in the original command to get HTTP 415.
+
+The sample and custom requests both call `send`. The [request layer](request-checks.md#choose-how-to-answer) checks the body size and media type before decoding. Each CLI invocation prepares checks for one request. In a server, prepare them once at startup.
+
+The route accepts up to 256 bytes. A UTF-8 body of 257 to 65,536 bytes gets HTTP 413. Above that, the [CLI](cli.md#send-json-or-a-form-from-stdin) stops before dispatch with `body_too_large` and exits 2.
+
 ## Change the wire name
 
 Change `@std.Json(rename: "display-name")` to `@std.Json(rename: "recipient")`. Add this test to `src/cards.blood` to check what an existing client sees.
@@ -88,13 +110,11 @@ Change `@std.Json(rename: "display-name")` to `@std.Json(rename: "recipient")`. 
 ```blood
 test "an old client must switch to recipient" {
     let old = r#"{"display-name":"Ada","greeting":"Welcome"}"#
-    provide { Handlers, Cards.Http.App } {
-        let path = Cards.Http.Url {}.preview()
-        assert http.call(.Post, path, "Content-Type: application/json", old).status == 422
-    }
+    let path = Cards.Http.Url {}.preview()
+    assert send(.Post, path, "Content-Type: application/json", old).status == 422
 }
 ```
 
-Run the same commands again. Inspection now shows `recipient`. The example still returns the same greeting because `std.json.encode` uses that annotation too. A client sending `display-name` receives HTTP 422.
+Run the build and example commands again. Inspection now shows `recipient`. The example still returns the same greeting because `std.json.encode` uses that annotation too. The old `printf` command sends `display-name` and gets HTTP 422. Change the key to `recipient` to get HTTP 200.
 
 This route stays private. To describe a POST to an external client, read the [JSON body rules](actions.md#describe-a-json-request-body). To supply more examples or diagnose a missing fixture, see the [CLI guide](cli.md#run-a-named-example).

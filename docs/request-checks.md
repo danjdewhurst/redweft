@@ -2,13 +2,13 @@
 
 A browser posts `ticket=42&title=New`. An API client sends `{"request-id":"42","title":"New"}`. Both use the same Blood record. A form that sends the JSON key or an extra field should fail before the handler runs.
 
-Use `api.body_checks()` with [alpha.15 or later](versions.md#find-a-feature). The [tracker](../examples/tracker/src/requests.blood) uses it for both the HTTP process and [local requests from stdin](cli.md#send-json-or-a-form-from-stdin).
+Use [alpha.16 or later](versions.md#find-a-feature) for this example. The [form](form-example.md) and [JSON](json-example.md) tutorials use the same layer to accept your own requests from stdin.
 
 ## Prepare one set of checks
 
 In the [greeting application](start.md), create `src/checks.blood` with `namespace greet.checks` on the first line. Keep `src/main.blood` unchanged.
 
-Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the three blocks in this guide to the same file.
+Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the two blocks in this guide to the same file.
 
 ```blood
 priv layer Handlers: Submissions {
@@ -32,40 +32,16 @@ Preparation validates the whole route table. Each JSON or form parameter needs a
 
 ## Choose how to answer
 
-For standard HTTP errors, alpha.16 and later provide `redweft.CheckedBodies(checks)`. Skip the `CheckInput` block below and replace `CheckInput(checks)` with `redweft.CheckedBodies(checks)` in the [offline test](#test-both-encodings-offline). If you use the greeting guide’s alpha.15 pin, keep the block and the test as written.
-
-Both layers return the HTTP status and reason phrase on a failed check. They pass the decoder and handler responses through unchanged. Use a custom layer like the [tracker’s](../examples/tracker/src/requests.blood) if you need an HTML error page or a JSON error that omits submitted values.
+Install `redweft.CheckedBodies(checks)` after the generated app in the `provide` block. A failed check returns the HTTP status and reason phrase. Decoder and handler responses pass through unchanged.
 
 The layer runs after Blood matches a route. It selects a record by method and route pattern, so a path capture or query string does not change which fields apply. When Blood routes an implicit `HEAD` to a `GET` handler, the same checks apply. An explicit `HEAD` uses its own declaration. Routes without a record pass through.
 
-```blood
-priv layer CheckInput(checks: redweft.BodyChecks): http.App needs { http.App } {
-    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
-        http.App.routes(mut builder)?
-    }
+For custom HTML or JSON errors, use `checks.select(req)` in your own layer as the [tracker](../examples/tracker/src/requests.blood) does. When it returns a record, call `body.check(req)` before forwarding the request. The standard layer maps the checks to HTTP errors in this order.
 
-    fn handle(mut req: http.Request) -> http.Response {
-        if checks.select(req) is .Some(body) {
-            if (try body.check(req)) is .Err(problem) {
-                return match problem {
-                    .TooLarge => http.Response.status(413),
-                    .UnsupportedMedia => http.Response.status(415),
-                    .InvalidForm => http.Response.status(400),
-                    .WrongRoute => http.Response.status(500),
-                }
-            }
-        }
-        http.App.handle(mut req)
-    }
-}
-```
-
-`body.check(req)` checks the following in order.
-
-1. The method and matched pattern must still belong to this record. Reusing a check on another route gives `WrongRoute`.
-2. The body must fit the smaller of the declared byte limits. If neither the route nor its buffer sets a limit, this step imposes none. Set `max_body` on the route to apply a cap in `http.call` too. The server may reject a large request earlier.
-3. Send one `Content-Type` header. Use `application/json` or `application/x-www-form-urlencoded`. Matching ignores case and parameters after a semicolon. Repeated headers and comma-separated values fail.
-4. In a form, each decoded wire name must appear exactly once. Missing, extra, repeated or malformed keys fail. Blood decodes the record after these checks, including JSON field validation.
+1. `WrongRoute` (500). The method and matched pattern must still belong to this record. Reusing a check on another route is a programming error.
+2. `TooLarge` (413). The body must fit the smaller of the declared byte limits. If neither the route nor its buffer sets a limit, this step imposes none. Set `max_body` on the route to apply a cap in `http.call` too. The server may reject a large request earlier.
+3. `UnsupportedMedia` (415). Send one `Content-Type` header. Use `application/json` or `application/x-www-form-urlencoded`. Matching ignores case and parameters after a semicolon. Repeated headers and comma-separated values fail.
+4. `InvalidForm` (400). Each decoded form key must appear exactly once. Missing, extra, repeated or malformed keys fail. Blood decodes the record after these checks, including JSON field validation.
 
 You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` to choose an error response. Use `field.name` for the wire name. Keep caller values out of diagnostics.
 
@@ -78,7 +54,7 @@ Add this test to the same file and run `blood test --frozen`. The extra key woul
 ```blood
 test "check both encodings without a listener" {
     let checks = prepare()?
-    provide { Handlers, Submissions.Http.App, CheckInput(checks) } {
+    provide { Handlers, Submissions.Http.App, redweft.CheckedBodies(checks) } {
         let form = "Content-Type: application/x-www-form-urlencoded"
         let json = "Content-Type: application/json"
         let data = r#"{"request-id":"42","title":"New"}"#
