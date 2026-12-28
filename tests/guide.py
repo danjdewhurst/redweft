@@ -312,6 +312,8 @@ def verify(root):
     assert run(["./greet", "verify", "--operation", update["result"]["id"], "--json"]) == report
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
     check_wrong_greeting(run, project / "src/main.blood", "greet.main", "./greet", "hello", "Hello, $name!")
+    run(["blood", "test", "--frozen", "-k", "run the registered greeting"],
+        exit_code=1, expected_stderr="unexpected_response  hello (greetings.hello)")
     assert (project / "package.lock").read_bytes() == locked
 
     # Start the optional guide from the original route, then repeat the edit.

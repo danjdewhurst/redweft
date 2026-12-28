@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.27](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.27). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.28](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.28). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.27 tag still pins alpha.25. If you copied that version, unset `BLOOD_OFFLINE` and [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.27/docs/versions.md#upgrade-a-standalone-application) to alpha.27. Rebuild both executables.
+The starter inside the alpha.28 tag pins alpha.27. For that copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.28/docs/versions.md#upgrade-a-standalone-application) to alpha.28 before using `assert_verified`. The current starter already includes the test below.
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -62,6 +62,8 @@ The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from th
 The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
 `verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. Use `verify --all --json` to run both examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
+
+The [Blood test](src/main_tests.blood) runs the same two examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
 
 The last command runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
 

@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.27](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.27) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.28](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.28) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 For a ready-made application with a browser form and a CLI, [copy the starter](../starter/README.md).
 
@@ -18,7 +18,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.27", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.28", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -67,14 +67,22 @@ priv fn greeted(reply: http.Response) -> bool {
     body == "Hello, Ada!"
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } {
+priv fn checks() -> redweft.Cli {
     let example = redweft.Example {
         name: "hello", operation: "greetings.hello",
         target: Greetings.Http.Url {}.hello("Ada"), fixture: request, check: .Some(greeted),
     }
+    redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }.run_in_project()?
+        checks().run_in_project()?
     }
+}
+
+test "run the registered greeting" {
+    checks().assert_verified()
 }
 
 test "greet by name" {
@@ -120,6 +128,8 @@ blood build greet.main --frozen -o ./greet
 ```
 
 Check `version` and `source.tag` in the package information. The tag should be the version with a leading `v`. The `source.commit` field identifies the exact revision from the lock file.
+
+`blood test` runs the registered greeting before you build `./greet`. The test and the CLI both call `checks()`. To see the test fail, change the handler’s greeting to `"Welcome, $name!"` and run `blood test --frozen -k 'run the registered greeting'`. Look for `unexpected_response`. Restore the greeting and repeat the test.
 
 `match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter.
 
