@@ -33,21 +33,40 @@ priv fn write_request(role: Role, mut req: http.Request, body: redweft.RequestBo
     result
 }
 
-priv fn body_checks() -> Result<redweft.BodyChecks, redweft.Diagnostic> {
-    try api().body_checks()
+priv fn query_error(role: Role, problem: redweft.InvalidQuery) -> http.Response {
+    if problem.operation == "issues.board" {
+        if !can_list(role) { return board_error(role, 403) }
+        return notice(role, 400, "This filter link is invalid. Choose a filter on the issue board.")
+    }
+    if !can_list(role) { return denied().answer }
+    let key = api().query_name(problem.operation, "state") ?? return http.Response.status(500)
+    http.Response.error_json(400, "invalid_query", "Check the query string. Use $key=open or $key=closed.")
 }
 
-/// Apply the same body checks to the tracker CLI and the local HTTP process.
+priv struct RequestChecks {
+    bodies: redweft.BodyChecks,
+    queries: redweft.QueryChecks,
+}
+
+priv fn request_checks() -> Option<RequestChecks> {
+    let service = api()
+    let bodies = service.body_checks() ?? return .None
+    let queries = service.query_checks(["issues.list", "issues.board"]) ?? return .None
+    .Some(RequestChecks { bodies, queries })
+}
+
+/// Apply the same request checks to the CLI and the local HTTP process.
 pub layer Requests(role: Role): http.App needs { http.App } {
-    let prepared: Result<redweft.BodyChecks, redweft.Diagnostic> = body_checks()
+    let prepared: Option<RequestChecks> = request_checks()
 
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut builder)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let .Ok(checks) = prepared else { return http.Response.status(500) }
-        if checks.select(req) is .Some(body) { return write_request(role, mut req, body) }
+        let .Some(checks) = prepared else { return http.Response.status(500) }
+        if checks.bodies.select(req) is .Some(body) { return write_request(role, mut req, body) }
+        if (try checks.queries.check(req)) is .Err(problem) { return query_error(role, problem) }
         http.App.handle(mut req)
     }
 }

@@ -498,7 +498,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertNotIn(local, json.dumps(spec))
 
     def test_requests(self):
-        for query, ids in (("", [1, 2]), ("?state=open", [1]), ("?state=closed", [2])):
+        for query, ids in (("", [1, 2]), ("?state=open", [1]), ("?state=closed", [2]), ("?st%61te=closed", [2])):
             reply = self.document("request", "GET", "/issues" + query)
             self.assertEqual(reply["status"], 200)
             self.assertEqual([row["id"] for row in reply["body"]], ids)
@@ -507,6 +507,10 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(invalid["body"]["field"], "state")
         self.assertEqual(invalid["body"]["code"], "invalid_field")
         self.assertNotIn("hidden", str(invalid))
+        stale = self.document("request", "GET", "/issues?status=closed")
+        self.assertEqual(stale["status"], 400)
+        self.assertEqual(stale["body"]["code"], "invalid_query")
+        self.assertIn("state=closed", stale["body"]["message"])
         self.assertEqual(self.document("request", "GET", "/gone")["status"], 404)
         self.assertEqual(self.document("request", "PUT", "/issues")["status"], 405)
         self.assertEqual(self.document("request", "POST", "/issues")["status"], 415)
@@ -1180,6 +1184,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)
             self.assertEqual(self.document("example", "create-issue")["status"], 201)
             self.assertEqual(self.document("request", "GET", "/tickets")["status"], 200)
+            self.assertEqual(self.document("request", "GET", "/tickets?status=open")["status"], 400)
             self.assertEqual(self.document("verify", "closed-only")[0]["status"], 200)
             board = self.document("request", "GET", "/?state=open")["body"]
             self.assertIn('href="/tickets?state=open"', board)
@@ -1399,6 +1404,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
             ])
             self.assertIn(op, self.document("routes"))
             self.assertEqual(op, self.document("match", "GET", "/issues?filter=closed"))
+            renamed = self.document("request", "GET", "/issues?filter=closed")
+            self.assertEqual([row["id"] for row in renamed["body"]], [2])
+            old = self.document("request", "GET", "/issues?state=closed")
+            self.assertEqual(old["status"], 400)
+            self.assertEqual(old["body"]["code"], "invalid_query")
+            self.assertIn("filter=closed", old["body"]["message"])
+            self.assertNotIn("state=", old["body"]["message"])
             for args in [("inspect", op["id"]), ("match", "GET", "/issues")]:
                 result = self.invoke(*args)
                 self.assertEqual(result.stderr, "")
