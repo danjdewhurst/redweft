@@ -78,10 +78,11 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                     message: "Describe the @http.body parameter on ${op.id} with JsonBodies.",
                 }
             }
-            if op.method != "POST" || op.inputs.len() != 1 || !captures.is_empty() {
+            if op.method != "POST" || !(endpoint.body_plan is .Buffer { .. }) ||
+                op.inputs.len() != 1 || !captures.is_empty() {
                 fail Diagnostic {
                     code: "unsupported_input",
-                    message: "Use the JSON body as the only input to a POST for ${op.id}.",
+                    message: "Use a buffered JSON body as the only input to a POST for ${op.id}.",
                 }
             }
             for key in value.fields {

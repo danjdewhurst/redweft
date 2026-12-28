@@ -38,7 +38,7 @@ priv fn bind_body(body: JsonBody, endpoint: http.EndpointContract, mut operation
     if indices.len() != 1 || body.parameter.is_empty() || body.record.is_empty() { fail invalid_body(body) }
     let index = indices[0]
     let param = endpoint.params[index]
-    if !(endpoint.body_plan is .Buffer { .. }) || !param.required || param.wildcard ||
+    if !param.required || param.wildcard ||
         param.name != body.parameter || param.wire_name != param.name || param.type_name != body.record ||
         !operation.inputs[index].fields.is_empty() || body.fields.is_empty() {
         fail invalid_body(body)

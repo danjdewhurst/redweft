@@ -14,9 +14,13 @@ priv service Notes {
     @http.body(input)
     fn add(input: Draft) -> str
 
-    @http.post(path: "/drafts")
+    @http.post(path: "/drafts", body_plan: .Spool, max_body: 4096)
     @http.body(input)
     fn preview(input: Draft) -> str
+
+    @http.post(path: "/imports", body_plan: .Worker, public: true)
+    @http.body(input)
+    fn import_note(input: Draft) -> str
 
     @http.post(path: "/notes/{id}", public: true)
     @http.body(input)
@@ -26,6 +30,7 @@ priv service Notes {
 priv layer NoteHandlers: Notes {
     fn add(input: Draft) -> str { "${input.request_id}/${input.title}" }
     fn preview(input: Draft) -> str { input.title.clone() }
+    fn import_note(input: Draft) -> str { input.title.clone() }
     fn edit(id: str, input: Draft) -> str { "$id/${input.title}" }
 }
 
@@ -98,10 +103,19 @@ test "JSON body publication grants a closed object with public keys only" {
     }
 }
 
-test "mixed and undescribed JSON bodies stay out of the catalog" {
+test "only publication restricts the JSON body plan and mixed inputs" {
     let api = notes()
-    let .Err(mixed) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
-    assert mixed.code == "unsupported_input"
+    assert api.lookup(.Post, "/drafts")?.inputs[0].fields.len() == 2
+    assert api.lookup(.Post, "/imports")?.inputs[0].fields.len() == 2
+    assert api.catalog([])?.actions.is_empty()
+    assert api.catalog(["notes.add"])?.actions.len() == 1
+    for rejected in ["notes.edit", "notes.import_note"] {
+        let .Err(error) = try api.catalog([rejected.clone()]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+}
+
+test "an undescribed JSON body preserves inspection but cannot be published" {
     let basic = Api { json_bodies: [], ..notes() }
     let legacy = basic.lookup(.Post, "/notes")?
     assert !std.json.encode(legacy).contains("\"fields\"")
@@ -125,6 +139,11 @@ test "stale or ambiguous JSON body bindings fail before inspection and publicati
         let .Err(error) = try api.routes() else { fail std.NotFound {} }
         assert error.code == "invalid_json_body"
         assert (try api.catalog(["notes.add"])) is .Err
+        let cli = Cli { api }
+        let result = cli.execute(["routes", "--json"])
+        assert result.exit == 1 && result.stderr.is_empty()
+        let doc = std.json.Value.parse(result.stdout)?
+        assert doc.get("error")?.get("code")?.as_str() == .Some("invalid_json_body")
     }
     let api = notes()
     let body = api.contract.endpoints[0].params[0].clone()
