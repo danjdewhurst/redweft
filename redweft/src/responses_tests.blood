@@ -52,6 +52,54 @@ priv fn parcel_api() -> Api {
     Api { contract: Parcels.Http.contract(), handler: "test.Depot" }
 }
 
+priv fn read_parcels() -> CatalogOptions {
+    CatalogOptions { grants: ["parcels.list", "parcels.label"], json_responses: Parcels.json_responses() }
+}
+
+priv fn broken_catalog() -> CatalogOptions {
+    let stale = JsonResponse { operation: "parcels.gone", ..Parcels.json_responses()[0].clone() }
+    CatalogOptions { grants: [], json_responses: [stale] }
+}
+
+test "response inspection needs no fixture and distinguishes absent schemas from missing grants" {
+    let cli = Cli { api: parcel_api(), response_catalog: .Some(read_parcels) }
+    let result = cli.execute(["inspect", "parcels.list", "--response", "--json"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    let doc = std.json.Value.parse(result.stdout)?.get("result")?
+    assert doc.get("schema")? == std.JsonSchema.json_schema<Vec<Parcel>>()
+    assert !result.stdout.contains("reference") && !result.stdout.contains("Depot")
+    let none = cli.execute(["inspect", "parcels.label", "--response", "--json"])
+    assert none.exit == 0 && std.json.Value.parse(none.stdout)?.get("result")?.get("schema")? is .Null
+    assert cli.execute(["inspect", "parcels.label", "--response"]).stdout.contains("unavailable")
+    for id in ["parcels.send", "parcels.internal"] {
+        let denied = cli.execute(["inspect", id.clone(), "--response", "--json"])
+        assert denied.exit == 1 && denied.stderr.is_empty()
+        assert denied.stdout.contains("unpublished_action") && !denied.stdout.contains("reference")
+        assert cli.execute(["inspect", id.clone()]).exit == 0
+    }
+}
+
+test "response catalogs are optional and evaluated only for response inspection" {
+    let plain = Cli { api: parcel_api() }
+    let args: Vec<str> = ["inspect", "parcels.list", "--response"]
+    let missing = plain.execute(args)
+    assert missing.exit == 1 && missing.stdout.is_empty() && missing.stderr.starts_with("missing_catalog")
+    // The path, ID, method and status stayed the same. The old schema still describes an array.
+    let changed = parcel_api()
+    changed.contract.endpoints[0].response_type = "str"
+    for cli in [
+        Cli { api: parcel_api(), response_catalog: .Some(broken_catalog) },
+        Cli { api: changed, response_catalog: .Some(read_parcels) },
+    ] {
+        assert cli.execute(["inspect", "parcels.list"]).exit == 0
+        assert cli.execute(["match", "GET", "/parcels"]).exit == 0
+        assert cli.execute(["routes"]).exit == 0
+        assert cli.execute(["inspect", "parcels.gone", "--response"]).exit == 2
+        let failed = cli.execute(args)
+        assert failed.exit == 1 && failed.stdout.is_empty() && failed.stderr.starts_with("invalid_json_response")
+    }
+}
+
 test "JSON responses use the wire names and match the actual status and body" {
     let replies = Parcels.json_responses()
     assert replies.len() == 2

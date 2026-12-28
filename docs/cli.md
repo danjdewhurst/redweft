@@ -133,6 +133,25 @@ Matching needs no fixture. It checks the HTTP target and uses Blood's router to 
 
 Use a local path with an optional query string. Blood checks syntax with the default HTTP/1.1 head limit and a synthetic `Host: localhost` header. Absolute URLs, fragments, `OPTIONS *` and CONNECT targets are outside this command's scope. Parameter parsing and authorization happen later. For example, `/api/projects/abc` matches `projects.show` but the fixture returns 404 because `abc` is not a `u64`. Use `request` to check the response.
 
+### Inspect a JSON response
+
+In this checkout, ask the tracker which JSON keys a client should expect before you send a request.
+
+```sh
+./build/redweft inspect issues.list --response
+./build/redweft inspect issues.create --response --json
+```
+
+The first command shows an array of issue records. The second describes the receipt for a successful create. Neither command calls the handler, creates an issue or opens a database.
+
+```json
+{"version":1,"result":{"operation":"issues.create","status":201,"schema":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}}}
+```
+
+The [tracker CLI](../examples/tracker/src/main.blood) uses the editor catalog for its local fixture. The server and MCP process select roles separately. A private route or a missing grant returns `unpublished_action`. A published operation without a declared JSON schema returns `"schema":null`. That says nothing about whether the response has a body.
+
+To use this in an application, set `Cli.response_catalog` to `.Some(response_catalog)`. Have that function return a `redweft.CatalogOptions` with the same `grants` and `json_responses` you pass to [Api.catalog](actions.md#describe-a-json-response). It takes no arguments and needs no host services. The CLI checks those bindings against its own service only for `inspect ID --response`. Ordinary `inspect ID` still shows the local declaration.
+
 ### Locate a layer in the current checkout
 
 Build the desk or tracker from alpha.23 or later. Run `locate` from the workspace root to find the file and the command to check an edit.
@@ -640,6 +659,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `routes` | Array of operations in declaration order. |
 | [`routes --unchecked`](#find-routes-without-checks) | The same operation objects for routes with no registered example or scenario step. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
+| [`inspect ID --response`](#inspect-a-json-response) | Operation ID in `operation`, declared success `status` and JSON `schema` or null. |
 | `match METHOD /path` | The operation selected by Blood's router. |
 | [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file` and `verify_args`. Alpha.24 and later also return `checks`. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
@@ -668,6 +688,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | --- | --- | --- |
 | 0 | The command completed. A request, example or replay can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
+| 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 1 | The CLI could not resolve a unique handler layer in this checkout. | `source_unavailable` |
@@ -693,6 +714,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | Error code | `error.next_args` |
 | --- | --- |
 | `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
+| `missing_catalog`, `unpublished_action`, `invalid_json_response` during response inspection | `["inspect","ID","--json"]` for the requested operation |
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
