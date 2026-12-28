@@ -59,11 +59,14 @@ class ApplicationTest(unittest.TestCase):
 
     def document(self, *args, exit_code=0, body=None, stdin=None):
         proc = self.invoke(*args, "--json", exit_code=exit_code, body=body, stdin=stdin)
+        return self.parse_document(proc)
+
+    def parse_document(self, proc):
         self.assertEqual(proc.stderr, "")
         self.assertEqual(len(proc.stdout.splitlines()), 1)
         doc = json.loads(proc.stdout)
         self.assertEqual(doc["version"], 1)
-        key = "error" if exit_code else "result"
+        key = "error" if proc.returncode else "result"
         self.assertEqual(set(doc), {"version", key})
         return doc[key]
 
@@ -741,6 +744,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual((saved["id"], saved["title"]), (1, "Fix tab order"))
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def replay_failure(self, error):
+        args = error["replay_args"]
+        self.assertEqual(args, ["scenario", error["scenario"], "--step", error["name"], "--json"])
+        reply = self.parse_document(self.invoke(*args))
+        self.assertEqual(reply["status"], error["status"])
+        return reply["body"]
+
     def test_edit_conflict_detects_a_write_despite_the_409(self):
         source = self.root / "examples/tracker/src/store.blood"
         original = source.read_text()
@@ -757,9 +767,9 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertEqual((error["scenario"], error["name"], error["operation"]),
                              ("edit-conflict", "read", "issues.list"))
             self.assertEqual((error["status"], error["expectation"]), (200, "saved-title"))
-        replay = ("scenario", "edit-conflict", "--step")
-        self.assertEqual(self.document(*replay, "stale-form")["status"], 409)
-        self.assertEqual(self.document(*replay, "read")["body"][0]["title"], "Review shortcuts")
+            self.assertEqual(error["next_args"], ["inspect", "issues.list", "--json"])
+            self.assertEqual(self.replay_failure(error)[0]["title"], "Review shortcuts")
+        self.assertEqual(self.document("scenario", "edit-conflict", "--step", "stale-form")["status"], 409)
 
     def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
         source = self.root / "examples/tracker/src/store.blood"
@@ -787,9 +797,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertNotIn(private, str(error))
 
         for _ in range(2):
-            reply = self.document("scenario", error["scenario"], "--step", error["name"])
-            self.assertEqual(reply["status"], 200)
-            rows = reply["body"]
+            rows = self.replay_failure(error)
             self.assertEqual([row["id"] for row in rows], [1, 2, 3, 4])
             self.assertEqual([row["title"] for row in rows[2:]], ["Add filters", "Add filters"])
         fresh = self.document("request", "GET", "/issues")
@@ -812,16 +820,17 @@ priv struct GenericDraft<Tag> { pub title: str, }
             "scenario": "close-retry", "name": "retry", "operation": "issues.close",
             "status": 200, "expected_status": 200, "expectation": "unchanged",
             "next_args": ["inspect", "issues.close", "--json"],
+            "replay_args": ["scenario", "close-retry", "--step", "retry", "--json"],
         })
         failed = self.invoke(*args, exit_code=1)
         self.assertEqual(failed.stdout, "")
         self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
         self.assertIn("close-retry step retry", failed.stderr)
+        self.assertIn("scenario close-retry --step retry", failed.stderr)
         self.assertNotIn("/issues", failed.stderr)
         route = self.invoke(*error["next_args"])
         self.assertEqual(json.loads(route.stdout)["result"], self.document("inspect", "issues.close"))
-        self.assertEqual(self.document("scenario", "close-retry", "--step", "retry")["body"],
-                         {"id": 1, "changed": True})
+        self.assertEqual(self.replay_failure(error), {"id": 1, "changed": True})
         self.assertEqual(self.document("scenario", "close-retry", "--step", "read", exit_code=1), error)
 
     def test_verify_all_and_named(self):

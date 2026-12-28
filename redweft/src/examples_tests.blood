@@ -177,6 +177,7 @@ test "verify stops at the first wrong status without checking a body or running 
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
     assert message.contains("same executable with `example read`") && human.stderr.contains(message)
     assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
+    assert !result.stdout.contains("replay_args")
     assert !result.stdout.contains("expectation")
     assert !result.stdout.contains("offline") && !result.stdout.contains("/text")
 }

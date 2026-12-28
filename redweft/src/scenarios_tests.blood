@@ -54,6 +54,11 @@ test "scenario failure stops later steps, checks status first and reports only t
         assert error.get("operation")?.as_str() == .Some("notes.add")
         assert error.get("status")?.as_u64() == .Some(201)
         assert error.get("next_args")? == std.json.Value.parse(r#"["inspect","notes.add","--json"]"#)?
+        let replay: Vec<str> = ["scenario", "demo", "--step", "wrong", "--json"]
+        assert error.get("replay_args")? == std.json.Value.parse(std.json.encode(replay))?
+        let response = cli.execute(replay)
+        assert response.exit == 0 && response.stderr.is_empty()
+        assert std.json.Value.parse(response.stdout)?.get("result")?.get("status")?.as_u64() == .Some(201)
         if broken.expected_status is .Some {
             assert error.get("code")?.as_str() == .Some("unexpected_status")
             assert error.get("expected_status")?.as_u64() == .Some(202)
@@ -65,5 +70,6 @@ test "scenario failure stops later steps, checks status first and reports only t
         let human = cli.execute(["verify", "--scenario", "demo"])
         let message = error.get("message")?.as_str() ?? fail std.NotFound {}
         assert human.exit == 1 && human.stdout.is_empty() && human.stderr.contains(message)
+        assert human.stderr.contains("scenario demo --step wrong")
     }
 }

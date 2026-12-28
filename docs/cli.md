@@ -474,7 +474,7 @@ A handler could return 409 and still overwrite the title. The final `saved-title
 
 ### Replay one step
 
-Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. Try these commands with the tracker.
+Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. In this checkout the error also gives you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
 
 ```sh
 ./build/redweft scenario close-retry --step retry
@@ -596,12 +596,19 @@ Use the version and code for branching. Ignore extra fields and do not parse the
 
 Starting with alpha.12, a version 1 error can include an optional `error.next_args` array. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
 
-| Error code | Suggested arguments |
+| Error code | `error.next_args` |
 | --- | --- |
 | `unknown_route`, `unknown_operation` | `["routes","--json"]` |
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
+
+In this checkout, a scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
+
+- Use `["inspect","issues.close","--json"]` from `next_args` to read the route declaration.
+- Use `["scenario","close-retry","--step","retry","--json"]` from `replay_args` to [replay the step](#replay-one-step) with the same executable. This runs the earlier steps and the retry in a fresh fixture. The response may show fixture input. Use synthetic data and run the command only when you want that output.
+
+If an earlier step fails during replay, its error points to the step that failed. Example failures and invalid declarations omit `replay_args`.
 
 For example, build the [tracker](../README.md#quick-start) and try a missing operation. This Python 3 script checks the suggestion before passing the arguments to the same binary. It prints the available IDs.
 

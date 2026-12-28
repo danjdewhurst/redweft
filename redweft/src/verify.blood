@@ -17,6 +17,7 @@ priv struct Mismatch {
     expected_status: u16,
     status: u16,
     next_args: Vec<str>,
+    @std.Json(omit_empty: true) replay_args: Vec<str>,
     @std.Json(omit_empty: true) scenario: Option<str>,
     @std.Json(omit_empty: true) expectation: Option<str>,
     @std.Json(omit_empty: true) observed_count: Option<u64>,
@@ -36,16 +37,17 @@ priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario
     } else {
         "The response check failed."
     }
-    let (message, next_args): (str, Vec<str>) = if scenario is .Some(group) {
-        ("$group step $name ($operation) returned HTTP $status. $reason Use `inspect $operation` to check the route.",
-            ["inspect", operation.clone(), "--json"])
+    let (message, next_args, replay_args): (str, Vec<str>, Vec<str>) = if scenario is .Some(group) {
+        ("$group step $name ($operation) returned HTTP $status. $reason Use `inspect $operation` to check the route or `scenario $group --step $name` to replay the step.",
+            ["inspect", operation.clone(), "--json"],
+            ["scenario", group.clone(), "--step", name.clone(), "--json"])
     } else {
         ("$name ($operation) returned HTTP $status. $reason Use the same executable with `example $name` to run the example again.",
-            ["example", name.clone(), "--json"])
+            ["example", name.clone(), "--json"], [])
     }
     Mismatch {
         code, message, name: name.clone(), operation: operation.clone(), expected_status: expected,
-        status, scenario: scenario.clone(), expectation: expectation.clone(), observed_count, next_args,
+        status, scenario: scenario.clone(), expectation: expectation.clone(), observed_count, next_args, replay_args,
     }
 }
 
