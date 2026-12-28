@@ -15,3 +15,26 @@ test "each close scenario shares one store and gets a fresh store next time" {
     let fresh = request(.Get, Issues.Http.Url {}.list(.None))
     assert !both_closed(fresh)
 }
+
+test "each create scenario starts fresh even after closing the new issue" {
+    let item = create_retry()
+    // Replaying against a leaked store could still return the original receipt.
+    item.steps.push(redweft.ScenarioStep {
+        name: "close-new", operation: "issues.close", target: Issues.Http.Url {}.close("3"),
+    })
+    let cli = redweft.Cli { api: api(), scenarios: [item] }
+    for _attempt in 0..2 {
+        assert cli.execute(["verify", "--scenario", "create-retry"]).exit == 0
+    }
+}
+
+test "create scenario rejects duplicate writes and changes to existing rows at HTTP 200" {
+    let rows = fixtures()
+    rows.push(Issue { id: 3, title: "Add filters", state: "open" })
+    assert created_once(http.Response.json(200, rows))
+    rows[0].title = "Changed"
+    assert !created_once(http.Response.json(200, rows))
+    rows[0] = fixtures()[0].clone()
+    rows.push(Issue { id: 4, title: "Add filters", state: "open" })
+    assert !created_once(http.Response.json(200, rows))
+}

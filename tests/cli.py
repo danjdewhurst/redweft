@@ -447,22 +447,66 @@ class CliTest(ApplicationTest):
         self.assertNotIn("CLOSE-FIRST", denied.stderr)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
-    def test_close_retry_shares_state_only_within_a_scenario(self):
-        steps = [
-            {"name": "close", "operation": "issues.close"},
-            {"name": "retry", "operation": "issues.close"},
-            {"name": "read", "operation": "issues.list"},
-        ]
+    def test_scenarios_share_state_only_within_a_run(self):
+        scenarios = {
+            "close-retry": [
+                ("close", "issues.close", 200, True),
+                ("retry", "issues.close", 200, True),
+                ("read", "issues.list", 200, True),
+            ],
+            "create-retry": [
+                ("create-json", "issues.create", 201, True),
+                ("retry-form", "issues.submit", 303, True),
+                ("conflicting-title", "issues.submit", 409, False),
+                ("read", "issues.list", 200, True),
+            ],
+        }
         self.assertIn("verify --scenario NAME", self.invoke("--help").stdout)
-        self.assertEqual(self.document("scenarios"), [{"name": "close-retry", "steps": steps}])
-        self.assertEqual(self.invoke("scenarios").stdout,
-                         "close-retry\n  close  issues.close\n  retry  issues.close\n  read  issues.list\n")
-        expected = [dict(step, status=200, response_checked=True) for step in steps]
-        for _ in range(2):
-            result = self.document("verify", "--scenario", "close-retry", stdin=self.unwritten_pipe())
-            self.assertEqual(result, {"name": "close-retry", "steps": expected})
+        self.assertEqual(self.document("scenarios"), [
+            {"name": name, "steps": [{"name": step, "operation": op} for step, op, *_ in steps]}
+            for name, steps in scenarios.items()
+        ])
+        self.assertEqual(self.invoke("scenarios").stdout, "".join(
+            name + "\n" + "".join(f"  {step}  {op}\n" for step, op, *_ in steps)
+            for name, steps in scenarios.items()
+        ))
+        for name, steps in scenarios.items():
+            expected = [
+                {"name": step, "operation": op, "status": status, "response_checked": checked}
+                for step, op, status, checked in steps
+            ]
+            args = ("verify", "--scenario", name)
+            for _ in range(2):
+                result = self.document(*args, stdin=self.unwritten_pipe())
+                self.assertEqual(result, {"name": name, "steps": expected})
+            self.assertEqual(self.invoke(*args).stdout, name + "\n" + "".join(
+                f"{step}  {op}  HTTP {status}  {'status and response' if checked else 'status only'}\n"
+                for step, op, status, checked in steps
+            ))
         self.assertEqual(self.document("example", "close-first")["body"], {"id": 1, "changed": True})
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        replay = "return Option.Some(receipt.id)"
+        self.assertEqual(original.count(replay), 1)
+        source.write_text(original.replace(replay, """let original_id = receipt.id
+                data.issues.push(Issue { id: data.next_id, title: title.clone(), state: "open" })
+                return Option.Some(original_id)"""))
+        self.binary = self.root / "duplicate-create"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("verify", "create-issue")[0]["status"], 201)
+        self.assertEqual(self.document("verify", "submit-issue")[0]["status"], 303)
+        error = self.document("verify", "--scenario", "create-retry", exit_code=1)
+        self.assertEqual(error["code"], "unexpected_response")
+        self.assertEqual((error["scenario"], error["name"], error["operation"]),
+                         ("create-retry", "read", "issues.list"))
+        self.assertEqual((error["status"], error["expectation"]), (200, "created-once"))
+        self.assertEqual(error["next_args"], ["inspect", "issues.list", "--json"])
+        for private in ("demo-1", "Add filters", "Add sorting", "Content-Type", "/issues"):
+            self.assertNotIn(private, str(error))
 
     def test_close_retry_rejects_an_incorrect_receipt_at_http_200(self):
         source = self.root / "examples/tracker/src/issues.blood"
@@ -598,7 +642,8 @@ class CliTest(ApplicationTest):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         self.addCleanup(source.write_text, original)
-        source.write_text(original.replace("/issues/{id}/close", "/tickets/{id}/close"))
+        source.write_text(original.replace("/issues/{id}/close", "/tickets/{id}/close")
+                          .replace('@http.post(path: "/issues",', '@http.post(path: "/tickets",'))
         self.binary = self.root / "moved-example"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
         self.assertEqual(self.document("request", "POST", "/issues/1/close")["status"], 404)
@@ -606,6 +651,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(moved["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("example", "close-first"), moved)
         self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
+        self.assertEqual(self.document("inspect", "issues.create")["path"], "/tickets")
+        self.document("verify", "--scenario", "create-retry")
         scenario = self.document("verify", "--scenario", "close-retry")
         self.assertEqual([s["status"] for s in scenario["steps"]], [200, 200, 200])
 
@@ -667,6 +714,7 @@ class CliTest(ApplicationTest):
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             self.assertEqual(self.document("inspect", "issues.list")["path"], "/tickets")
             self.assertEqual(self.document("verify", "--operation", "issues.list"), checks)
+            self.document("verify", "--scenario", "create-retry")
             self.assertEqual([op["method"] for op in self.document("routes") if op["path"] == "/issues"], ["POST"])
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)
             self.assertEqual(self.document("example", "create-issue")["status"], 201)
@@ -748,6 +796,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document(*args, body=b"request-id=k&title=Tea")["status"], 400)
         self.assertEqual(self.document("example", "submit-issue")["status"], 303)
         self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
+        self.document("verify", "--scenario", "create-retry")
         spec = self.document("request", "GET", "/openapi.json")["body"]
         self.assertNotIn("/new-issue", spec["paths"])
         body = spec["paths"]["/issues"]["post"]["requestBody"]
@@ -801,6 +850,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(field, {"member": "request_id", "name": "client-key",
                                  "required": True, "type_name": "str"})
         self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
+        self.document("verify", "--scenario", "create-retry")
         spec = self.document("request", "GET", "/openapi.json")["body"]
         body = spec["paths"]["/issues"]["post"]["requestBody"]
         schema = body["content"]["application/json"]["schema"]

@@ -116,4 +116,6 @@ The [store](../examples/tracker/src/store.blood) writes each new issue and its r
 
 An edit compares and updates the title in one transaction. It preserves the create receipt, state and close events. A busy database can block a write. An interrupted commit may have succeeded. Retry with the same inputs, including the original `expected_title` for an edit.
 
+To check the [JSON create and form retry](cli.md#retry-a-json-create-through-a-form) in memory, run `./build/redweft verify --scenario create-retry` from the [quick start](../README.md#quick-start). This checks the final rows without opening SQLite.
+
 Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) race two writers, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation, editing and closing. They check the resulting rows after reopening the store and retrying.
