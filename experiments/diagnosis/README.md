@@ -51,12 +51,12 @@ These four pairs tell us little about other tasks, models or people. We explicit
 
 ## Reproduce the reports
 
-Use Git, Python 3, tar and [Blood 0.0.25](../../README.md#quick-start). Run these commands from the repository root. The first two fetch the tag and dependencies if needed.
+Use Git, tar and [Blood 0.0.25](../../README.md#quick-start). Run these commands from the repository root. The first two fetch the tag and dependencies if needed.
 
 ```sh
 git show-ref --verify --quiet refs/tags/v0.1.0-alpha.16 || git fetch origin tag v0.1.0-alpha.16
 blood pkg fetch
-BLOOD_OFFLINE=1 python3 experiments/diagnosis/reports.py
+BLOOD_OFFLINE=1 blood run integration.reports.main --dev --frozen
 ```
 
-The [script](reports.py) checks the tag against the tested commit and builds four temporary copies. It checks exit codes, stderr, HTTP status, issue IDs and the differences between reports. It prints a JSON array in table order. Give each fresh session only its assigned `generic` or `named` report, then its `example` after the first reply.
+The [Blood program](../../tests/src/reports.blood) checks the tag against the tested commit and builds four temporary copies. It checks exit codes, stderr, HTTP status, issue IDs and the differences between reports. It prints a JSON array in table order. Give each fresh session only its assigned `generic` or `named` report, then its `example` after the first reply.

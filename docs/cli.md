@@ -50,7 +50,7 @@ Each field takes its service from the operation's `http.At` type and its path fr
 
 Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. The generated record describes direct children. Ordinary routes on the parent keep the parent ID prefix and handler.
 
-The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown. Check each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. Update any [action grants](actions.md) that use an old ID.
+The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown. Check each ID, handler and response together as in the [desk CLI test](../tests/src/cli/mounts.blood). Keep authorization inside each operation. Update any [action grants](actions.md) that use an old ID.
 
 ### Inspect a mounted body
 
@@ -145,7 +145,7 @@ Open `/api/issues/7` and `/api/projects/7` on the printed URL. Expect `issue-7` 
 
 The URL reports the bound port. A route conflict can still stop the process during startup. To check readiness in a script, request a known route and check its status.
 
-Run `python3 -B tests/desk.py` to [test both mounts](../tests/desk.py) over HTTP. It rebuilds a temporary copy with `/issues` moved to `/tickets` and checks that the old path disappears.
+Run `blood run integration.cli.main --dev --frozen -- desk` to [test both mounts](../tests/src/cli/driver.blood) over HTTP. It rebuilds a temporary copy with `/issues` moved to `/tickets` and checks that the old path disappears.
 
 Use test data on a trusted machine. Any local program can send those headers. Check permissions inside the operation. The [tracker](tracker.md) supplies a role and an explicit store before it calls the same helper.
 
@@ -863,21 +863,10 @@ With alpha.24 or later, a scenario mismatch also includes `error.replay_args`. I
 
 If an earlier step fails during replay, its error points to the step that failed. Example failures and invalid declarations omit `replay_args`.
 
-For example, build the [tracker](../README.md#quick-start) and try a missing operation. This Python 3 script checks the suggestion before passing the arguments to the same binary. It prints the available IDs.
+For example, build the [tracker](../README.md#quick-start) and try a missing operation. The [Blood example](../tests/src/suggestion.blood) checks the exit status, error code and suggested arguments before passing them to the same binary. It prints the available IDs.
 
-```python
-import json
-import subprocess
-
-app = "./build/redweft"
-failed = subprocess.run([app, "inspect", "missing", "--json"], capture_output=True)
-report = json.loads(failed.stdout)
-if failed.returncode == 2 and report["version"] == 1:
-    error = report["error"]
-    if error["code"] == "unknown_operation" and error.get("next_args") == ["routes", "--json"]:
-        routes = subprocess.check_output([app, *error["next_args"]])
-        for route in json.loads(routes)["result"]:
-            print(route["id"])
+```sh
+blood run integration.suggestion.main --dev --frozen
 ```
 
 Pass separate arguments. Keep the executable path under your control. Choose whether to follow the suggestion. Listing routes or examples only reads declarations. Running `example NAME` invokes the fixture again and can print the response body. A verification error never includes the original body or runs the suggested command.

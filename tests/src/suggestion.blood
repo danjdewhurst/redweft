@@ -1,0 +1,27 @@
+namespace integration.suggestion
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound } {
+    provide { std.sys.Host } {
+        try {
+            let app = "./build/redweft"
+            let failed = integration.run(".", app, ["inspect", "missing", "--json"], 2)?
+            let error = integration.guide.result(failed.stdout, 2)?
+            let args = std.json.decode<Vec<str>>(error.get("next_args")?.encode())?
+            if error.get("code")?.as_str() != .Some("unknown_operation") || args != ["routes", "--json"] {
+                fail integration.Failure { message: "Unexpected recovery suggestion" }
+            }
+            let routes = integration.guide.result(integration.run(".", app, args, 0)?.stdout)?
+            for i in 0..routes.len() {
+                let id = routes.at(i)?.get("id")?.as_str() ?? fail NotFound {}
+                std.sys.Stdio.write_out("$id\n")?
+            }
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

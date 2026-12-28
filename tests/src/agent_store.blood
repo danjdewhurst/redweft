@@ -1,0 +1,203 @@
+namespace integration.tracker
+
+priv fn unavailable(f: Fixture) needs { std.sys.Process, std.sys.Fs } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    for old in [false, true] {
+        if old { legacy(f)? }
+        let before = if old { std.sys.Fs.read(f.db)? } else { Vec.new<u8>() }
+        let replies = session(f, "editor", [("", ""), (LIST, "{}"), (FINISH, ONE), (NEW, draft()), (CHANGE, arguments())], true)?
+        catalog(replies[0], true)?
+        for i in 1..5 {
+            problem(replies[i], "store_unavailable")?
+            assert !replies[i].encode().contains(f.db)
+        }
+        if old { assert std.sys.Fs.read(f.db)? == before } else { assert !std.sys.Fs.exists(f.db)? }
+    }
+    invoke(f, ["migrate", f.db.clone()])?
+    let listed = session(f, "reader", [(LIST, r#"{"state":"open"}"#)], true)?
+    assert content(listed[0])? == listing("[${issue(13, "Pending")}]")
+}
+
+priv fn denied(f: Fixture) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let close = session(f, "editor", [(FINISH, r#"{"id":1}"#), (FINISH, r#"{"id":"01"}"#), (FINISH, r#"{"id":"42"}"#)], true)?
+    rpc_error(close[0])?
+    problem(close[1], "invalid_field", "id")?
+    problem(close[2], "issue_not_found")?
+    store(f)?
+    for reply in session(f, "reader", [(NEW, draft()), (CHANGE, arguments())], true)? { rpc_error(reply)? }
+    let bad = [(NEW, "[]"), (NEW, r#"{"title":"A"}"#), (NEW, r#"{"request_id":"a"}"#), (NEW, r#"{"request-id":"a","title":"A"}"#),
+        (NEW, r#"{"request_id":"a","title":null}"#), (NEW, r#"{"request_id":1,"title":"A"}"#),
+        (NEW, r#"{"request_id":"a","title":"A","extra":true}"#), (CHANGE, edit()), (CHANGE, r#"{"id":"1","title":"A"}"#),
+        (CHANGE, r#"{"id":"1","expected_title":"A"}"#), (CHANGE, r#"{"id":1,"expected_title":"A","title":"B"}"#),
+        (CHANGE, r#"{"id":"1","expected_title":"A","title":null}"#), (CHANGE, r#"{"id":"1","expected_title":false,"title":"B"}"#),
+        (CHANGE, r#"{"id":"1","expected_title":"A","title":"B","extra":"A"}"#), (CHANGE, r#"{"id":"1","expected-title":"A","title":"B"}"#),
+        (CHANGE, arguments().replace("\"id\":\"1\"", "\"id\":\"1\",\"id\":\"1\""))]
+    let calls: Vec<(str, str)> = []
+    for pair in bad { calls.push(pair.clone()) }
+    for reply in session(f, "editor", calls, true)? { rpc_error(reply)? }
+    let errors = session(f, "editor", [(NEW, draft("!")), (NEW, draft(KEY, " ")), (CHANGE, arguments("01")),
+        (CHANGE, arguments("1", FIRST, " ")), (CHANGE, arguments("42"))], true)?
+    let keys = ["request_id", "title", "id", "title"]
+    for i in 0..4 { problem(errors[i], "invalid_field", keys[i])? }
+    problem(errors[4], "issue_not_found")?
+    store(f)?
+}
+
+// Break stdout before the first reply, then verify the committed write and retry.
+priv fn broken(f: Fixture, name: str) needs { std.sys.Process, std.sys.Net, std.sys.Clock }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let args = if name == FINISH { ONE } else if name == NEW { draft(KEY, " $ADD ") } else { arguments() }
+    let line = frame(1, "tools/call", "{\"_meta\":$META,\"name\":\"$name\",\"arguments\":$args}")
+    let cmd = integration.server.command(f.agent, ["sqlite", f.db.clone(), "editor"], f.root)
+    let reply = integration.input(process_test.wrap(cmd, .BrokenOutput)?, std.bytes.of_str("$line\n"))?
+    assert reply.status == .Code { code: 1 } && reply.stderr.contains("agent_failed")
+    if name == FINISH {
+        store(f, issues(FIRST, "closed"), "[1]")?
+        assert content(session(f, "editor", [(FINISH, ONE)], true)?[0])? == SAME
+        store(f, issues(FIRST, "closed"), "[1]")?
+    } else {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        if name == NEW {
+            created(f)?
+            let _ = post(s, CREATE, 303, form(KEY, ADD), FORM, "/#issue-3")?
+            integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create after broken output")?
+            created(f)?
+        } else {
+            store(f, issues(AGENT_EDIT))?
+            integration.require(post(s, TITLE, 200, edit(FIRST, AGENT_EDIT), JSON)? == SAME, "Edit after broken output")?
+            store(f, issues(AGENT_EDIT))?
+        }
+    }
+}
+
+priv fn lost(f: Fixture, board: bool, changing: bool) needs { std.sys.Process, std.sys.Net, std.sys.Clock }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let key = KEY
+    let title = if board { AGENT_EDIT } else { "Add state filters" }
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        if changing {
+            if board {
+                let _ = post(s, CREATE, 303, form(KEY, ADD), FORM, "/#issue-3")?
+                let path = "/board/3/edit?state=open"
+                let expected = form_key(integration.server.get(s, path)?, ADD, path)?
+                integration.require(expected == ADD, "Edit prefill")?
+                lose(s, path, form(expected, title, "expected-title"), FORM)?
+            } else {
+                integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create before lost edit")?
+                lose(s, "/issues/3/title", edit(ADD, title), JSON)?
+            }
+        } else if board {
+            key = form_key(integration.server.get(s, "/")?)?
+            lose(s, CREATE, form(key, ADD), FORM)?
+        } else {
+            lose(s, "/issues", draft(), JSON)?
+            created(f)?
+        }
+    }
+    if changing {
+        let expected = issues(FIRST, "open", title)
+        store(f, expected, "[]", receipt())?
+        let replies = session(f, "editor", [("", ""), (CHANGE, arguments("3", ADD, title)), (CHANGE, arguments("3", ADD, "Other")),
+            (NEW, draft()), (NEW, draft(KEY, title))], true)?
+        catalog(replies[0], true)?
+        assert content(replies[1])? == SAME3
+        problem(replies[2], "title_conflict")?
+        assert content(replies[3])? == MADE
+        problem(replies[4], "request_conflict")?
+        store(f, expected, "[]", receipt())?
+    } else {
+        created(f, key)?
+        let retry = session(f, "editor", [(NEW, draft(key, if board { ADD } else { "$ADD " })), (NEW, draft(key, "Other"))], true)?
+        assert content(retry[0])? == MADE
+        problem(retry[1], "request_conflict")?
+        created(f, key)?
+    }
+}
+
+priv fn agent_then_http(f: Fixture) needs { std.sys.Process, std.sys.Net, std.sys.Clock }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let paths = json(integration.server.get(s, "/openapi.json")?)?.get("paths")?
+    rpc_error(session(f, "reader", [(FINISH, ONE)], true)?[0])?
+    store(f)?
+    let replies = session(f, "editor", [("", ""), (FINISH, ONE), (FINISH, ONE)], true)?
+    catalog(replies[0], true)?
+    let tools = replies[0].get("result")?.get("tools")?
+    let .Object { values, .. } = paths else { fail std.NotFound {} }
+    let i = 0u64
+    for j in 0..values.len() {
+        let entry = values[j]
+        let .Object { values: operations, .. } = entry else { fail std.NotFound {} }
+        for k in 0..operations.len() {
+            let op = operations[k]
+            let tool = tools.at(i)?
+            integration.require(tool.get("name")?.encode() == op.get("operationId")?.encode(), "OpenAPI and MCP operation order")?
+            let success = tool.get("outputSchema")?.get("anyOf")?.at(0)?
+            let schema = if i == 0 { success.get("properties")?.get("issues")? } else { success }
+            let .Object { values: responses, .. } = op.get("responses")? else { fail std.NotFound {} }
+            integration.require(responses.len() == 1 && schema.encode() == responses[0].get("content")?.get(JSON)?.get("schema")?.encode(), "OpenAPI and MCP success schema")?
+            i += 1
+        }
+    }
+    integration.require(i == tools.len(), "OpenAPI and MCP operation count")?
+    let create = paths.get("/issues")?.get("post")?
+    integration.require(create.get("operationId")?.as_str() == .Some(NEW) && create.get("responses")?.get_view("201").is_some(), "Create status")?
+    let body = create.get("requestBody")?
+    integration.require(body.get("required")?.as_bool() == .Some(true), "Required create body")?
+    integration.require(body.get("content")?.get(JSON)?.get("schema")?.encode() == tools.at(1)?.get("inputSchema")?.encode(), "Create input schema")?
+    integration.require(content(replies[1])? == CHANGED && content(replies[2])? == SAME, "Close and retry")?
+    integration.require(integration.server.get(s, "/issues?state=open")? == "[]", "Open list after MCP")?
+    integration.require(integration.server.get(s, "/?state=open")?.contains("No open issues"), "Board after MCP")?
+    integration.require(post(s, CLOSE, 200)? == SAME, "Close after MCP")?
+    store(f, issues(FIRST, "closed"), "[1]")?
+}
+
+priv fn board_then_agent(f: Fixture) needs { std.sys.Process, std.sys.Net, std.sys.Clock }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        let _ = post(s, "/board/1/close", 303, "", "", "/")?
+    }
+    let replies = session(f, "editor", [(LIST, r#"{"state":"closed"}"#), (FINISH, ONE)], true)?
+    assert content(replies[0])? == listing(issues(FIRST, "closed")) && content(replies[1])? == SAME
+    store(f, issues(FIRST, "closed"), "[1]")?
+}
+
+priv fn busy_agent(f: Fixture) needs { std.sys.Process } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    {
+        let handle = lock(f)?
+        defer unlock(move handle)?
+        problem(session(f, "editor", [(FINISH, ONE)], true)?[0], "store_unavailable")?
+    }
+    store(f)?
+    assert content(session(f, "editor", [(FINISH, ONE)], true)?[0])? == CHANGED
+    store(f, issues(FIRST, "closed"), "[1]")?
+}
+
+pub fn run_agent(binary: str, agent: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Env, std.sys.Stdio }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    for name in ["discovery", "memory", "unavailable", "denied", NEW, FINISH, CHANGE, "lost_form", "lost_json",
+        "lost_form_edit", "lost_json_edit", "agent_then_http", "board_then_agent", "busy"] {
+        std.sys.Stdio.eprintln("tracker-agent $name")
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let f = fixture(dir, binary, agent)?
+        if name != "discovery" && name != "memory" && name != "unavailable" { seed(f)? }
+        match name {
+            "discovery" => discovery(f)?,
+            "memory" => memory(f)?,
+            "unavailable" => unavailable(f)?,
+            "denied" => denied(f)?,
+            "issues.create" | "issues.close" | "issues.edit" => broken(f, name)?,
+            "agent_then_http" => agent_then_http(f)?,
+            "board_then_agent" => board_then_agent(f)?,
+            "busy" => busy_agent(f)?,
+            _ => lost(f, name.contains("form"), name.ends_with("edit"))?,
+        }
+    }
+}

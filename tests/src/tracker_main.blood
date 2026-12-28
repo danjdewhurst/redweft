@@ -1,0 +1,344 @@
+namespace integration.tracker
+
+priv const MADE: str = r#"{"id":3}"#
+priv const CHANGED: str = r#"{"id":1,"changed":true}"#
+priv const SAME: str = r#"{"id":1,"changed":false}"#
+priv const CHANGED3: str = r#"{"id":3,"changed":true}"#
+priv const SAME3: str = r#"{"id":3,"changed":false}"#
+
+priv fn commands(f: Fixture) needs { std.sys.Process, std.sys.Fs } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    invoke(f, ["serve", f.db.clone(), "admin"], 2)?
+    invoke(f, ["migrate"], 2)?
+    invoke(f, ["serve", f.db.clone(), "reader"], 1)?
+    invoke(f, ["seed", f.db.clone()], 1)?
+    assert !std.sys.Fs.exists(f.db)?
+    invoke(f, ["migrate", f.db.clone()])?
+    store(f, "[]")?
+    invoke(f, ["seed", f.db.clone()])?
+    invoke(f, ["seed", f.db.clone()], 1)?
+    store(f)?
+    std.sys.Fs.remove(f.db)?
+    legacy(f)?
+    let before = std.sys.Fs.read(f.db)?
+    invoke(f, ["seed", f.db.clone()], 1)?
+    invoke(f, ["serve", f.db.clone(), "editor"], 1)?
+    {
+        let handle = lock(f)?
+            defer unlock(move handle)?
+    invoke(f, ["migrate", f.db.clone()], 1)?
+    }
+    assert std.sys.Fs.read(f.db)? == before
+    for _ in 0..2 { invoke(f, ["migrate", f.db.clone()])? }
+    store(f, "[${issue(8, "Archived", "closed")},${issue(13, "Pending")}]", "[8]")?
+    let insert = "INSERT INTO create_receipts VALUES"
+    let _ = sql(f, "$insert('first',8,'Archived');")?
+    let _ = sql(f, "$insert('first',13,'Pending');", false, true)?
+    let _ = sql(f, "$insert('second',8,'Archived');", false, true)?
+}
+
+priv fn reader(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let s = serve(f, "reader")?
+    defer integration.server.stop(move s)?
+    let paths = json(integration.server.get(s, "/openapi.json")?)?.get("paths")?
+    integration.require(paths.len() == 1, "Reader paths")?
+    let methods = paths.get("/issues")?
+    integration.require(methods.len() == 1 && methods.get("get")?.get("operationId")?.as_str() == .Some("issues.list"), "Reader operations")?
+    let _ = json(post(s, "/issues", 403, draft(), JSON)?)?
+    integration.require(integration.server.get(s, "/issues")? == issues(), "All issues")?
+    integration.require(integration.server.get(s, "/issues?state=open")? == "[${issue(1, FIRST)}]", "Open issues")?
+    integration.require(integration.server.get(s, "/issues?state=closed")? == "[${issue(2, SECOND, "closed")}]", "Closed issues")?
+    integration.require(field(integration.server.get(s, "/issues?state=other", 400)?, "field")? == "state", "Invalid state")?
+    let forged = "X-Role: editor\r\n"
+    let _ = integration.server.request(s, "POST", CLOSE, 403, "${headers(s)}$forged")?
+    let _ = integration.server.request(s, "POST", TITLE, 403, "${headers(s, JSON)}$forged", edit())?
+    let page = integration.server.get(s, "/")?
+    integration.require(!page.contains("<form") && !page.contains("/edit"), "Reader board actions")?
+    integration.require(!integration.server.request(s, "GET", BOARD, 403, forged)?.body.contains(FIRST), "Denied edit leaked a title")?
+    let _ = post(s, BOARD, 403, form(FIRST, EDIT, "expected-title"), FORM)?
+    let _ = post(s, CREATE, 403, form(KEY, ADD), FORM)?
+    let _ = post(s, "/board/1/close", 403)?
+    store(f)?
+}
+
+priv fn rejected(s: integration.server.Server, path: str, media: str, body: str)
+    needs { std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    for origin in ["", "Origin: https://example.invalid\r\n"] {
+        let _ = integration.server.request(s, "POST", path, 403, "${origin}Content-Type: $media\r\n", body)?
+    }
+    for kind in ["", "text/plain"] {
+        let _ = post(s, path, 415, body, kind)?
+    }
+    let fill = if media == FORM { "+" } else { " " }
+    let _ = integration.server.request(s, "POST", path, 413, headers(s, media), "$body${std.text.repeat(fill, 8193 - body.len())}")?
+}
+
+priv fn api_errors(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let _ = integration.server.request(s, "GET", "/issues", 403, "Host: other.invalid\r\n")?
+    for origin in ["", "Origin: https://example.invalid\r\n", "Origin: ${s.origin}/\r\n"] {
+        let _ = integration.server.request(s, "POST", CLOSE, 403, origin)?
+        store(f)?
+    }
+    integration.require(field(post(s, "/issues/01/close", 400)?, "field")? == "id", "Malformed close ID")?
+    let _ = json(post(s, "/issues/3/close", 404)?)?
+    rejected(s, TITLE, JSON, edit())?
+    for (body, key) in [("{", ""), ("[]", ""), (r#"{"title":"A"}"#, "request_id"),
+        (r#"{"request_id":"a"}"#, "title"), (r#"{"request-id":"a","title":"A"}"#, ""),
+        (r#"{"request_id":1,"title":"A"}"#, "request_id"), (r#"{"request_id":"a","title":null}"#, "title"),
+        (r#"{"request_id":"a","title":"A","title":"B"}"#, "title"),
+        (r#"{"request_id":"a","title":"A","unknown_marker":"value_marker"}"#, "")] {
+        let problem = post(s, "/issues", 422, body, JSON)?
+        integration.require(field(problem)? == "invalid_body" && field(problem, "field")? == key && !problem.contains("marker"), "Invalid create body")?
+    }
+    for (body, key) in [(r#"{"title":"New"}"#, "expected_title"), (r#"{"expected_title":"Old"}"#, "title"),
+        (r#"{"expected_title":1,"title":"New"}"#, "expected_title"), (r#"{"expected_title":"Old","title":null}"#, "title"),
+        (r#"{"expected_title":"Old","title":"New","state":"closed"}"#, ""),
+        (r#"{"expected_title":"Old","title":"New","id":"2"}"#, "")] {
+        let problem = post(s, TITLE, 422, body, JSON)?
+        integration.require(field(problem)? == "invalid_body" && field(problem, "field")? == key, "Invalid edit body")?
+    }
+    for body in ["{", r#"{"expected_title":"Old","title":"New","title":"Other"}"#] { let _ = post(s, TITLE, 422, body, JSON)? }
+    for key in ["", std.text.repeat("a", 65), "é", "a.b", " a"] {
+        let problem = post(s, "/issues", 400, draft(key), JSON)?
+        integration.require(field(problem)? == "invalid_field" && field(problem, "field")? == "request_id", "Invalid request ID")?
+    }
+    for title in ["", "   ", "${std.text.repeat("é", 80)}a", "a\nb", "a\x7fb", "a\x00b", "\ta", "b\r"] {
+        let problem = post(s, "/issues", 400, draft(KEY, title), JSON)?
+        integration.require(field(problem)? == "invalid_field" && field(problem, "field")? == "title", "Invalid title")?
+    }
+    integration.require(field(post(s, TITLE, 400, edit(FIRST, "  "), JSON)?, "field")? == "title", "Blank edit")?
+    integration.require(field(post(s, "/issues/01/title", 400, edit(), JSON)?, "field")? == "id", "Malformed edit ID")?
+    integration.require(field(post(s, "/issues/3/title", 404, edit(), JSON)?)? == "issue_not_found", "Missing issue")?
+    integration.require(field(post(s, TITLE, 409, edit(" $FIRST"), JSON)?)? == "title_conflict", "Stale title")?
+    {
+        let handle = lock(f)?
+        defer unlock(move handle)?
+        integration.require(field(post(s, TITLE, 503, edit(), JSON)?)? == "store_unavailable", "Locked edit")?
+    }
+    store(f)?
+    integration.require(post(s, TITLE, 200, edit(), JSON)? == CHANGED, "Edit retry")?
+    store(f, issues(EDIT))?
+}
+
+priv fn sizes(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    let key = std.text.repeat("a", 64)
+    let title = std.text.repeat("é", 80)
+    let draft_body = draft(key, title)
+    let body = "$draft_body${std.text.repeat(" ", 8192 - draft_body.len())}"
+    let media = "Application/JSON; charset=utf-8"
+    rejected(s, "/issues", media, body)?
+    store(f)?
+    integration.require(post(s, "/issues", 201, body, media)? == MADE, "Maximum body")?
+    created(f, key, title)?
+}
+
+priv fn persistence(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    let path = "/issues/3/title"
+    let title = "Filters & <tags>"
+    let payload = edit(ADD, "  $title  ")
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s, 9)?
+        let paths = json(integration.server.get(s, "/openapi.json")?)?.get("paths")?
+        integration.require(paths.len() == 3 && paths.get("/issues")?.len() == 2, "Editor paths")?
+        for (url, method, name) in [("/issues", "get", "issues.list"), ("/issues", "post", "issues.create"),
+            ("/issues/{id}/close", "post", "issues.close"), ("/issues/{id}/title", "post", "issues.edit")] {
+            let methods = paths.get(url)?
+            if url != "/issues" { integration.require(methods.len() == 1, "$url method count")? }
+            integration.require(methods.get(method)?.get("operationId")?.as_str() == .Some(name.clone()), "$url expected $name")?
+        }
+        integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create before restart")?
+        integration.require(post(s, "/issues/3/close", 200)? == CHANGED3, "Close before restart")?
+        integration.require(post(s, path, 200, payload, JSON)? == CHANGED3, "Edit before restart")?
+    }
+    let again = serve(f)?
+    defer integration.server.stop(move again)?
+    integration.require(post(again, path, 200, payload, JSON)? == SAME3, "Edit replay")?
+    integration.require(post(again, "/issues", 201, draft(), JSON)? == MADE, "Create replay")?
+    integration.require(field(post(again, "/issues", 409, draft(KEY, title), JSON)?)? == "request_conflict", "Create conflict")?
+    integration.require(integration.server.get(again, "/issues?state=closed")? == "[${issue(2, SECOND, "closed")},${issue(3, title, "closed")}]", "Closed list after restart")?
+    let page = integration.server.get(again, "/?state=closed")?
+    integration.require(page.contains("Filters &amp; &lt;tags&gt;") && !page.contains(ADD), "Escaped edited title")?
+    store(f, issues(FIRST, "open", title, "closed"), "[3]", receipt())?
+    integration.require(post(again, path, 200, edit(title, "Latest"), JSON)? == CHANGED3, "Newer edit")?
+    integration.require(field(post(again, path, 409, payload, JSON)?)? == "title_conflict", "Stale replay")?
+    store(f, issues(FIRST, "open", "Latest", "closed"), "[3]", receipt())?
+}
+
+// Open both sockets before either write. Send both bodies before waiting for a response.
+priv fn contention(f: Fixture, close: bool)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let a = serve(f)?
+    defer integration.server.stop(move a)?
+    let b = serve(f)?
+    defer integration.server.stop(move b)?
+    let left = integration.server.connect(a)?
+    defer std.sys.Net.close_quiet(move left)
+    let right = integration.server.connect(b)?
+    defer std.sys.Net.close_quiet(move right)
+    let other = "Fix tab order"
+    let path = if close { CLOSE } else { TITLE }
+    let data = if close { "" } else { edit(FIRST, other) }
+    let media = if close { "" } else { JSON }
+    integration.server.send(left, a, "POST", TITLE, headers(a, JSON), edit())?
+    integration.server.send(right, b, "POST", path, headers(b, media), data)?
+    let buffer = std.bytes.Bytes.new()
+    let first = integration.server.receive(left, mut buffer)?
+    buffer.clear()
+    let second = integration.server.receive(right, mut buffer)?
+    if first.status == 503 {
+        integration.require(field(first.body)? == "store_unavailable", "First busy response")?
+        first = integration.server.request(a, "POST", TITLE, if close || second.status == 503 { 200 } else { 409 }, headers(a, JSON), edit())?
+    }
+    if second.status == 503 {
+        integration.require(field(second.body)? == "store_unavailable", "Second busy response")?
+        second = integration.server.request(b, "POST", path, if close { 200 } else { 409 }, headers(b, media), data)?
+    }
+    if close {
+        integration.require(first.status == 200 && first.body == CHANGED && second.status == 200 && second.body == CHANGED, "Concurrent close and edit")?
+        store(f, issues(EDIT, "closed"), "[1]")?
+    } else {
+        integration.require((first.status == 200 && second.status == 409) || (first.status == 409 && second.status == 200), "Concurrent edit statuses")?
+        for reply in [first.clone(), second.clone()] {
+            if reply.status == 200 { integration.require(reply.body == CHANGED, "Winning edit")? } else { integration.require(field(reply.body)? == "title_conflict", "Losing edit")? }
+        }
+        store(f, issues(if first.status == 200 { EDIT } else { other }))?
+    }
+}
+
+priv fn busy_create(f: Fixture, read: bool)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = serve(f)?
+    defer integration.server.stop(move s)?
+    {
+        let handle = lock(f, read)?
+        defer unlock(move handle)?
+        integration.require(field(post(s, "/issues", 503, draft(), JSON)?)? == "store_unavailable", "Locked create")?
+    }
+    store(f)?
+    for _ in 0..2 { integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create after lock")? }
+    created(f)?
+}
+
+priv fn shutdown(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    invoke(f, ["migrate", f.db.clone()])?
+    let suffix = std.text.repeat("abcd", 2048)
+    // SQLite expands the fixture in the database, keeping the child input bounded.
+    let _ = sql(f, "WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<720) INSERT INTO issues SELECT i,'Fixture '||i||' $suffix','open' FROM ids;")?
+    for sig in [2i32, 15i32] {
+        let s = serve(f, "reader")?
+        defer integration.server.stop(move s, 0)?
+        let fd = integration.server.connect(s)?
+        defer std.sys.Net.close_quiet(move fd)
+        integration.server.send(fd, s, "GET", "/issues", "", "")?
+        let buffer = std.bytes.Bytes.new()
+        integration.server.read(fd, mut buffer, 2048)?
+        integration.require(buffer.len() == 2048 && buffer.to_str()?.contains("Fixture 1 "), "Partial large response")?
+        integration.server.signal(s, sig)?
+        let reply = integration.server.receive(fd, mut buffer)?
+        integration.require(reply.status == 200, "Shutdown response status")?
+        let rows = json(reply.body)?
+        integration.require(rows.len() == 720, "Shutdown row count")?
+        for i in 0..720u64 {
+            let id = i + 1
+            integration.require(rows.at(i)?.encode() == issue(id, "Fixture $id $suffix"), "Shutdown row $id")?
+        }
+    }
+}
+
+priv fn close_retry(f: Fixture, mode: str)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s, if mode == "restart" { 9 } else { 15 })?
+        if mode == "disconnect" {
+            lose(s, CLOSE, "", "", false)?
+            integration.require(json(post(s, CLOSE, 200)?)?.get("id")?.as_u64() == .Some(1), "Close after lost response")?
+            integration.require(post(s, CLOSE, 200)? == SAME, "Close replay")?
+        } else {
+            if mode == "busy" {
+                let handle = lock(f)?
+                defer unlock(move handle)?
+                integration.require(field(post(s, CLOSE, 503)?)? == "store_unavailable", "Locked close")?
+                let page = post(s, "/board/1/close", 503)?
+                integration.require(page.contains("Check the database and try again.") && !page.contains(f.db), "Locked board diagnostic")?
+            }
+            if mode == "rollback" {
+                let _ = sql(f, "INSERT INTO closed_events VALUES(1);")?
+                let _ = json(post(s, CLOSE, 503)?)?
+                integration.require(integration.server.get(s, "/issues")? == issues(), "Rollback state")?
+                store(f, issues(), "[1]")?
+                let _ = sql(f, "DELETE FROM closed_events;")?
+            }
+            store(f)?
+            integration.require(post(s, CLOSE, 200)? == CHANGED, "Close change")?
+            store(f, issues(FIRST, "closed"), "[1]")?
+        }
+    }
+    if mode == "restart" {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        integration.require(integration.server.get(s, "/issues?state=open")? == "[]", "Open list after restart")?
+        integration.require(integration.server.get(s, "/issues?state=closed")? == issues(FIRST, "closed"), "Closed list after restart")?
+        integration.require(post(s, CLOSE, 200)? == SAME, "Close after restart")?
+    }
+    store(f, issues(FIRST, "closed"), "[1]")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            assert args.len() == 1
+            let binary = std.sys.Fs.resolve(args[0])?
+            for name in ["commands", "reader", "api_errors", "sizes", "persistence", "edits", "edit_close",
+                "board_errors", "correct_edit", "correct_create", "drafts", "redirect", "closed_title", "retry_form",
+                "retry_json", "filters", "shared", "busy_reader", "busy_writer", "interrupt", "shutdown", "restart", "disconnect", "busy", "rollback"] {
+                std.sys.Stdio.eprintln("tracker $name")
+                let dir = std.r#test.TempDir.new()?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let f = fixture(dir, binary)?
+                if name != "commands" && name != "shutdown" { seed(f)? }
+                match name {
+                    "commands" => commands(f)?,
+                    "reader" => reader(f)?,
+                    "api_errors" => api_errors(f)?,
+                    "sizes" => sizes(f)?,
+                    "persistence" => persistence(f)?,
+                    "edits" | "edit_close" => contention(f, name == "edit_close")?,
+                    "board_errors" => board_errors(f)?,
+                    "correct_edit" | "correct_create" => correction(f, name == "correct_create")?,
+                    "drafts" => drafts(f)?,
+                    "redirect" => redirect(f)?,
+                    "closed_title" => closed_title(f)?,
+                    "retry_form" | "retry_json" => create_retry(f, name == "retry_form")?,
+                    "filters" => filters(f)?,
+                    "shared" => shared(f)?,
+                    "busy_reader" | "busy_writer" => busy_create(f, name == "busy_reader")?,
+                    "interrupt" => {
+                        let s = serve(f, "reader")?
+                        defer integration.server.stop(move s, 2)?
+                        integration.require(integration.server.get(s, "/issues")? == issues(), "Read before interrupt")?
+                        store(f)?
+                    },
+                    "shutdown" => shutdown(f)?,
+                    _ => close_retry(f, name)?,
+                }
+            }
+            0
+        } catch {
+            integration.Failure { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("I/O failed at $path"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid process output or response"); 1 },
+            std.NotFound { .. } => { std.sys.Stdio.eprintln("Required response field missing"); 1 },
+        }
+    }
+}

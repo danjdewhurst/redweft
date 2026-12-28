@@ -1,0 +1,152 @@
+namespace integration.reports
+
+// Four independent tracker builds per comparison. Keep the source and the
+// dependency lock from the original experiment together.
+priv const NAMED: str = r#"                    expectations: [
+                        redweft.Expectation { name: "only-closed-issues", check: only_closed_issues },
+                        redweft.Expectation { name: "issue-2-only", check: issue_two_only },
+                    ],"#
+priv const GENERIC: str = "priv fn closed_selection(reply: http.Response) -> bool {\n    only_closed_issues(reply) && issue_two_only(reply)\n}\n\n"
+
+priv struct Fault { predicate: str, ids: Vec<u64>, expectation: str }
+
+@derive(Copy, Eq)
+priv enum Variant { Named, Generic, Counted, WithoutCount }
+
+priv fn edit(path: str, before: str, after: str, occurrences: u64)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let s = std.sys.Fs.read_text(path)?
+    integration.require(std.text.count(s, before) == occurrences, "Unexpected edit target in $path")?
+    std.sys.write_text(path, s.replace(before, after))?
+}
+
+priv fn report(root: str, operation: str, status: u8) -> std.json.Value
+    needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad, NotFound, integration.Failure } {
+    let cmd = std.sys.command("./build/redweft")
+    cmd.cwd = root.clone()
+    cmd.args = [operation.clone(), "closed-only", "--json"]
+    cmd.timeout_ns = 10_000_000_000
+    let output = std.sys.Process.run_status(cmd)?
+    integration.require(output.status == (.Code { code: status }) && output.stderr.is_empty() &&
+        std.text.count(output.stdout, "\n") == 1, "Unexpected $operation status or output")?
+    let doc = std.json.Value.parse(output.stdout)?
+    integration.require(doc.get("version")?.as_u64() == .Some(1), "Unexpected $operation version")?
+    doc
+}
+
+priv fn collect(archive: str, fault: Fault, variant: Variant) -> (std.json.Value, std.json.Value)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.json.Bad, std.Malformed, NotFound, integration.Failure } {
+    let dir = std.r#test.TempDir.with_prefix("redweft-report-")?
+    defer std.r#test.TempDir.close(move dir)?
+    let root = dir.path()
+    let _ = integration.run(root, "tar", ["-xf", archive.clone()], 0)?
+    let src = "$root/examples/tracker/src"
+    edit("$src/issues.blood", "return issue.state == value", "return ${fault.predicate}", 1)?
+    let main = "$src/main.blood"
+    if variant == .Generic {
+        edit(main, NAMED, "                    check: .Some(closed_selection),", 1)?
+        edit(main, "pub fn main()", "${GENERIC}pub fn main()", 1)?
+    } else if variant == .WithoutCount {
+        edit(main, ", observed_count: .Some(issue_count)", "", 2)?
+    }
+    integration.build(root, "tracker.main", "build/redweft")?
+    let verification = report(root, "verify", 1)?
+    let error = verification.get("error")?
+    let expected: Option<str> = if variant == .Generic { .None } else { .Some(fault.expectation.clone()) }
+    integration.require(error.get("code")?.as_str() == .Some("unexpected_response") &&
+        error.get("status")?.as_u64() == .Some(200) && error.get("expected_status")?.as_u64() == .Some(200) &&
+        error.get("next_args")?.encode() == r#"["example","closed-only","--json"]"# &&
+        (error.get("expectation") ?? .Null).as_str() == expected, "Unexpected verification report")?
+    let example = report(root, "example", 0)?
+    let result = example.get("result")?
+    let rows = result.get("body")?
+    integration.require(result.get("status")?.as_u64() == .Some(200) && rows.is_array() &&
+        rows.len() == fault.ids.len(), "Unexpected example response")?
+    for i in 0..rows.len() {
+        integration.require(rows.at(i)?.get("id")?.as_u64() == .Some(fault.ids[i]), "Unexpected issue ID")?
+    }
+    (verification, example)
+}
+
+// Removing exactly the feature under study must leave the same error.
+priv fn compare(rich: std.json.Value, plain: std.json.Value, fault: Fault, counts: bool)
+    fails { std.json.Bad, NotFound, integration.Failure } {
+    let error = std.json.decode<Map<str, std.json.Value>>(rich.get("error")?.encode())?
+    let message = rich.get("error")?.get("message")?.as_str() ?? fail NotFound {}
+    if counts {
+        let count = error.remove("observed_count") ?? fail NotFound {}
+        let detail = " Observed ${fault.ids.len()} items."
+        integration.require(count.as_u64() == .Some(fault.ids.len()) && std.text.count(message, detail) == 1,
+            "Incorrect observed count")?
+        message = message.replace(detail, "")
+    } else {
+        let _ = error.remove("expectation") ?? fail NotFound {}
+        message = message.replace("Expectation `${fault.expectation}` failed.", "The response check failed.")
+    }
+    error.insert("message", .Str { value: message })
+    let original = plain.get("error")?
+    integration.require(error.len() == original.len(), "Unexpected error fields")?
+    for key in error.keys() {
+        integration.require(error.get(key)? == original.get(key)?, "Unexpected difference in $key")?
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound, std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+                std.sys.Stdio.write_out("Usage: reports [--counts]\nCompare named and generic checks in four tracker builds.\nUse --counts to compare named checks with and without an item count.\n")?
+                return 0
+            }
+            let counts = args.len() == 1 && args[0] == "--counts"
+            if !args.is_empty() && !counts {
+                std.sys.Stdio.eprintln("Usage: reports [--counts]")
+                return 2
+            }
+            if std.sys.Env.var("BLOOD_OFFLINE") != .Some("1") {
+                std.sys.Stdio.eprintln("Fetch the dependencies first, then run with BLOOD_OFFLINE=1.")
+                return 1
+            }
+            let (tag, rev) = if counts {
+                ("v0.1.0-alpha.22", "7c18caea0f3eff48761c0b233e5272f5a7aab188")
+            } else {
+                ("v0.1.0-alpha.16", "f8a683260eeca30f59acb31c15215cdbb76e0fde")
+            }
+            let commit = integration.run(".", "git", ["rev-parse", "refs/tags/$tag^{}"], 0)?.stdout
+            integration.require(commit.trim() == rev, "Expected $tag to point to $rev.")?
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close(move dir)?
+            let archive = "${dir.path()}/source.tar"
+            let _ = integration.run(".", "git", ["archive", "--output=$archive", rev.clone(), "package.lock",
+                "workspace.blood", "redweft", "redweft-mcp", "examples"], 0)?
+            let cases: Vec<str> = []
+            let previous: Option<std.json.Value> = .None
+            for fault in [
+                Fault { predicate: "value == \"closed\" || issue.state == value", ids: [1, 2], expectation: "only-closed-issues" },
+                Fault { predicate: "value != \"closed\" && issue.state == value", ids: [], expectation: "issue-2-only" },
+            ] {
+                let (rich, example) = collect(archive, fault, if counts { .Counted } else { .Named })?
+                let (plain, repeated) = collect(archive, fault, if counts { .WithoutCount } else { .Generic })?
+                integration.require(example == repeated, "The two examples differ")?
+                compare(rich, plain, fault, counts)?
+                if counts {
+                    cases.push("{\"named\":$plain,\"counted\":$rich,\"example\":$example}")
+                } else {
+                    if previous is .Some(other) { integration.require(plain == other, "Generic reports differ")? }
+                    cases.push("{\"named\":$rich,\"generic\":$plain,\"example\":$example}")
+                    previous = .Some(plain)
+                }
+            }
+            std.sys.Stdio.write_out("[${std.text.join(cases, ",")}]\n")?
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

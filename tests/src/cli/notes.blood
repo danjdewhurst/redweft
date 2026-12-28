@@ -1,0 +1,87 @@
+namespace integration.cli
+
+priv fn mounted_examples_follow_route_and_wire_names(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["locate", "POST", "/v1/team/notes/7", "--json"], 0, "@notes-locate-post-v1-team-notes-7")?
+    check(root, "app", ["inspect", "notes.edit", "--json"], 0, "@notes-inspect-notes-edit")?
+    check(root, "app", ["verify", "--all", "--operation", "notes.edit", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"team-edit","operation":"notes.edit","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "app", ["request", "POST", "/v1/team/notes/7", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"note-id":"7","title":"Book"}}}"#, r#"{"new-title":" Book "}"#)?
+    check(root, "app", ["locate", "POST", "/v1/team/notes/preview", "--json"], 0, "@notes-locate-post-v1-team-notes-preview")?
+    check(root, "app", ["inspect", "notes.preview", "--json"], 0, "@notes-inspect-notes-preview")?
+    check(root, "app", ["verify", "--all", "--operation", "notes.preview", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"team-preview","operation":"notes.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "app", ["request", "POST", "/v1/team/notes/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "heading=+Book+")?
+    check(root, "app", ["locate", "POST", "/v1/mine/notes/7", "--json"], 0, "@notes-locate-post-v1-mine-notes-7")?
+    check(root, "app", ["inspect", "drafts.edit", "--json"], 0, "@notes-inspect-drafts-edit")?
+    check(root, "app", ["verify", "--all", "--operation", "drafts.edit", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"draft-edit","operation":"drafts.edit","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "app", ["request", "POST", "/v1/mine/notes/7", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"note-id":"7","title":"Book"}}}"#, r#"{"new-title":" Book "}"#)?
+    check(root, "app", ["locate", "POST", "/v1/mine/notes/preview", "--json"], 0, "@notes-locate-post-v1-mine-notes-preview")?
+    check(root, "app", ["inspect", "drafts.preview", "--json"], 0, "@notes-inspect-drafts-preview")?
+    check(root, "app", ["verify", "--all", "--operation", "drafts.preview", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"draft-preview","operation":"drafts.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "app", ["request", "POST", "/v1/mine/notes/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "heading=+Book+")?
+    check(root, "app", ["verify", "--all", "--handler", "desk.Writer", "--json"], 0, "@notes-verify-all-handler-desk-writer")?
+    check(root, "app", ["inspect", "notes.edit", "--response", "--json"], 0, "@notes-inspect-notes-edit-response")?
+    check(root, "app", ["inspect", "drafts.edit", "--response", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unpublished_action","message":"This catalog does not publish drafts.edit.","next_args":["inspect","drafts.edit","--json"]}}"#)?
+    check(root, "app", ["inspect", "drafts.edit", "--json"], 0, "@notes-inspect-drafts-edit")?
+    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@notes-routes-unchecked")?
+    integration.replace(root, "examples/desk/src/notebook.blood",
+        "    @std.Json(rename: \"new-title\")\n    @http.Query(name: \"heading\")",
+        "    @std.Json(rename: \"caption\")\n    @http.Query(name: \"subject\")")?
+    integration.replace(root, "examples/desk/src/notebook.blood",
+        r#"    @http.mount(path: "/team")"#,
+        r#"    @http.mount(path: "/studio")"#)?
+    integration.build(root, "desk.notes.main", "moved notes")?
+    check(root, "moved notes", ["locate", "POST", "/v1/studio/notes/7", "--json"], 0, "@notes-moved-notes-locate-post-v1-studio-notes-7")?
+    check(root, "moved notes", ["inspect", "notes.edit", "--json"], 0, "@notes-moved-notes-inspect-notes-edit")?
+    check(root, "moved notes", ["verify", "--all", "--operation", "notes.edit", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"team-edit","operation":"notes.edit","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/studio/notes/7", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"note-id":"7","title":"Book"}}}"#, r#"{"caption":" Book "}"#)?
+    check(root, "moved notes", ["locate", "POST", "/v1/studio/notes/preview", "--json"], 0, "@notes-moved-notes-locate-post-v1-studio-notes-preview")?
+    check(root, "moved notes", ["inspect", "notes.preview", "--json"], 0, "@notes-moved-notes-inspect-notes-preview")?
+    check(root, "moved notes", ["verify", "--all", "--operation", "notes.preview", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"team-preview","operation":"notes.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/studio/notes/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "subject=+Book+")?
+    check(root, "moved notes", ["locate", "POST", "/v1/mine/notes/7", "--json"], 0, "@notes-moved-notes-locate-post-v1-mine-notes-7")?
+    check(root, "moved notes", ["inspect", "drafts.edit", "--json"], 0, "@notes-moved-notes-inspect-drafts-edit")?
+    check(root, "moved notes", ["verify", "--all", "--operation", "drafts.edit", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"draft-edit","operation":"drafts.edit","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/mine/notes/7", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"note-id":"7","title":"Book"}}}"#, r#"{"caption":" Book "}"#)?
+    check(root, "moved notes", ["locate", "POST", "/v1/mine/notes/preview", "--json"], 0, "@notes-moved-notes-locate-post-v1-mine-notes-preview")?
+    check(root, "moved notes", ["inspect", "drafts.preview", "--json"], 0, "@notes-moved-notes-inspect-drafts-preview")?
+    check(root, "moved notes", ["verify", "--all", "--operation", "drafts.preview", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"draft-preview","operation":"drafts.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/mine/notes/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "subject=+Book+")?
+    check(root, "moved notes", ["verify", "--all", "--handler", "desk.Writer", "--json"], 0, "@notes-verify-all-handler-desk-writer")?
+    check(root, "moved notes", ["inspect", "notes.edit", "--response", "--json"], 0, "@notes-inspect-notes-edit-response")?
+    check(root, "moved notes", ["inspect", "drafts.edit", "--response", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unpublished_action","message":"This catalog does not publish drafts.edit.","next_args":["inspect","drafts.edit","--json"]}}"#)?
+    check(root, "moved notes", ["inspect", "drafts.edit", "--json"], 0, "@notes-moved-notes-inspect-drafts-edit")?
+    check(root, "moved notes", ["routes", "--unchecked", "--json"], 0, "@notes-moved-notes-routes-unchecked")?
+    check(root, "moved notes", ["match", "POST", "/v1/team/notes/7", "--json"], 2,
+        r#"{"version":1,"error":{"code":"unknown_route","message":"Use the same executable with `routes` to find a declared path.","next_args":["routes","--json"]}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/studio/notes/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":415,"content_type":"text/plain","body":"Unsupported Media Type\n"}}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/studio/notes/7", "--body-stdin", "json", "--json"], 0, "@notes-moved-notes-request-post-v1-studio-notes-7-body-stdin-json", r#"{"new-title":"Book"}"#)?
+    check(root, "moved notes", ["request", "POST", "/v1/mine/notes/preview", "--body-stdin", "form", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"text/plain","body":"Bad Request\n"}}"#, "heading=Book")?
+    restore(root, "examples/desk/src/notebook.blood")?
+}
+
+priv fn notes(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    mounted_examples_follow_route_and_wire_names(root)?
+}

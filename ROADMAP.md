@@ -6,21 +6,21 @@ Redweft starts with one test. Can a coding agent make a correct, reviewable chan
 
 The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on a Blood 0.0.25 service. The generated `Issues.Http.contract()` supplies method, path, parameters and response metadata. The same derive supplies the app for `http.call`. Redweft adds a stable operation ID, a resolvable layer symbol and optional service information. [Design notes](docs/cli.md#connect-a-service) explain the limits of the generated metadata.
 
-[An executable test](tests/cli.py) moves the list to `GET /tickets`. The old `GET /issues` returns 405 because the create operation still uses `POST /issues`. A separate test moves the close operation and checks that the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
+[An executable test](tests/src/cli/tracker.blood) moves the list to `GET /tickets`. The old `GET /issues` returns 405 because the create operation still uses `POST /issues`. A separate test moves the close operation and checks that the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
 
 ## 2. A change from the terminal · implemented
 
 The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs requests against an explicit fixture callback. The [tests](examples/tracker/src/issues_tests.blood) cover both states, an omitted filter, invalid values and repeated parameters. A missing provider refuses the request. HTTP errors remain separate from command errors.
 
-Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result after an edit. A [regression test](tests/cli.py) changes the filter to return both issues. The request still returns HTTP 200. Verification reports `unexpected_response` and exits 1.
+Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result after an edit. A [regression test](tests/src/cli/tracker.blood) changes the filter to return both issues. The request still returns HTTP 200. Verification reports `unexpected_response` and exits 1.
 
-The [close-retry scenario](docs/cli.md#verify-a-retry) runs three local requests in one fixture. The first close must change the issue. Repeating it must leave the issue unchanged. A final read checks both rows. A [CLI test](tests/cli.py) makes a repeated close report a second change. The single example still passes, and the scenario names the failing retry.
+The [close-retry scenario](docs/cli.md#verify-a-retry) runs three local requests in one fixture. The first close must change the issue. Repeating it must leave the issue unchanged. A final read checks both rows. A [CLI test](tests/src/cli/tracker.blood) makes a repeated close report a second change. The single example still passes, and the scenario names the failing retry.
 
 ## 3. A persistent issue tracker · implemented
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
 
-The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, competing edits, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create, an edit and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
+The [HTTP tests](tests/src/tracker_main.blood) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, competing edits, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create, an edit and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. A competing edit keeps the draft available for review.
 
@@ -48,12 +48,12 @@ Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation
 
 The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.
 
-The [adapter tests](tests/agent.py) check anonymous discovery, direct reader denial and editor retries. They drop a create reply and recover its ID through the other interface, in both directions. They also close an issue through MCP, verify it on the board and retry over HTTP. Starting at the form and retrying through MCP also leaves one event in SQLite.
+The [adapter tests](tests/src/agent.blood) check anonymous discovery, direct reader denial and editor retries. They drop a create reply and recover its ID through the other interface, in both directions. They also close an issue through MCP, verify it on the board and retry over HTTP. Starting at the form and retrying through MCP also leaves one event in SQLite.
 
 The tracker now [edits a title](docs/tracker.md#edit-a-title) through one operation. OpenAPI puts the ID in the path. MCP accepts the ID and both titles in one object. The tests lose an edit reply on each interface and retry through the other. Moving the route and renaming a field also changes the offline example and both public descriptions.
 
 ## Before a public runtime release
 
-The [version guide](docs/versions.md) covers the tested toolchain, package upgrades and compatibility rules for CLI JSON. The [installation test](tests/guide.py) builds a standalone application from published packages with a fresh cache.
+The [version guide](docs/versions.md) covers the tested toolchain, package upgrades and compatibility rules for CLI JSON. The [installation test](tests/src/guide.blood) builds a standalone application from published packages with a fresh cache.
 
 Resolve deployment and transport security separately. Blood 0.0.25's HTTP package warns that its TLS and cryptography are unaudited. Keep the prototype local.

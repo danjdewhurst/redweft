@@ -1,0 +1,183 @@
+namespace integration.cli
+
+priv fn body_requires_an_opted_in_fixture_before_reading(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["request", "POST", "/api/issues/7", "--body-stdin", "json", "--json"], 1,
+        r#"{"version":1,"error":{"code":"missing_fixture","message":"Provide a body fixture to accept local request input."}}"#, "", 0, "pipe")?
+    check(root, "app", ["request", "POST", "/api/issues/7", "--body-stdin", "json"], 1, "missing_fixture  Provide a body fixture to accept local request input.\n", "", 0, "pipe")?
+}
+
+priv fn handler_symbol_follows_a_file_move(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["match", "GET", "/api/projects/7", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    compiler(root, ["--frozen", "map", "--json", "desk.ProjectsLive"], 0, ["examples/desk/src/projects.blood", r#""kind":"layer""#, "desk.ProjectsLive"])?
+    std.sys.Fs.rename("$root/examples/desk/src/projects.blood", "$root/examples/desk/src/current_projects.blood")?
+    compiler(root, ["--frozen", "map", "--json", "desk.ProjectsLive"], 0, ["examples/desk/src/current_projects.blood", r#""kind":"layer""#, "desk.ProjectsLive"])?
+    compiler(root, ["--frozen", "show", "desk.ProjectsLive"], 0, ["fn show("])?
+    std.sys.Fs.rename("$root/examples/desk/src/current_projects.blood", "$root/examples/desk/src/projects.blood")?
+}
+
+priv fn locate_follows_a_file_move_without_rebuilding(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.rename("$root/examples/desk/src/projects.blood", "$root/examples/desk/src/current_projects.blood")?
+    check(root, "app", ["match", "GET", "/api/projects/7", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["locate", "GET", "/api/projects/7", "--json"], 0, "@mounts-locate-get-api-projects-7")?
+    check(root, "app", ["locate", "--operation", "projects.show", "--json"], 0, "@mounts-locate-get-api-projects-7")?
+    check(root, "app", ["verify", "--all", "--operation", "projects.show", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
+    check(root, "app", ["locate", "GET", "/api/projects/7"], 0, "@mounts-locate-get-api-projects-7-2")?
+    check(root, "app", ["match", "GET", "/api/issues/7", "--json"], 0, "@mounts-match-get-api-issues-7")?
+    check(root, "app", ["locate", "GET", "/api/issues/7", "--json"], 0, "@mounts-locate-get-api-issues-7")?
+    check(root, "app", ["locate", "--operation", "issues.show", "--json"], 0, "@mounts-locate-get-api-issues-7")?
+    check(root, "app", ["verify", "--all", "--operation", "issues.show", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
+    check(root, "app", ["locate", "GET", "/api/issues/7"], 0, "@mounts-locate-get-api-issues-7-2")?
+    std.sys.Fs.rename("$root/examples/desk/src/current_projects.blood", "$root/examples/desk/src/projects.blood")?
+}
+
+priv fn locate_rejects_a_stale_handler(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    integration.replace(root, "examples/desk/src/projects.blood",
+        "priv layer ProjectsLive: Projects {",
+        "priv layer RenamedProjectsLive: Projects {")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "        provide { ProjectsLive } { Projects.Http.handle(mut r) }",
+        "        provide { RenamedProjectsLive } { Projects.Http.handle(mut r) }")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        r#"            projects: redweft.Binding { handler: "desk.ProjectsLive", effects: .Some([]) },"#,
+        r#"            projects: redweft.Binding { handler: "desk.RenamedProjectsLive", effects: .Some([]) },"#)?
+    integration.replace(root, "examples/desk/src/main_tests.blood",
+        r#"    assert project.handler == "desk.ProjectsLive""#,
+        r#"    assert project.handler == "desk.RenamedProjectsLive""#)?
+    check(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query", "--json"], 1, "@mounts-locate-get-api-projects-private-id-token-private-query")?
+    check(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query"], 1, "source_unavailable  Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.\n")?
+    restore(root, "examples/desk/src/main_tests.blood")?
+    restore(root, "examples/desk/src/main.blood")?
+    restore(root, "examples/desk/src/projects.blood")?
+}
+
+priv fn match_precedes_typed_argument_extraction(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["examples", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["match", "GET", "/api/projects/not-a-number", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["request", "GET", "/api/projects/not-a-number", "--json"], 0,
+        r#"{"version":1,"result":{"status":404,"content_type":"application/problem+json","body":{"title":"Not Found","status":404,"detail":"expected u64"}}}"#)?
+}
+
+priv fn mount_with_captures_cannot_derive_bindings(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    @http.mount(path: \"/issues\")\n    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response",
+        "    @http.mount(path: \"/orgs/{org}/issues\")\n    fn issues(org: u64, mut r: http.At<Issues.Http.Routes>) -> http.Response")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {",
+        "    fn issues(org: u64, mut r: http.At<Issues.Http.Routes>) -> http.Response {")?
+    integration.replace(root, "examples/desk/src/main_tests.blood",
+        "    let a = root.issues(issues.show(7u64))",
+        "    let a = root.issues(1u64, issues.show(7u64))")?
+    compiler(root, ["--frozen", "check", "--json"], 1, ["[expand] rejected derive_attr: issues: Use a static path on this mount. (Bindings_for_Root)"])?
+    restore(root, "examples/desk/src/main_tests.blood")?
+    restore(root, "examples/desk/src/main.blood")?
+}
+
+priv fn moving_a_mount_preserves_child_ids_and_handlers(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["inspect", "issues.show", "--json"], 0, "@mounts-match-get-api-issues-7")?
+    check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["routes", "--json"], 0, "@mounts-routes")?
+    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@mounts-routes")?
+    compiler(root, ["--frozen", "show", "desk.IssuesLive"], 0, ["fn show("])?
+    check(root, "app", ["match", "GET", "/api/issues/7", "--json"], 0, "@mounts-match-get-api-issues-7")?
+    check(root, "app", ["request", "GET", "/api/issues/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"issue-7"}}"#)?
+    compiler(root, ["--frozen", "show", "desk.ProjectsLive"], 0, ["fn show("])?
+    check(root, "app", ["match", "GET", "/api/projects/7", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["request", "GET", "/api/projects/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"project-7"}}"#)?
+    check(root, "app", ["inspect", "root.show", "--json"], 2,
+        r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
+    integration.replace(root, "examples/desk/src/main.blood",
+        r#"    @http.mount(path: "/issues")"#,
+        r#"    @http.mount(path: "/tickets")"#)?
+    integration.build(root, "desk.main", "moved")?
+    check(root, "moved", ["inspect", "issues.show", "--json"], 0, "@mounts-moved-inspect-issues-show")?
+    check(root, "moved", ["routes", "--json"], 0, "@mounts-moved-routes")?
+    check(root, "moved", ["routes", "--unchecked", "--json"], 0, "@mounts-moved-routes")?
+    check(root, "moved", ["match", "GET", "/api/issues/7", "--json"], 2,
+        r#"{"version":1,"error":{"code":"unknown_route","message":"Use the same executable with `routes` to find a declared path.","next_args":["routes","--json"]}}"#)?
+    check(root, "moved", ["match", "GET", "/api/tickets/7", "--json"], 0, "@mounts-moved-inspect-issues-show")?
+    check(root, "moved", ["match", "GET", "/api/projects/7", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "moved", ["request", "GET", "/api/issues/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":404,"content_type":"text/plain","body":"Not Found\n"}}"#)?
+    check(root, "moved", ["request", "GET", "/api/tickets/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"issue-7"}}"#)?
+    check(root, "moved", ["request", "GET", "/api/projects/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"project-7"}}"#)?
+    restore(root, "examples/desk/src/main.blood")?
+}
+
+priv fn renamed_mount_requires_its_new_binding_name(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    integration.replace(root, "examples/desk/src/main_tests.blood",
+        "    let a = root.issues(issues.show(7u64))",
+        "    let a = root.tickets(issues.show(7u64))")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response\n",
+        "    fn tickets(mut r: http.At<Issues.Http.Routes>) -> http.Response\n")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {",
+        "    fn tickets(mut r: http.At<Issues.Http.Routes>) -> http.Response {")?
+    compiler(root, ["--frozen", "check", "--json"], 1, ["[check] rejected extra_struct_field: issues (desk.api)"])?
+    check(root, "app", ["routes", "--json"], 0, "@mounts-routes")?
+    restore(root, "examples/desk/src/main.blood")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response\n",
+        "    fn tickets(mut r: http.At<Issues.Http.Routes>) -> http.Response\n")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {",
+        "    fn tickets(mut r: http.At<Issues.Http.Routes>) -> http.Response {")?
+    integration.replace(root, "examples/desk/src/main.blood",
+        r#"            issues: redweft.Binding { handler: "desk.IssuesLive", effects: .Some([]) },"#,
+        r#"            tickets: redweft.Binding { handler: "desk.IssuesLive", effects: .Some([]) },"#)?
+    integration.build(root, "desk.main", "renamed")?
+    check(root, "renamed", ["routes", "--json"], 0, "@mounts-routes")?
+    check(root, "renamed", ["request", "GET", "/api/issues/7", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"issue-7"}}"#)?
+    restore(root, "examples/desk/src/main_tests.blood")?
+    restore(root, "examples/desk/src/main.blood")?
+}
+
+priv fn verify_requires_examples(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["verify", "--all", "--handler", "desk.ProjectsLive", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for an operation on this handler."}}"#)?
+    check(root, "app", ["verify", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example to Cli.examples before running verify."}}"#)?
+    check(root, "app", ["verify"], 1, "no_examples  Add a named example to Cli.examples before running verify.\n")?
+}
+
+priv fn mounts(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    body_requires_an_opted_in_fixture_before_reading(root)?
+    handler_symbol_follows_a_file_move(root)?
+    locate_follows_a_file_move_without_rebuilding(root)?
+    locate_rejects_a_stale_handler(root)?
+    match_precedes_typed_argument_extraction(root)?
+    mount_with_captures_cannot_derive_bindings(root)?
+    moving_a_mount_preserves_child_ids_and_handlers(root)?
+    renamed_mount_requires_its_new_binding_name(root)?
+    verify_requires_examples(root)?
+}

@@ -1,0 +1,38 @@
+namespace greet.check_card
+
+priv fn page(controls: str) -> str {
+    "<form action=\"/\" method=\"GET\">$controls<button type=\"submit\">OK</button></form>"
+}
+
+test "submit repeated keys in their rendered order" {
+    let field = r#"<input name="guest-label" id="name">"#
+    let hidden = r#"<input type="hidden" name="guest-label" value="B &amp; C">"#
+    assert read_card(page("$field$hidden"))?.target("A+") == "/?guest-label=A%2B&guest-label=B+%26+C"
+    assert read_card(page("$hidden$field"))?.target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
+}
+
+test "reject disabled, missing, ambiguous and constrained controls" {
+    let field = r#"<input name="guest-label" id="name">"#
+    for invalid in [
+        page("<input id=\"name\">"), page("$field$field"), page(field.replace("name=", "data-name=")),
+        page("<datalist>$field</datalist>"),
+        page(field).replace("<form ", "<form method=\"post\" "),
+        page(field).replace("<form ", "<form action=\"/wrong\" "),
+        page(field).replace("<button ", "<button type=\"button\" "),
+    ] { assert (try read_card(invalid)).is_err() }
+    for attr in ["disabled", "readonly", "form=\"other\"", "name=\"another\"", "type=\"hidden\"",
+                 "dirname=\"direction\"", "pattern=\"[A-Z]+\"", "minlength=\"80\"", "maxlength=\"1\""] {
+        assert (try read_card(page(field.replace("<input ", "<input $attr ")))).is_err()
+    }
+}
+
+test "the original and recovery forms submit the current query key" {
+    let key = greet.api().query_name("greetings.card", "name")?
+    let stale = if key == "name" { "display-name" } else { "name" }
+    for url in ["/", "/?$stale=Ada", "/?$key=Ada+%26+Lin&old-key=LostValue"] {
+        let reply = greet.request(.Get, url)
+        let form = read_card(std.text.from_utf8_slice(reply.body.as_bytes())?)?
+        assert form.key == key && form.value.is_empty()
+        assert form.target("Ada & Lin") == "/?$key=Ada+%26+Lin"
+    }
+}

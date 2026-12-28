@@ -1,0 +1,183 @@
+namespace greet.check_card
+
+priv struct Problem { message: str }
+pub struct Form {
+    key: str = "", value: str = "", heading: str = "",
+    fields: Vec<(str, Option<str>)> = [],
+    seen: bool = false, inside: bool = false, submit: bool = false,
+}
+
+// Keep repeated keys and the rendered order, as a browser would.
+pub fn Form.target(form: Form, name: str) -> str {
+    let target = "/?"
+    for (key, value) in form.fields {
+        if target.len() > 2 { target.push("&") }
+        std.url.encode_form(mut target, key)
+        target.push("=")
+        if value is .Some(v) { std.url.encode_form(mut target, v) }
+        else { std.url.encode_form(mut target, name) }
+    }
+    target
+}
+
+priv fn skip_space(s: str, mut i: u64) {
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+}
+
+priv fn word(s: str, mut i: u64) -> str {
+    let start = i
+    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 61 { i += 1 }
+    s[start..i].clone()
+}
+
+// The starter emits quoted attributes and bare flags. Reject ambiguous
+// controls, including duplicate names that a map would otherwise overwrite.
+priv fn attributes(s: str, mut i: u64) -> Map<str, str> fails { Problem } {
+    let attrs = Map.new<str, str>()
+    skip_space(s, mut i)
+    while i < s.len() {
+        let key = std.text.ascii_lower_str(word(s, mut i))
+        if key == "/" { break }
+        if key.is_empty() || attrs.contains(key) {
+            fail Problem { message: "Check for malformed or duplicate attributes." }
+        }
+        skip_space(s, mut i)
+        let value = ""
+        if i < s.len() && s.byte(i) == 61 {
+            i += 1
+            skip_space(s, mut i)
+            if i < s.len() && (s.byte(i) == 34 || s.byte(i) == 39) {
+                let quote = s.byte(i)
+                i += 1
+                let start = i
+                while i < s.len() && s.byte(i) != quote { i += 1 }
+                if i == s.len() { fail Problem { message: "Check attribute quoting." } }
+                value = s[start..i].clone()
+                i += 1
+            } else { value = word(s, mut i) }
+        }
+        attrs.insert(move key, html.decode_entities(value))
+        skip_space(s, mut i)
+    }
+    attrs
+}
+
+priv fn control(mut form: Form, tag: str, attrs: Map<str, str>) fails { Problem } {
+    let unsupported: Vec<str> = ["base", "datalist", "fieldset", "select", "textarea", "template", "script"]
+    if unsupported.contains(tag) || attrs.contains("form") {
+        fail Problem { message: "Use the starter's single form with inline text and hidden inputs." }
+    }
+    let kind = attrs.get("type") ?? ""
+    if tag == "form" {
+        if form.seen || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", "get") || (attrs.get("action") ?? "") != "/" {
+            fail Problem { message: "Expected one GET form with action /." }
+        }
+        form.seen = true
+        form.inside = true
+    } else if tag == "button" && form.inside {
+        if form.submit || kind != "submit" || attrs.contains("disabled") || attrs.contains("formaction") ||
+            attrs.contains("formmethod") || attrs.contains("name") {
+            fail Problem { message: "Expected one enabled submit button without overrides." }
+        }
+        form.submit = true
+    } else if tag == "input" {
+        if !form.inside { fail Problem { message: "Place the input inside the card form." } }
+        let key = attrs.get("name") ?? ""
+        let value = attrs.get("value") ?? ""
+        if (attrs.get("id") ?? "") == "name" {
+            if !form.key.is_empty() || key.is_empty() || (!kind.is_empty() && !std.text.eq_ignore_ascii_case(kind, "text")) ||
+                attrs.contains("disabled") || attrs.contains("readonly") {
+                fail Problem { message: "Expected one editable #name input with a name." }
+            }
+            for unsupported in ["dirname", "pattern", "minlength", "maxlength"] {
+                if attrs.contains(unsupported) { fail Problem { message: "Use a browser to check $unsupported." } }
+            }
+            form.key = key.clone()
+            form.value = value
+            form.fields.push((move key, .None))
+        } else if !std.text.eq_ignore_ascii_case(kind, "hidden") {
+            fail Problem { message: "Only the #name text input and hidden fields are supported." }
+        } else if !key.is_empty() && !attrs.contains("disabled") {
+            form.fields.push((move key, .Some(move value)))
+        }
+    }
+}
+
+priv fn read_card(page: str) -> Form fails { Problem } {
+    let form = Form {}
+    let heading = false
+    for piece in page.split("<") {
+        if piece.is_empty() { continue }
+        let end = piece.find(">") ?? fail Problem { message: "Check the rendered markup." }
+        let element = piece[0..end].clone()
+        let i = 0u64
+        let tag = std.text.ascii_lower_str(word(element, mut i))
+        if tag == "/form" { form.inside = false }
+        if tag == "h1" || tag == "/h1" { heading = tag == "h1" }
+        if !tag.starts_with("/") && tag != "!doctype" {
+            control(mut form, tag, attributes(element, mut i)?)?
+        }
+        if heading { form.heading.push(html.decode_entities(piece[end + 1..piece.len()].clone())) }
+    }
+    if form.inside || form.key.is_empty() || !form.submit {
+        fail Problem { message: "Check the card form, #name input and submit button." }
+    }
+    form
+}
+
+priv fn cli(command: str, target: str) -> std.json.Value needs { std.sys.Process }
+    fails { Problem, std.json.Bad, NotFound } {
+    let cmd = std.sys.command("./build/greet")
+    cmd.args = [command.clone(), "GET", target.clone(), "--json"]
+    cmd.timeout_ns = 10000000000
+    let output = std.sys.Process.run_status(cmd) ?? fail Problem {
+        message: "Build ./build/greet first. Run this check from the starter directory.",
+    }
+    if output.status != (.Code { code: 0 }) || !output.stderr.is_empty() {
+        fail Problem { message: "The local CLI failed. Check the build and fixture." }
+    }
+    let doc = std.json.Value.parse(output.stdout)?
+    if doc.get("version")?.encode() != "1" { fail Problem { message: "Expected CLI JSON version 1." } }
+    doc.get("result")?
+}
+
+priv fn request(target: str, status: u64) -> Form needs { std.sys.Process }
+    fails { Problem, std.json.Bad, NotFound } {
+    let reply = cli("request", target)?
+    if reply.get("status")?.encode() != "$status" || !(reply.get("content_type")?.as_str() ?? "").starts_with("text/html") {
+        fail Problem { message: "Expected an HTML $status response. Check the submitted fields." }
+    }
+    read_card(reply.get("body")?.as_str() ?? "")?
+}
+
+priv fn check() needs { std.sys.Process } fails { Problem, std.json.Bad, NotFound } {
+    let op = cli("match", "/")?
+    let inputs = op.get("inputs")?
+    if op.get("id")?.as_str() != .Some("greetings.card") || inputs.len() != 1 ||
+        inputs.at(0)?.get("location")?.as_str() != .Some("query") {
+        fail Problem { message: "Check the GET / route and its query parameter." }
+    }
+    let key = inputs.at(0)?.get("name")?.as_str() ?? ""
+    let stale = if key == "name" { "display-name" } else { "name" }
+    let name = "Ada + é & \"Lin\""
+    for form in [request("/", 200)?, request("/?$stale=Old", 400)?] {
+        if form.key != key || !form.value.is_empty() {
+            fail Problem { message: "Expected a blank #name input using the current query key." }
+        }
+        let card = request(form.target(name), 200)?
+        if card.key != key || card.value != name || card.heading != "Hello, $name!" {
+            fail Problem { message: "Check the greeting and the value shown after submission." }
+        }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        try { check()? } catch {
+            Problem { message } => { std.sys.Stdio.eprintln("greetings.card failed. $message"); return 1 },
+            _ => { std.sys.Stdio.eprintln("greetings.card failed. Check the CLI JSON and rendered HTML."); return 1 },
+        }
+        std.sys.Stdio.write_out("greetings.card passed. Submitted the original form and the recovery form.\n")?
+        0
+    }
+}

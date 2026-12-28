@@ -1,0 +1,90 @@
+namespace integration
+
+pub struct Failure { message: str }
+
+pub fn require(ok: bool, message: str) fails { Failure } {
+    if !ok { fail Failure { message: message.clone() } }
+}
+
+pub fn copy_tree(src: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dest)?
+    for item in std.sys.Fs.list(src)? {
+        let name = item.name
+        if item.kind == .Dir { copy_tree("$src/$name", "$dest/$name")? }
+        if item.kind == .File { std.sys.Fs.write("$dest/$name", std.sys.Fs.read("$src/$name")?)? }
+    }
+}
+
+pub fn workspace(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["workspace.blood", "package.lock"] {
+        std.sys.Fs.write("$root/$name", std.sys.Fs.read(name)?)?
+    }
+    for dir in ["redweft", "redweft-mcp", "site", "examples/desk", "examples/tracker", "examples/postcards"] {
+        copy_tree("$dir/src", "$root/$dir/src")?
+        std.sys.Fs.write("$root/$dir/package.blood", std.sys.Fs.read("$dir/package.blood")?)?
+    }
+    // The driver itself is not part of the application under test.
+    std.sys.Fs.make_dir_all("$root/tests/src")?
+    copy_tree("tests/process", "$root/tests/process")?
+    std.sys.Fs.write("$root/tests/package.blood", std.sys.Fs.read("tests/package.blood")?)?
+    std.sys.write_text("$root/tests/src/main.blood", "namespace integration\n")?
+}
+
+pub fn run(root: str, program: str, args: Vec<str>, code: u8) -> std.sys.Output
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, Failure } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = root.clone()
+    cmd.args = args.clone()
+    cmd.timeout_ns = 180000000000
+    // Preparing a trial is the only operation here that resolves packages.
+    if program == "blood" && args != ["pkg", "lock"] {
+        let env: Vec<str> = ["BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN_AUTO=0"]
+        for key in ["PATH", "HOME", "XDG_CACHE_HOME", "BLOOD_PKG_CACHE", "TMPDIR"] {
+            if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+        }
+        cmd.env = .Some(move env)
+    }
+    let output = std.sys.Process.run_status(cmd)?
+    if output.status != (.Code { code }) {
+        let detail = if program == "blood" { "${output.stdout}${output.stderr}" } else { "" }
+        fail Failure { message: "$program ${std.text.join(args, " ")} expected exit $code\n$detail" }
+    }
+    output
+}
+
+pub fn build(root: str, entry: str, binary: str) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, Failure } {
+    let _ = run(root, "blood", ["build", entry.clone(), "--dev", "--frozen", "-o", "./$binary"], 0)?
+}
+
+pub fn replace(root: str, path: str, before: str, after: str)
+    needs { std.sys.Fs } fails { Failure, std.sys.IoError, std.Malformed } {
+    let file = "$root/$path"
+    let source = std.sys.Fs.read_text(file)?
+    require(source.contains(before), "Missing edit target in $path")?
+    std.sys.write_text(file, source.replace(before, after))?
+}
+
+pub fn input(cmd: std.sys.Command, body: Vec<u8>) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_stdin(cmd)?
+    try { child.write_all(body)? } catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    child.close()?
+}
+
+pub fn project(src: str, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["package.blood", "package.lock"] {
+        std.sys.Fs.write("$root/$name", std.sys.Fs.read("$src/$name")?)?
+    }
+    copy_tree("$src/src", "$root/src")?
+}
+
+pub fn verify(root: str) needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, Failure } {
+    for command in ["check", "lint", "test"] {
+        let _ = run(root, "blood", [command.clone(), "--frozen"], 0)?
+    }
+}

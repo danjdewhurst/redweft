@@ -25,7 +25,7 @@ Eight fresh Codex sessions used GPT-6.3 Astra at medium reasoning, one at a time
 
 The card accepted `?name=` before the edit. Its form and validation error each repeated that spelling. The [task](task.md) asked for `?recipient-name=` on the card, a regression test and no change to `/hello?name=`. It also asked for future renames to require a single edit to the declaration. Both groups could look up Redweft symbols.
 
-The [grader](grade.py) worked on fresh copies after all eight sessions finished. It checked each submitted project, built its CLI and tested the following behavior without a server.
+The [grader](../../tests/src/rename.blood) worked on fresh copies after all eight sessions finished. It checked each submitted project, built its CLI and tested the following behavior without a server.
 
 1. Match the actual route. Parse its HTML and find a labelled input with the declared key.
 2. Submit the rendered key with spaces, quotes and an ampersand in the value. Check the field retains the original input while the heading and linked plain-text response use the trimmed name.
@@ -44,7 +44,7 @@ A client compatibility test can pin a public spelling. A separate test should su
 
 ## Repeat the exercise
 
-Use Git, Python 3.8 or later and Blood 0.0.25 on Linux. Run these commands from the repository root. The starter files in the alpha.10 tag pin **Redweft alpha.9**, the version used in all eight sessions. Fetch the tag and packages once, then work offline.
+Use Git and Blood 0.0.25 on Linux. Run these commands from the repository root. The starter files in the alpha.10 tag pin **Redweft alpha.9**, the version used in all eight sessions. Fetch the tag and packages once, then work offline.
 
 ```sh
 set -eu
@@ -96,8 +96,8 @@ Check the diffs for the requested scope and a new regression test. Run the grade
 failed=0
 for id in q01 q02 q03 q04 q05 q06 q07 q08; do
   echo "$id"
-  python3 -B "$case_dir/grade.py" "$trials/$id" || failed=1
-  python3 -B "$case_dir/grade.py" "$trials/$id" --rename-again || failed=1
+  blood run integration.rename.main --dev --frozen -- "$trials/$id" || failed=1
+  blood run integration.rename.main --dev --frozen -- "$trials/$id" --rename-again || failed=1
 done
 test "$failed" = 0
 ```
