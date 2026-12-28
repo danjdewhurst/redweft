@@ -16,8 +16,10 @@ site after a power loss.
 
 ## Build
 
-Use Blood 0.0.25 with its matching `std-store`, Git and an authenticated
-GitHub CLI. Run these commands from the repository root on Linux.
+Use Blood 0.0.25 with its matching `std-store`, Git and OpenSSL 3 on Linux.
+Run these commands from the repository root. For authenticated requests,
+set `GH_TOKEN` or `GITHUB_TOKEN` in the environment. Without a token, the
+generator reads public releases under GitHub’s anonymous rate limit.
 
 ```sh
 git fetch origin --tags
@@ -33,13 +35,13 @@ variable font comes from `@fontsource-variable/inter` 6.0.1. Its
 
 ## Rebuild offline
 
-Save a release list while connected. Keep the file private because the GitHub
-CLI can include draft notes. The generator skips drafts and accepts both
-paginated and flat release lists.
+Save a release list while connected. The generator fetches all pages, skips
+drafts and writes a JSON snapshot of published versions to standard output.
+It also accepts existing paginated and flat release lists.
 
 ```sh
 releases=$(mktemp)
-gh api --paginate --slurp repos/danjdewhurst/redweft/releases > "$releases"
+./build/sitegen --releases > "$releases"
 ```
 
 Once you have the tags, dependencies and release list, you can compile and
@@ -58,10 +60,15 @@ main and publishes only after validation. Use the manual workflow on main
 after late asset uploads or a release made with the built-in GitHub Actions
 token, which can suppress release events.
 
-The [Blood publisher](src/publish/main.blood) uses curl for HTTPS. It uploads
-missing assets, submits the manifest and host configuration, then checks the
-deployment status. Cloudflare Pages uses the Direct Upload project `redweft` and production
-branch `main`. GitHub Actions needs the variable `CLOUDFLARE_ACCOUNT_ID` and
+The generator and [publisher](src/publish/main.blood) use Blood’s HTTP
+package for requests and responses. The [TLS transport](src/https/client.blood)
+uses `openssl s_client` to verify the server certificate and hostname because
+Blood 0.0.25 marks its TLS implementation as unsuitable for production.
+
+The publisher uploads missing assets, submits the manifest and host
+configuration, then checks the deployment status. Cloudflare Pages uses the
+Direct Upload project `redweft` and production branch `main`. GitHub Actions
+needs the variable `CLOUDFLARE_ACCOUNT_ID` and
 the secret `CLOUDFLARE_API_TOKEN` with Pages Edit. Associate the custom domain
 in Pages before pointing its CNAME at `redweft.pages.dev`. Keep DNS credentials
 out of GitHub.

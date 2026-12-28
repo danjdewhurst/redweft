@@ -76,15 +76,35 @@ priv fn run(program: str, move args: Vec<str>) -> str
     }
 }
 
-priv fn releases(args: Vec<str>) -> Vec<Release> needs { std.sys.Fs, std.sys.Process }
+priv fn github_releases(token: str) -> Vec<Release>
+    needs { sitegen.https.Tls } fails { redweft.Diagnostic, std.json.Bad } {
+    let all: Vec<Release> = []
+    let page = 1u64
+    loop {
+        // GitHub numbers release pages consecutively. Use the Link relation
+        // to decide when to stop, without forwarding credentials to a URL.
+        let target = "/repos/danjdewhurst/redweft/releases?per_page=100&page=$page"
+        let reply = sitegen.https.request(.GitHub, target, token, .Get) ?? fail redweft.Diagnostic {
+            code: "source_unavailable", message: "Check GitHub access, GH_TOKEN and OpenSSL for release page $page.",
+        }
+        let items = std.json.decode_bytes<Vec<Release>>(reply.body)?
+        for item in items { all.push(item.clone()) }
+        let link = http.reply_header(reply, "Link") ?? ""
+        if !link.contains(r#"rel="next""#) { break }
+        page += 1
+    }
+    published(all)
+}
+
+priv fn releases(args: Vec<str>) -> Vec<Release> needs { std.sys.Fs, std.sys.Env, sitegen.https.Tls }
     fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
     if args.len() > 1 {
-        fail redweft.Diagnostic { code: "usage", message: "Run ./build/sitegen [releases.json] from the repository root." }
+        fail redweft.Diagnostic { code: "usage", message: "Run ./build/sitegen [--releases | releases.json] from the repository root." }
     }
-    let data = if args.is_empty() {
-        std.bytes.of_str(run("gh", ["api", "--paginate", "--slurp", "repos/danjdewhurst/redweft/releases?per_page=100"])?)
-    } else { std.sys.Fs.read(args[0])? }
-    release_list(data)?
+    if args.is_empty() || args[0] == "--releases" {
+        return github_releases(std.sys.Env.var("GH_TOKEN") ?? std.sys.Env.var("GITHUB_TOKEN") ?? "")?
+    }
+    release_list(std.sys.Fs.read(args[0])?)?
 }
 
 // Accept both paginated GitHub CLI output and existing flat offline snapshots.

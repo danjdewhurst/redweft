@@ -1,0 +1,69 @@
+namespace sitegen.https
+
+// Keep credentials on the two fixed origins. Never follow response URLs.
+@derive(Copy, Eq)
+pub enum Api { GitHub, Pages }
+
+pub enum Request { Get, PostJson(str), PostForm { boundary: str, body: str } }
+
+@derive(Copy)
+pub struct Unavailable {}
+
+pub service Tls {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { Unavailable }
+}
+
+// Blood 0.0.25 advises against its own TLS in production. Use the system
+// OpenSSL trust store and require both certificate and hostname verification.
+// The request (including its token) crosses stdin, never the command line.
+priv fn exchange(host: str, wire: str) -> Vec<u8>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, Unavailable } {
+    let cmd = std.sys.command("openssl")
+    cmd.args = ["s_client", "-quiet", "-verify_return_error", "-verify_hostname", host.clone(),
+        "-servername", host.clone(), "-connect", "$host:443"]
+    cmd.timeout_ns = 120_000_000_000
+    // Process capture decodes UTF-8 before HTTP chunks are joined. A chunk
+    // boundary can split a multibyte character, so preserve the raw bytes.
+    let file = std.fs_ops.TempFile.create("response")?
+    defer std.fs_ops.TempFile.remove(move file)
+    cmd.stdout = .File { path: file.path().clone() }
+    let child = std.sys.spawn_stdin(cmd)?
+    try { child.write_all(wire)? } catch {
+        std.sys.IoError { .. } => {
+            child.abort()
+            fail Unavailable {}
+        },
+    }
+    if child.close()?.status != (.Code { code: 0 }) { fail Unavailable {} }
+    std.sys.Fs.read_regular_bounded(file.path(), http.MAX_REPLY_BODY + http.MAX_REPLY_HEAD)?.into_vec()
+}
+
+pub layer OpenSSL: Tls needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { Unavailable } {
+        sitegen.https.exchange(host, wire) ?? fail Unavailable {}
+    }
+}
+
+pub fn request(api: Api, target: str, token: str, req: Request) -> http.Reply
+    needs { Tls } fails { Unavailable } {
+    let host = match api { .GitHub => "api.github.com", .Pages => "api.cloudflare.com" }
+    let url = http.Url { host, scheme: .Https, port: 443, target: target.clone() }
+    let headers = "Accept: application/json\r\n"
+    if token.contains("\r") || token.contains("\n") { fail Unavailable {} }
+    if !token.is_empty() { headers.push("Authorization: Bearer $token\r\n") }
+    let wire = match req {
+        .Get => http.request_text_tls(.Get, url, headers, "") ?? fail Unavailable {},
+        .PostJson(data) => {
+            headers.push("Content-Type: application/json\r\n")
+            http.request_text_tls(.Post, url, headers, data) ?? fail Unavailable {}
+        },
+        .PostForm { boundary, body } => {
+            if boundary.contains("\r") || boundary.contains("\n") { fail Unavailable {} }
+            headers.push("Content-Type: multipart/form-data; boundary=$boundary\r\n")
+            http.request_text_tls(.Post, url, headers, body) ?? fail Unavailable {}
+        },
+    }
+    let reply = http.parse_reply(Tls.exchange(url.host, wire)?, false) ?? fail Unavailable {}
+    if reply.status < 200 || reply.status >= 300 { fail Unavailable {} }
+    reply
+}
