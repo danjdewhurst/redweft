@@ -14,6 +14,27 @@ def blocks(markdown, language):
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
 
 
+def check_verification(output, name, operation):
+    report = json.loads(output)
+    assert report["version"] == 1
+    assert report["result"] == [
+        {"name": name, "operation": operation, "status": 200, "response_checked": True},
+    ]
+
+
+def check_wrong_greeting(run, path, entry, binary, example, template):
+    # The edited handler still returns HTTP 200. Only the response check should fail.
+    original = path.read_text()
+    assert original.count(template) == 1
+    path.write_text(original.replace(template, "Wrong greeting"))
+    run(["blood", "build", entry, "--dev", "--frozen", "-o", binary])
+    reply = json.loads(run([binary, "example", example, "--json"]))["result"]
+    assert reply["status"] == 200 and reply["body"] == "Wrong greeting"
+    error = json.loads(run([binary, "verify", example, "--json"], exit_code=1))["error"]
+    assert error["code"] == "unexpected_response" and error["name"] == example
+    assert error["status"] == 200 and "body" not in error
+
+
 def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
     commands, = blocks(guide, "sh")
@@ -34,11 +55,13 @@ def check_preview(run, project, guide, name):
             if args[0] == binary:
                 output.append(result)
         if name == "cards":
-            inspection, listing, reply = output
+            inspection, listing, reply, report = output
             assert listing == "welcome  cards.preview\n"
+            check_verification(report, "welcome", "cards.preview")
             greeting = "Welcome, Ada!"
         else:
-            page, inspection, reply = output
+            page, inspection, reply, report = output
+            check_verification(report, "guests", "invitations.preview")
             assert page.startswith("HTTP 200\n")
             assert '<form method="post" action="/preview">' in page
             assert '<label for="guest">Guest name</label>' in page
@@ -49,6 +72,10 @@ def check_preview(run, project, guide, name):
         assert result["status"] == 200 and result["body"] == greeting
         error = json.loads(run([binary, "example", "absent", "--json"], exit_code=2))
         assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
+    if name == "cards":
+        check_wrong_greeting(run, path, "greet.cards.main", binary, "welcome", "${input.greeting}, ${input.display_name}!")
+    else:
+        check_wrong_greeting(run, path, "greet.forms.main", binary, "guests", "Welcome, ${input.display_name}!")
     path.unlink()
 
 
@@ -133,7 +160,8 @@ def verify(root):
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
     for name in ("mcp", "mcp.stdio", "jsonrpc", "redweft.mcp"):
         assert f'name: "{name}"' not in locked.decode()
-    routes, matched, inspect, greeting, missing = output
+    routes, matched, inspect, greeting, missing, report = output
+    check_verification(report, "hello", "greetings.hello")
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
     assert matched == inspect
@@ -164,6 +192,7 @@ def verify(root):
     assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
     assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
     assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
+    assert run(["./greet", "verify", "hello", "--json"]) == report
 
     declaration = '@http.get(path: "/welcome", public: true)'
     aliased = renamed.replace(declaration, declaration + '\n    @http.query_params(name: "display-name")')
@@ -172,7 +201,9 @@ def verify(root):
     update = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert update["result"] == dict(moved["result"], inputs=[dict(field, name="display-name", parameter="name")])
     assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
+    assert run(["./greet", "verify", "hello", "--json"]) == report
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
+    check_wrong_greeting(run, project / "src/main.blood", "greet.main", "./greet", "hello", "Hello, $name!")
     assert (project / "package.lock").read_bytes() == locked
 
     # Start the optional guide from the original route, then repeat the edit.

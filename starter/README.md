@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.10](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.10). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.11](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.11). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -41,9 +41,13 @@ blood map --frozen --json greet.Handlers
 blood show greet.Handlers
 ./build/greet request GET '/hello?name=Ada' --json
 ./build/greet request GET /hello --json
+./build/greet verify
+./build/greet verify card --json
 ```
 
 The match identifies `greetings.hello` in `greet.Handlers`. Blood maps the layer to [src/main.blood](src/main.blood). The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
+
+`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `card` example checks the escaped name, the input’s query key and the link to the plain text. If a check fails, the command exits 1. Use `./build/greet example card` to read the HTML.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
 
@@ -58,3 +62,5 @@ The card’s **Plain text** link follows the new path. The operation ID stays `g
 Add `@http.query_params(name: "display-name")` just above `fn card` in the service declaration. Leave the layer and template unchanged. Run the tests, rebuild both executables and restart the server.
 
 Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card still says **Hello, Ada!** because the template uses `api().query_name("greetings.card", "name")` for the input’s name. The plain-text route still uses `?name=Ada`. Each operation owns its query keys.
+
+Run `./build/greet verify` again. Both examples use generated URLs, so they follow the path and field changes without edits.

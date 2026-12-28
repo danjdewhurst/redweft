@@ -65,6 +65,20 @@ def verify(root):
         assert form.method == "get" and form.key == key
         card = form.action + "?" + urlencode({form.key: "Ada & Lin"})
         target = path + "?name=Ada%20%26%20Lin"
+        examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card")]
+        assert cli("examples")["result"] == examples
+        checks = [dict(item, status=200, response_checked=True) for item in examples]
+        assert cli("verify")["result"] == checks
+        for check in checks:
+            assert cli("verify", check["name"])["result"] == [check]
+        assert cli("verify", "missing", code=2)["error"]["code"] == "unknown_example"
+        assert cli("example", "hello")["result"]["body"] == "Hello, Ada & Lin!"
+        html = cli("example", "card")["result"]["body"]
+        assert "Ada &amp; Lin!" in html and f'href="{target}"' in html
+        example_form = CardForm()
+        example_form.feed(html)
+        assert example_form.key == key
+
         stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
         with running(["./build/web"], app) as (port, _):
             for url, status in [(card, 200), (target, 200), (path, 400), (missing, 404), (stale, 200)]:
@@ -100,6 +114,16 @@ def verify(root):
     alias = '@http.query_params(name: "display-name")'
     service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
     exercise("/welcome", "/hello", "display-name")
+
+    # Keep both HTTP statuses at 200 but break the greeting in both views.
+    service.write_text(service.read_text().replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
+    run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
+    for name in ("hello", "card"):
+        actual = cli("example", name)["result"]
+        assert actual["status"] == 200 and "Welcome," in actual["body"]
+        error = cli("verify", name, code=1)["error"]
+        assert error["code"] == "unexpected_response" and error["name"] == name
+        assert error["status"] == 200 and "body" not in error
 
 
 if __name__ == "__main__":

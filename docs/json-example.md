@@ -35,6 +35,11 @@ priv fn sample(method: http.Method, target: str) -> http.Response {
     }
 }
 
+priv fn welcomed(reply: http.Response) -> bool {
+    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    body == "Welcome, Ada!"
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     let api = redweft.Api {
         contract: Cards.Http.contract(), handler: "greet.cards.Handlers",
@@ -42,7 +47,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
     }
     let example = redweft.Example {
         name: "welcome", operation: "cards.preview",
-        target: Cards.Http.Url {}.preview(), fixture: sample,
+        target: Cards.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
     }
     provide { std.sys.Host } {
         redweft.Cli { api, examples: [example] }.run()?
@@ -52,7 +57,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 test "the generated URL and encoded card reach the handler" {
     let result = sample(.Post, Cards.Http.Url {}.preview())
     assert result.status == 200
-    assert std.text.from_utf8_slice(result.body.as_bytes())? == "Welcome, Ada!"
+    assert welcomed(result)
 }
 ```
 
@@ -69,9 +74,12 @@ blood build greet.cards.main --frozen -o ./cards
 ./cards inspect cards.preview
 ./cards examples
 ./cards example welcome --json
+./cards verify welcome --json
 ```
 
-Inspection lists two required strings. It shows the wire name `display-name` alongside the member `display_name`. The examples list pairs `welcome` with `cards.preview`. The final command runs that example. Its JSON result contains status 200 and the body `"Welcome, Ada!"`.
+Inspection lists two required strings. It shows the wire name `display-name` alongside the member `display_name`. The examples list pairs `welcome` with `cards.preview`.
+
+`example welcome` shows status 200 and the body `"Welcome, Ada!"`. The final command checks both values. It reports `"response_checked":true` on success and exits 1 on a mismatch.
 
 ## Change the wire name
 
