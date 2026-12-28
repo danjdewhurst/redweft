@@ -195,6 +195,24 @@ test "stale or ambiguous JSON body bindings fail before inspection and publicati
     assert (try api.routes()) is .Err
 }
 
+test "body limits survive inspection without record bindings" {
+    let cli = Cli { api: Api { json_bodies: [], ..notes() } }
+    let inherited = cli.execute(["inspect", "notes.add", "--json"])
+    assert inherited.exit == 0 && !inherited.stdout.contains("max_bytes")
+    assert cli.api.operation("notes.preview")?.inputs[0].max_bytes == .Some(4096)
+
+    cli.api.contract.endpoints[0].max_body = .Some(0)
+    let zero = cli.execute(["inspect", "notes.add", "--json"])
+    let result = std.json.Value.parse(zero.stdout)?.get("result")?
+    assert result.get("inputs")?.at(0)?.get("max_bytes")?.as_u64() == .Some(0)
+
+    cli.api.contract.endpoints[0].params[0].location = .RawBody
+    cli.api.contract.endpoints[0].max_body = .Some(128)
+    cli.api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(64) }
+    let raw = cli.api.lookup(.Post, "/notes")?.inputs[0]
+    assert raw.location == "raw_body" && raw.max_bytes == .Some(64)
+}
+
 test "publishing a JSON body checks the effective route limit" {
     let minimum = std.json.encode(Draft { request_id: "", title: "" }).len()
     let api = notes()

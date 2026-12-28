@@ -235,6 +235,24 @@ class CliTest(ApplicationTest):
             self.assertIn(op[field], human.stdout)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_inspection_reports_the_body_limit(self):
+        routes = self.document("routes")
+        for operation, path, location in [
+            ("issues.create", "/issues", "body"),
+            ("issues.rename", "/board/1/edit", "form"),
+        ]:
+            inspect = ("inspect", operation)
+            match = ("match", "POST", path)
+            op = self.document(*inspect)
+            self.assertIn(op, routes)
+            self.assertEqual(op, self.document(*match))
+            limits = [(i["location"], i["max_bytes"]) for i in op["inputs"] if "max_bytes" in i]
+            self.assertEqual(limits, [(location, 8192)])
+            human = self.invoke(*inspect).stdout
+            self.assertEqual(human, self.invoke(*match).stdout)
+            self.assertEqual(human.count("max 8192 bytes"), 1)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
     def test_public_description(self):
         spec = self.document("request", "GET", "/openapi.json")["body"]
         self.assertEqual(spec["openapi"], "3.1.0")
@@ -653,7 +671,8 @@ class CliTest(ApplicationTest):
     def test_moved_form_and_renamed_key_update_html_and_submission(self):
         src = self.root / "examples/tracker/src"
         for filename, old, new in [
-            ("issues.blood", '"/board/issues"', '"/new-issue"'),
+            ("issues.blood", '"/board/issues", status: 303, max_body: 8192',
+             '"/new-issue", status: 303, max_body: 256'),
             ("create.blood", '@http.Query(name: "request-id")', '@http.Query(name: "ticket")'),
         ]:
             path = src / filename
@@ -666,6 +685,7 @@ class CliTest(ApplicationTest):
         op = self.document("match", "POST", "/new-issue")
         self.assertEqual(op, self.document("inspect", "issues.submit"))
         self.assertEqual(op["inputs"][0]["location"], "form")
+        self.assertEqual(op["inputs"][0]["max_bytes"], 256)
         self.assertEqual(op["inputs"][0]["fields"][0]["name"], "ticket")
         page = self.document("request", "GET", "/")["body"]
         self.assertEqual(page, self.document("request", "GET", "/")["body"])
@@ -675,7 +695,10 @@ class CliTest(ApplicationTest):
         self.assertNotIn("/board/issues", page)
         self.assertEqual(self.document("request", "POST", "/board/issues")["status"], 404)
         args = ("request", "POST", "/new-issue", "--body-stdin", "form")
-        self.assertEqual(self.document(*args, body=b"ticket=k&title=Tea")["status"], 303)
+        # Trailing spaces leave the trimmed title unchanged at both sizes.
+        form = b"ticket=k&title=Tea".ljust(256, b"+")
+        self.assertEqual(self.document(*args, body=form)["status"], 303)
+        self.assertEqual(self.document(*args, body=form + b"+")["status"], 413)
         self.assertEqual(self.document(*args, body=b"request-id=k&title=Tea")["status"], 400)
         self.assertEqual(self.document("example", "submit-issue")["status"], 303)
         self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})

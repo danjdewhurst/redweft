@@ -51,7 +51,7 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
             records.push(RequestBody {
                 operation: op.id.clone(),
                 kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
-                max_bytes: endpoint.body_plan.effective_max_body(endpoint.max_body),
+                max_bytes: input.max_bytes,
                 fields: input.fields.clone(),
                 methods, pattern: endpoint.path.clone(),
             })

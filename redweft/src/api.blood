@@ -23,6 +23,8 @@ pub struct Input {
     pub required: bool,
     /// Blood parameter when its name differs from the HTTP name.
     @std.Json(omit_empty: true) pub parameter: Option<str> = .None,
+    /// Explicit byte limit for the whole request body. None leaves the server default unknown.
+    @std.Json(omit_empty: true) pub max_bytes: Option<u64> = .None,
     /// Present only for a body described by JsonBodies or FormBodies.
     @std.Json(omit_empty: true) pub fields: Vec<JsonField> = [],
 }
@@ -47,7 +49,7 @@ pub struct Diagnostic {
     pub message: str,
 }
 
-priv fn input(param: http.ParamContract) -> Input {
+priv fn input(param: http.ParamContract, endpoint: http.EndpointContract) -> Input {
     let location = match param.location {
         .Path => "path",
         .Query => "query",
@@ -62,6 +64,10 @@ priv fn input(param: http.ParamContract) -> Input {
         location,
         type_name: param.type_name.clone(),
         required: param.required,
+        max_bytes: match param.location {
+            .Body | .Form | .RawBody => endpoint.body_plan.effective_max_body(endpoint.max_body),
+            _ => .None,
+        },
         parameter: if param.name == param.wire_name || param.name.is_empty() {
             .None
         } else {
@@ -132,7 +138,7 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
             path: endpoint.path.clone(),
             summary: endpoint.summary.clone(),
             handler,
-            inputs: [input(param) for param in endpoint.params],
+            inputs: [input(param, endpoint) for param in endpoint.params],
             status: endpoint.status,
             response_type: endpoint.response_type.clone(),
             errors: endpoint.errors.clone(),
