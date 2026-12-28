@@ -53,19 +53,23 @@ test "tool decoding rejects missing, repeated, invalid and unknown inputs" {
 @std.Json(deny_unknown_fields)
 priv struct Note {
     @std.Json(rename: "request-id")
-    request_id: str,
-    title: str,
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(http.Api, redweft.JsonBodies)
+priv service Notes {
+    @http.post(path: "/notes", status: 201, public: true)
+    @http.body(input)
+    fn add(input: Note) -> str
 }
 
 test "granted JSON arguments decode as the same typed record" {
-    let action = redweft.Action {
-        id: "notes.add", summary: "Add a note.", method: "POST", path: "/notes", status: 201,
-        arguments: [
-            redweft.Argument { name: "request-id", location: "body", required: true },
-            redweft.Argument { name: "title", location: "body", required: true },
-        ],
+    let api = redweft.Api {
+        contract: Notes.Http.contract(), handler: "notes.Handlers", json_bodies: Notes.json_bodies(),
     }
-    let visible = redweft.Catalog { actions: [action.clone()] }
+    let visible = api.catalog(["notes.add"])?
+    let action = visible.actions[0]
     let call = call_for(action, r#"{"request-id":"abc","title":"One"}"#)?
     let invocation = decode(visible, call)?
     let note = call.decode<Note>()?

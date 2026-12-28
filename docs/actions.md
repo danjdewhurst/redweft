@@ -119,7 +119,9 @@ Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `ap
 
 The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
 
-Publication requires a buffered body as the only client input. Mixed inputs, form data, mounted body bindings and undescribed bodies cannot be published. A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
+Publication requires a buffered body as the only client input. Mixed inputs, form data, mounted body bindings and undescribed bodies cannot be published. Any explicit route limit must fit the object with all values set to empty strings. Allow more space for real inputs and check the server's own limits.
+
+A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
 
 ## Supported shape
 

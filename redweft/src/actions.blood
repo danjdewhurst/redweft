@@ -85,6 +85,17 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                     message: "Use a buffered JSON body as the only input to a POST for ${op.id}.",
                 }
             }
+            if endpoint.body_plan.effective_max_body(endpoint.max_body) is .Some(limit) {
+                let smallest = std.json.object()
+                for key in value.fields { smallest.push(key.name, .Str("")) }
+                let size = std.json.encode(std.json.ObjectBuilder.finish(move smallest)).len()
+                if limit < size {
+                    fail Diagnostic {
+                        code: "unsupported_input",
+                        message: "Allow at least $size bytes for the JSON body on ${op.id}.",
+                    }
+                }
+            }
             for key in value.fields {
                 arguments.push(Argument { name: key.name.clone(), location: "body", required: true })
             }

@@ -166,3 +166,19 @@ test "stale or ambiguous JSON body bindings fail before inspection and publicati
     api.contract.endpoints[0].params.push(body)
     assert (try api.routes()) is .Err
 }
+
+test "publishing a JSON body checks the effective route limit" {
+    let minimum = std.json.encode(Draft { request_id: "", title: "" }).len()
+    let api = notes()
+    api.contract.endpoints[0].max_body = .Some(0)
+    assert api.lookup(.Post, "/notes")?.inputs[0].fields.len() == 2
+    assert api.catalog([])?.actions.is_empty()
+    let .Err(zero) = try api.catalog(["notes.add"]) else { fail std.NotFound {} }
+    assert zero.code == "unsupported_input"
+    api.contract.endpoints[0].max_body = .Some(minimum)
+    api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(minimum - 1) }
+    let .Err(tight) = try api.catalog(["notes.add"]) else { fail std.NotFound {} }
+    assert tight.code == "unsupported_input"
+    api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(minimum) }
+    assert api.catalog(["notes.add"])?.actions.len() == 1
+}
