@@ -17,17 +17,24 @@ priv struct Mismatch {
     expected_status: u16,
     status: u16,
     next_args: Vec<str>,
+    @std.Json(omit_empty: true) expectation: Option<str>,
 }
 
 // Keep both reports independent of the request target, headers and body.
-priv fn mismatch(item: Example, expected: u16, status: u16, json: bool) -> Output {
+priv fn mismatch(item: Example, expected: u16, status: u16, json: bool, expectation: Option<str> = .None) -> Output {
     let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
-    let reason = if status != expected { "Expected HTTP $expected." } else { "The response check failed." }
+    let reason = if status != expected {
+        "Expected HTTP $expected."
+    } else if expectation is .Some(name) {
+        "Expectation `$name` failed."
+    } else {
+        "The response check failed."
+    }
     let message = "${item.name} (${item.operation}) returned HTTP $status. $reason Use the same executable with `example ${item.name}` to run the example again."
     if !json { return failure(false, 1, code, message) }
     let error = Mismatch {
         code: code.clone(), message, name: item.name.clone(), operation: item.operation.clone(),
-        expected_status: expected, status, next_args: ["example", item.name.clone(), "--json"],
+        expected_status: expected, status, expectation: expectation.clone(), next_args: ["example", item.name.clone(), "--json"],
     }
     Output { exit: 1, stdout: "${std.json.encode(ErrorDoc { error })}\n" }
 }
@@ -44,9 +51,15 @@ priv fn verify(cli: Cli, selected: Vec<ExampleCall>, json: bool) -> Output {
         if item.check is .Some(check) && !check(response) {
             return mismatch(item, step.expected, response.status, json)
         }
+        for expectation in item.expectations {
+            let check = expectation.check
+            if !check(response) {
+                return mismatch(item, step.expected, response.status, json, .Some(expectation.name.clone()))
+            }
+        }
         results.push(Verified {
             name: item.name.clone(), operation: item.operation.clone(),
-            status: response.status, response_checked: item.check is .Some,
+            status: response.status, response_checked: item.check is .Some || !item.expectations.is_empty(),
         })
     }
     let lines: Vec<str> = []
