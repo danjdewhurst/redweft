@@ -73,6 +73,7 @@ priv fn board_edit_follows_its_own_form_names_and_urls(root: str)
     check(root, "moved-editor", ["request", "POST", "/write/1?state=open", "--body-stdin", "form", "--json"], 0,
         r#"{"version":1,"result":{"status":303,"content_type":"text/plain","body":"See Other\n"}}"#, "previous=Fix+keyboard+navigation&subject=New")?
     check(root, "moved-editor", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
+    check(root, "moved-editor", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     check(root, "moved-editor", ["example", "edit-title", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
     check(root, "moved-editor", ["request", "GET", "/openapi.json", "--json"], 0, "@tracker-moved-editor-request-get-openapi-json")?
@@ -165,6 +166,55 @@ priv fn close_retry_rejects_an_incorrect_receipt_at_http_200(root: str)
     restore(root, "examples/tracker/src/issues.blood")?
 }
 
+priv fn create_edit_detects_an_unrelated_write_after_a_successful_edit(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    integration.replace(root, "examples/tracker/src/store.blood",
+        "        let changed: Result<bool, StoreError> = std.sync.Shared.with_mutex(state, { mut data =>",
+        "        let changed: Result<bool, StoreError> = std.sync.Shared.with_mutex(state, { mut data =>\n            data.issues[0].state = \"closed\"")?
+    integration.build(root, "tracker.main", "unrelated-edit")?
+    check(root, "unrelated-edit", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":3,"changed":true}}}"#)?
+    check(root, "unrelated-edit", ["verify", "--all", "--operation", "issues.editor", "--json"], 1, "@tracker-unrelated-edit-verify-all-operation-issues-editor")?
+    check(root, "unrelated-edit", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-unrelated-edit-scenario-create-edit-step-read")?
+    restore(root, "examples/tracker/src/store.blood")?
+}
+
+priv fn create_edit_uses_an_assigned_id_after_an_allocation_change(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    integration.replace(root, "examples/tracker/src/store.blood",
+        "    let next_id: i64 = 1",
+        "    let next_id: i64 = 41")?
+    integration.build(root, "tracker.main", "new-ids")?
+    check(root, "new-ids", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
+    check(root, "new-ids", ["scenario", "create-edit", "--step", "create", "--json"], 0,
+        r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":41}}}"#)?
+    check(root, "new-ids", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":41,"changed":true}}}"#)?
+    check(root, "new-ids", ["scenario", "create-edit", "--step", "reopen", "--json"], 0, "@tracker-new-ids-scenario-create-edit-step-reopen")?
+    check(root, "new-ids", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-new-ids-scenario-create-edit-step-read")?
+    check(root, "new-ids", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
+    check(root, "new-ids", ["locate", "GET", "/board/41/edit", "--json"], 0, "@tracker-new-ids-locate-get-board-41-edit")?
+    check(root, "new-ids", ["verify", "--all", "--operation", "issues.editor", "--json"], 0, "@tracker-new-ids-verify-all-operation-issues-editor")?
+    check(root, "new-ids", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
+    restore(root, "examples/tracker/src/store.blood")?
+    integration.replace(root, "examples/tracker/src/store.blood",
+        "    let next_id: i64 = 1",
+        "    let next_id: i64 = 41")?
+    integration.replace(root, "examples/tracker/src/store.blood",
+        "        std.sync.Shared.with_mutex(state, { data => data.issues.clone() })",
+        "        let rows = std.sync.Shared.with_mutex(state, { data => data.issues.clone() })\n        if rows.len() == 3 { rows[2].id = 42 }\n        rows")?
+    integration.build(root, "tracker.main", "different-id")?
+    check(root, "different-id", ["scenario", "create-edit", "--step", "create", "--json"], 0,
+        r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":41}}}"#)?
+    check(root, "different-id", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":41,"changed":true}}}"#)?
+    check(root, "different-id", ["verify", "--scenario", "create-edit", "--json"], 1, "@tracker-different-id-verify-scenario-create-edit")?
+    check(root, "different-id", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-different-id-scenario-create-edit-step-read")?
+    restore(root, "examples/tracker/src/store.blood")?
+}
+
 priv fn create_retry_detects_a_duplicate_even_when_receipts_match(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -182,7 +232,7 @@ priv fn create_retry_detects_a_duplicate_even_when_receipts_match(root: str)
     check(root, "duplicate-create", ["verify", "--all", "--operation", "issues.close", "--json"], 0, "@tracker-duplicate-create-verify-all-operation-issues-close")?
     check(root, "duplicate-create", ["scenario", "create-retry", "--step", "read", "--json"], 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
     check(root, "duplicate-create", ["scenario", "create-retry", "--step", "read", "--json"], 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
-    check(root, "duplicate-create", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "duplicate-create", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     restore(root, "examples/tracker/src/store.blood")?
 }
 
@@ -313,7 +363,7 @@ priv fn fixture_writes_do_not_persist(root: str)
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
     check(root, "app", ["request", "POST", "/issues/1/close", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
 }
 
 priv fn form_derivation_rejects_unsupported_optional_fields(root: str)
@@ -588,6 +638,7 @@ priv fn moved_edit_and_renamed_title_follow_the_same_declaration(root: str)
     check(root, "renamed-edit", ["verify", "--operation", "issues.edit", "--json"], 0,
         r#"{"version":1,"result":[{"name":"edit-title","operation":"issues.edit","status":200,"response_checked":true}]}"#)?
     check(root, "renamed-edit", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
+    check(root, "renamed-edit", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     check(root, "renamed-edit", ["request", "GET", "/openapi.json", "--json"], 0, "@tracker-renamed-edit-request-get-openapi-json")?
     integration.build(root, "tracker.agent.main", "tracker-agent")?
     check(root, "tracker-agent", ["memory", "editor"], 0, "@tracker-tracker-agent-memory-editor-2",
@@ -661,7 +712,7 @@ priv fn named_examples_run_with_fresh_state(root: str)
         r#"{"version":1,"result":{"status":303,"content_type":"text/plain","body":"See Other\n"}}"#)?
     check(root, "app", ["example", "edit-title", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "app", ["example", "CLOSE-FIRST"], 2, "unknown_example  Use the same executable with `examples` to find an example name.\n")?
 }
 
@@ -818,7 +869,7 @@ priv fn replay_one_scenario_step(root: str)
 priv fn requests(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "app", ["request", "GET", "/issues?state=open", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":1,"title":"Fix keyboard navigation","state":"open"}]}}"#)?
     check(root, "app", ["request", "GET", "/issues?state=closed", "--json"], 0,
@@ -857,7 +908,7 @@ priv fn route_edit(root: str)
         r#"{"version":1,"result":{"status":405,"content_type":"text/plain","body":"Method Not Allowed\n"}}"#)?
     check(root, "app", ["example", "create-issue", "--json"], 0,
         r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":3}}}"#)?
-    check(root, "app", ["request", "GET", "/tickets", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/tickets", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "app", ["request", "GET", "/tickets?status=open", "--json"], 0,
         r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_query","message":"Check the query string. Use state=open or state=closed."}}}"#)?
     check(root, "app", ["verify", "closed-only", "--json"], 0,
@@ -888,7 +939,7 @@ priv fn route_edit(root: str)
     integration.build(root, "tracker.main", "app")?
     check(root, "app", ["request", "GET", "/openapi.json", "--json"], 0,
         r#"{"version":1,"result":{"status":500,"content_type":"application/json","body":{"code":"catalog_error","message":"Check the published operations."}}}"#)?
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     restore(root, "examples/tracker/src/issues.blood")?
     integration.replace(root, "examples/tracker/src/issues.blood",
         "    /// List issues, optionally filtering by open or closed state.",
@@ -934,6 +985,9 @@ priv fn scenarios_share_state_only_within_a_run(root: str)
     check(root, "app", ["verify", "--scenario", "close-form", "--json"], 0, "@tracker-verify-scenario-close-form", "", 0, "pipe")?
     check(root, "app", ["verify", "--scenario", "close-form", "--json"], 0, "@tracker-verify-scenario-close-form", "", 0, "pipe")?
     check(root, "app", ["verify", "--scenario", "close-form"], 0, "@tracker-verify-scenario-close-form-2")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit", "", 0, "pipe")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit", "", 0, "pipe")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
     check(root, "app", ["example", "close-first", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
 }
@@ -976,7 +1030,7 @@ priv fn stdin_http_errors_remain_replies(root: str)
 priv fn stdin_writes_use_fresh_editor_fixtures(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "app", ["request", "POST", "/issues", "--body-stdin", "json", "--json"], 0,
         r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":3}}}"#, std.sys.Fs.read_text("examples/tracker/issue.json")?, 8192)?
     check(root, "app", ["request", "POST", "/issues", "--body-stdin", "json"], 0, "@tracker-request-post-issues-body-stdin-json", std.sys.Fs.read_text("examples/tracker/issue.json")?)?
@@ -984,7 +1038,7 @@ priv fn stdin_writes_use_fresh_editor_fixtures(root: str)
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#, r#"{"expected_title": "Fix keyboard navigation", "title": "New label"}"#)?
     check(root, "app", ["request", "POST", "/board/issues", "--body-stdin", "form", "--json"], 0,
         r#"{"version":1,"result":{"status":303,"content_type":"text/plain","body":"See Other\n"}}"#, "request-id=cli%2D8&title=Tea+%26+coffee")?
-    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
 }
 
 priv fn unknown_scenario_operation_suggests_routes_after_a_rebuild(root: str)
@@ -1044,6 +1098,7 @@ priv fn verify_all_checks_examples_then_each_scenario(root: str)
     check(root, "app", ["verify", "--scenario", "create-retry", "--json"], 0, "@tracker-renamed-body-verify-scenario-create-retry")?
     check(root, "app", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
     check(root, "app", ["verify", "--scenario", "close-form", "--json"], 0, "@tracker-verify-scenario-close-form")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--all", "--json"], 0, "@tracker-verify-all", "", 0, "pipe")?
     check(root, "app", ["--json", "verify", "--all"], 0, "@tracker-verify-all", "", 0, "pipe")?
     check(root, "app", ["verify"], 0, "@tracker-verify-2")?
@@ -1051,6 +1106,7 @@ priv fn verify_all_checks_examples_then_each_scenario(root: str)
     check(root, "app", ["verify", "--scenario", "create-retry"], 0, "@tracker-verify-scenario-create-retry")?
     check(root, "app", ["verify", "--scenario", "edit-conflict"], 0, "@tracker-verify-scenario-edit-conflict")?
     check(root, "app", ["verify", "--scenario", "close-form"], 0, "@tracker-verify-scenario-close-form-2")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--all"], 0, "@tracker-verify-all-2")?
 }
 
@@ -1068,19 +1124,36 @@ priv fn verify_all_selects_whole_scenarios_by_operation(root: str)
     check(root, "app", ["verify", "--scenario", "close-retry", "--json"], 0, "@tracker-moved-example-verify-scenario-close-retry")?
     check(root, "app", ["verify", "--scenario", "create-retry", "--json"], 0, "@tracker-renamed-body-verify-scenario-create-retry")?
     check(root, "app", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--operation", "issues.list", "--all", "--json"], 0, "@tracker-verify-all-operation-issues-list")?
     check(root, "app", ["verify", "--all", "--operation", "--json", "issues.list"], 0, "@tracker-verify-all-operation-issues-list")?
     check(root, "app", ["verify", "--operation", "issues.list"], 0, "@tracker-verify-operation-issues-list-2")?
     check(root, "app", ["verify", "--scenario", "close-retry"], 0, "@tracker-verify-scenario-close-retry")?
     check(root, "app", ["verify", "--scenario", "create-retry"], 0, "@tracker-verify-scenario-create-retry")?
     check(root, "app", ["verify", "--scenario", "edit-conflict"], 0, "@tracker-verify-scenario-edit-conflict")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--operation", "issues.list", "--all"], 0, "@tracker-verify-operation-issues-list-all")?
+    check(root, "app", ["verify", "--scenario", "create-retry", "--json"], 0, "@tracker-renamed-body-verify-scenario-create-retry")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
+    check(root, "app", ["verify", "--operation", "issues.create", "--all", "--json"], 0, "@tracker-verify-operation-issues-create-all")?
+    check(root, "app", ["verify", "--all", "--operation", "--json", "issues.create"], 0, "@tracker-verify-operation-issues-create-all")?
+    check(root, "app", ["verify", "--operation", "issues.create"], 0, "create-issue  issues.create  HTTP 201  status and response\n")?
+    check(root, "app", ["verify", "--scenario", "create-retry"], 0, "@tracker-verify-scenario-create-retry")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
+    check(root, "app", ["verify", "--operation", "issues.create", "--all"], 0, "@tracker-verify-operation-issues-create-all-2")?
     check(root, "app", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--operation", "issues.edit", "--all", "--json"], 0, "@tracker-verify-operation-issues-edit-all")?
     check(root, "app", ["verify", "--all", "--operation", "--json", "issues.edit"], 0, "@tracker-verify-operation-issues-edit-all")?
     check(root, "app", ["verify", "--operation", "issues.edit"], 0, "edit-title  issues.edit  HTTP 200  status and response\n")?
     check(root, "app", ["verify", "--scenario", "edit-conflict"], 0, "@tracker-verify-scenario-edit-conflict")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
     check(root, "app", ["verify", "--operation", "issues.edit", "--all"], 0, "@tracker-verify-operation-issues-edit-all-2")?
+    check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
+    check(root, "app", ["verify", "--operation", "issues.editor", "--all", "--json"], 0, "@tracker-new-ids-verify-all-operation-issues-editor")?
+    check(root, "app", ["verify", "--all", "--operation", "--json", "issues.editor"], 0, "@tracker-new-ids-verify-all-operation-issues-editor")?
+    check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
+    check(root, "app", ["verify", "--operation", "issues.editor", "--all"], 0, "@tracker-verify-operation-issues-editor-all")?
     check(root, "app", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
     check(root, "app", ["verify", "--operation", "issues.rename", "--all", "--json"], 0, "@tracker-verify-operation-issues-rename-all")?
     check(root, "app", ["verify", "--all", "--operation", "--json", "issues.rename"], 0, "@tracker-verify-operation-issues-rename-all")?
@@ -1108,15 +1181,15 @@ priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
     compiler(root, ["--frozen", "run", "--dev", "tracker.main", "--", "verify", "--all", "--operation", "issues.list", "--json"], 1, ["unexpected_response", "only-closed-issues"])?
     check(root, "app", ["verify", "--all", "--operation", "issues.list", "--json"], 0, "@tracker-verify-all-operation-issues-list")?
     integration.build(root, "tracker.main", "issue tracker")?
-    check(root, "issue tracker", ["request", "GET", "/issues?state=closed", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
-    check(root, "issue tracker", ["example", "closed-only", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "issue tracker", ["request", "GET", "/issues?state=closed", "--json"], 0, "@tracker-new-ids-request-get-issues")?
+    check(root, "issue tracker", ["example", "closed-only", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "issue tracker", ["verify", "invalid-state", "--json"], 0,
         r#"{"version":1,"result":[{"name":"invalid-state","operation":"issues.list","status":400,"response_checked":true}]}"#)?
     check(root, "issue tracker", ["verify", "--json"], 1, "@tracker-issue-tracker-verify")?
     check(root, "issue tracker", ["verify", "--operation", "issues.list", "--json"], 1, "@tracker-issue-tracker-verify")?
     check(root, "issue tracker", ["verify", "--operation", "issues.create", "--json"], 0,
         r#"{"version":1,"result":[{"name":"create-issue","operation":"issues.create","status":201,"response_checked":true}]}"#)?
-    check(root, "issue tracker", ["example", "closed-only", "--json"], 0, "@tracker-duplicate-create-request-get-issues")?
+    check(root, "issue tracker", ["example", "closed-only", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     check(root, "issue tracker", ["verify", "closed-only"], 1, "@tracker-issue-tracker-verify-closed-only")?
     compiler(root, ["test", "--frozen", "-k", "run registered checks for the issue list"], 1, ["unexpected_response  closed-only (issues.list) returned HTTP 200. Expectation `only-closed-issues` failed. Observed 2 items. Expected IDs [2]. Observed IDs [1,2]. Run `example closed-only` in the application CLI to see the response."])?
     restore(root, "examples/tracker/src/issues.blood")?
@@ -1146,6 +1219,8 @@ priv fn tracker(root: str)
     close_form_detects_a_missing_write_despite_the_redirect(root)?
     close_form_replays_filtered_boards(root)?
     close_retry_rejects_an_incorrect_receipt_at_http_200(root)?
+    create_edit_detects_an_unrelated_write_after_a_successful_edit(root)?
+    create_edit_uses_an_assigned_id_after_an_allocation_change(root)?
     create_retry_detects_a_duplicate_even_when_receipts_match(root)?
     edit_conflict_detects_a_write_despite_the_409(root)?
     errors(root)?
