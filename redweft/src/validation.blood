@@ -64,3 +64,17 @@ pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> htt
     }
     http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the operation's input declaration.") }
 }
+
+/// Resolve a record member on a direct JSON body to the key accepted by the decoder.
+pub fn Api.json_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
+    let routes = api.routes()?
+    for op in routes {
+        if op.id != id { continue }
+        for input in op.inputs {
+            for key in input.fields {
+                if key.member == member { return key.name.clone() }
+            }
+        }
+    }
+    fail Diagnostic { code: "unknown_input", message: "Check the JSON member $member on $id." }
+}

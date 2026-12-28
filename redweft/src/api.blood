@@ -8,6 +8,8 @@ pub struct Api {
     pub effects: Option<Vec<str>> = .None,
     /// Optional navigation for the children of a generated HTTP service.
     pub mounts: Vec<Mount> = [],
+    /// Optional record fields from Service.json_bodies() on the same service.
+    pub json_bodies: Vec<JsonBody> = [],
 }
 
 @derive(std.Json)
@@ -19,6 +21,8 @@ pub struct Input {
     pub required: bool,
     /// Blood parameter when its name differs from the HTTP name.
     @std.Json(omit_empty: true) pub parameter: Option<str> = .None,
+    /// Present only for a body described by JsonBodies.
+    @std.Json(omit_empty: true) pub fields: Vec<JsonField> = [],
 }
 
 @derive(std.Json)
@@ -132,6 +136,11 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
             errors: endpoint.errors.clone(),
             effects,
         })
+    }
+    for body in api.json_bodies {
+        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body)
+        if owners.contains(row) { fail invalid_body(body) }
+        bind_body(body, api.contract.endpoints[row], mut routes[row])?
     }
     (router, routes)
 }

@@ -134,6 +134,8 @@ Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, 
 
 Inputs carry `name`, `location`, `type_name` and `required`. Use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
 
+A [described JSON body](actions.md#describe-a-json-request-body) also has a `fields` array. Each entry gives the JSON key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
+
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |

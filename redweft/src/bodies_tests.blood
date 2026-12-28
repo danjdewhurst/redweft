@@ -1,0 +1,133 @@
+namespace redweft
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Draft {
+    @std.Json(rename: "request-id")
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(http.Api, JsonBodies)
+priv service Notes {
+    @http.post(path: "/notes", status: 201, public: true)
+    @http.body(input)
+    fn add(input: Draft) -> str
+
+    @http.post(path: "/drafts")
+    @http.body(input)
+    fn preview(input: Draft) -> str
+
+    @http.post(path: "/notes/{id}", public: true)
+    @http.body(input)
+    fn edit(id: str, input: Draft) -> str
+}
+
+priv layer NoteHandlers: Notes {
+    fn add(input: Draft) -> str { "${input.request_id}/${input.title}" }
+    fn preview(input: Draft) -> str { input.title.clone() }
+    fn edit(id: str, input: Draft) -> str { "$id/${input.title}" }
+}
+
+priv fn notes() -> Api {
+    Api {
+        contract: Notes.Http.contract(), handler: "redweft.NoteHandlers",
+        json_bodies: Notes.json_bodies(),
+    }
+}
+
+priv fn post_note(body: str) -> http.Response {
+    provide { NoteHandlers, Notes.Http.App } {
+        http.call(.Post, "/notes", "Content-Type: application/json", body)
+    }
+}
+
+test "JSON body fields follow the real decoder in local inspection" {
+    let api = notes()
+    let input = api.lookup(.Post, "/notes")?.inputs[0]
+    assert input.location == "body" && input.type_name == "Draft" && input.fields.len() == 2
+    assert input.fields[0].member == "request_id" && input.fields[0].name == "request-id"
+    let key = api.json_name("notes.add", "request_id")?
+    assert api.json_name("notes.preview", "request_id")? == key
+    assert (try api.json_name("notes.add", "missing")) is .Err
+    let response = post_note("{\"$key\":\"k\",\"title\":\"A\"}")
+    assert response.status == 201 && std.text.from_utf8_slice(response.body.as_bytes())? == "k/A"
+    let cli = Cli { api }
+    let human = cli.execute(["inspect", "notes.add"])
+    assert human.exit == 0 && human.stdout.contains("field  request-id  str  required  member request_id")
+    let result = cli.execute(["match", "POST", "/notes", "--json"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    let route = std.json.Value.parse(result.stdout)?.get("result")?
+    assert route.get("inputs")?.at(0)?.get("fields")?.at(0)?.get("member")?.as_str() == .Some("request_id")
+}
+
+test "JSON body publication grants a closed object with public keys only" {
+    let api = notes()
+    assert api.catalog([])?.actions.is_empty()
+    let .Err(hidden) = try api.catalog(["notes.preview"]) else { fail std.NotFound {} }
+    assert hidden.code == "unpublished_action"
+    let catalog = api.catalog(["notes.add"])?
+    let action = catalog.actions[0]
+    assert action.arguments.len() == 2 && action.arguments[0].location == "body"
+    let schema = action.input_schema()
+    assert schema == std.JsonSchema.json_schema<Draft>()
+    let doc = catalog.openapi("Notes", "1", true)
+    let op = doc.get("paths")?.get("/notes")?.get("post")?
+    assert op.get("parameters")?.at(0)?.get("name")?.as_str() == .Some("Origin")
+    assert (try op.get("parameters")?.at(1)) is .Err
+    let body = op.get("requestBody")?
+    assert body.get("required")?.as_bool() == .Some(true)
+    assert body.get("content")?.get("application/json")?.get("schema")? == schema
+    let encoded = std.json.encode(doc)
+    for local in ["request_id", "NoteHandlers", "Draft", "/drafts", "notes.edit"] {
+        assert !encoded.contains(local)
+    }
+    let args = action.decode_arguments(std.json.Value.parse(r#"{"request-id":"k","title":"A"}"#)?)?
+    assert args.get("request-id")? == "k" && args.get("title")? == "A"
+    for bad in [
+        r#"{"request_id":"k","title":"A"}"#,
+        r#"{"request-id":"k"}"#,
+        r#"{"request-id":"k","title":"A","extra":"private"}"#,
+        r#"{"request-id":"k","title":null}"#,
+        r#"{"request-id":"k","title":8}"#,
+        r#"{"request-id":"k","title":"A","tit\u006ce":"B"}"#,
+    ] {
+        assert post_note(bad).status == 422
+        let .Err(error) = try action.decode_arguments(std.json.Value.parse(bad)?) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("private")
+    }
+}
+
+test "mixed and undescribed JSON bodies stay out of the catalog" {
+    let api = notes()
+    let .Err(mixed) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
+    assert mixed.code == "unsupported_input"
+    let basic = Api { json_bodies: [], ..notes() }
+    let legacy = basic.lookup(.Post, "/notes")?
+    assert !std.json.encode(legacy).contains("\"fields\"")
+    let .Err(absent) = try basic.catalog(["notes.add"]) else { fail std.NotFound {} }
+    assert absent.code == "unsupported_input"
+}
+
+test "stale or ambiguous JSON body bindings fail before inspection and publication" {
+    let entry = Notes.json_bodies()[0].clone()
+    let field = entry.fields[0].clone()
+    let variants: Vec<Vec<JsonBody>> = [
+        [JsonBody { operation: "notes.removed", ..entry.clone() }],
+        [JsonBody { parameter: "old", ..entry.clone() }],
+        [JsonBody { record: "Old", ..entry.clone() }],
+        [JsonBody { fields: [], ..entry.clone() }],
+        [JsonBody { fields: [field.clone(), field.clone()], ..entry.clone() }],
+        [entry.clone(), entry.clone()],
+    ]
+    for bodies in variants {
+        let api = Api { json_bodies: bodies.clone(), ..notes() }
+        let .Err(error) = try api.routes() else { fail std.NotFound {} }
+        assert error.code == "invalid_json_body"
+        assert (try api.catalog(["notes.add"])) is .Err
+    }
+    let api = notes()
+    let body = api.contract.endpoints[0].params[0].clone()
+    api.contract.endpoints[0].params.push(body)
+    assert (try api.routes()) is .Err
+}

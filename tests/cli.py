@@ -146,6 +146,21 @@ class DeskTest(ApplicationTest):
 class CliTest(ApplicationTest):
     entry = "tracker.main"
 
+    def test_json_body_derivation_refuses_unrepresentable_records(self):
+        source = self.root / "redweft/src/bodies_tests.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        for old, new, reason in [
+            ("@std.Json(deny_unknown_fields)", "", "Draft: Use a nonempty record"),
+            ("pub title: str,", "pub title: Option<str>,", "title: Use a public required str"),
+            ("pub title: str,", "@std.Json(raw) pub title: str,", "title: Use a public required str"),
+        ]:
+            with self.subTest(edit=new):
+                source.write_text(original.replace(old, new))
+                failed = self.blood("check", "--json", check=False)
+                self.assertEqual(failed.returncode, 1)
+                self.assertIn(reason, " ".join(json.loads(failed.stdout)["diagnostics"]))
+
     def test_match_returns_only_declaration_data(self):
         op = self.document("inspect", "issues.list")
         target = "/issues?state=example-value"

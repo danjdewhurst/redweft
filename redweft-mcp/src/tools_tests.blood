@@ -15,7 +15,7 @@ priv fn call_for(action: redweft.Action, arguments: str) -> mcp.Tool.Call fails 
     let tools = mcp.Catalog.new(tools: [entry])?
     let session = mcp.Session.new(mcp.Session.Config.new("library", "1"), move tools)?
     let meta = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
-    let params = "{\"name\":\"books.search\",\"arguments\":$arguments,\"_meta\":$meta}"
+    let params = "{\"name\":\"${action.id}\",\"arguments\":$arguments,\"_meta\":$meta}"
     let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":$params}"
     let .Some(.CallTool(call)) = session.feed(line) else { fail std.NotFound {} }
     call
@@ -47,4 +47,31 @@ test "tool decoding rejects missing, repeated, invalid and unknown inputs" {
         let .Err(error) = try decode(visible, call) else { fail std.NotFound {} }
         assert error.code == "invalid_arguments" && !error.message.contains("draft")
     }
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Note {
+    @std.Json(rename: "request-id")
+    request_id: str,
+    title: str,
+}
+
+test "granted JSON arguments decode as the same typed record" {
+    let action = redweft.Action {
+        id: "notes.add", summary: "Add a note.", method: "POST", path: "/notes", status: 201,
+        arguments: [
+            redweft.Argument { name: "request-id", location: "body", required: true },
+            redweft.Argument { name: "title", location: "body", required: true },
+        ],
+    }
+    let visible = redweft.Catalog { actions: [action.clone()] }
+    let call = call_for(action, r#"{"request-id":"abc","title":"One"}"#)?
+    let invocation = decode(visible, call)?
+    let note = call.decode<Note>()?
+    assert note.request_id == invocation.arguments.get("request-id")?
+    assert note.title == invocation.arguments.get("title")?
+    let unknown = call_for(action, r#"{"request_id":"abc","title":"One"}"#)?
+    assert (try decode(visible, unknown)) is .Err
+    assert (try unknown.decode<Note>()) is .Err
 }

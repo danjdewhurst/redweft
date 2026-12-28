@@ -85,9 +85,45 @@ In this workspace, add `redweft.mcp` and `mcp` as direct dependencies. The [trac
 
 The argument map uses the public names and preserves the difference between an omitted string and an empty one. The [decoder tests](../redweft-mcp/src/tools_tests.blood) pass a real session event to an empty catalog to check denial after a change of permissions. Discovery and decoding perform no I/O. The application owns the session, transport and providers.
 
+## Describe a JSON request body
+
+Use a direct POST operation with one explicit `@http.body` parameter. Derive `redweft.JsonBodies` alongside `http.Api`. This excerpt from the [notes tests](../redweft/src/bodies_tests.blood) shows a record with two required strings.
+
+```blood
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Draft {
+    @std.Json(rename: "request-id")
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(http.Api, redweft.JsonBodies)
+pub service Notes {
+    @http.post(path: "/notes", status: 201, public: true)
+    @http.body(input)
+    fn add(input: Draft) -> str
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Notes.Http.contract(), handler: "notes.Handlers",
+        json_bodies: Notes.json_bodies(),
+    }
+}
+```
+
+Use the same service for both generated calls. The derive reads the actual parameter type and its JSON annotations. Local inspection shows `request_id` next to `request-id`. Use `api().json_name("notes.add", "request_id")?` to get the key for a field error. The key stays available when the caller has no grant.
+
+Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `application/json`. The MCP tool accepts the same object, for example `{"request-id":"abc","title":"One"}`. The object has no outer `input` key. After `redweft.mcp.decode` checks the grant and arguments, `call.decode<Draft>()?` reads the typed record. Check permission and validate the values inside the shared operation.
+
+The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` fields. Use individual `rename` annotations. Optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
+
+Publication requires a buffered body as the only client input. Mixed inputs, form data, mounted body bindings and undescribed bodies cannot be published. A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
+
 ## Supported shape
 
-This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters and declared response statuses. It accepts ordinary GET and POST replies with distinct, flat parameters. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades, wildcards and body inputs are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
+This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
 
 | Blood type | Argument kind | Value in an MCP call |
 | --- | --- | --- |
