@@ -153,7 +153,9 @@ Listing never calls a fixture. The `example` command calls only the selected fix
 
 ## Verify examples
 
-Use `verify` after an edit or in CI. Rebuild the application first. The tracker checks that a closed-issue filter returns just issue 2. It also expects an invalid filter to produce HTTP 400 with the correct field name.
+Build `tracker.main` from this checkout using the [quick start](../README.md#quick-start). Packages through alpha.10 lack `verify` and the `check` and `expected_status` fields.
+
+Run `verify` after rebuilding an edited application or in CI. The tracker checks that a closed-issue filter returns just issue 2. It also expects an invalid filter to produce HTTP 400 with the correct field name.
 
 ```sh
 ./build/redweft verify closed-only --json
@@ -186,6 +188,8 @@ redweft.Example {
 ```
 
 For a negative example, set `expected_status: .Some(400)`. Use a status from 100 to 599. The CLI compares the status first. Only a match runs the optional check. As with the fixture, the callback cannot require host services.
+
+A check sees the response. For a write, test the resulting state separately. The [tracker storage tests](../examples/tracker/src/sqlite_tests.blood) check saved rows after an interruption and retry.
 
 With no name, `verify` runs examples in declaration order. It stops at the first mismatch and exits 1. Suppose the filter starts returning both issues. The error identifies `closed-only`, gives code `unexpected_response` and reports HTTP 200. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
 
