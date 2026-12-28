@@ -24,7 +24,7 @@ The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, 
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. A competing edit keeps the draft available for review.
 
-## 4. Measure the development workflow · five comparisons complete
+## 4. Measure the development workflow · six comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
@@ -36,7 +36,7 @@ In the [form experiment](experiments/rename/README.md), all eight edits survived
 
 In the [filter repair experiment](experiments/filter/README.md), eight sessions found and fixed the same error. All four that started with `verify` also used `example` to see the records. The [tracker tests](examples/tracker/src/filter_tests.blood) check the fix against different IDs, several matching rows and an empty store.
 
-The CLI can now [name the first failed check](docs/cli.md#name-the-check-that-failed). A [regression test](tests/cli.py) breaks the closed filter in two ways. Both return HTTP 200. The report distinguishes an open issue in the results from a missing issue. We have yet to measure whether that helps a developer diagnose the error.
+In the [diagnosis experiment](experiments/diagnosis/README.md), the closed filter returned an extra issue or an empty list. Both returned HTTP 200. Four sessions saw the [name of the failed check](docs/cli.md#name-the-check-that-failed) and four saw a generic failure. None chose a single explanation from the report alone. All eight identified the discrepancy after seeing the records.
 
 [Command errors](docs/cli.md#follow-a-command-error) can now suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
 
