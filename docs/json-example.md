@@ -1,6 +1,6 @@
 # Test a JSON POST without a server
 
-Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.16 or later. Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI sends a typed sample or your own JSON to the handler in memory.
+Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.20 or later. Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI sends a typed sample or your own JSON to the handler in memory.
 
 ## Declare the request
 
@@ -15,6 +15,7 @@ pub struct Draft {
     @std.Json(rename: "display-name")
     pub display_name: str,
     pub greeting: str,
+    pub ending: Option<str>,
 }
 
 @derive(http.Api, redweft.JsonBodies)
@@ -25,7 +26,10 @@ pub service Cards {
 }
 
 pub layer Handlers: Cards {
-    fn preview(input: Draft) -> str { "${input.greeting}, ${input.display_name}!" }
+    fn preview(input: Draft) -> str {
+        let ending = input.ending ?? "!"
+        "${input.greeting}, ${input.display_name}$ending"
+    }
 }
 
 priv fn api() -> redweft.Api {
@@ -43,7 +47,7 @@ priv fn send(method: http.Method, target: str, headers: str, body: str) -> http.
 }
 
 priv fn sample(method: http.Method, target: str) -> http.Response {
-    let card = Draft { display_name: "Ada", greeting: "Welcome" }
+    let card = Draft { display_name: "Ada", greeting: "Welcome", ending: .None }
     send(method, target, "Content-Type: application/json", std.json.encode(card))
 }
 
@@ -85,7 +89,7 @@ blood build greet.cards.main --frozen -o ./cards
 ./cards verify welcome --json
 ```
 
-Inspection lists two required strings. It shows the wire name `display-name` alongside the member `display_name`. The examples list pairs `welcome` with `cards.preview`.
+Inspection lists two required strings and an optional `ending`. It shows the wire name `display-name` alongside the member `display_name`. The examples list pairs `welcome` with `cards.preview`.
 
 `example welcome` shows status 200 and the body `"Welcome, Ada!"`. The final command checks both values. It reports `"response_checked":true` on success and exits 1 on a mismatch.
 
@@ -94,10 +98,12 @@ Inspection lists two required strings. It shows the wire name `display-name` alo
 The `json` argument sets the request media type. The `--json` option selects the output format.
 
 ```sh
-printf '%s' '{"display-name":"Lea","greeting":"Hello"}' | ./cards request POST /preview --body-stdin json --json
+printf '%s' '{"display-name":"Lea","greeting":"Hello","ending":""}' | ./cards request POST /preview --body-stdin json --json
 ```
 
-Expect HTTP 200 and `"Hello, Lea!"` in `result.body`. Omit `greeting` to see the JSON decoder return HTTP 422. Change `--body-stdin json` to `--body-stdin form` in the original command to get HTTP 415.
+Expect HTTP 200 and `"Hello, Lea"` in `result.body`. The empty string suppresses the exclamation mark. [Omit the field](actions.md#omit-a-json-field) or send `"ending":null` to get `"Hello, Lea!"`. Try `"ending":"..."` to get `"Hello, Lea..."`.
+
+Omit `greeting` or send `"ending":false` to see the JSON decoder return HTTP 422. Change `--body-stdin json` to `--body-stdin form` in the original command to get HTTP 415.
 
 The sample and custom requests both call `send`. The [request layer](request-checks.md#choose-how-to-answer) checks the body size and media type before decoding. Each CLI invocation prepares checks for one request. In a server, prepare them once at startup.
 
