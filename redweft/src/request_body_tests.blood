@@ -86,14 +86,25 @@ test "both declared byte limits apply before media checks in memory" {
     }
 }
 
-test "checks cover only opted-in buffered records and validate the entire service" {
+test "removing a binding fails setup instead of silently dropping a check" {
     let api = submissions()
     api.form_bodies = []
-    let rules = api.body_checks()?
-    let loose = checked_post(rules, "/submit", "Content-Type: text/plain", "ticket=x&title=y&extra=z")
-    assert loose.status == 200
-    assert checked_post(rules, "/api", "Content-Type: text/plain", "{}").status == 415
+    assert api.routes()?.len() == 3
+    let .Err(form) = try api.body_checks() else { fail std.NotFound {} }
+    assert form.code == "unsupported_input" && form.message.contains("submissions.submit")
+    let json = submissions()
+    json.json_bodies = []
+    let .Err(missing) = try json.body_checks() else { fail std.NotFound {} }
+    assert missing.code == "unsupported_input" && missing.message.contains("submissions.create")
+    let mixed = submissions()
+    let param = mixed.contract.endpoints[1].params[0].clone()
+    mixed.contract.endpoints[1].params.push(http.ParamContract { location: .RawBody, ..param })
+    let .Err(raw) = try mixed.body_checks() else { fail std.NotFound {} }
+    assert raw.code == "unsupported_input" && raw.message.contains("submissions.create")
+}
 
+test "body checks validate the entire service and refuse streaming records" {
+    let api = submissions()
     api.json_bodies[0].operation = "submissions.removed"
     let .Err(stale) = try api.body_checks() else { fail std.NotFound {} }
     assert stale.code == "invalid_json_body"

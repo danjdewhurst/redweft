@@ -16,7 +16,7 @@ pub struct RequestBody {
     pattern: str,
 }
 
-/// Build once per service. Only records with explicit bindings participate.
+/// Build once per service. Each body parameter needs a buffered record binding.
 pub struct BodyChecks {
     records: Vec<RequestBody>,
 }
@@ -27,14 +27,23 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
     for row in 0..routes.len() {
         let op = routes[row]
         let endpoint = api.contract.endpoints[row]
-        for input in op.inputs {
-            if input.fields.is_empty() { continue }
+        for index in 0..endpoint.params.len() {
+            let location = endpoint.params[index].location
+            if location == .RawBody {
+                fail Diagnostic { code: "unsupported_input", message: "Replace the raw body on ${op.id} with a JSON or form record." }
+            }
+            if location != .Body && location != .Form { continue }
+            let input = op.inputs[index]
+            if input.fields.is_empty() {
+                let binding = if location == .Form { "form_bodies" } else { "json_bodies" }
+                fail Diagnostic { code: "unsupported_input", message: "Supply $binding for ${op.id} using the same service as Http.contract()." }
+            }
             if !(endpoint.body_plan is .Buffer { .. }) {
                 fail Diagnostic { code: "unsupported_input", message: "Use a buffered body for ${op.id}." }
             }
             records.push(RequestBody {
                 operation: op.id.clone(),
-                kind: if input.location == "form" { BodyKind.Form } else { BodyKind.Json },
+                kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
                 max_bytes: endpoint.body_plan.effective_max_body(endpoint.max_body),
                 fields: input.fields.clone(),
                 method: endpoint.method, pattern: endpoint.path.clone(),
@@ -49,7 +58,7 @@ priv fn applies(body: RequestBody, req: http.Request) -> bool {
     req.method() == body.method && pattern == body.pattern
 }
 
-/// Select by exact method and matched pattern. Unbound routes return None.
+/// Select by exact method and matched pattern. Routes without a record return None.
 pub fn BodyChecks.select(checks: BodyChecks, req: http.Request) -> Option<RequestBody> {
     checks.records.find({ body => applies(body, req) })
 }
