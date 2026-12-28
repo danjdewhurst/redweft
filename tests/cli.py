@@ -512,6 +512,21 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.invoke("verify", "--all").stdout, human)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_replay_one_scenario_step(self):
+        self.assertIn("scenario NAME --step STEP [--json]", self.invoke("--help").stdout)
+        args = ("scenario", "close-retry", "--step")
+        self.assertEqual(self.document(*args, "close"), self.document("example", "close-first"))
+        retry = self.document(*args, "retry", stdin=self.unwritten_pipe())
+        self.assertEqual(retry["body"], {"id": 1, "changed": False})
+        human = self.invoke(*args, "retry")
+        self.assertEqual(human.stderr, "")
+        status, body = human.stdout.splitlines()
+        self.assertEqual(status, "HTTP 200")
+        self.assertEqual(json.loads(body), retry["body"])
+        conflict = self.document("scenario", "create-retry", "--step", "conflicting-title")
+        self.assertEqual(conflict["status"], 409)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
     def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
         source = self.root / "examples/tracker/src/store.blood"
         original = source.read_text()
@@ -534,6 +549,15 @@ class CliTest(ApplicationTest):
         self.assertEqual(error["next_args"], ["inspect", "issues.list", "--json"])
         for private in ("demo-1", "Add filters", "Add sorting", "Content-Type", "/issues"):
             self.assertNotIn(private, str(error))
+
+        for _ in range(2):
+            reply = self.document("scenario", error["scenario"], "--step", error["name"])
+            self.assertEqual(reply["status"], 200)
+            rows = reply["body"]
+            self.assertEqual([row["id"] for row in rows], [1, 2, 3, 4])
+            self.assertEqual([row["title"] for row in rows[2:]], ["Add filters", "Add filters"])
+        fresh = self.document("request", "GET", "/issues")
+        self.assertEqual([row["id"] for row in fresh["body"]], [1, 2])
 
     def test_close_retry_rejects_an_incorrect_receipt_at_http_200(self):
         source = self.root / "examples/tracker/src/issues.blood"
@@ -560,6 +584,9 @@ class CliTest(ApplicationTest):
         self.assertNotIn("/issues", failed.stderr)
         route = self.invoke(*error["next_args"])
         self.assertEqual(json.loads(route.stdout)["result"], self.document("inspect", "issues.close"))
+        self.assertEqual(self.document("scenario", "close-retry", "--step", "retry")["body"],
+                         {"id": 1, "changed": True})
+        self.assertEqual(self.document("scenario", "close-retry", "--step", "read", exit_code=1), error)
 
     def test_verify_all_and_named(self):
         expected = [
@@ -677,6 +704,7 @@ class CliTest(ApplicationTest):
         moved = self.document("request", "POST", "/tickets/1/close")
         self.assertEqual(moved["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("example", "close-first"), moved)
+        self.assertEqual(self.document("scenario", "close-retry", "--step", "close"), moved)
         self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
         self.assertEqual(self.document("inspect", "issues.create")["path"], "/tickets")
         matches = self.document("scenarios", "--operation", "issues.close")
@@ -698,6 +726,8 @@ class CliTest(ApplicationTest):
             (("example", "absent"), "unknown_example", "examples"),
             (("verify", "absent"), "unknown_example", "examples"),
             (("verify", "--scenario", "absent"), "unknown_scenario", "scenarios"),
+            (("scenario", "absent", "--step", "read"), "unknown_scenario", "scenarios"),
+            (("scenario", "create-retry", "--step", "absent"), "unknown_step", "scenarios"),
         ):
             with self.subTest(args=args):
                 error = self.document(*args, exit_code=2)
@@ -727,6 +757,9 @@ class CliTest(ApplicationTest):
             (("scenarios", "--operation", "--scenario"), "usage"),
             (("scenarios", "--operation", "issues.list", "--operation", "issues.close"), "usage"),
             (("scenarios", "close-retry"), "usage"),
+            (("scenario", "close-retry"), "usage"),
+            (("scenario", "close-retry", "--step"), "usage"),
+            (("scenario", "close-retry", "--step", "retry", "read"), "usage"),
             (("verify", "closed-only", "--operation", "issues.list"), "usage"),
             (("example", "--operation", "issues.list"), "usage"),
             (("example",), "usage"),
