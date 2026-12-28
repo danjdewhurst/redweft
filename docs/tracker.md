@@ -34,11 +34,19 @@ Start the upgraded programs together. The old tracker cannot use a version 2 fil
 
 Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
 
-The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. The form and JSON endpoint both call `close_issue`. A reader sees neither form. Both operations check the role even on a direct call.
+The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. Readers can filter and inspect issues. Only editors see the write controls. Every write checks the role even on a direct call.
 
 To add an issue, type a title and choose **Create issue**. The browser follows an HTTP 303 redirect to **All** and highlights the saved row. Refreshing that page repeats the read. Try this after the curl examples below if you want the same issue counts.
 
 The [form](../examples/tracker/src/forms.blood) carries a fresh request ID in a hidden field. Correct a rejected title on the same form. If the database is busy, keep the title and choose **Retry**. A repeat submission recovers the saved issue even if another client closed it. Open a fresh form for a different issue.
+
+### Edit in two tabs
+
+1. Choose **Edit title** on the same issue in two tabs. You can use an open or closed issue.
+2. Save a new title in the first tab. The board highlights the changed row. If someone closed the issue while you edited it under **Open**, the board returns to **All**.
+3. Save a different title in the second tab. The [editor](../examples/tracker/src/editor.blood) keeps your draft in a read-only field. Copy it, then choose **Review current title**. Decide which changes to keep before saving again.
+
+**Cancel** returns to the board without saving. Correct a validation error on the same form. If the database is busy, choose **Retry** with the same title. The browser submits the original title as `expected-title`. The [JSON endpoint](#edit-a-title) and MCP use `expected_title`. All three call the same operation.
 
 ## Try the JSON endpoints
 

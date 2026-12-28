@@ -41,9 +41,11 @@ To start your own project, [copy the browser starter](starter/README.md) or [bui
 
 Open the [local tracker](docs/tracker.md) as an editor. Enter an issue title and choose **Create issue**. The board highlights the saved row. Select **View JSON** to see the same issue from the same Blood service.
 
-![Redweft’s issue board with a title field, a Create issue button and two sample issues](docs/tracker.png)
+![The Redweft board with a create form, two issues, Edit title links and a Close issue button](docs/tracker.png)
 
-Create and close issues without JavaScript. Restart the tracker as a reader to see your saved changes without the editing controls. Its role applies to every local client. Keep this example on a trusted machine.
+Choose **Edit title** on either issue. Change the text and select **Save title**. Try [editing in two tabs](docs/tracker.md#edit-in-two-tabs) to see how the board handles a conflict. No JavaScript is required.
+
+Restart the tracker as a reader to see your saved changes without the editing controls. Its role applies to every local client. Keep this example on a trusted machine.
 
 ## Let an agent use the tracker
 
