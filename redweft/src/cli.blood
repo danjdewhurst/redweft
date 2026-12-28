@@ -79,7 +79,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -89,7 +89,7 @@ priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Out
 priv fn failure(json: bool, exit: u8, code: str, message: str, suggestion: Vec<str> = []) -> Output {
     if json {
         let next_args: Vec<str> = match code {
-            "unknown_route" | "unknown_operation" => ["routes", "--json"],
+            "unknown_route" | "unknown_operation" | "unknown_handler" => ["routes", "--json"],
             "unknown_example" => ["examples", "--json"],
             "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
             _ => suggestion.clone(),
@@ -202,7 +202,7 @@ priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, ta
     }
 }
 
-priv enum CheckSelection { All, ByOperation(str), Named(str) }
+priv enum CheckSelection { All, ByOperation(str), ByHandler(Set<str>), Named(str) }
 
 @derive(Copy)
 priv enum ExampleCommand { List, Run, Verify, VerifyAll }
@@ -255,6 +255,7 @@ priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, posi
     let index = if callback { position } else { position - cli.examples.len() }
     let call = checked_call(cli.api, table, index, operation, target, status, location, verifying)?
     if plan.selection is .ByOperation(id) && operation != id { return }
+    if plan.selection is .ByHandler(ids) && !ids.contains(operation) { return }
     if plan.selection is .Named(wanted) && name != wanted { return }
     if plan.command is .List {
         plan.entries.push(ExampleInfo { name: name.clone(), operation: operation.clone() })
@@ -349,7 +350,7 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
 
 // A mount scope can itself start with hyphens. Reserve only the selector flags.
 priv fn selector_value(word: str) -> bool {
-    word != "--operation" && word != "--scenario" && word != "--all"
+    word != "--operation" && word != "--scenario" && word != "--handler" && word != "--all"
 }
 
 priv fn route_list(operations: Vec<Operation>, json: bool) -> Output {
@@ -392,15 +393,26 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
     if words.len() == 2 && words[0] == "example" {
         return examples(cli, table, .Run, .Named(words[1].clone()), json)
     }
-    if words.len() == 2 && words[0] == "verify" && words[1] != "--operation" && words[1] != "--scenario" {
+    if words.len() == 2 && words[0] == "verify" {
         if words[1] == "--all" { return examples(cli, table, .VerifyAll, .All, json) }
-        return examples(cli, table, .Verify, .Named(words[1].clone()), json)
+        if selector_value(words[1]) { return examples(cli, table, .Verify, .Named(words[1].clone()), json) }
     }
     if words.len() == 4 && words[0] == "verify" {
-        let id = if words[1] == "--all" && words[2] == "--operation" { words[3] }
-            else if words[1] == "--operation" && words[3] == "--all" { words[2] }
+        let index: u64 = if words[1] == "--all" { 2 }
+            else if words[3] == "--all" { 1 }
             else { return failure(json, 2, "usage", help) }
-        if selector_value(id) { return examples(cli, table, .VerifyAll, .ByOperation(id.clone()), json) }
+        let flag = words[index]
+        let value = words[index + 1]
+        if !selector_value(value) { return failure(json, 2, "usage", help) }
+        if flag == "--operation" { return examples(cli, table, .VerifyAll, .ByOperation(value.clone()), json) }
+        if flag == "--handler" && !value.trim().is_empty() {
+            // Select once from the same bindings as inspect, including every mount of the layer.
+            let ids = Set.new<str>()
+            for op in table.operations {
+                if op.handler == value { ids.insert(op.id.clone()) }
+            }
+            return examples(cli, table, .VerifyAll, .ByHandler(ids), json)
+        }
     }
     if words.len() == 1 && words[0] == "routes" {
         return route_list(table.operations, json)

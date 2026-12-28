@@ -147,6 +147,10 @@ class DeskTest(ApplicationTest):
             self.assertNotIn(value, human.stderr)
 
     def test_verify_requires_examples(self):
+        handler = self.document("inspect", "projects.show")["handler"]
+        error = self.document("verify", "--all", "--handler", handler, exit_code=1)
+        self.assertEqual(error["code"], "no_checks")
+        self.assertNotIn("next_args", error)
         self.assertEqual(self.document("verify", exit_code=1)["code"], "no_examples")
         failed = self.invoke("verify", exit_code=1)
         self.assertEqual(failed.stdout, "")
@@ -724,6 +728,17 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.invoke("verify", "--all").stdout, human)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_verify_all_by_handler(self):
+        self.assertIn("verify --all --handler SYMBOL", self.invoke("--help").stdout)
+        layer = self.document("match", "POST", "/board/issues")["handler"]
+        self.assertEqual(layer, "tracker.Handlers")
+        report = self.document("verify", "--all")
+        self.assertEqual(self.document("verify", "--all", "--handler", layer), report)
+        self.assertEqual(self.document("verify", "--handler", layer, "--all"), report)
+        for symbol in ("tracker", "tracker.handlers", layer + ".list"):
+            error = self.document("verify", "--all", "--handler", symbol, exit_code=2)
+            self.assertEqual(error["code"], "unknown_handler")
+
     def test_verify_all_selects_whole_scenarios_by_operation(self):
         self.assertIn("verify --all --operation ID", self.invoke("--help").stdout)
         examples = self.document("verify")
@@ -1078,6 +1093,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             (("examples", "--operation", "absent"), "unknown_operation", "routes"),
             (("verify", "--operation", "absent"), "unknown_operation", "routes"),
             (("verify", "--all", "--operation", "absent"), "unknown_operation", "routes"),
+            (("verify", "--all", "--handler", "absent"), "unknown_handler", "routes"),
             (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
             (("example", "absent"), "unknown_example", "examples"),
             (("verify", "absent"), "unknown_example", "examples"),
@@ -1108,6 +1124,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
             (("verify", "--scenario", "--all"), "usage"),
             (("verify", "--all", "--all"), "usage"),
             (("verify", "--all", "--operation"), "usage"),
+            (("verify", "--handler"), "usage"),
+            (("verify", "--handler", "tracker.Handlers"), "usage"),
+            (("verify", "--all", "--handler"), "usage"),
+            (("verify", "--all", "--handler", ""), "usage"),
+            (("verify", "--all", "--handler", "--operation"), "usage"),
+            (("verify", "--handler", "--all", "--all"), "usage"),
+            (("verify", "--all", "--handler", "tracker.Handlers", "--operation", "issues.list"), "usage"),
             (("verify", "--all", "--operation", "issues.list", "--all"), "usage"),
             (("verify", "--all", "--operation", "issues.list", "--json"), "usage"),
             (("verify", "--operation", "issues.list", "--all", "closed-only"), "usage"),

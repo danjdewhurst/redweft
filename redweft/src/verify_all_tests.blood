@@ -149,8 +149,7 @@ test "verify all by operation runs a whole scenario once even without a matching
     assert cli.execute(["verify", "--operation", "notes.edit"]).stderr.contains("no_examples")
 }
 
-test "verify all by operation validates unrelated declarations before starting a fixture" {
-    let args: Vec<str> = ["verify", "--operation", "notes.add", "--all", "--json"]
+test "verify all validates unrelated declarations before starting a selected fixture" {
     let first = unused_example("first", "notes.add", "/notes")
     let bad = unused_example("stale", "notes.edit", "/notes?source=private")
     let stale = ScenarioStep { operation: "notes.edit", ..save_step() }
@@ -158,11 +157,18 @@ test "verify all by operation validates unrelated declarations before starting a
     let scenarios = Cli {
         api: notes(), examples: [first], scenarios: [unused_scenario("stale", [stale])],
     }
-    let a = examples.execute(args)
-    let b = scenarios.execute(args)
-    assert a.exit == 1 && b.exit == 1 && a.stderr.is_empty() && b.stderr.is_empty()
-    assert a.stdout == examples.execute(["examples", "--json"]).stdout
-    assert b.stdout == scenarios.execute(["scenarios", "--json"]).stdout
+    let commands: Vec<Vec<str>> = [
+        ["verify", "--operation", "notes.add", "--all", "--json"],
+        ["verify", "--handler", "redweft.NoteHandlers", "--all", "--json"],
+        ["verify", "--all", "--handler", "missing.Handler", "--json"],
+    ]
+    for args in commands {
+        let a = examples.execute(args)
+        let b = scenarios.execute(args)
+        assert a.exit == 1 && b.exit == 1 && a.stderr.is_empty() && b.stderr.is_empty()
+        assert a.stdout == examples.execute(["examples", "--json"]).stdout
+        assert b.stdout == scenarios.execute(["scenarios", "--json"]).stdout
+    }
 }
 
 test "verify all by operation distinguishes an exact ID from a selector flag" {
@@ -172,7 +178,7 @@ test "verify all by operation distinguishes an exact ID from a selector flag" {
     let cli = Cli { api, examples: [item] }
     let report = cli.execute(["verify", "--all", "--operation", "--tasks.show"])
     assert report.exit == 0 && report.stdout == cli.execute(["verify", "--all"]).stdout
-    for flag in ["--all", "--operation", "--scenario"] {
+    for flag in ["--all", "--operation", "--scenario", "--handler"] {
         let bad = cli.execute(["verify", "--all", "--operation", flag.clone()])
         assert bad.exit == 2 && bad.stderr.contains("usage")
     }

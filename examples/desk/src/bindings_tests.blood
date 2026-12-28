@@ -48,9 +48,8 @@ priv layer LibraryLive: Library {
     }
 }
 
-test "the mount cursor identifies identical child contracts and a repeated service" {
-    assert Current.Http.contract().endpoints == Archive.Http.contract().endpoints
-    let api = redweft.Api {
+priv fn library_api() -> redweft.Api {
+    redweft.Api {
         contract: Library.Http.contract(), handler: "desk.LibraryLive",
         mounts: Library.Mounts {
             history: redweft.Binding { handler: "desk.Past" },
@@ -58,6 +57,11 @@ test "the mount cursor identifies identical child contracts and a repeated servi
             recent: redweft.Binding { handler: "desk.Now", effects: .Some([]) },
         }.bind(),
     }
+}
+
+test "the mount cursor identifies identical child contracts and a repeated service" {
+    assert Current.Http.contract().endpoints == Archive.Http.contract().endpoints
+    let api = library_api()
     let url = Library.Http.Url {}
     let recent = url.recent(Current.Http.Url {}.list())
     let history = url.history(Archive.Http.Url {}.list())
@@ -74,4 +78,57 @@ test "the mount cursor identifies identical child contracts and a repeated servi
         assert http.call_req(http.TestReq.get(history)).body_text()? == "old"
         assert http.call_req(http.TestReq.get(replica)).body_text()? == "new"
     }
+}
+
+priv fn library_request(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    provide { LibraryLive, Library.Http.App } { http.call(method, target, headers, body) }
+}
+
+priv fn library_session(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    provide { LibraryLive, Library.Http.App } { plan.run() }
+}
+
+priv fn is_old(response: http.Response) -> bool {
+    response.body is .Text("old")
+}
+
+test "verify by handler covers both mounts of desk.Now once" {
+    let url = Library.Http.Url {}
+    let history = redweft.ScenarioStep {
+        name: "history", operation: "archive.list", target: url.history(Archive.Http.Url {}.list()), check: .Some(is_old),
+    }
+    let recent = redweft.ScenarioStep {
+        name: "recent", operation: "current.list", target: url.recent(Current.Http.Url {}.list()),
+    }
+    let replica = redweft.ScenarioStep {
+        name: "replica", operation: "mirror.list", target: url.replica(Current.Http.Url {}.list()),
+    }
+    let cli = redweft.Cli {
+        api: library_api(), body_fixture: .Some(library_request),
+        request_examples: [recent.clone(), history.clone(), replica.clone()],
+        scenarios: [
+            redweft.Scenario { name: "past", steps: [history.clone()], fixture: library_session },
+            redweft.Scenario {
+                name: "compare", fixture: library_session,
+                steps: [history.clone(), recent, replica, redweft.ScenarioStep { name: "again", ..history }],
+            },
+        ],
+    }
+    let args: Vec<str> = ["verify", "--all", "--handler", "desk.Now"]
+    let report = cli.execute(args)
+    let current = "recent  current.list  HTTP 200  status only"
+    let mirror = "replica  mirror.list  HTTP 200  status only"
+    assert report.exit == 0
+    assert report.stderr.is_empty()
+    assert report.stdout == std.text.join([
+        "Examples", current.clone(), mirror.clone(), "",
+        "Scenario compare", "history  archive.list  HTTP 200  status and response",
+        current, mirror, "again  archive.list  HTTP 200  status and response", "",
+    ], "\n")
+
+    cli.request_examples[2].check = .Some(is_old)
+    assert cli.execute(["verify", "--all", "--operation", "current.list"]).exit == 0
+    let failure = cli.execute(args)
+    assert failure.exit == 1 && failure.stdout.is_empty()
+    assert failure.stderr.contains("unexpected_response") && failure.stderr.contains("replica (mirror.list)")
 }
