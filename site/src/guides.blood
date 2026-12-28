@@ -13,6 +13,7 @@ priv fn guides() -> Vec<Guide> {
         Guide { file: "docs/tracker.md", title: "Issue tracker" },
         Guide { file: "docs/form-example.md", title: "HTML forms" },
         Guide { file: "docs/json-example.md", title: "JSON requests" },
+        Guide { file: "docs/mounts.md", title: "Mount two services" },
         Guide { file: "docs/request-checks.md", title: "Request checks" },
         Guide { file: "docs/actions.md", title: "OpenAPI and MCP" },
         Guide { file: "docs/greeting-tool.md", title: "Greeting tool" },

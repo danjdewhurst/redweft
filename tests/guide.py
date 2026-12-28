@@ -91,25 +91,30 @@ def check_preview_request(run, binary, command, key):
         request(json.dumps({key: "Lea"}), 422)
 
 
+def preview_outputs(run, commands, binary):
+    offline, *steps = commands.splitlines()
+    assert offline == "export BLOOD_OFFLINE=1"
+    output = []
+    for line in steps:
+        args = shlex.split(line)
+        if args[0] not in ("blood", binary):
+            raise ValueError("Unexpected preview guide command")
+        result = run(args)
+        if args[0] == binary:
+            output.append(result)
+    return output
+
+
 def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
     commands, pipeline = blocks(guide, "sh")
     path = project / f"src/{name}.blood"
     binary = f"./{name}"
     alias = "rename" if name == "cards" else "name"
-    offline, *steps = commands.splitlines()
-    assert offline == "export BLOOD_OFFLINE=1"
     renamed = source.replace(f'{alias}: "display-name"', f'{alias}: "recipient"')
     for key, contents in [("display-name", source), ("recipient", renamed + "\n" + old_client)]:
         path.write_text(contents)
-        output = []
-        for line in steps:
-            args = shlex.split(line)
-            if args[0] not in ("blood", binary):
-                raise ValueError("Unexpected preview guide command")
-            result = run(args)
-            if args[0] == binary:
-                output.append(result)
+        output = preview_outputs(run, commands, binary)
         if name == "cards":
             inspection, listing, reply, report = output
             assert "field  ending  Option<str>  optional" in inspection
@@ -138,6 +143,37 @@ def check_preview(run, project, guide, name):
     else:
         check_wrong_greeting(run, path, "greet.forms.main", binary, "guests", "Welcome, ${input.display_name}!")
     path.unlink()
+
+
+def check_joined(run, project, docs):
+    guide = (docs / "mounts.md").read_text()
+    parent, = blocks(guide, "blood")
+    commands, = blocks(guide, "sh")
+    joined = project / "src/joined.blood"
+    cards = project / "src/cards.blood"
+    joined.write_text(parent)
+    cards.write_text(blocks((docs / "json-example.md").read_text(), "blood")[0])
+    outputs = preview_outputs(run, commands, "./joined")
+    greeting, location, preview, report = (json.loads(item)["result"] for item in outputs)
+    assert greeting["body"] == "Hello, Ada!" and preview["body"] == "Welcome, Ada!"
+    assert location["file"] == "src/cards.blood"
+    operation = location["operation"]
+    assert operation["id"] == "cards.preview" and operation["handler"] == "greet.cards.Handlers"
+    assert operation["path"] == "/cards/preview"
+    assert [field["name"] for field in operation["inputs"][0]["fields"]] == ["display-name", "greeting", "ending"]
+    assert report == {"examples": [
+        {"name": "welcome", "operation": "cards.preview", "status": 200, "response_checked": True},
+    ], "scenarios": []}
+
+    joined.write_text(parent.replace('@http.mount(path: "/cards")', '@http.mount(path: "/studio")'))
+    run(["blood", "build", "greet.joined.main", "--frozen", "-o", "./joined"])
+    old = run(["./joined", "locate", "POST", "/cards/preview", "--json"], exit_code=2)
+    assert json.loads(old)["error"]["code"] == "unknown_route"
+    moved = json.loads(run(["./joined", "locate", "POST", "/studio/preview", "--json"]))["result"]
+    assert moved == {**location, "operation": {**operation, "path": "/studio/preview"}}
+    assert json.loads(run(["./joined", *location["verify_args"]]))["result"] == report
+    joined.unlink()
+    cards.unlink()
 
 
 def check_body_guide(run, project, docs):
@@ -195,7 +231,7 @@ def verify(root):
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
         if expected_stderr is not None:
             assert expected_stderr in proc.stderr, proc.stderr
-        elif args[0] in ("./greet", "./cards", "./forms", "./greet-agent"):
+        elif args[0] in ("./greet", "./cards", "./forms", "./joined", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
@@ -278,6 +314,7 @@ def verify(root):
         check_preview(run, project, (docs / guide).read_text(), name)
         assert (project / "package.lock").read_bytes() == locked
 
+    check_joined(run, project, docs)
     check_body_guide(run, project, docs)
     assert (project / "package.lock").read_bytes() == locked
 
