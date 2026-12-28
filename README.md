@@ -71,7 +71,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | Part | What it does |
 | --- | --- |
 | [Service](examples/tracker/src/issues.blood) | Declares the routes, their inputs and return values. Shared operations validate filters and check permissions. |
-| [Inspection](redweft/src/api.blood) | Reads Blood’s generated contract. Adds a stable ID, a handler symbol and declared services. |
+| [Inspection](redweft/src/api.blood) | [Find an operation](docs/cli.md#find-a-handler-from-a-url) by ID, URL or route pattern. Read its handler, inputs and declared services from Blood’s generated contract and the application’s bindings. |
 | [Local requests](examples/tracker/src/main.blood) | Runs requests against two sample issues. Each example starts with fresh in-memory data. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
@@ -99,7 +99,7 @@ blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
 python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
 ```
 
-The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) create and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) create, edit and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
 
 ## Contributing
 

@@ -104,7 +104,7 @@ Use test data on a trusted machine. Any local program can send those headers. Ch
 
 Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`.
 
-In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways.
+In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways. Use alpha.14 or later for `operation`, `declared` and the [field helpers on an operation](#inspect-a-post-form).
 
 ```blood
 let desk = api()
