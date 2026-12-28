@@ -1,0 +1,88 @@
+namespace redweft
+
+@derive(http.Api)
+priv service Numbers {
+    @http.get(path: "/numbers/{id}", public: true)
+    @http.query_params(page_size: "limit")
+    fn show(id: u64, page_size: Option<u64>) -> str
+
+    @http.get(path: "/lookup", public: true)
+    fn lookup(id: u64) -> str
+}
+
+priv layer NumbersLive: Numbers {
+    fn show(id: u64, page_size: Option<u64>) -> str {
+        if page_size is .Some(size) { return "$id/$size" }
+        "$id"
+    }
+
+    fn lookup(id: u64) -> str { "$id" }
+}
+
+priv fn number_api() -> Api {
+    Api { contract: Numbers.Http.contract(), handler: "redweft.NumbersLive" }
+}
+
+priv fn number_request(target: str) -> http.TestRes {
+    provide { NumbersLive, Numbers.Http.App } {
+        http.call_req(http.TestReq.get(target))
+    }
+}
+
+test "decoded decimal inputs follow the Blood HTTP parser" {
+    let op = number_api().routes()?[0]
+    assert op.inputs[0].type_name == "u64"
+    assert op.inputs[1].type_name == "Option<u64>" && !op.inputs[1].required
+    assert number_request("/numbers/0").body_text()? == "0"
+    assert number_request("/numbers/+007?limit=%2B003").body_text()? == "7/3"
+    assert number_request("/numbers/1?limit=+3").status == 400
+    assert number_request("/numbers/1?limit=3&limit=4").status == 400
+    assert number_request("/numbers/18446744073709551615").body_text()? == "18446744073709551615"
+    assert number_request("/numbers/18446744073709551616").status == 404
+    assert number_request("/lookup?id=9007199254740993").body_text()? == "9007199254740993"
+    assert number_request("/lookup?id=18446744073709551616").status == 400
+}
+
+test "a catalog describes unsigned path and query inputs as decimal strings" {
+    let published = number_api().catalog(["numbers.show", "numbers.lookup"])?
+    assert published.actions.len() == 2
+    let schema = published.actions[0].input_schema()
+    let path = schema.get("properties")?.get("id")?
+    assert path.get("type")?.as_str() == .Some("string")
+    assert path.get("pattern")?.as_str() == .Some("^[+]?[0-9]+$")
+    let description = path.get("description")?.as_str() ?? ""
+    assert description.contains("18446744073709551615")
+    assert path == schema.get("properties")?.get("limit")?
+    assert std.json.encode(schema.get("required")?) == r#"["id"]"#
+    let spec = published.openapi("Numbers", "1")
+    let params = spec.get("paths")?.get("/numbers/{id}")?.get("get")?.get("parameters")?
+    assert params.at(0)?.get("schema")? == path
+    assert params.at(1)?.get("schema")? == path
+    assert params.at(1)?.get("name")?.as_str() == .Some("limit")
+    assert !std.json.encode(spec).contains("page_size")
+    assert !std.json.encode(spec).contains("u64")
+}
+
+test "a tool keeps the exact decimal string and rejects invalid unsigned arguments" {
+    let catalog = number_api().catalog(["numbers.show", "numbers.lookup"])?
+    let show = catalog.actions[0]
+    let lookup = catalog.actions[1]
+    for digits in ["0", "+007", "00000000000000000000000000009", "9007199254740993", "18446744073709551615"] {
+        let data = std.json.Value.parse("{\"id\":\"$digits\"}")?
+        let args = show.decode_arguments(data)?
+        assert args.get("id")? == digits && !args.contains("limit")
+        assert lookup.decode_arguments(data)?.get("id")? == digits
+    }
+    let complete = show.decode_arguments(std.json.Value.parse(r#"{"id":"0","limit":"+0007"}"#)?)?
+    assert complete.get("limit")? == "+0007"
+    for input in [
+        r#"{"id":7}"#, r#"{"id":"2.0"}"#, r#"{"id":""}"#, r#"{"id":" 3"}"#, r#"{"id":"3\n"}"#,
+        r#"{"id":"-1"}"#, r#"{"id":"++2"}"#, r#"{"id":"18446744073709551616"}"#,
+        r#"{"id":"4","limit":"18446744073709551616"}"#, r#"{"id":"4","limit":"5","limit":"5"}"#,
+        r#"{"id":"4","limit":"private-input"}"#, r#"{"id":"4","page_size":"2"}"#,
+    ] {
+        let value = std.json.Value.parse(input)?
+        let .Err(error) = try show.decode_arguments(value) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("private-input")
+    }
+}

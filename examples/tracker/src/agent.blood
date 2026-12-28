@@ -10,6 +10,7 @@ priv struct Listed { issues: Vec<tracker.Issue> }
 priv fn supports(action: redweft.Action) -> bool {
     if action.arguments.len() != 1 { return false }
     let arg = action.arguments[0]
+    if arg.kind != .Text { return false }
     match action.id {
         "issues.list" => action.method == "GET" && arg.location == "query" && !arg.required,
         "issues.close" => action.method == "POST" && arg.location == "path" && arg.required,

@@ -64,7 +64,7 @@ The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` an
 3. Call `catalog.openapi("Service name", "1")` to build a JSON value. Use the service’s own title and version. Pass `true` as the third argument if POST requests require an `Origin` header.
 4. Check permission again inside the operation, including when it is called outside HTTP. An OpenAPI description cannot enforce permissions.
 
-For an MCP adapter, use `action.id` as the tool name. Use [`action.input_schema()` and `action.decode_arguments(value)?`](../redweft/src/arguments.blood) together. They use the public wire names. The decoder returns a map of supplied strings. Bind the arguments to the same operation the HTTP handler uses. The tracker checks the expected argument shape before it starts serving calls.
+For an MCP adapter, use `action.id` as the tool name. Use [`action.input_schema()` and `action.decode_arguments(value)?`](../redweft/src/arguments.blood) together. They use the public wire names. The decoder returns a map of supplied strings. Bind the arguments to the same operation the HTTP handler uses. Check each argument's location, kind and required flag before serving calls. The tracker accepts only `.Text` and keeps its own rules for valid issue IDs.
 
 When an input has a public alias, report the name a client can use. The [validation helper](../redweft/src/validation.blood) resolves `api.invalid_field("issues.list", "state", "Expected open or closed.")` from the contract. If the query key changes to `filter`, both HTTP and MCP report `field: "filter"`. A stale operation ID or parameter name returns a generic `unknown_input` configuration error.
 
@@ -72,7 +72,16 @@ See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog 
 
 ## Supported shape
 
-This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters and declared response statuses. It accepts ordinary GET and POST replies with distinct, flat string parameters. Path inputs must be required and match the route captures. Query inputs can use `str` or `Option<str>`. Streams, upgrades, wildcards and body inputs are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
+This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters and declared response statuses. It accepts ordinary GET and POST replies with distinct, flat parameters. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades, wildcards and body inputs are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
+
+| Blood type | Argument kind | Value in an MCP call |
+| --- | --- | --- |
+| `str`, `Option<str>` | `.Text` | A JSON string |
+| `u64`, `Option<u64>` | `.Unsigned64` | A decimal string such as `"9007199254740993"` |
+
+Omit an optional value to leave it unset. Both schemas describe unsigned values as strings so clients can preserve every digit. The pattern describes the spelling. Blood’s parser enforces the range from 0 through 18446744073709551615. It accepts leading zeros and a leading plus sign. In an HTTP query, encode the plus as `%2B` because a literal plus decodes to a space.
+
+For example, the [numbers test service](../redweft/src/unsigned_tests.blood) accepts `GET /numbers/7?limit=3`. The corresponding tool arguments are `{"id":"7","limit":"3"}`. Passing a JSON number, a negative value or an out-of-range string fails with `invalid_arguments`. The decoder preserves valid strings. To pass a typed ID to a Blood operation, use `http.ParamValue.from_param<u64>(text)?` on the decoded value.
 
 Use an ASCII URI path starting with a single slash. Percent-encode spaces and non-ASCII text. Keep queries and fragments out of the path. Redweft rejects literal and escaped dot segments that clients would remove. It checks the template against Blood’s request-target matcher before publishing it.
 
