@@ -24,11 +24,8 @@ priv fn input_row(api: Api, id: str) -> Option<u64> {
         }
         return found
     }
-    let .Ok(routes) = try api.routes() else { return .None }
-    for row in 0..routes.len() {
-        if routes[row].id == id { return .Some(row) }
-    }
-    .None
+    let .Ok(table) = try validated_routes(api) else { return .None }
+    table.rows.get_cloned(id)
 }
 
 priv fn direct_query(param: http.ParamContract) -> bool {
@@ -67,13 +64,13 @@ pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> htt
 
 /// Resolve a record member on a direct JSON body to the key accepted by the decoder.
 pub fn Api.json_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
-    let op = find_operation(api.routes()?, id) ?? fail missing_member(id, member, "body")
+    let op = find_operation(validated_routes(api)?, id) ?? fail missing_member(id, member, "body")
     op.json_name(member)?
 }
 
 /// Resolve a record member to the key accepted by the form decoder.
 pub fn Api.form_name(api: Api, id: str, member: str) -> str fails { Diagnostic } {
-    let op = find_operation(api.routes()?, id) ?? fail missing_member(id, member, "form")
+    let op = find_operation(validated_routes(api)?, id) ?? fail missing_member(id, member, "form")
     op.form_name(member)?
 }
 

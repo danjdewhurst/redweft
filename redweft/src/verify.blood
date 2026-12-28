@@ -103,9 +103,9 @@ priv struct Verification {
     scenarios: Vec<Sequence<Verified>>,
 }
 
-priv fn verify_all(cli: Cli, router: http.Router, rows: Map<str, CheckRoute>, selected: Vec<CheckedCall>, json: bool) -> Output {
+priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedCall>, json: bool) -> Output {
     // An invalid scenario must prevent even the first example from running.
-    let plans = try { checked_scenarios(cli, router, rows, .All)? } catch {
+    let plans = try { checked_scenarios(cli, table, .All)? } catch {
         error => return failure(json, 1, "invalid_scenario", error.message),
     }
     if selected.is_empty() && plans.is_empty() {

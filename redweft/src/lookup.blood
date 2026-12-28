@@ -58,13 +58,14 @@ priv fn route_index(router: http.Router, method: http.Method, target: str) -> u6
     }
 }
 
-priv fn find_operation(routes: Vec<Operation>, id: str) -> Option<Operation> {
-    routes.find({ op => op.id == id })
+priv fn find_operation(table: RouteTable, id: str) -> Option<Operation> {
+    let row = table.rows.get_cloned(id) ?? return .None
+    .Some(table.operations[row].clone())
 }
 
 /// Select local metadata by stable ID after validating the whole service.
 pub fn Api.operation(api: Api, id: str) -> Operation fails { Diagnostic } {
-    find_operation(api.routes()?, id) ?? fail missing_operation()
+    find_operation(validated_routes(api)?, id) ?? fail missing_operation()
 }
 
 /// Find an exact declaration, including parameter names. Never apply implicit HEAD matching.
@@ -75,7 +76,7 @@ pub fn Api.declared(api: Api, method: http.Method, pattern: str) -> Operation fa
 
 /// Resolve a local HTTP target to its operation without extracting values or invoking a handler.
 pub fn Api.lookup(api: Api, method: http.Method, target: str) -> Operation fails { Diagnostic } {
-    let (router, routes) = validated_routes(api)?
-    let index = route_index(router, method, target)?
-    routes[index].clone()
+    let table = validated_routes(api)?
+    let index = route_index(table.router, method, target)?
+    table.operations[index].clone()
 }
