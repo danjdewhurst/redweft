@@ -1,5 +1,23 @@
 namespace tracker.agent
 
+priv fn supports(action: redweft.Action) -> bool {
+    let visible = redweft.Catalog { actions: [action.clone()] }
+    (try bind(visible, action.id)) is .Ok
+}
+
+test "an unhandled grant stops the session before publication" {
+    let catalog = tracker.catalog(.Editor)?
+    catalog.actions[0].id = "issues.other"
+    let _ = try { tools(catalog)? } catch {
+        redweft.Diagnostic { code, .. } => {
+            assert code == "unsupported_tool"
+            return
+        },
+        mcp.Error { .. } => fail std.NotFound {},
+    }
+    fail std.NotFound {}
+}
+
 test "tracker tools require the text arguments accepted by the shared operations" {
     let catalog = tracker.catalog(.Editor)?
     for action in catalog.actions {
@@ -50,18 +68,21 @@ test "an editor invocation still checks the calling role and reads the path by w
     let path = action.arguments.find_index({ arg => arg.location == "path" }) ?? fail std.NotFound {}
     action.arguments[path].name = "issue-id"
     assert supports(action)
-    let arguments = Map.new<str, str>()
-    arguments.insert("issue-id", "1")
-    arguments.insert("expected_title", tracker.fixtures()[0].title.clone())
-    arguments.insert("title", "Updated")
-    let request = redweft.mcp.Invocation { action, arguments }
+    let (tools, bindings) = tools(redweft.Catalog { actions: [action] })?
+    let session = mcp.Session.new(mcp.Session.Config.new("tracker", "1"), move tools)?
+    let meta = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+    let args = r#"{"issue-id":"1","expected_title":"Fix keyboard navigation","title":"Updated"}"#
+    let params = "{\"name\":\"issues.edit\",\"arguments\":$args,\"_meta\":$meta}"
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":$params}"
+    let .Some(.CallTool(call)) = session.feed(line) else { fail std.NotFound {} }
+    let binding = bindings.get(call.name)?
     provide { tracker.Memory } {
         for role in [tracker.Role.Anonymous, tracker.Role.Reader] {
-            let denied = invoke(role, request)?
+            let denied = invoke(role, binding, call)?
             assert denied.status is .Error
             assert tracker.Store.list()? == tracker.fixtures()
         }
-        let _ = invoke(.Editor, request)?
+        let _ = invoke(.Editor, binding, call)?
         assert tracker.Store.list()?[0].title == "Updated"
     }
 }

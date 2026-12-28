@@ -87,10 +87,14 @@ For a standalone project, [connect a greeting handler to an MCP client](greeting
 
 In this workspace, add `redweft.mcp` and `mcp` as direct dependencies. The [tracker package](../examples/tracker/package.blood) also uses `mcp.stdio` for transport and `jsonrpc` for replies. Use the [tracker adapter](../examples/tracker/src/agent.blood) as a working example.
 
-1. Build a catalog for the caller with `api.catalog(grants)?`. Check each argument’s location, kind and required flag against its handler. The tracker accepts only `.Text` and keeps its own rules for valid issue IDs.
-2. Call `redweft.mcp.tool(action)?` for each selected action. This supplies the ID, summary and input schema. Add application-specific annotations before constructing `mcp.Catalog`.
-3. On a `CallTool` event, pass the caller’s current catalog and the call to `redweft.mcp.decode(visible, call)?`. An absent ID returns `unknown_operation`. Invalid inputs return `invalid_arguments`. The tracker maps both to JSON-RPC error `-32602`.
-4. Use the returned `action` and `arguments` to invoke the same operation as HTTP. Check permissions inside that operation. Publish only results and errors meant for the client.
+The tracker [binds each tool](#bind-a-typed-tool) when the session starts. A reader gets the list tool. An editor can also create, edit and close issues. Each call goes through the same operation as HTTP, including permission and issue ID checks.
+
+For other input shapes, use the argument map directly.
+
+1. Build the caller’s catalog with `api.catalog(grants)?`. Check each argument’s location, kind and required flag against the handler.
+2. Call `redweft.mcp.tool(action)?` for each selected action. Add application annotations before constructing `mcp.Catalog`.
+3. On a `CallTool` event, call `redweft.mcp.decode(visible, call)?` with the current catalog. An absent ID returns `unknown_operation`. Invalid inputs return `invalid_arguments`. Both can map to JSON-RPC error `-32602`.
+4. Use the returned `action` and `arguments` to call the operation. Check permissions there and return only public results and errors.
 
 The argument map uses the public names and preserves the difference between an omitted string and an empty one. The [decoder tests](../redweft-mcp/src/tools_tests.blood) pass a real session event to an empty catalog to check denial after a change of permissions. Discovery and decoding perform no I/O. The application owns the session, transport and providers.
 

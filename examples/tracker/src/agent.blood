@@ -5,39 +5,29 @@ priv const HELP: str = "tracker-agent memory anonymous|reader|editor\ntracker-ag
 @derive(std.Json)
 priv struct Listed { issues: Vec<tracker.Issue> }
 
-// Stop at startup if a published operation no longer matches its adapter.
-priv fn supports(action: redweft.Action) -> bool {
-    if action.id == "issues.create" || action.id == "issues.edit" {
-        if action.method != "POST" || !(action.arguments.all { arg => arg.required && arg.kind == .Text }) {
-            return false
-        }
-        if action.id == "issues.create" {
-            return (action.arguments.all { arg => arg.location == "body" }) &&
-                action.input_schema() == std.JsonSchema.json_schema<tracker.CreateIssue>()
-        }
-        let fields = action.arguments.filter { arg => arg.location == "body" }
-        if fields.len() + 1 != action.arguments.len() || !(action.arguments.any { arg => arg.location == "path" }) {
-            return false
-        }
-        let body = redweft.Action { arguments: fields, ..action.clone() }
-        return body.input_schema() == std.JsonSchema.json_schema<tracker.EditIssue>()
-    }
-    if action.arguments.len() != 1 { return false }
-    let arg = action.arguments[0]
-    if arg.kind != .Text { return false }
-    match action.id {
-        "issues.list" => action.method == "GET" && arg.location == "query" && !arg.required,
-        "issues.close" => action.method == "POST" && arg.location == "path" && arg.required,
-        _ => false,
+// Build the session from the caller's grants. An incompatible adapter stops setup.
+priv enum Bound {
+    List(redweft.mcp.OptionalTextTool),
+    Create(redweft.mcp.JsonTool<tracker.CreateIssue>),
+    Edit(redweft.mcp.PathJsonTool<tracker.EditIssue>),
+    Close(redweft.mcp.TextTool),
+}
+
+priv fn bind(visible: redweft.Catalog, id: str) -> Bound fails { redweft.Diagnostic } {
+    match id {
+        "issues.list" => .List(redweft.mcp.get_optional_text_query(visible, id)?),
+        "issues.create" => .Create(redweft.mcp.post_json<tracker.CreateIssue>(visible, id)?),
+        "issues.edit" => .Edit(redweft.mcp.post_path_json<tracker.EditIssue>(visible, id)?),
+        "issues.close" => .Close(redweft.mcp.post_text_path(visible, id)?),
+        _ => fail redweft.Diagnostic { code: "unsupported_tool", message: "Check the adapter for $id." },
     }
 }
 
-priv fn tools(visible: redweft.Catalog) -> mcp.Catalog fails { mcp.Error, redweft.Diagnostic } {
+priv fn tools(visible: redweft.Catalog) -> (mcp.Catalog, Map<str, Bound>) fails { mcp.Error, redweft.Diagnostic } {
     let entries: Vec<mcp.Tool> = []
+    let bindings = Map.new<str, Bound>()
     for action in visible.actions {
-        if !supports(action) {
-            fail redweft.Diagnostic { code: "unsupported_tool", message: "Check the adapter for ${action.id}." }
-        }
+        bindings.insert(action.id.clone(), bind(visible, action.id)?)
         let tool = redweft.mcp.tool(action)?
         entries.push(tool.with_annotations(mcp.Tool.Annotations {
             read_only_hint: .Some(action.id == "issues.list"),
@@ -45,7 +35,7 @@ priv fn tools(visible: redweft.Catalog) -> mcp.Catalog fails { mcp.Error, redwef
             open_world_hint: .Some(false),
         }))
     }
-    mcp.Catalog.new(tools: entries)?
+    (mcp.Catalog.new(tools: entries)?, bindings)
 }
 
 // Tracker operations return only public JSON problems. Preserve the same safe code and field.
@@ -55,44 +45,42 @@ priv fn problem(error: http.Answered) -> mcp.Tool.Result fails { mcp.Error } {
     mcp.Tool.Result { status: .Error, content: [.Text(text)], structured: .Some(body) }
 }
 
-priv fn invoke(role: tracker.Role, request: redweft.mcp.Invocation) -> mcp.Tool.Result
+priv fn invoke(role: tracker.Role, binding: Bound, call: mcp.Tool.Call) -> mcp.Tool.Result
     needs { tracker.Store } fails { mcp.Error, redweft.Diagnostic } {
-    let action = request.action
-    if action.id == "issues.create" {
-        let input = request.decode_body<tracker.CreateIssue>()?
-        let created = try { tracker.create_issue(role, input)? }
-            catch { error => return problem(error)? }
-        return mcp.Tool.Result.structured(created)?
+    match binding {
+        .List(list) => {
+            let state = list.decode(call)?
+            let issues = try { tracker.list_issues(role, state)? }
+                catch { error => return problem(error)? }
+            mcp.Tool.Result.structured(Listed { issues })?
+        },
+        .Create(create) => {
+            let input = create.decode(call)?
+            let created = try { tracker.create_issue(role, input)? }
+                catch { error => return problem(error)? }
+            mcp.Tool.Result.structured(created)?
+        },
+        .Edit(edit) => {
+            let (id, input) = edit.decode(call)?
+            let edited = try { tracker.edit_issue(role, id, input)? }
+                catch { error => return problem(error)? }
+            mcp.Tool.Result.structured(edited)?
+        },
+        .Close(close) => {
+            let id = close.decode(call)?
+            let closed = try { tracker.close_issue(role, id)? }
+                catch { error => return problem(error)? }
+            mcp.Tool.Result.structured(closed)?
+        },
     }
-    let parameter = action.arguments.find({ arg => arg.location != "body" }) ??
-        fail redweft.Diagnostic { code: "invalid_arguments", message: "Missing route parameter." }
-    let arg = request.arguments.get_cloned(parameter.name)
-    if action.id == "issues.edit" && arg is .Some(id) {
-        let input = request.decode_body<tracker.EditIssue>()?
-        let edited = try { tracker.edit_issue(role, id, input)? }
-            catch { error => return problem(error)? }
-        return mcp.Tool.Result.structured(edited)?
-    }
-    if action.id == "issues.list" {
-        let issues = try { tracker.list_issues(role, arg)? }
-            catch { error => return problem(error)? }
-        return mcp.Tool.Result.structured(Listed { issues })?
-    }
-    if action.id == "issues.close" && arg is .Some(id) {
-        let closed = try { tracker.close_issue(role, id)? }
-            catch { error => return problem(error)? }
-        return mcp.Tool.Result.structured(closed)?
-    }
-    mcp.Tool.Result.error("Unknown operation.")
 }
 
-priv fn dispatch(mut session: mcp.Session, visible: redweft.Catalog, role: tracker.Role, call: mcp.Tool.Call)
+priv fn dispatch(mut session: mcp.Session, bindings: Map<str, Bound>, role: tracker.Role, call: mcp.Tool.Call)
     -> mcp.ReplyStatus needs { tracker.Store } {
-    let request = try { redweft.mcp.decode(visible, call)? } catch {
-        error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
-    }
-    let result = try { invoke(role, request)? } catch {
-        redweft.Diagnostic { .. } => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Check the issue fields.")),
+    let binding = bindings.get(call.name) ??
+        return session.reply_error(call.id, jsonrpc.RpcError.invalid_params("Unknown operation."))
+    let result = try { invoke(role, binding, call)? } catch {
+        redweft.Diagnostic { message, .. } => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(message)),
         mcp.Error { .. } => return session.reply_error(call.id, jsonrpc.RpcError.internal_error("Could not encode the result.")),
     }
     session.reply_tool(call.id, move result)
@@ -100,12 +88,12 @@ priv fn dispatch(mut session: mcp.Session, visible: redweft.Catalog, role: track
 
 priv fn serve(role: tracker.Role) -> u8 needs { std.sys.Stdio, tracker.Store }
     fails { redweft.Diagnostic, mcp.Error, mcp.stdio.Error } {
-    let visible = tracker.catalog(role)?
-    let session = mcp.Session.new(mcp.Session.Config.new("tracker", "1"), tools(visible)?)?
+    let (catalog, bindings) = tools(tracker.catalog(role)?)?
+    let session = mcp.Session.new(mcp.Session.Config.new("tracker", "1"), move catalog)?
     let runner = mcp.stdio.Runner.new()
     while runner.next(mut session)? is .Some(event) {
         if event is .CallTool(call) {
-            let _ = dispatch(mut session, visible, role, call)
+            let _ = dispatch(mut session, bindings, role, call)
         }
     }
     if runner.stop_reason() is .BrokenPipe {
