@@ -61,6 +61,12 @@ test "query checks preserve required values and the explicit HEAD policy" {
         assert http.call(.Get, "/summary?limit=2&more=true").status == 400
         assert http.call(.Head, "/summary?more=true").status == 204
     }
+    let head = filter_api().query_checks(["filterroutes.metadata"])?
+    provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(head) } {
+        assert http.call(.Get, "/summary?limit=2&more=true").status == 200
+        assert http.call(.Head, "/summary").status == 204
+        assert http.call(.Head, "/summary?limit=2").status == 400
+    }
 }
 
 test "query checks reject stale selections" {
