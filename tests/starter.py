@@ -77,6 +77,8 @@ def verify(root):
             assert cli("verify", check["name"])["result"] == [check]
             assert cli("examples", "--operation", item["operation"])["result"] == [item]
             assert cli("verify", "--operation", item["operation"])["result"] == [check]
+            scoped = cli("verify", "--all", "--operation", item["operation"])
+            assert scoped == {"version": 1, "result": {"examples": [check], "scenarios": []}}
         assert cli("verify", "--operation", "greetings.icon", code=1)["error"]["code"] == "no_examples"
         assert cli("verify", "missing", code=2)["error"]["code"] == "unknown_example"
         assert cli("example", "hello")["result"]["body"] == "Hello, Ada & Lin!"
@@ -137,6 +139,8 @@ def verify(root):
         else:
             assert error["expectation"] == expectation
         assert error["next_args"] == ["example", name, "--json"]
+        scoped = cli("verify", "--all", "--operation", f"greetings.{name}", code=1)
+        assert scoped["error"] == error
         if first:
             assert cli("verify", "--all", code=1)["error"] == error
         assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual

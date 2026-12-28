@@ -1,6 +1,6 @@
 # Test a POST form without a server
 
-Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.20 or later. Keep the manifest, lock file and `src/main.blood`. You’ll add a second executable that renders a form and previews a greeting in memory. Both routes stay out of the public catalog.
+Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.21 or later. Keep the manifest, lock file and `src/main.blood`. You’ll add a second executable that renders a form and previews a greeting in memory. Both routes stay out of the public catalog.
 
 ## Connect the form to its handler
 
@@ -71,32 +71,29 @@ priv fn request(method: http.Method, target: str) -> http.Response {
     send(method, target, "", "")
 }
 
-priv fn sample(method: http.Method, target: str) -> http.Response {
-    let guest = Guest { display_name: "Ada & Sam", formal: .None }
-    send(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(guest))
-}
-
 priv fn welcomed(reply: http.Response) -> bool {
     let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
     body == "Welcome, Ada & Sam!"
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } {
-    let example = redweft.Example {
+priv fn app() -> redweft.Cli {
+    let guest = Guest { display_name: "Ada & Sam", formal: .None }
+    let example = redweft.ScenarioStep {
         name: "guests", operation: "invitations.preview",
-        target: Invitations.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
-    }
-    provide { std.sys.Host } {
-        redweft.Cli {
-            api: api(), fixture: .Some(request), body_fixture: .Some(send), examples: [example],
-        }.run()?
+        target: Invitations.Http.Url {}.preview(), check: .Some(welcomed),
+    }.with_form(guest)
+    redweft.Cli {
+        api: api(), fixture: .Some(request), body_fixture: .Some(send),
+        request_examples: [example],
     }
 }
 
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } { app().run()? }
+}
+
 test "the ampersand stays in the guest name" {
-    let reply = sample(.Post, Invitations.Http.Url {}.preview())
-    assert reply.status == 200
-    assert welcomed(reply)
+    assert app().execute(["verify", "guests"]).exit == 0
 }
 ```
 
@@ -116,7 +113,7 @@ blood build greet.forms.main --frozen -o ./forms
 ./forms verify guests --json
 ```
 
-The GET prints a form with `action="/preview"` and `name="display-name"`. Inspection shows that `display-name` is required and `formal` is optional. The example uses `http.format_query` to encode the ampersand and omit the unchecked box.
+The GET prints a form with `action="/preview"` and `name="display-name"`. Inspection shows that `display-name` is required and `formal` is optional. [`with_form`](cli.md#reuse-a-request-in-an-example) sets the form media type and calls `http.format_query` to encode the ampersand and omit the unchecked box.
 
 `example guests` shows status 200 and the body `"Welcome, Ada & Sam!"`. The final command checks both values. If the ampersand splits the name into two fields, the check fails even if the handler returns 200.
 
