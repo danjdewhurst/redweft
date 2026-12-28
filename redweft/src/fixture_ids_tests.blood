@@ -1,0 +1,73 @@
+namespace redweft
+
+priv fn id_example(check: Expectation) -> Cli {
+    Cli {
+        api: sample([get("show", "/text")]),
+        examples: [Example {
+            name: "read", operation: "tasks.show", target: "/text?sample=private",
+            fixture: private_reply, expectations: [check.clone()],
+        }],
+    }
+}
+
+priv fn no_rows(reply: http.Response) -> Option<FixtureIds> {
+    if !has_sample(reply) { return .None }
+    .Some(FixtureIds { expected: [2], observed: [] })
+}
+
+test "empty fixture IDs appear as an empty list without the response" {
+    let cli = id_example(Expectation { name: "rows", check: reject_response, fixture_ids: .Some(no_rows) })
+    let result = cli.execute(["verify", "--all", "--json"])
+    assert result.exit == 1 && result.stderr.is_empty() && !result.stdout.contains("private")
+    let error = std.json.Value.parse(result.stdout)?.get("error")?
+    assert error.get("expected_ids")? == std.json.Value.parse("[2]")?
+    assert error.get("observed_ids")? == std.json.Value.parse("[]")?
+    assert error.get("observed_count")?.as_u64() == .Some(0)
+    assert !result.stdout.contains("ids_truncated")
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("Expected IDs [2]. Observed IDs [].")
+    assert cli.execute(["verify", "read"]).stderr == "unexpected_response  $message"
+}
+
+priv fn limit_ids(extra_expected: bool, extra_observed: bool) -> Option<FixtureIds> {
+    let expected: Vec<i64> = [-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let observed = expected.clone()
+    if extra_expected { expected.push(99177) }
+    if extra_observed { observed.push(99178) }
+    .Some(FixtureIds { expected, observed })
+}
+
+test "fixture IDs are bounded without truncating the count" {
+    let cases: Vec<(fn(http.Response) -> Option<FixtureIds>, u64, bool)> = [
+        ({ _reply => limit_ids(false, false) }, 16, false),
+        ({ _reply => limit_ids(true, false) }, 16, true),
+        ({ _reply => limit_ids(false, true) }, 17, true),
+        ({ _reply => limit_ids(true, true) }, 17, true),
+    ]
+    let prefix = std.json.Value.parse("[-1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]")?
+    for (report, count, truncated) in cases {
+        let cli = id_example(Expectation { name: "rows", check: reject_response, fixture_ids: .Some(report) })
+        let result = cli.execute(["verify", "--json"])
+        assert result.exit == 1 && !result.stdout.contains("99177") && !result.stdout.contains("99178")
+        let error = std.json.Value.parse(result.stdout)?.get("error")?
+        assert error.get("expected_ids")? == prefix && error.get("observed_ids")? == prefix
+        assert error.get("observed_count")?.as_u64() == .Some(count)
+        if truncated {
+            assert error.get("ids_truncated")?.as_bool() == .Some(true)
+        } else {
+            assert !result.stdout.contains("ids_truncated")
+        }
+        assert cli.execute(["verify"]).stderr.contains("Showing up to 16 IDs per list.") == truncated
+    }
+}
+
+test "unavailable fixture IDs leave the ordinary failure unchanged" {
+    let basic = Expectation { name: "rows", check: reject_response }
+    let hidden = Expectation { fixture_ids: .Some({ _reply => .None }), ..basic.clone() }
+    let commands: Vec<Vec<str>> = [["verify"], ["verify", "--json"]]
+    for args in commands {
+        let before = id_example(basic).execute(args)
+        let after = id_example(hidden).execute(args)
+        assert after.exit == 1 && after.stdout == before.stdout && after.stderr == before.stderr
+    }
+}

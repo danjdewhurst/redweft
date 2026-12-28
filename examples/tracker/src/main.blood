@@ -47,12 +47,14 @@ priv fn only_closed_issues(reply: http.Response) -> bool {
     redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "closed" } }
 }
 
-priv fn issue_two_only(reply: http.Response) -> bool {
-    redweft.check_json<Vec<Issue>>(reply) { rows => rows.len() == 1 && rows[0].id == 2 }
+priv fn closed_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
+    .Some(redweft.FixtureIds { expected: [2], observed: rows.map { row => row.id } })
 }
 
-priv fn issue_count(reply: http.Response) -> Option<u64> {
-    redweft.json_count<Issue>(reply)
+priv fn issue_two_only(reply: http.Response) -> bool {
+    let ids = closed_ids(reply) ?? return false
+    ids.expected == ids.observed
 }
 
 priv fn invalid_state(reply: http.Response) -> bool {
@@ -90,10 +92,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     target: Issues.Http.Url {}.list(.Some("closed")),
                     expectations: [
                         redweft.Expectation {
-                            name: "only-closed-issues", check: only_closed_issues, observed_count: .Some(issue_count),
+                            name: "only-closed-issues", check: only_closed_issues, fixture_ids: .Some(closed_ids),
                         },
                         redweft.Expectation {
-                            name: "issue-2-only", check: issue_two_only, observed_count: .Some(issue_count),
+                            name: "issue-2-only", check: issue_two_only, fixture_ids: .Some(closed_ids),
                         },
                     ],
                 },

@@ -977,6 +977,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             "code": "unexpected_response", "message": error["message"],
             "name": "closed-only", "operation": "issues.list", "status": 200, "expected_status": 200,
             "expectation": "only-closed-issues", "observed_count": 2,
+            "expected_ids": [2], "observed_ids": [1, 2],
             "next_args": ["example", "closed-only", "--json"],
         })
         rerun = self.invoke(*error["next_args"])
@@ -985,7 +986,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
         failed = self.invoke("verify", "closed-only", exit_code=1)
         self.assertEqual(failed.stdout, "")
         self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
-        for value in ("example closed-only", "issues.list", "200", "only-closed-issues", "2 items"):
+        for value in ("example closed-only", "issues.list", "200", "only-closed-issues", "2 items",
+                      "Expected IDs [2]", "Observed IDs [1,2]"):
             self.assertIn(value, failed.stderr)
         for private in ("redweft", str(self.binary), "/issues", "state=closed", "Fix keyboard navigation", "Update the handbook"):
             self.assertNotIn(private, failed.stderr + json.dumps(error))
@@ -996,10 +998,21 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
         self.assertEqual(self.document("example", "closed-only")["body"], [])
         empty = self.document("verify", "closed-only", exit_code=1)
-        self.assertEqual(empty, dict(error, expectation="issue-2-only", observed_count=0, message=empty["message"]))
+        self.assertEqual(empty, dict(error, expectation="issue-2-only", observed_count=0,
+                                     observed_ids=[], message=empty["message"]))
         self.assertIn("0 items", empty["message"])
         self.assertIn("issue-2-only", empty["message"])
         self.assertNotIn("only-closed-issues", empty["message"])
+
+        # The count and state are correct, but the single row has the wrong ID.
+        fixture = 'Issue { id: 2, title: "Update the handbook", state: "closed" }'
+        self.assertEqual(original.count(fixture), 1)
+        source.write_text(original.replace(fixture, fixture.replace("id: 2", "id: 7")))
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        wrong = self.document("verify", "closed-only", exit_code=1)
+        self.assertEqual(wrong, dict(empty, observed_count=1, observed_ids=[7], message=wrong["message"]))
+        self.assertIn("Expected IDs [2]. Observed IDs [7].", wrong["message"])
+        self.assertNotIn("Update the handbook", json.dumps(wrong))
 
     def assert_invalid_call(self, args, code, position, private, next_args):
         error = self.document(*args, exit_code=1)
