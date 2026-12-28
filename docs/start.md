@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.23](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.23) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.25](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.25) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 For a ready-made application with a browser form and a CLI, [copy the starter](../starter/README.md).
 
@@ -18,7 +18,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.23", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.25", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -124,6 +124,8 @@ Check `version` and `source.tag` in the package information. The tag should be t
 `match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter.
 
 Run [`locate`](cli.md#locate-a-layer-in-the-current-checkout) from the project root. It finds `greet.Handlers` in `src/main.blood`. After an edit, rebuild and pass the arguments in `result.verify_args` to `./greet` to check the operation. To read the layer in the terminal, run `blood show greet.Handlers`.
+
+Look for `hello` in `result.checks.examples`. The `result.checks.scenarios` list is empty. Run `./greet routes --unchecked --json` to [find routes without checks](cli.md#find-routes-without-checks). Here the only route has an example, so `result` is an empty array.
 
 `run_in_project()` uses the process provider in `std.sys.Host` to run `blood map` offline for `locate`. If you only need the other commands, use `run()` without the process provider.
 

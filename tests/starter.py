@@ -60,6 +60,9 @@ def verify(root):
         assert route == cli("inspect", "greetings.hello")["result"]
         assert route["handler"] == "greet.Handlers" and route["path"] == path
         assert cli("match", "GET", missing, code=2)["error"]["code"] == "unknown_route"
+        icon = cli("inspect", "greetings.icon")["result"]
+        assert cli("routes", "--unchecked") == {"version": 1, "result": [icon]}
+        assert cli("locate", "--operation", icon["id"])["result"]["checks"] == {"examples": [], "scenarios": []}
 
         field, = cli("match", "GET", "/")["result"]["inputs"]
         assert field["name"] == key and field.get("parameter", key) == "name"
@@ -72,6 +75,7 @@ def verify(root):
         expected = {
             "operation": route,
             "file": "src/main.blood",
+            "checks": {"examples": ["hello"], "scenarios": []},
             "verify_args": ["verify", "--all", "--operation", "greetings.hello", "--json"],
         }
         assert location == {"version": 1, "result": expected}
