@@ -23,7 +23,7 @@ Blood checks the capabilities of the whole dependency chain, including Redweftâ€
 
 ## 2. Connect the handler
 
-Keep `src/main.blood`. Save the following as `src/agent.blood`. The [typed binding](actions.md#bind-a-typed-tool) checks that the route takes one required text query parameter. It uses the current public name for both discovery and calls. If the input shape changes, startup fails with `unsupported_tool`.
+Keep `src/main.blood`. Save the following as `src/agent.blood`. The [typed binding](actions.md#bind-a-typed-tool) checks that the route takes one required text query parameter. It uses the current public name for both discovery and calls. Moving the name from the query into the path stops startup with `unsupported_tool`.
 
 ```blood
 namespace greet.agent

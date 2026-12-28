@@ -334,8 +334,9 @@ def verify(root):
     renamed_sample = sample.replace('"name":"Ada"', '"display-name":"Ada"')
     check_session(run, renamed_sample, "display-name", {"name": "Ada"})
 
-    # A different HTTP method no longer matches the typed binding.
-    (project / "src/main.blood").write_text(source.replace("@http.get(", "@http.post("))
+    # This is still a valid public route, but the binding expects a query parameter.
+    path_input = source.replace('path: "/hello"', 'path: "/hello/{name}"')
+    (project / "src/main.blood").write_text(path_input)
     run(["blood", "build", "greet.agent.main", "--dev", "--frozen", "-o", "./greet-agent"])
     assert not run(["./greet-agent"], stdin=sample, exit_code=1, expected_stderr="unsupported_tool  ")
     assert (project / "package.lock").read_bytes() == updated
