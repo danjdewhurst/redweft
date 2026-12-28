@@ -10,6 +10,8 @@ pub struct Api {
     pub mounts: Vec<Mount> = [],
     /// Optional record fields from Service.json_bodies() on the same service.
     pub json_bodies: Vec<JsonBody> = [],
+    /// Optional local field names from Service.form_bodies().
+    pub form_bodies: Vec<FormBody> = [],
 }
 
 @derive(std.Json)
@@ -21,7 +23,7 @@ pub struct Input {
     pub required: bool,
     /// Blood parameter when its name differs from the HTTP name.
     @std.Json(omit_empty: true) pub parameter: Option<str> = .None,
-    /// Present only for a body described by JsonBodies.
+    /// Present only for a body described by JsonBodies or FormBodies.
     @std.Json(omit_empty: true) pub fields: Vec<JsonField> = [],
 }
 
@@ -138,9 +140,14 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
         })
     }
     for body in api.json_bodies {
-        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body)
-        if owners.contains(row) { fail invalid_body(body) }
-        bind_body(body, api.contract.endpoints[row], mut routes[row])?
+        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body.operation, body.parameter, "json")
+        if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "json") }
+        bind_body(api.contract.endpoints[row], mut routes[row], .Body, body.parameter, body.record, body.fields)?
+    }
+    for body in api.form_bodies {
+        let row = ids.get_cloned(body.operation) ?? fail invalid_body(body.operation, body.parameter, "form")
+        if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "form") }
+        bind_body(api.contract.endpoints[row], mut routes[row], .Form, body.parameter, body.record, body.fields)?
     }
     (router, routes)
 }

@@ -1,0 +1,146 @@
+namespace redweft
+
+@derive(http.Query, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Submission {
+    @http.Query(name: "ticket")
+    @std.Json(rename: "request-id")
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(http.Api, FormBodies, JsonBodies)
+priv service Submissions {
+    @http.post(path: "/submit")
+    @http.form(input)
+    fn submit(input: Submission) -> str
+
+    @http.post(path: "/api", public: true)
+    @http.body(input)
+    fn create(input: Submission) -> str
+
+    @http.post(path: "/public-form", public: true)
+    @http.form(input)
+    fn publish(input: Submission) -> str
+}
+
+priv layer SubmissionHandlers: Submissions {
+    fn submit(input: Submission) -> str { "${input.request_id}/${input.title}" }
+    fn create(input: Submission) -> str { "${input.request_id}/${input.title}" }
+    fn publish(input: Submission) -> str { input.title.clone() }
+}
+
+priv fn submissions() -> Api {
+    Api {
+        contract: Submissions.Http.contract(), handler: "redweft.SubmissionHandlers",
+        form_bodies: Submissions.form_bodies(), json_bodies: Submissions.json_bodies(),
+    }
+}
+
+priv fn post_form(body: str, media: str = "application/x-www-form-urlencoded") -> http.Response {
+    provide { SubmissionHandlers, Submissions.Http.App } {
+        http.call(.Post, "/submit", "Content-Type: $media", body)
+    }
+}
+
+test "form and JSON names follow separate decoders on the same record" {
+    let api = submissions()
+    let key = api.form_name("submissions.submit", "request_id")?
+    assert key == "ticket"
+    assert api.form_name("submissions.submit", "title")? == "title"
+    assert api.json_name("submissions.create", "request_id")? == "request-id"
+    assert (try api.form_name("submissions.create", "request_id")) is .Err
+    assert (try api.json_name("submissions.submit", "request_id")) is .Err
+    assert (try api.form_name("submissions.submit", "missing")) is .Err
+    let response = post_form("$key=k&title=New+issue")
+    assert response.status == 200 && std.text.from_utf8_slice(response.body.as_bytes())? == "k/New issue"
+    assert post_form("request_id=k&title=A").status == 400
+    assert post_form("request-id=k&title=A").status == 400
+    assert post_form("$key=k&title=A&title=B").status == 400
+    // Describing a form does not change Blood's decoder or media type checks.
+    assert post_form("$key=k&title=A&extra=B").status == 200
+    assert post_form("$key=k&title=A", "text/plain").status == 200
+    let created = provide { SubmissionHandlers, Submissions.Http.App } {
+        http.call(.Post, "/api", "Content-Type: application/json", r#"{"request-id":"k","title":"A"}"#)
+    }
+    assert created.status == 200 && std.text.from_utf8_slice(created.body.as_bytes())? == "k/A"
+}
+
+test "form inspection exposes renamed fields only locally" {
+    let api = submissions()
+    let input = api.lookup(.Post, "/submit")?.inputs[0]
+    assert input.location == "form" && input.type_name == "Submission" && input.fields.len() == 2
+    let .Err(hidden) = try api.catalog(["submissions.submit"]) else { fail std.NotFound {} }
+    assert hidden.code == "unpublished_action"
+    let catalog = api.catalog(["submissions.create"])?
+    assert catalog.actions[0].arguments[0].name == "request-id"
+    let cli = Cli { api }
+    let human = cli.execute(["inspect", "submissions.submit"])
+    assert human.exit == 0 && human.stdout.contains("field  ticket  str  required  member request_id")
+    let result = cli.execute(["match", "POST", "/submit", "--json"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    let field = std.json.Value.parse(result.stdout)?.get("result")?.get("inputs")?.at(0)?.get("fields")?.at(0)?
+    assert field.get("member")?.as_str() == .Some("request_id")
+    assert field.get("name")?.as_str() == .Some("ticket")
+}
+
+test "local form inspection never grants publication or hides other actions" {
+    let api = submissions()
+    let basic = Api { form_bodies: [], ..api.clone() }
+    assert !std.json.encode(basic.lookup(.Post, "/submit")?).contains("\"fields\"")
+    assert (try basic.form_name("submissions.submit", "title")) is .Err
+    let .Err(unsupported) = try basic.catalog(["submissions.publish"]) else { fail std.NotFound {} }
+    assert unsupported.code == "unsupported_input"
+    assert api.form_name("submissions.publish", "request_id")? == "ticket"
+    assert api.catalog([])?.actions.is_empty()
+    let allowed = api.catalog(["submissions.create"])?
+    assert allowed.actions.len() == 1 && allowed.actions[0].id == "submissions.create"
+    let .Err(blocked) = try api.catalog(["submissions.publish"]) else { fail std.NotFound {} }
+    assert blocked.code == "unsupported_input" && blocked.message.contains("submissions.publish accepts a form")
+}
+
+test "a body binding for a mounted form fails explicitly" {
+    let api = submissions()
+    api.mounts.push(Mount {
+        contract: http.ApiContract { name: "Submissions", endpoints: [api.contract.endpoints[0].clone()] },
+        handler: "redweft.SubmissionHandlers", at: { path => path.clone() },
+    })
+    let .Err(mounted) = try api.routes() else { fail std.NotFound {} }
+    assert mounted.code == "invalid_form_body"
+}
+
+test "invalid form bindings fail before inspection or grant selection" {
+    let entry = Submissions.form_bodies()[0].clone()
+    let field = entry.fields[0].clone()
+    let variants: Vec<Vec<FormBody>> = [
+        [FormBody { operation: "submissions.removed", ..entry.clone() }],
+        [FormBody { operation: "submissions.create", ..entry.clone() }],
+        [FormBody { parameter: "old", ..entry.clone() }],
+        [FormBody { record: "Old", ..entry.clone() }],
+        [FormBody { fields: [], ..entry.clone() }],
+        [FormBody { fields: [JsonField { name: "", ..field.clone() }], ..entry.clone() }],
+        [FormBody { fields: [JsonField { type_name: "u64", ..field.clone() }], ..entry.clone() }],
+        [FormBody { fields: [JsonField { required: false, ..field.clone() }], ..entry.clone() }],
+        [FormBody { fields: [field.clone(), JsonField { member: "other", ..field.clone() }], ..entry.clone() }],
+        [FormBody { fields: [field.clone(), JsonField { name: "other", ..field.clone() }], ..entry.clone() }],
+        [entry.clone(), entry.clone()],
+    ]
+    for bodies in variants {
+        let api = Api { form_bodies: bodies.clone(), ..submissions() }
+        let .Err(error) = try api.form_name("submissions.submit", "request_id") else { fail std.NotFound {} }
+        assert error.code == "invalid_form_body"
+        let .Err(empty) = try api.catalog([]) else { fail std.NotFound {} }
+        let .Err(other) = try api.catalog(["submissions.create"]) else { fail std.NotFound {} }
+        assert empty.code == "invalid_form_body" && other.code == "invalid_form_body"
+        let result = (Cli { api }).execute(["routes", "--json"])
+        assert result.exit == 1 && result.stderr.is_empty()
+        assert std.json.Value.parse(result.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_form_body")
+    }
+    let api = submissions()
+    let param = api.contract.endpoints[0].params[0].clone()
+    for location in [http.ParamIn.Form, http.ParamIn.Body, http.ParamIn.RawBody] {
+        let mixed = api.clone()
+        mixed.contract.endpoints[0].params.push(http.ParamContract { location, ..param.clone() })
+        assert (try mixed.routes()) is .Err
+    }
+}
