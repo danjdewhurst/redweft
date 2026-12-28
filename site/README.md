@@ -21,7 +21,7 @@ GitHub CLI. Run these commands from the repository root on Linux.
 
 ```sh
 git fetch origin --tags
-blood pkg fetch --frozen
+blood pkg fetch
 blood test --frozen sitegen
 blood build sitegen.main --dev --frozen -o ./build/sitegen
 ./build/sitegen
