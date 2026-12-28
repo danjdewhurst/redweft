@@ -664,7 +664,7 @@ When a create request assigns an ID, use that ID to edit the new record. Build t
 | `reopen` | The ID from the edit response opens the editor. The text field and hidden comparison field both contain `Add state filters`. |
 | `read` | The original issues are unchanged. The only new issue is open and has the saved title and the ID from both receipts. |
 
-Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/cli.py) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
+Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
 
 In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
