@@ -193,7 +193,21 @@ For a negative example, set `expected_status: .Some(400)`. Use a status from 100
 
 A check sees the response. For a write, test the resulting state separately. The [tracker storage tests](../examples/tracker/src/sqlite_tests.blood) check saved rows after an interruption and retry.
 
-With no name, `verify` runs examples in declaration order. It stops at the first mismatch and exits 1. Suppose the filter starts returning both issues. The error identifies `closed-only`, gives code `unexpected_response` and reports HTTP 200. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
+By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Suppose the filter starts returning both issues. The error identifies `closed-only`, gives code `unexpected_response` and reports HTTP 200. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
+
+### Check one operation
+
+After changing a handler, use the `id` from `match` to find and run its checks. Packages through alpha.11 lack `--operation`.
+
+```sh
+./build/redweft match GET '/issues?state=closed' --json
+./build/redweft examples --operation issues.list --json
+./build/redweft verify --operation issues.list
+```
+
+The tracker lists `closed-only` and `invalid-state` without calling a fixture. The last command checks both responses in that order. It expects HTTP 200 and 400. It skips the create, submit and close fixtures. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
+
+Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1.
 
 ## Output contract
 
@@ -205,9 +219,10 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
-| `examples` | Array of `name` and `operation` pairs in declaration order. |
+| `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |
 | `example NAME` | Same HTTP result as `request`. |
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
+| `verify --operation ID` | Same array for the selected operation. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.

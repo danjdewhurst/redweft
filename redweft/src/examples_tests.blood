@@ -30,6 +30,50 @@ test "examples list only names and IDs and dispatch just the selected POST" {
     assert result.get("body")?.as_str() == .Some("demo/First")
 }
 
+test "operation selection lists and verifies only matching examples in declaration order" {
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [
+            Example { name: "save", operation: "notes.add", target: "/notes?source=sample", fixture: add_note },
+            unused_example("other", "notes.edit", "/notes/1"),
+            Example { name: "again", operation: "notes.add", target: "/notes?source=sample", fixture: add_note },
+        ],
+    }
+    assert cli.execute(["examples", "--operation", "notes.edit"]).stdout == "other  notes.edit\n"
+    assert cli.execute(["examples", "--operation", "notes.add"]).stdout == "save  notes.add\nagain  notes.add\n"
+    let result = cli.execute(["verify", "--operation", "notes.add"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    assert result.stdout == "save  notes.add  HTTP 201  status only\nagain  notes.add  HTTP 201  status only\n"
+}
+
+test "operation selection distinguishes unknown IDs from known operations with no examples" {
+    let cli = Cli { api: notes(), examples: [unused_example("other", "notes.edit", "/notes/1")] }
+    for command in ["examples", "verify"] {
+        let unknown = cli.execute([command.clone(), "--operation", "--json", "notes.ADD"])
+        assert unknown.exit == 2 && unknown.stderr.is_empty() && !unknown.stdout.contains("notes.ADD")
+        let error = std.json.Value.parse(unknown.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some("unknown_operation")
+        assert error.get("next_args")? == std.json.Value.parse(r#"["routes","--json"]"#)?
+    }
+    let empty = cli.execute(["examples", "--operation", "notes.add", "--json"])
+    assert empty.exit == 0 && std.json.Value.parse(empty.stdout)?.get("result")? == std.json.Value.parse("[]")?
+    let missing = cli.execute(["verify", "--operation", "notes.add"])
+    assert missing.exit == 1 && missing.stdout.is_empty() && missing.stderr.contains("no_examples")
+}
+
+test "operation selection requires an ID and excludes a positional name" {
+    let cli = Cli { api: notes(), examples: [unused_example("save", "notes.add", "/notes")] }
+    let invalid: Vec<Vec<str>> = [
+        ["examples", "--operation"], ["verify", "--operation"],
+        ["verify", "save", "--operation", "notes.add"], ["verify", "--operation", "notes.add", "save"],
+        ["example", "--operation", "notes.add"], ["verify", "--operation", "--operation"],
+    ]
+    for args in invalid {
+        let bad = cli.execute(args)
+        assert bad.exit == 2 && bad.stdout.is_empty() && bad.stderr.contains("usage")
+    }
+}
+
 test "example selection is explicit and never falls back to request" {
     let cli = Cli { api: notes(), fixture: .Some(forbidden_fixture) }
     assert std.json.Value.parse(cli.execute(["examples", "--json"]).stdout)?.get("result")? == std.json.Value.parse("[]")?
@@ -117,6 +161,7 @@ test "verify stops at the first wrong status without checking a body or running 
     let human = cli.execute(["verify"])
     assert human.exit == 1 && human.stdout.is_empty()
     let result = cli.execute(["verify", "read", "--json"])
+    assert cli.execute(["verify", "--operation", "tasks.show", "--json"]).stdout == result.stdout
     assert result.exit == 1 && result.stderr.is_empty()
     let error = std.json.Value.parse(result.stdout)?.get("error")?
     assert error.get("code")?.as_str() == .Some("unexpected_status")
@@ -142,6 +187,8 @@ test "invalid example statuses are refused before dispatch" {
         let bad = cli.execute(["verify", "first", "--json"])
         assert bad.exit == 1 && bad.stderr.is_empty()
         assert bad.stdout.contains("invalid_example") && bad.stdout.contains("example 2")
+        assert cli.execute(["verify", "--operation", "notes.add", "--json"]).stdout == bad.stdout
+        assert cli.execute(["examples", "--operation", "notes.add", "--json"]).stdout == bad.stdout
         let manual = Cli {
             api: sample([http.EndpointContract { status, ..get("show", "/text") }]),
             examples: [unused_example("read", "tasks.show", "/text")],

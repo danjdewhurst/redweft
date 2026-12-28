@@ -36,7 +36,7 @@ In the [filter repair experiment](experiments/filter/README.md), eight sessions 
 
 [Command errors](docs/cli.md#follow-a-command-error) can now suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
 
-Next, start from a changed operation ID. Can a developer find and run all its examples without invoking unrelated fixtures?
+Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation). The tracker tests move the list to `/tickets` and run the same two checks by ID. The [fixture tests](redweft/src/examples_tests.blood) fail if verification calls an unrelated fixture.
 
 ## 5. Let agents use the application · local prototype implemented
 
