@@ -1,29 +1,10 @@
 namespace tracker
 
-// Request.header() returns only the first value. Reject a second Content-Type
-// instead of letting clients disagree on how to read the same body.
-priv fn has_media(req: http.Request, expected: str) -> bool {
-    let bytes = req.rx.view_of()
-    let lines = req.head.headers
-    let first = http.header_in(bytes, lines, "Content-Type") ?? return false
-    let end = first.off + first.len
-    let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
-    if (try http.header_in(bytes, rest, "Content-Type")) is .Ok(_) { return false }
-    let value = req.header("Content-Type") ?? return false
-    !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
-}
-
-priv fn record_input(endpoint: http.EndpointContract, location: str) -> Option<redweft.Input> {
-    let op = api().declared(endpoint.method, endpoint.path) ?? return .None
-    op.inputs.find({ p => p.location == location })
-}
-
-priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> http.Response {
-    // Only return field names from the route declaration. The decoder can
-    // include unknown keys and other caller-supplied data in its diagnostic.
+priv fn body_error(result: http.Response, body: redweft.RequestBody) -> http.Response {
+    // The decoder can include unknown keys or caller-supplied data. Only echo declared names.
     if (try std.json.decode_bytes<http.JsonBodyProblem>(result.body.as_bytes())) is .Ok(problem) &&
-        problem.field is .Some(field) && record_input(endpoint, "body") is .Some(input) {
-        for key in input.fields {
+        problem.field is .Some(field) {
+        for key in body.fields {
             if key.name == field {
                 return http.Response.json(422, redweft.Problem {
                     code: "invalid_body", field: key.name.clone(), message: "Supply this field once as a string.",
@@ -34,55 +15,39 @@ priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> ht
     http.Response.error_json(422, "invalid_body", "Supply the required fields once as strings.")
 }
 
-priv fn form_request(role: Role, mut req: http.Request, endpoint: http.EndpointContract) -> http.Response needs { http.App } {
-    if !has_media(req, "application/x-www-form-urlencoded") {
-        return notice(role, 415, "Send the issue from the browser form.")
+priv fn write_request(role: Role, mut req: http.Request, body: redweft.RequestBody) -> http.Response needs { http.App } {
+    let form = body.kind == .Form
+    if !can_edit(role) { return if form { board_error(role, 403) } else { denied().answer } }
+    if (try body.check(req)) is .Err(problem) {
+        return match problem {
+            .TooLarge => http.Response.status(413),
+            .UnsupportedMedia if form => notice(role, 415, "Send the issue from the browser form."),
+            .UnsupportedMedia => http.Response.error_json(415, "unsupported_media_type", "Use application/json."),
+            .InvalidForm => bad_form(role),
+            .WrongRoute => http.Response.status(500),
+        }
     }
-    // Blood requires each declared scalar exactly once but ignores extra keys.
-    // Count decoded pairs, then leave field decoding to the generated handler.
-    let input = record_input(endpoint, "form") ?? return board_error(role, 500)
-    if input.fields.is_empty() { return board_error(role, 500) }
-    let raw = std.bytes.to_str(req.body_bytes()) ?? return bad_form(role)
-    let pairs = http.parse_query_pairs(raw) ?? return bad_form(role)
-    if pairs.len() != input.fields.len() { return bad_form(role) }
     let result = http.App.handle(mut req)
-    if result.status == 400 && !result.content_type.starts_with("text/html") { return bad_form(role) }
+    if form && result.status == 400 && !result.content_type.starts_with("text/html") { return bad_form(role) }
+    if !form && result.status == 422 { return body_error(result, body) }
     result
 }
 
-priv fn write_request(role: Role, mut req: http.Request, endpoint: http.EndpointContract, form: bool) -> http.Response needs { http.App } {
-    if !can_edit(role) { return if form { board_error(role, 403) } else { denied().answer } }
-    // The live server applies this policy before dispatch. http.call does not.
-    let limit = endpoint.body_plan.effective_max_body(endpoint.max_body)
-    if limit is .Some(size) && req.body_bytes().len() > size { return http.Response.status(413) }
-    if form { return form_request(role, mut req, endpoint) }
-    if !has_media(req, "application/json") {
-        return http.Response.error_json(415, "unsupported_media_type", "Use application/json.")
-    }
-    let result = http.App.handle(mut req)
-    if result.status == 422 { return body_error(result, endpoint) }
-    result
+priv fn body_checks() -> Result<redweft.BodyChecks, redweft.Diagnostic> {
+    try api().body_checks()
 }
 
 /// Apply the same body checks to the tracker CLI and the local HTTP process.
 pub layer Requests(role: Role): http.App needs { http.App } {
-    let contract: http.ApiContract = Issues.Http.contract()
+    let prepared: Result<redweft.BodyChecks, redweft.Diagnostic> = body_checks()
 
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut builder)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if req.route_pattern() is .Some(pattern) {
-            for endpoint in contract.endpoints {
-                if endpoint.method != req.method() || endpoint.path != pattern { continue }
-                for p in endpoint.params {
-                    if p.location == .Body || p.location == .Form {
-                        return write_request(role, mut req, endpoint, p.location == .Form)
-                    }
-                }
-            }
-        }
+        let .Ok(checks) = prepared else { return http.Response.status(500) }
+        if checks.select(req) is .Some(body) { return write_request(role, mut req, body) }
         http.App.handle(mut req)
     }
 }
