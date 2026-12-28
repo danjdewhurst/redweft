@@ -225,7 +225,7 @@ test "verify response hint uses the failing declaration without running later fi
 test "formatting a verify mismatch never reruns the suggested fixture" {
     let item = unused_example("read", "tasks.show", "/private")
     for json in [true, false] {
-        let output = mismatch(item, 200, 500, json)
+        let output = failed_check(mismatch(item.name, item.operation, 200, 500, .None), json)
         assert output.exit == 1 && !output.stdout.contains("private") && !output.stderr.contains("private")
     }
 }

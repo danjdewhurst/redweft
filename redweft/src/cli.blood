@@ -26,7 +26,7 @@ priv struct ExampleInfo {
 }
 
 @derive(Copy)
-priv struct ExampleCall {
+priv struct CheckedCall {
     index: u64,
     method: http.Method,
     expected: u16,
@@ -39,6 +39,8 @@ pub struct Cli {
     pub examples: Vec<Example> = [],
     /// Separate opt-in for a method, local target, Content-Type header and UTF-8 body.
     pub body_fixture: Option<fn(http.Method, str, str, str) -> http.Response> = .None,
+    /// Supply a fresh provider scope for each complete sequence.
+    pub scenarios: Vec<Scenario> = [],
 }
 
 pub struct Output {
@@ -73,7 +75,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--json]\n  verify --scenario NAME [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -85,6 +87,7 @@ priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
         let next_args: Vec<str> = match code {
             "unknown_route" | "unknown_operation" => ["routes", "--json"],
             "unknown_example" => ["examples", "--json"],
+            "unknown_scenario" => ["scenarios", "--json"],
             _ => [],
         }
         let doc = ErrorDoc { error: CliError { code: code.clone(), message: message.clone(), next_args } }
@@ -153,44 +156,74 @@ priv fn register_name(mut names: Set<str>, name: str) -> bool {
     valid_name(name) && !name.starts_with("-") && names.insert(name.clone())
 }
 
+@derive(Copy)
+priv struct CheckRoute {
+    row: u64,
+    method: http.Method,
+    status: u16,
+}
+
+priv fn check_routes(api: Api, routes: Vec<Operation>) -> Map<str, CheckRoute> {
+    let rows = Map.new<str, CheckRoute>()
+    for row in 0..routes.len() {
+        rows.insert(routes[row].id.clone(), CheckRoute {
+            row, method: api.contract.endpoints[row].method, status: routes[row].status,
+        })
+    }
+    rows
+}
+
+priv struct InvalidCall { message: str }
+
+priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectations: Vec<Expectation>, location: str) fails { InvalidCall } {
+    if !register_name(mut names, name) {
+        fail InvalidCall { message: "Check the name and uniqueness of $location." }
+    }
+    if has_check && !expectations.is_empty() {
+        fail InvalidCall { message: "Use either check or expectations for $location." }
+    }
+    let labels = Set.new<str>()
+    for expectation in expectations {
+        if !register_name(mut labels, expectation.name) {
+            fail InvalidCall { message: "Check the names and uniqueness of expectations for $location." }
+        }
+    }
+}
+
+priv fn checked_call(router: http.Router, rows: Map<str, CheckRoute>, index: u64, operation: str, target: str,
+                     status: Option<u16>, location: str, verify_status: bool = true) -> CheckedCall fails { InvalidCall } {
+    let route = rows.get_cloned(operation) ??
+        fail InvalidCall { message: "Use the same executable with `routes` to check the operation ID of $location." }
+    let expected = status ?? route.status
+    if (verify_status || status is .Some) && (expected < 100 || expected > 599) {
+        fail InvalidCall { message: "Use an HTTP status from 100 to 599 for $location." }
+    }
+    if (try route_index(router, route.method, target)) is .Ok(found) && found == route.row {
+        return CheckedCall { index, method: route.method, expected }
+    }
+    fail InvalidCall { message: "Check the local target of $location against its operation." }
+}
+
 priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
-    let rows = Map.new<str, u64>()
-    for row in 0..routes.len() { rows.insert(routes[row].id.clone(), row) }
+    let rows = check_routes(cli.api, routes)
     let names = Set.new<str>()
     let by_operation = words.len() == 3
     let entries: Vec<ExampleInfo> = []
-    let selected: Vec<ExampleCall> = []
+    let selected: Vec<CheckedCall> = []
     for i in 0..cli.examples.len() {
         let item = cli.examples[i]
-        let position = i + 1
-        if !register_name(mut names, item.name) {
-            return failure(json, 1, "invalid_example", "Check the name and uniqueness of example $position.")
+        let location = "example ${i + 1}"
+        let call = try {
+            check_names(mut names, item.name, item.check is .Some, item.expectations, location)?
+            checked_call(router, rows, i, item.operation, item.target, item.expected_status, location, words[0] == "verify")?
+        } catch {
+            error => return failure(json, 1, "invalid_example", error.message),
         }
-        if item.check is .Some && !item.expectations.is_empty() {
-            return failure(json, 1, "invalid_example", "Use either check or expectations for example $position.")
-        }
-        let labels = Set.new<str>()
-        for expectation in item.expectations {
-            if !register_name(mut labels, expectation.name) {
-                return failure(json, 1, "invalid_example", "Check the names and uniqueness of expectations for example $position.")
-            }
-        }
-        let row = rows.get_cloned(item.operation) ??
-            return failure(json, 1, "invalid_example", "Use the same executable with `routes` to check the operation ID of example $position.")
-        let expected = item.expected_status ?? routes[row].status
-        if (words[0] == "verify" || item.expected_status is .Some) && (expected < 100 || expected > 599) {
-            return failure(json, 1, "invalid_example", "Use an HTTP status from 100 to 599 for example $position.")
-        }
-        let method = cli.api.contract.endpoints[row].method
-        if (try route_index(router, method, item.target)) is .Ok(found) && found == row {
-            if by_operation && item.operation != words[2] { continue }
-            if words[0] == "examples" {
-                entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
-            } else if words.len() != 2 || item.name == words[1] {
-                selected.push(ExampleCall { index: i, method, expected })
-            }
-        } else {
-            return failure(json, 1, "invalid_example", "Check the local target of example $position against its operation.")
+        if by_operation && item.operation != words[2] { continue }
+        if words[0] == "examples" {
+            entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
+        } else if words.len() != 2 || item.name == words[1] {
+            selected.push(call)
         }
     }
     // Delay dispatch until every declaration has passed validation.
@@ -240,9 +273,14 @@ priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
 }
 
 priv fn inspect_or_example(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
-    let scoped = words.len() == 3 && words[1] == "--operation" && words[2] != "--operation"
+    let selector = words.len() == 3 && words[2] != "--operation" && words[2] != "--scenario"
+    if (words.len() == 1 && words[0] == "scenarios") ||
+        (selector && words[0] == "verify" && words[1] == "--scenario") {
+        return scenarios(cli, router, routes, words, json)
+    }
+    let scoped = selector && words[1] == "--operation"
     if (words.len() == 2 && words[0] == "example") ||
-        (words.len() == 2 && words[0] == "verify" && words[1] != "--operation") ||
+        (words.len() == 2 && words[0] == "verify" && words[1] != "--operation" && words[1] != "--scenario") ||
         ((words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify")) {
         return examples(cli, router, routes, words, json)
     }

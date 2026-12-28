@@ -75,6 +75,10 @@ priv fn notes() -> Api {
     }
 }
 
+priv fn note_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { NoteHandlers, Notes.Http.App } { plan.run() }
+}
+
 priv fn post_note(body: str, method: http.Method = .Post, target: str = "/notes") -> http.Response {
     provide { NoteHandlers, Notes.Http.App } {
         http.call(method, target, "Content-Type: application/json", body)

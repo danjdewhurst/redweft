@@ -1,0 +1,100 @@
+namespace redweft
+
+priv fn forbidden_scenario(plan: ScenarioPlan) -> ScenarioReport {
+    assert false
+    note_session(plan)
+}
+
+priv fn unused_scenario(name: str, steps: Vec<ScenarioStep>) -> Scenario {
+    Scenario { name: name.clone(), steps: steps.clone(), fixture: forbidden_scenario }
+}
+
+priv fn save_step() -> ScenarioStep {
+    ScenarioStep {
+        name: "save", operation: "notes.add", target: "/notes?source=private",
+        headers: "X-Title: private", body: "private", check: .Some(forbidden_check),
+    }
+}
+
+test "scenarios lists only names and operation IDs with step names scoped to each scenario" {
+    let edit = ScenarioStep { name: "edit", operation: "notes.edit", target: "/notes/2" }
+    let cli = Cli {
+        api: notes(),
+        scenarios: [unused_scenario("write", [save_step(), edit]), unused_scenario("again", [save_step()])],
+    }
+    let list = cli.execute(["scenarios", "--json"])
+    assert list.exit == 0 && list.stderr.is_empty()
+    assert std.json.Value.parse(list.stdout)? == std.json.Value.parse(
+        r#"{"version":1,"result":[{"name":"write","steps":[{"name":"save","operation":"notes.add"},{"name":"edit","operation":"notes.edit"}]},{"name":"again","steps":[{"name":"save","operation":"notes.add"}]}]}"#)?
+}
+
+test "an empty scenario list gives unknown selectors a safe discovery command" {
+    let cli = Cli { api: notes(), fixture: .Some(forbidden_fixture) }
+    let list = cli.execute(["scenarios", "--json"])
+    assert list.exit == 0 && list.stderr.is_empty()
+    assert std.json.Value.parse(list.stdout)?.get("result")? == std.json.Value.parse("[]")?
+    let unknown = cli.execute(["verify", "--scenario", "private", "--json"])
+    assert unknown.exit == 2 && unknown.stderr.is_empty() && !unknown.stdout.contains("private")
+    let error = std.json.Value.parse(unknown.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unknown_scenario")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["scenarios","--json"]"#)?
+}
+
+test "verify requires exactly one scenario name and excludes example selectors" {
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("run", [save_step()])] }
+    let invalid: Vec<Vec<str>> = [
+        ["verify", "--scenario"], ["verify", "--scenario", "--scenario"],
+        ["verify", "--scenario", "run", "--scenario", "run"],
+        ["verify", "save", "--scenario", "run"], ["verify", "--scenario", "run", "save"],
+        ["verify", "--scenario", "run", "--operation", "notes.add"],
+        ["verify", "--operation", "notes.add", "--scenario", "run"],
+        ["scenarios", "--scenario", "run"], ["examples", "--scenario", "run"],
+    ]
+    for args in invalid {
+        let bad = cli.execute(args)
+        assert bad.exit == 2 && bad.stdout.is_empty() && bad.stderr.contains("usage")
+    }
+}
+
+test "invalid scenarios block listing and verification before any fixture runs" {
+    let label = Expectation { name: "private", check: forbidden_check }
+    let edit = ScenarioStep { name: "edit", operation: "notes.edit", target: "/notes/2" }
+    let invalid: Vec<Scenario> = [
+        unused_scenario("", [save_step()]),
+        unused_scenario("private name", [save_step()]),
+        unused_scenario("run", [save_step()]),
+        unused_scenario("other", []),
+    ]
+    for step in [
+        ScenarioStep { name: "", ..edit.clone() },
+        ScenarioStep { name: "save", ..edit.clone() },
+        ScenarioStep { operation: "notes.private", ..edit.clone() },
+        ScenarioStep { target: "/notes?source=private", ..edit.clone() },
+        ScenarioStep { expected_status: .Some(99), ..edit.clone() },
+        ScenarioStep { expected_status: .Some(600), ..edit.clone() },
+        ScenarioStep { expectations: [Expectation { name: "private label", check: forbidden_check }], ..edit.clone() },
+        ScenarioStep { expectations: [label.clone(), label.clone()], ..edit.clone() },
+        ScenarioStep { expectations: [label.clone()], check: .Some(forbidden_check), ..edit.clone() },
+    ] {
+        invalid.push(unused_scenario("other", [save_step(), step.clone()]))
+    }
+    for bad in invalid {
+        let cli = Cli { api: notes(), scenarios: [unused_scenario("run", [save_step()]), bad.clone()] }
+        let list = cli.execute(["scenarios"])
+        assert list.exit == 1 && list.stdout.is_empty() && !list.stderr.contains("private")
+        assert list.stderr.contains("invalid_scenario")
+        let report = cli.execute(["verify", "--scenario", "run", "--json"])
+        assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("private")
+        assert std.json.Value.parse(report.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_scenario")
+    }
+}
+
+test "invalid scenarios do not affect routes or ordinary example verification" {
+    let cli = Cli {
+        api: notes(), scenarios: [unused_scenario("empty", [])],
+        examples: [Example { name: "save", operation: "notes.add", target: "/notes?source=sample", fixture: add_note }],
+    }
+    assert cli.execute(["routes"]).exit == 0
+    assert cli.execute(["examples"]).stdout == "save  notes.add\n"
+    assert cli.execute(["verify"]).stdout == "save  notes.add  HTTP 201  status only\n"
+}

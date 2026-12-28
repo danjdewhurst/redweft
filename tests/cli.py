@@ -447,6 +447,49 @@ class CliTest(ApplicationTest):
         self.assertNotIn("CLOSE-FIRST", denied.stderr)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_close_retry_shares_state_only_within_a_scenario(self):
+        steps = [
+            {"name": "close", "operation": "issues.close"},
+            {"name": "retry", "operation": "issues.close"},
+            {"name": "read", "operation": "issues.list"},
+        ]
+        self.assertIn("verify --scenario NAME", self.invoke("--help").stdout)
+        self.assertEqual(self.document("scenarios"), [{"name": "close-retry", "steps": steps}])
+        self.assertEqual(self.invoke("scenarios").stdout,
+                         "close-retry\n  close  issues.close\n  retry  issues.close\n  read  issues.list\n")
+        expected = [dict(step, status=200, response_checked=True) for step in steps]
+        for _ in range(2):
+            result = self.document("verify", "--scenario", "close-retry", stdin=self.unwritten_pipe())
+            self.assertEqual(result, {"name": "close-retry", "steps": expected})
+        self.assertEqual(self.document("example", "close-first")["body"], {"id": 1, "changed": True})
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_close_retry_rejects_an_incorrect_receipt_at_http_200(self):
+        source = self.root / "examples/tracker/src/issues.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        receipt = "Closed { id: number, changed }"
+        self.assertEqual(original.count(receipt), 1)
+        source.write_text(original.replace(receipt, "Closed { id: number, changed: changed || number == 1 }"))
+        self.binary = self.root / "incorrect-retry"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
+        args = ("verify", "--scenario", "close-retry")
+        error = self.document(*args, exit_code=1)
+        self.assertEqual(error, {
+            "code": "unexpected_response", "message": error["message"],
+            "scenario": "close-retry", "name": "retry", "operation": "issues.close",
+            "status": 200, "expected_status": 200, "expectation": "unchanged",
+            "next_args": ["inspect", "issues.close", "--json"],
+        })
+        failed = self.invoke(*args, exit_code=1)
+        self.assertEqual(failed.stdout, "")
+        self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
+        self.assertIn("close-retry step retry", failed.stderr)
+        self.assertNotIn("/issues", failed.stderr)
+        route = self.invoke(*error["next_args"])
+        self.assertEqual(json.loads(route.stdout)["result"], self.document("inspect", "issues.close"))
+
     def test_verify_all_and_named(self):
         expected = [
             {"name": name, "operation": operation, "status": status, "response_checked": True}
@@ -563,6 +606,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(moved["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("example", "close-first"), moved)
         self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
+        scenario = self.document("verify", "--scenario", "close-retry")
+        self.assertEqual([s["status"] for s in scenario["steps"]], [200, 200, 200])
 
     def test_recovery_arguments_use_the_same_executable(self):
         help_text = self.invoke("--help").stdout
@@ -575,6 +620,7 @@ class CliTest(ApplicationTest):
             (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
             (("example", "absent"), "unknown_example", "examples"),
             (("verify", "absent"), "unknown_example", "examples"),
+            (("verify", "--scenario", "absent"), "unknown_scenario", "scenarios"),
         ):
             with self.subTest(args=args):
                 error = self.document(*args, exit_code=2)

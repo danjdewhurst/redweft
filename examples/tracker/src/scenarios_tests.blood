@@ -1,0 +1,17 @@
+namespace tracker
+
+test "each close scenario shares one store and gets a fresh store next time" {
+    let item = close_retry()
+    let cli = redweft.Cli { api: api(), scenarios: [item.clone()] }
+    for _attempt in 0..2 {
+        let result = cli.execute(["verify", "--scenario", "close-retry"])
+        assert result.exit == 0
+    }
+    // A second successful write would give the same status and a wrong receipt.
+    let replay = http.Response.json(200, Closed { id: 1, changed: true })
+    assert closed_first(replay) && !already_closed(replay)
+    let other = http.Response.json(200, Closed { id: 2, changed: false })
+    assert !already_closed(other)
+    let fresh = request(.Get, Issues.Http.Url {}.list(.None))
+    assert !both_closed(fresh)
+}

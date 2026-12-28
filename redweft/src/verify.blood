@@ -17,57 +17,80 @@ priv struct Mismatch {
     expected_status: u16,
     status: u16,
     next_args: Vec<str>,
+    @std.Json(omit_empty: true) scenario: Option<str>,
     @std.Json(omit_empty: true) expectation: Option<str>,
 }
 
 // Keep both reports independent of the request target, headers and body.
-priv fn mismatch(item: Example, expected: u16, status: u16, json: bool, expectation: Option<str> = .None) -> Output {
+priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario: Option<str>,
+                 expectation: Option<str> = .None) -> Mismatch {
     let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
     let reason = if status != expected {
         "Expected HTTP $expected."
-    } else if expectation is .Some(name) {
-        "Expectation `$name` failed."
+    } else if expectation is .Some(label) {
+        "Expectation `$label` failed."
     } else {
         "The response check failed."
     }
-    let message = "${item.name} (${item.operation}) returned HTTP $status. $reason Use the same executable with `example ${item.name}` to run the example again."
-    if !json { return failure(false, 1, code, message) }
-    let error = Mismatch {
-        code: code.clone(), message, name: item.name.clone(), operation: item.operation.clone(),
-        expected_status: expected, status, expectation: expectation.clone(), next_args: ["example", item.name.clone(), "--json"],
+    let (message, next_args): (str, Vec<str>) = if scenario is .Some(group) {
+        ("$group step $name ($operation) returned HTTP $status. $reason Use `inspect $operation` to check the route.",
+            ["inspect", operation.clone(), "--json"])
+    } else {
+        ("$name ($operation) returned HTTP $status. $reason Use the same executable with `example $name` to run the example again.",
+            ["example", name.clone(), "--json"])
     }
-    Output { exit: 1, stdout: "${std.json.encode(ErrorDoc { error })}\n" }
+    Mismatch {
+        code, message, name: name.clone(), operation: operation.clone(), expected_status: expected,
+        status, scenario: scenario.clone(), expectation: expectation.clone(), next_args,
+    }
 }
 
-priv fn verify(cli: Cli, selected: Vec<ExampleCall>, json: bool) -> Output {
+priv fn failed_check(error: Mismatch, json: bool) -> Output {
+    if !json { return failure(false, 1, error.code, error.message) }
+    Output { exit: 1, stdout: "${std.json.encode(ErrorDoc { error: error.clone() })}\n" }
+}
+
+priv fn assess(name: str, operation: str, expected: u16, response: http.Response, check: Option<fn(http.Response) -> bool>,
+               expectations: Vec<Expectation>, scenario: Option<str> = .None) -> Verified fails { Mismatch } {
+    if response.status != expected {
+        fail mismatch(name, operation, expected, response.status, scenario)
+    }
+    if check is .Some(test_reply) && !test_reply(response) {
+        fail mismatch(name, operation, expected, response.status, scenario)
+    }
+    for expectation in expectations {
+        let predicate = expectation.check
+        if !predicate(response) {
+            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()))
+        }
+    }
+    Verified {
+        name: name.clone(), operation: operation.clone(), status: response.status,
+        response_checked: check is .Some || !expectations.is_empty(),
+    }
+}
+
+priv fn verified_lines(results: Vec<Verified>) -> str {
+    let lines: Vec<str> = []
+    for result in results {
+        let scope = if result.response_checked { "status and response" } else { "status only" }
+        lines.push("${result.name}  ${result.operation}  HTTP ${result.status}  $scope")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn verify(cli: Cli, selected: Vec<CheckedCall>, json: bool) -> Output {
     let results: Vec<Verified> = []
     for step in selected {
         let item = cli.examples[step.index]
         let call = item.fixture
         let response = call(step.method, item.target)
-        if response.status != step.expected {
-            return mismatch(item, step.expected, response.status, json)
+        let result = try {
+            assess(item.name, item.operation, step.expected, response, item.check, item.expectations)?
+        } catch {
+            error => return failed_check(error, json),
         }
-        if item.check is .Some(check) && !check(response) {
-            return mismatch(item, step.expected, response.status, json)
-        }
-        for expectation in item.expectations {
-            let check = expectation.check
-            if !check(response) {
-                return mismatch(item, step.expected, response.status, json, .Some(expectation.name.clone()))
-            }
-        }
-        results.push(Verified {
-            name: item.name.clone(), operation: item.operation.clone(),
-            status: response.status, response_checked: item.check is .Some || !item.expectations.is_empty(),
-        })
+        results.push(result)
     }
-    let lines: Vec<str> = []
-    if !json {
-        for result in results {
-            let scope = if result.response_checked { "status and response" } else { "status only" }
-            lines.push("${result.name}  ${result.operation}  HTTP ${result.status}  $scope")
-        }
-    }
-    success(json, results, std.text.join(lines, "\n"))
+    success(json, results, if json { "" } else { verified_lines(results) })
 }
