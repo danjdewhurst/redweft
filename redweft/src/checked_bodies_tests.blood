@@ -1,0 +1,58 @@
+namespace redweft
+
+@derive(http.Query, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Entry { pub title: str }
+
+@derive(http.Api, FormBodies, JsonBodies)
+priv service Intake {
+    @http.get(path: "/submit", status: 204)
+    fn ready() -> ()
+
+    @http.post(path: "/submit", max_body: 16)
+    @http.form(input)
+    fn submit(input: Entry) -> str
+
+    @http.post(path: "/api")
+    @http.body(input)
+    fn create(input: Entry) -> str
+}
+
+priv layer IntakeHandlers: Intake {
+    fn ready() -> () {}
+    fn submit(input: Entry) -> str { input.title.clone() }
+    fn create(input: Entry) -> str { input.title.clone() }
+}
+
+test "CheckedBodies returns standard failures and preserves handler and decoder responses" {
+    let api = Api {
+        contract: Intake.Http.contract(), handler: "redweft.IntakeHandlers",
+        form_bodies: Intake.form_bodies(), json_bodies: Intake.json_bodies(),
+    }
+    let checks = api.body_checks()?
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let json = "Content-Type: application/json"
+    let value = "title=A"
+    let data = r#"{"title":"A"}"#
+    let decoder = provide { IntakeHandlers, Intake.Http.App } {
+        http.call(.Post, "/api", json, "{")
+    }
+    provide { IntakeHandlers, Intake.Http.App, CheckedBodies(checks) } {
+        assert http.call(.Get, "/submit").status == 204
+        let submitted = http.call(.Post, "/submit", form, value)
+        let created = http.call(.Post, "/api", json, data)
+        assert submitted.status == 200 && std.text.from_utf8_slice(submitted.body.as_bytes())? == "A"
+        assert created.status == 200 && std.text.from_utf8_slice(created.body.as_bytes())? == "A"
+
+        let large = http.call(.Post, "/submit", form, "$value-too-long-for-this-limit")
+        let duplicate = http.call(.Post, "/api", "$json\r\n$json", data)
+        let extra = http.call(.Post, "/submit", form, "$value&extra=x")
+        assert large.status == 413 && std.text.from_utf8_slice(large.body.as_bytes())? == "Content Too Large\n"
+        assert duplicate.status == 415 && std.text.from_utf8_slice(duplicate.body.as_bytes())? == "Unsupported Media Type\n"
+        assert extra.status == 400 && std.text.from_utf8_slice(extra.body.as_bytes())? == "Bad Request\n"
+
+        let invalid = http.call(.Post, "/api", json, "{")
+        assert invalid.status == 422 && invalid.content_type == decoder.content_type
+        assert std.text.from_utf8_slice(invalid.body.as_bytes())? == std.text.from_utf8_slice(decoder.body.as_bytes())?
+    }
+}
