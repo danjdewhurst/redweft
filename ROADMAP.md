@@ -42,4 +42,6 @@ The [adapter tests](tests/agent.py) check anonymous discovery, direct reader den
 
 ## Before a public runtime release
 
-Document supported toolchains, dependency setup and compatibility rules for JSON output. Exercise a clean installation. Resolve deployment and transport security separately. Blood 0.0.25's HTTP package warns that its TLS and cryptography are unaudited. Keep the prototype local.
+The [version guide](docs/versions.md) covers the tested toolchain, package upgrades and compatibility rules for CLI JSON. The [installation test](tests/guide.py) builds a standalone application from published packages with a fresh cache.
+
+Resolve deployment and transport security separately. Blood 0.0.25's HTTP package warns that its TLS and cryptography are unaudited. Keep the prototype local.

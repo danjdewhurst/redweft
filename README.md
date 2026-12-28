@@ -64,11 +64,13 @@ The process lists one tool, `issues.list`. The last reply contains the same clos
 
 ## Framework guide
 
+Check [which version you built](docs/versions.md) to find the first release with a feature, upgrade a locked application or diagnose a missing command.
+
 | Part | What it does |
 | --- | --- |
 | [Service](examples/tracker/src/issues.blood) | Declares the routes, their inputs and return values. Shared operations validate filters and check permissions. |
 | [Inspection](redweft/src/api.blood) | Reads Blood’s generated contract. Adds a stable ID, a handler symbol and declared services. |
-| [Local requests](examples/tracker/src/main.blood) | Supplies the two fixtures to the generated router. Each request starts with fresh data. |
+| [Local requests](examples/tracker/src/main.blood) | Runs requests against two sample issues. Each example starts with fresh in-memory data. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
 | [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. |

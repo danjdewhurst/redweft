@@ -1,0 +1,78 @@
+# Which Redweft version am I running?
+
+Each application builds its own CLI. The tracker in this checkout can have a newer command than a starter you copied last week. Check the dependencies in the project that built the executable.
+
+## Check a locked project
+
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its matching `std-store`. We test on Linux x86-64 with Git and Clang 16 or newer. The [quick start](../README.md#quick-start) lists the CPU and glibc requirements.
+
+From a project with a committed `package.lock`, fetch the pinned dependencies once. The remaining commands work offline with that cache.
+
+```sh
+blood --version
+blood pkg fetch
+export BLOOD_OFFLINE=1
+blood pkg info redweft --frozen --json
+```
+
+- For a Git dependency, check `version`, `source.tag` and `source.commit`. A version of `0.1.0-alpha.10` should correspond to tag `v0.1.0-alpha.10` and the commit recorded in the lock file.
+- For a workspace member, `source.kind` is `workspace`. Inspect the files at `source.path`. Local edits can change behavior without changing the version.
+- If you use [the MCP adapter](greeting-tool.md), run `blood pkg info redweft.mcp --frozen --json` too. Pin both Git dependencies to the same tag and confirm the same commit.
+
+## Find a feature
+
+These are the first 0.1.0 alphas with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/releases) before changing a Git dependency. The current guides show the APIs in this checkout.
+
+| Feature | First alpha |
+| --- | --- |
+| [OpenAPI from granted actions](actions.md) | alpha.3 |
+| [Find a handler by method and URL](cli.md#find-a-handler-from-a-url) | alpha.4 |
+| [Derive bindings for mounted services](cli.md#inspect-mounted-services) | alpha.5 |
+| [Separate `redweft.mcp` package](actions.md#add-mcp-to-an-application) | alpha.6 |
+| [Local server helper](cli.md#serve-the-same-routes-locally) | alpha.7 |
+| [Resolve a GET form key with `query_name`](cli.md#keep-a-form-in-sync) | alpha.8 |
+| [JSON body fields](actions.md#describe-a-json-request-body) and [named examples](cli.md#run-a-named-example) | alpha.9 |
+| [POST form fields](cli.md#inspect-a-post-form) | alpha.10 |
+| [Verify an example’s response](cli.md#verify-examples) | alpha.11 |
+
+## Upgrade a standalone application
+
+1. Start with a passing build. Keep the current manifest and lock in version control.
+2. In `package.blood`, change the `tag` of the Git dependency at path `redweft`. Change the tag at `redweft-mcp` too if you use it. Keep the [dependency grants](start.md#1-declare-the-dependencies).
+3. Resolve the new tag with network access. Check the updated package versions, commits and lock file changes. Then test offline.
+
+```sh
+unset BLOOD_OFFLINE
+blood pkg lock
+blood pkg fetch
+export BLOOD_OFFLINE=1
+blood pkg info redweft --frozen --json
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+```
+
+Rebuild each entry point you use. For the [starter](../starter/README.md), try a valid request and a missing input.
+
+```sh
+blood build greet.main --dev --frozen -o ./build/greet
+./build/greet --help
+./build/greet request GET '/hello?name=Ada' --json
+./build/greet request GET /hello --json
+```
+
+Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit the manifest and lock together. On another machine use `blood pkg fetch` with that lock.
+
+### When a command fails
+
+| Symptom | What to check |
+| --- | --- |
+| Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
+| `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Rebuild with alpha.11 or later. |
+| `verify` returns `no_examples` and exits 1 | The command exists. Register at least one example in `redweft.Cli.examples`. |
+
+## What else has a version?
+
+**CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
+
+**Tracker database.** Alpha.9 introduced schema 2. A tracker on alpha.9 or alpha.10 can use the same file on alpha.11. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
