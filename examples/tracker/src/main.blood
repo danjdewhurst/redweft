@@ -23,6 +23,11 @@ priv fn create_example(method: http.Method, target: str) -> http.Response {
     fixture(method, target, "Content-Type: application/json", std.json.encode(input))
 }
 
+priv fn edit_example(method: http.Method, target: str) -> http.Response {
+    let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
+    fixture(method, target, "Content-Type: application/json", std.json.encode(input))
+}
+
 priv fn submit_example(method: http.Method, target: str) -> http.Response {
     let input = CreateIssue { request_id: "demo-1", title: "Add filters" }
     fixture(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(input))
@@ -30,6 +35,11 @@ priv fn submit_example(method: http.Method, target: str) -> http.Response {
 
 priv fn closed_first(reply: http.Response) -> bool {
     let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
+    result.id == 1 && result.changed
+}
+
+priv fn edited_first(reply: http.Response) -> bool {
+    let result = std.json.decode_bytes<Edited>(reply.body.as_bytes()) ?? return false
     result.id == 1 && result.changed
 }
 
@@ -70,6 +80,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 redweft.Example {
                     name: "submit-issue", operation: "issues.submit",
                     target: Issues.Http.Url {}.submit(), fixture: submit_example, check: .Some(redirected_to_issue),
+                },
+                redweft.Example {
+                    name: "edit-title", operation: "issues.edit",
+                    target: Issues.Http.Url {}.edit("1"), fixture: edit_example, check: .Some(edited_first),
                 },
                 redweft.Example {
                     name: "closed-only", operation: "issues.list",

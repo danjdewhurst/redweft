@@ -215,7 +215,7 @@ class CliTest(ApplicationTest):
     def test_public_description(self):
         spec = self.document("request", "GET", "/openapi.json")["body"]
         self.assertEqual(spec["openapi"], "3.1.0")
-        self.assertEqual(list(spec["paths"]), ["/issues", "/issues/{id}/close"])
+        self.assertEqual(list(spec["paths"]), ["/issues", "/issues/{id}/close", "/issues/{id}/title"])
         op = spec["paths"]["/issues"]["get"]
         self.assertEqual(op["operationId"], "issues.list")
         self.assertEqual(op["parameters"], [
@@ -240,6 +240,14 @@ class CliTest(ApplicationTest):
             {"in": "path", "name": "id", "required": True, "schema": {"type": "string"}},
             {"in": "header", "name": "Origin", "required": True, "schema": {"type": "string"}},
         ])
+        edit = spec["paths"]["/issues/{id}/title"]["post"]
+        self.assertEqual(edit["operationId"], "issues.edit")
+        self.assertEqual(edit["parameters"], write["parameters"])
+        self.assertIs(edit["requestBody"]["required"], True)
+        self.assertEqual(edit["requestBody"]["content"]["application/json"]["schema"], {
+            "type": "object", "additionalProperties": False, "required": ["expected_title", "title"],
+            "properties": {"expected_title": {"type": "string"}, "title": {"type": "string"}},
+        })
         for local in ("Handlers", "tracker.Store", "tracker.RequestIds", "handler", "effects",
                       "issues.board", "issues.resolve", "issues.submit", "/board/issues", "request-id"):
             self.assertNotIn(local, json.dumps(spec))
@@ -273,6 +281,7 @@ class CliTest(ApplicationTest):
         ("close-first", "issues.close", 200),
         ("create-issue", "issues.create", 201),
         ("submit-issue", "issues.submit", 303),
+        ("edit-title", "issues.edit", 200),
         ("closed-only", "issues.list", 200),
         ("invalid-state", "issues.list", 400),
     ]
@@ -297,6 +306,7 @@ class CliTest(ApplicationTest):
             created = self.document("example", "create-issue")
             self.assertEqual((created["status"], created["body"]), (201, {"id": 3}))
             self.assertEqual(self.document("example", "submit-issue")["status"], 303)
+            self.assertEqual(self.document("example", "edit-title")["body"], {"id": 1, "changed": True})
         self.assertEqual([row["state"] for row in self.document("request", "GET", "/issues")["body"]],
                          ["open", "closed"])
         denied = self.invoke("example", "CLOSE-FIRST", exit_code=2)
@@ -574,6 +584,40 @@ class CliTest(ApplicationTest):
         self.assertEqual(stale["error"]["code"], -32602)
         self.assertEqual(invalid["result"]["structuredContent"]["field"], "client-key")
         self.assertEqual(created["result"]["structuredContent"], {"id": 3})
+
+    def test_moved_edit_and_renamed_title_follow_the_same_declaration(self):
+        src = self.root / "examples/tracker/src"
+        for filename, old, new in [
+            ("issues.blood", '"/issues/{id}/title"', '"/tickets/{id}/rename"'),
+            ("edit.blood", "pub title: str,", '@std.Json(rename: "replacement") pub title: str,'),
+        ]:
+            path = src / filename
+            original = path.read_text()
+            self.assertEqual(original.count(old), 1)
+            self.addCleanup(path.write_text, original)
+            path.write_text(original.replace(old, new))
+        self.binary = self.root / "renamed-edit"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        op = self.document("match", "POST", "/tickets/1/rename")
+        self.assertEqual(op, self.document("inspect", "issues.edit"))
+        self.assertEqual(self.document("request", "POST", "/issues/1/title")["status"], 404)
+        self.assertEqual(self.document("verify", "--operation", op["id"])[0]["name"], "edit-title")
+        body = next(p for p in op["inputs"] if p["location"] == "body")
+        self.assertEqual([f["name"] for f in body["fields"]], ["expected_title", "replacement"])
+        paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
+        self.assertNotIn("/issues/{id}/title", paths)
+        edit = paths["/tickets/{id}/rename"]["post"]
+        schema = edit["requestBody"]["content"]["application/json"]["schema"]
+        self.assertEqual(schema["required"], ["expected_title", "replacement"])
+        args = {"id": "1", "expected_title": "Fix keyboard navigation"}
+        listing, stale, invalid, updated = self.tool_examples(
+            "editor", op["id"], dict(args, title="Old key"), dict(args, replacement=" "),
+            dict(args, replacement="New key"))
+        tools = {t["name"]: t["inputSchema"] for t in listing["result"]["tools"]}
+        self.assertEqual(set(tools[op["id"]]["required"]), {"id", "expected_title", "replacement"})
+        self.assertEqual(stale["error"]["code"], -32602)
+        self.assertEqual(invalid["result"]["structuredContent"]["field"], "replacement")
+        self.assertEqual(updated["result"]["structuredContent"], {"id": 1, "changed": True})
 
     def test_alias_is_visible_locally_and_clients_use_only_the_wire_name(self):
         source = self.root / "examples/tracker/src/issues.blood"
