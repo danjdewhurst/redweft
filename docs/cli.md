@@ -100,7 +100,19 @@ Use test data on a trusted machine. Any local program can send those headers. Ch
 
 ## Find a handler from a URL
 
-Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`. For example, `./build/desk match GET /api/projects/7` returns `projects.show`, the template `/api/projects/{id}` and the layer `desk.ProjectsLive`. Open it with `blood show desk.ProjectsLive`. Blood applications can call `api.lookup(.Get, "/api/projects/7")?` directly.
+Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`. Blood applications can call `api.lookup(.Get, "/api/projects/7")?` directly.
+
+To go from a URL to the file you can edit, build the [desk example](#inspect-mounted-services) and run these commands from the workspace root.
+
+```sh
+./build/desk match GET /api/projects/7
+blood map --frozen --json desk.ProjectsLive
+blood show --frozen desk.ProjectsLive
+```
+
+The first command reports `projects.show`, the template `/api/projects/{id}` and the handler `desk.ProjectsLive`. Pass that handler to `blood map`. Find the row whose `name` matches the handler and whose `kind` is `layer`. Its `file` is [examples/desk/src/projects.blood](../examples/desk/src/projects.blood). The last command shows the layer, including its `show` method.
+
+The CLI describes the last build. Blood resolves the symbol in your current checkout. If the file moves, run `blood map` again. If you rename the layer, update the binding and rebuild. Treat a missing or ambiguous layer as an unresolved location.
 
 Matching needs no fixture. It checks the HTTP target and uses Blood's router to select a declaration. It never calls the layer or prints the supplied path values or query string. An explicit HEAD route takes precedence. If Blood handles HEAD with GET, the result describes that GET operation.
 

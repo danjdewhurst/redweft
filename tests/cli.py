@@ -56,6 +56,22 @@ class ApplicationTest(unittest.TestCase):
 class DeskTest(ApplicationTest):
     entry = "desk.main"
 
+    def test_handler_symbol_follows_a_file_move(self):
+        op = self.document("match", "GET", "/api/projects/7")
+        handler = op["handler"]
+        self.assertEqual(handler, "desk.ProjectsLive")
+
+        def locations():
+            rows = json.loads(self.blood("map", "--json", handler).stdout)
+            return [row["file"] for row in rows if row["kind"] == "layer" and row["name"] == handler]
+
+        source = self.root / "examples/desk/src/projects.blood"
+        self.assertEqual(locations(), [source.relative_to(self.root).as_posix()])
+        moved = source.rename(source.with_name("current_projects.blood"))
+        self.addCleanup(moved.rename, source)
+        self.assertEqual(locations(), [moved.relative_to(self.root).as_posix()])
+        self.assertIn("fn show(", self.blood("show", handler).stdout)
+
     def test_match_precedes_typed_argument_extraction(self):
         target = "/api/projects/not-a-number"
         self.assertEqual(self.document("match", "GET", target), self.document("inspect", "projects.show"))
