@@ -99,6 +99,9 @@ test "mounted records follow both decoders and the scoped ID" {
 
 test "mounted records publish only a granted JSON operation with a supported signature" {
     let api = notebook()
+    // The same index names different signatures on the two mounts.
+    let records = Notes.json_bodies()
+    api.mounts[1].json_bodies = [records[1].clone(), records[0].clone()]
     let catalog = api.catalog(["notes.edit"])?
     assert catalog.actions.len() == 1
     let action = catalog.actions[0]
