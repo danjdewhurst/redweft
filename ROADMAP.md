@@ -20,7 +20,7 @@ The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, 
 
 Editors can [create issues](docs/tracker.md#use-the-board) in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode one record as a form or JSON offline. Retrying the same request across interfaces leaves one issue and one receipt.
 
-## 4. Measure the development workflow · three comparisons complete
+## 4. Measure the development workflow · four comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
@@ -28,7 +28,9 @@ The [inbox experiment](experiments/inbox/README.md) used two mounted services wi
 
 The [discovery experiment](experiments/discovery/README.md) timed lookup and editing separately and required the same checks from both groups. All eight sessions found the right handler and passed independent grading. Neither group was consistently faster. Each session with Redweft used `match` and then searched for the file. The [CLI guide](docs/cli.md#find-a-handler-from-a-url) shows how to resolve that file with `blood map`, even after a move.
 
-The next test should make a mistake easier to see. Change a query key in a service with an HTML form. Check whether the form still submits the new key, the handler receives the value and a validation error identifies the correct input.
+In the [form experiment](experiments/rename/README.md), all eight edits survived a second query key change. The grader submitted the rendered form and checked the handler and validation error. A hardcoded control passed the first edit and failed the second. Sessions with a short tip about field helpers finished first in all four pairs. The sessions ran different numbers of checks, so the timing result needs a larger test.
+
+Next, give a developer a named example that still returns HTTP 200 but shows the wrong issues. Can they catch the mistake from the terminal and prove the fix without starting a server?
 
 ## 5. Let agents use the application · local prototype implemented
 

@@ -1,0 +1,53 @@
+namespace greet
+
+@derive(http.Api)
+pub service Greetings {
+    @http.get(path: "/")
+    fn card(name: Option<str>) -> http.Response
+
+    @http.get(path: "/hello")
+    fn hello(name: str) -> str
+}
+
+priv fn recipient(name: str) -> str {
+    let trimmed = name.trim()
+    if trimmed.is_empty() { return "world" }
+    trimmed.clone()
+}
+
+pub layer Handlers: Greetings {
+    fn card(name: Option<str>) -> http.Response {
+        let value = name ?? ""
+        if value.len() > 20 {
+            return redweft.invalid("name", "Use at most 20 UTF-8 bytes.").answer
+        }
+        page(recipient(value), value)
+    }
+
+    fn hello(name: str) -> str { "Hello, ${recipient(name)}!" }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Handlers, Greetings.Http.App } {
+        http.call(method, target)
+    }
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api { contract: Greetings.Http.contract(), handler: "greet.Handlers", effects: .Some([]) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        redweft.Cli { api: api(), fixture: .Some(request) }.run()?
+    }
+}
+
+test "greet the world until someone supplies a name" {
+    let page = request(.Get, "/")
+    assert page.status == 200
+    assert std.text.from_utf8_slice(page.body.as_bytes())?.contains("Hello, world!")
+    let reply = request(.Get, "/hello?name=Ada")
+    assert reply.status == 200
+    assert std.text.from_utf8_slice(reply.body.as_bytes())? == "Hello, Ada!"
+}
