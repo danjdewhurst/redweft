@@ -4,7 +4,7 @@
 
 Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A developer or coding agent can inspect a route and send it a request from the terminal. Blood generates the router and its description from the same declaration.
 
-[Quick start](#quick-start) · [Build an app](docs/start.md) · [Issue tracker](#issue-tracker) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Build an app](docs/start.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
 > **Early development.** The quick start needs no account, model or running database. An optional local tracker keeps changes in SQLite. The API is experimental.
 
@@ -39,6 +39,21 @@ The [local tracker](docs/tracker.md) serves HTML and JSON from the same Blood se
 
 The browser works without JavaScript. Run the tracker as a reader to try a read-only view. Its role applies to every local client. Keep this example on a trusted machine.
 
+## Let an agent use the tracker
+
+The [action guide](docs/actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can also close one. Both interfaces call the same operations as the board.
+
+Try the [sample session](examples/tracker/reader.jsonl) with two disposable issues. It needs no running server or model.
+
+```sh
+blood build tracker.agent.main \
+  --dev --frozen -o ./build/tracker-agent
+./build/tracker-agent memory reader \
+  < examples/tracker/reader.jsonl
+```
+
+The process lists one tool, `issues.list`. The last reply contains the same closed issue as the quick start. See the [stdio guide](docs/actions.md#use-the-tracker-over-stdio) to connect a client or use SQLite.
+
 ## Framework guide
 
 | Part | What it does |
@@ -48,6 +63,7 @@ The browser works without JavaScript. Run the tracker as a reader to try a read-
 | [Local requests](examples/tracker/src/main.blood) | Supplies the two fixtures to the generated router. Each request starts with fresh data. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue and its close event in one transaction. A retry leaves one event. |
+| [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. |
 | [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
 
 Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
@@ -66,9 +82,11 @@ blood test --frozen
 python3 tests/cli.py
 blood build tracker.local.main --dev --frozen -o ./build/tracker
 python3 tests/tracker.py ./build/tracker
+blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
+python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
 ```
 
-The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/cli.py) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/tracker.py) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/agent.py) close an issue through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
 
 ## Contributing
 

@@ -1,6 +1,14 @@
 # Publish selected actions
 
-Redweft keeps [developer inspection](cli.md) local. To describe an application to a client, publish only the operations the client may use. The tracker starts with its list operation. The HTML board, form handler, tab icon and discovery endpoint stay out of the catalog.
+Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, form handler, tab icon and discovery endpoint stay out of both catalogs.
+
+| Process role | Published actions | Direct close attempt |
+| --- | --- | --- |
+| `anonymous` | None | No tools capability. The tracker also rejects direct calls. |
+| `reader` | `issues.list` | MCP reports an unknown tool. HTTP returns 403. |
+| `editor` | `issues.list`, `issues.close` | A valid close succeeds once. Retries return `changed: false`. |
+
+The role applies to the **whole process**. Use private test data on a trusted machine. Anyone who controls the process arguments can select the role. The example has no login or per-user identity.
 
 ## Read the tracker’s OpenAPI document
 
@@ -10,7 +18,44 @@ Build the [offline CLI](../README.md#quick-start). Run the following from the ch
 ./build/redweft request GET /openapi.json --json
 ```
 
-The CLI wraps the document in `result.body`. On the [local tracker](tracker.md), request `/openapi.json` on the printed origin to get the document directly. A reader sees `GET /issues` with the optional `state` query parameter. The operation ID is `issues.list`. Both local server roles can read issues. The [anonymous test provider](../examples/tracker/src/issues_tests.blood) sees an empty `paths` object.
+The CLI uses the editor fixtures and wraps the document in `result.body`. On the [local tracker](tracker.md), request `/openapi.json` on the printed origin to get the document directly. A reader sees `GET /issues` with the optional `state` query parameter. An editor also sees `POST /issues/{id}/close` with a required ID and `Origin` header. Use the server’s origin without a trailing slash. The HTTP process accepts only `reader` and `editor`. The [anonymous test provider](../examples/tracker/src/issues_tests.blood) sees an empty `paths` object.
+
+## Use the tracker over stdio
+
+After `blood pkg fetch`, run these commands in the repository root.
+
+```sh
+blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
+./build/tracker-agent memory reader < examples/tracker/reader.jsonl
+```
+
+The [sample input](../examples/tracker/reader.jsonl) sends one JSON-RPC message per line. The process replies to initialization, tool discovery and the list call. The initialized notification gets no reply. The final `result.structuredContent.issues` array contains only issue 2. End of input stops the process.
+
+To connect an MCP client, use the absolute path to `build/tracker-agent` as its stdio command. Pass `memory` and `reader` as two separate arguments. Let the client manage standard input. Memory starts fresh for each process and keeps changes between calls in that process.
+
+To try a write on disposable data, run the following session.
+
+```sh
+./build/tracker-agent memory editor <<'JSON'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"1"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"issues.close","arguments":{"id":"1"}}}
+JSON
+```
+
+The first close returns `{"id":1,"changed":true}`. The retry returns `{"id":1,"changed":false}`. Both results include compact JSON text for clients that display only text.
+
+To share state with the board, [migrate and seed a temporary database](tracker.md#start-with-a-temporary-database). In the shell where you set `dir`, run `./build/tracker-agent sqlite "$dir/issues.sqlite" reader < examples/tracker/reader.jsonl`. For an interactive client, pass `sqlite`, the absolute database path and the role as three separate arguments. Choose `editor` only when the client should be able to write. Discovery needs no database access. A missing or busy store returns `store_unavailable` on the affected operation. The agent never runs migrations or substitutes sample data for a missing file.
+
+### Inputs and errors
+
+- `issues.list` accepts an optional string `state` of `open` or `closed`. Omit the key to get all issues.
+- `issues.close` requires a positive decimal string `id` without leading zeroes.
+- Unknown or repeated argument names, missing required fields, nulls and wrong types return JSON-RPC error `-32602`. Domain errors use `result.isError` with a problem in `structuredContent`. Check its `code` and optional `field`.
+- Starting the process without a valid provider and role exits 2 with usage on standard error. Configuration and I/O errors exit 1. Standard output is reserved for protocol messages during a session.
+
+The [stdio adapter](../examples/tracker/src/agent.blood) uses Blood’s `mcp` and `mcp.stdio` packages. The sample uses [MCP tools with the 2025-11-25 handshake](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). The [tests](../tests/agent.py) also exercise Blood’s 2026-07-28 discovery mode. Calls run sequentially. The adapter has no network transport or in-flight cancellation.
 
 ## Connect a service
 
@@ -18,6 +63,8 @@ The CLI wraps the document in `result.body`. On the [local tracker](tracker.md),
 2. Select allowed IDs from the caller’s permissions. Pass those IDs to `api.catalog(grants)?`. An empty list grants nothing. An unknown or private ID fails the entire selection with `unpublished_action`.
 3. Call `catalog.openapi("Service name", "1")` to build a JSON value. Use the service’s own title and version. Pass `true` as the third argument if POST requests require an `Origin` header.
 4. Check permission again inside the operation, including when it is called outside HTTP. An OpenAPI description cannot enforce permissions.
+
+For an MCP adapter, use `action.id` as the tool name. Use [`action.input_schema()` and `action.decode_arguments(value)?`](../redweft/src/arguments.blood) together. They use the public wire names. The decoder returns a map of supplied strings. Bind the arguments to the same operation the HTTP handler uses. The tracker checks the expected argument shape before it starts serving calls.
 
 See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog implementation](../redweft/src/actions.blood). The catalog preserves declaration order. A path change updates the [OpenAPI document](../redweft/src/openapi.blood) and keeps the operation ID. Remove a grant to hide an action. If you rename or remove the operation, update the grant too. A stale grant stops publication. The tracker then returns HTTP 500 with `catalog_error` and no internal details.
 

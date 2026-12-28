@@ -24,11 +24,11 @@ In the [priority filter experiment](experiments/priority/README.md), eight fresh
 
 The next comparison should use an application with several services and more than one plausible handler. Keep the model, prompt, fixtures, grading tests and time budget fixed. Count failed runs and report token use if available.
 
-## 5. Let agents use the application · read discovery implemented
+## 5. Let agents use the application · local prototype implemented
 
-The [action catalog](docs/actions.md) publishes the tracker’s list operation through OpenAPI. Permission checks also run inside the operation. Next, expose closing an issue to editors. Compare OpenAPI and MCP against the same operations and keep development inspection private.
+The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.
 
-**Exit test** — An anonymous caller cannot discover private actions. A reader cannot close an issue even by calling the action directly. An authorised editor can close it once. A retry produces no duplicate event. Verify equivalent behaviour through the web interface and the adapter.
+The [adapter tests](tests/agent.py) check anonymous discovery, direct reader denial and editor retries. They close an issue through MCP, verify it on the board and retry over HTTP. They also start at the form and retry through MCP. Both paths leave one event in SQLite.
 
 ## Before a public runtime release
 
