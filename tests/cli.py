@@ -461,7 +461,9 @@ class CliTest(ApplicationTest):
                 ("read", "issues.list", 200, True),
             ],
         }
-        self.assertIn("verify --scenario NAME", self.invoke("--help").stdout)
+        help_text = self.invoke("--help").stdout
+        self.assertIn("verify --scenario NAME", help_text)
+        self.assertIn("scenarios [--operation ID] [--json]", help_text)
         self.assertEqual(self.document("scenarios"), [
             {"name": name, "steps": [{"name": step, "operation": op} for step, op, *_ in steps]}
             for name, steps in scenarios.items()
@@ -652,6 +654,8 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("example", "close-first"), moved)
         self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
         self.assertEqual(self.document("inspect", "issues.create")["path"], "/tickets")
+        matches = self.document("scenarios", "--operation", "issues.close")
+        self.assertEqual([item["name"] for item in matches], ["close-retry"])
         self.document("verify", "--scenario", "create-retry")
         scenario = self.document("verify", "--scenario", "close-retry")
         self.assertEqual([s["status"] for s in scenario["steps"]], [200, 200, 200])
@@ -662,6 +666,7 @@ class CliTest(ApplicationTest):
         self.assertEqual(help_text, self.document("--help") + "\n")
         for args, code, command in (
             (("inspect", "absent"), "unknown_operation", "routes"),
+            (("scenarios", "--operation", "absent"), "unknown_operation", "routes"),
             (("examples", "--operation", "absent"), "unknown_operation", "routes"),
             (("verify", "--operation", "absent"), "unknown_operation", "routes"),
             (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
@@ -688,6 +693,10 @@ class CliTest(ApplicationTest):
             (("verify", "close-first", "create-issue"), "usage"),
             (("verify", "--operation"), "usage"),
             (("examples", "--operation"), "usage"),
+            (("scenarios", "--operation"), "usage"),
+            (("scenarios", "--operation", "--scenario"), "usage"),
+            (("scenarios", "--operation", "issues.list", "--operation", "issues.close"), "usage"),
+            (("scenarios", "close-retry"), "usage"),
             (("verify", "closed-only", "--operation", "issues.list"), "usage"),
             (("example", "--operation", "issues.list"), "usage"),
             (("example",), "usage"),
