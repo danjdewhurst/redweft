@@ -51,6 +51,7 @@ priv fn describe(op: Operation) -> str {
     for field in op.inputs {
         let required = if field.required { "required" } else { "optional" }
         text.push("\n${field.location}  ${field.name}  ${field.type_name}  $required")
+        if field.parameter is .Some(name) { text.push("  parameter $name") }
     }
     text.push("\nReturns  ${op.status} ${op.response_type}")
     for error in op.errors { text.push("\nFails  $error") }

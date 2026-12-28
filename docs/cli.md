@@ -87,7 +87,9 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `--help` | Usage text. |
 
-Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. Inputs carry `name`, `location`, `type_name` and `required`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
+Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
+
+Inputs carry `name`, `location`, `type_name` and `required`. Use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
@@ -115,6 +117,12 @@ fn list(project: u64, state: Option<str>, assigned_to: Option<str>) -> Vec<Issue
 
 Use `assigned_to` in the layer. Use `assigned-to` in the request. Rebuild the executable and check the input name with `./build/desk match GET /api/inbox/projects/7/issues` in the exercise project. Try an omitted key, `?assigned-to=` and `?assigned-to=lena`. Blood passes an absent optional string as `.None` and an empty value as `.Some("")`.
 
+The original exercise pins alpha.4, which reports only the HTTP name. With the current workspace, `match` and `inspect` show both names on one line.
+
+```text
+query  assigned-to  Option<str>  optional  parameter assigned_to
+```
+
 ## Keep a fixture check as a test
 
 After trying a request in the terminal, call the same fixture function from a Blood test. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.
@@ -129,3 +137,13 @@ test "the closed filter returns the handbook issue" {
 ```
 
 The [tracker tests](../examples/tracker/src/issues_tests.blood) reuse this pattern for several queries.
+
+To check one edit from the workspace root, run the existing filter test and send a fixture request. Blood builds the entry point and forwards everything after `--` to the CLI.
+
+```sh
+export BLOOD_OFFLINE=1
+blood test --frozen -k 'filter the two local issues'
+blood run --dev --frozen tracker.main -- request GET '/issues?state=closed' --json
+```
+
+Expect `result.status` to be 200 and the only issue in `result.body` to have ID 2. For several requests after one edit, build once and reuse the executable.

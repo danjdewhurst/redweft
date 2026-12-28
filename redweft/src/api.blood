@@ -12,10 +12,13 @@ pub struct Api {
 
 @derive(std.Json)
 pub struct Input {
+    /// Name used in HTTP requests and published descriptions.
     pub name: str,
     pub location: str,
     pub type_name: str,
     pub required: bool,
+    /// Blood parameter when its name differs from the HTTP name.
+    @std.Json(omit_empty: true) pub parameter: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -53,6 +56,11 @@ priv fn input(param: http.ParamContract) -> Input {
         location,
         type_name: param.type_name.clone(),
         required: param.required,
+        parameter: if param.name == param.wire_name || param.name.is_empty() {
+            .None
+        } else {
+            .Some(param.name.clone())
+        },
     }
 }
 
