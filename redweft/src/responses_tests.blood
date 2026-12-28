@@ -111,3 +111,31 @@ test "JSON responses reject stale duplicate and mismatched bindings even without
     let bad = JsonResponse { operation: "books.list", record: "", ..first.clone() }
     assert (try mounted.catalog(["books.list"], [bad])) is .Err
 }
+
+@derive(http.Api, JsonResponses)
+priv service Consignments {
+    @http.get(path: "/all", kind: .Reply, public: true)
+    fn all() -> Parcel
+
+    @http.get(path: "/changes", kind: .Sse, public: true)
+    fn changes() -> Parcel
+
+    @http.get(path: "/connect", kind: .Upgrade, public: true)
+    fn connect() -> Parcel
+}
+
+test "JSON responses leave ungranted streams and upgrades out of a mixed catalog" {
+    let api = Api { contract: Consignments.Http.contract(), handler: "test.Mixed" }
+    let replies = Consignments.json_responses()
+    assert api.catalog([], replies)?.actions.is_empty()
+    assert replies.len() == 1
+    let grants = api.catalog(["consignments.all"], replies)?
+    assert grants.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Parcel>())
+    for id in ["consignments.changes", "consignments.connect"] {
+        let .Err(unsupported) = try api.catalog([id.clone()], replies) else { fail std.NotFound {} }
+        assert unsupported.code == "unsupported_action"
+        let invalid = JsonResponse { operation: id.clone(), ..replies[0].clone() }
+        let .Err(binding) = try api.catalog([], [invalid]) else { fail std.NotFound {} }
+        assert binding.code == "invalid_json_response"
+    }
+}

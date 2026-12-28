@@ -59,6 +59,7 @@ priv fn replies_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
         for a in op.attrs {
             if a.by.id != read.id && a.by.id != write.id { continue }
             if !std.meta.attr_bool(a.args, "public")? { continue }
+            if (std.meta.attr_variant(a.args, "kind")? ?? "Reply") != "Reply" { continue }
             if !success_body(std.meta.attr_int(a.args, "status", 200)?) { continue }
             let ty = op.sig.return_type
             let inner = std.meta.instance_item(s, ty, "std.Vec")
