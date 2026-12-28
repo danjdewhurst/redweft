@@ -119,6 +119,24 @@ priv fn insert_issue_and_receipt(mut db: bsqlite.Database, request_id: str, titl
     id
 }
 
+priv fn edit_stored_issue(path: str, id: i64, expected_title: str, title: str) -> Result<bool, StoreError> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    check_schema(mut db)?
+    let row = db.query_params("SELECT title FROM issues WHERE id=?", [.Int(id)])?
+    if row.is_empty() { return .Err(.Missing) }
+    let current = row.rows[0].vals[0].as_str() ?? fail .Corrupt
+    let edit = should_edit(current, expected_title, title)
+    if edit is .Ok(true) {
+        if db.exec_params("UPDATE issues SET title=? WHERE id=?", [bsqlite.OwnedVal.text(title), .Int(id)])? != 1 {
+            fail .Constraint
+        }
+        let _ = db.exec("COMMIT")?
+    }
+    edit
+}
+
 priv fn close_stored_issue(path: str, id: i64) -> Option<bool> needs { std.sys.Fs } fails { bsqlite.Error } {
     let db = bsqlite.Database.open_writer(path, "")?
     defer bsqlite.Database.close(move db)
@@ -151,6 +169,11 @@ pub layer Persistent(path: str): Store needs { std.sys.Fs } {
     fn create(request_id: str, title: str) -> i64 fails { StoreError } {
         let created = create_stored_issue(path, request_id, title) ?? fail .Unavailable
         created ?? fail .Conflict
+    }
+
+    fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError } {
+        let changed = edit_stored_issue(path, id, expected_title, title) ?? fail .Unavailable
+        changed?
     }
 
     fn close(id: i64) -> bool fails { StoreError } {

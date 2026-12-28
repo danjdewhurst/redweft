@@ -41,3 +41,50 @@ test "persistent create receipts survive close and a fresh provider" {
         }
     }
 }
+
+priv fn check_edits() needs { Store } fails { StoreError } {
+    let original = "Original"
+    let title = "Don't drop 'issues' – café?"
+    let id = Store.create("key", original)?
+    let expected = fixtures()
+    expected.push(Issue { id, title: original.clone(), state: "open" })
+    assert (try Store.edit(99, original, original)) is .Err(.Missing)
+    assert !Store.edit(id, original, original)?
+    assert (try Store.edit(id, "original", title)) is .Err(.TitleConflict)
+    assert Store.list()? == expected
+
+    // Both writers read the original title. Only the first change can succeed.
+    assert Store.edit(id, original, title)?
+    assert (try Store.edit(id, original, "Competing edit")) is .Err(.TitleConflict)
+    assert !Store.edit(id, original, title)?
+    expected[2].title = title.clone()
+    assert Store.list()? == expected
+
+    assert Store.close(id)?
+    assert Store.edit(id, title, "Final")?
+    assert !Store.edit(id, title, "Final")?
+    assert (try Store.edit(id, original, title)) is .Err(.TitleConflict)
+    assert !Store.close(id)?
+    assert Store.create("key", original)? == id
+    assert (try Store.create("key", "Final")) is .Err(.Conflict)
+    expected[2].state = "closed"
+    expected[2].title = "Final"
+    assert Store.list()? == expected
+}
+
+test "memory edits compare exact titles and preserve state and create receipts" {
+    provide { Memory } { check_edits()? }
+}
+
+test "persistent edits compare exact titles and preserve state, events and create receipts" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("tracker.db")?
+        migrate(path)?
+        seed(path)?
+        provide { Persistent(path) } { check_edits()? }
+        assert event_count(path)? == 1
+        assert receipt_count(path)? == 1
+    }
+}
