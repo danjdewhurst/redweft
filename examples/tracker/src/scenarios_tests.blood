@@ -38,3 +38,17 @@ test "create scenario rejects duplicate writes and changes to existing rows at H
     rows.push(Issue { id: 4, title: "Add filters", state: "open" })
     assert !created_once(http.Response.json(200, rows))
 }
+
+test "a stale edit must leave the winning title and every other issue intact" {
+    let cli = redweft.Cli { api: api(), scenarios: [edit_conflict()] }
+    for _attempt in 0..2 {
+        assert cli.execute(["verify", "--scenario", "edit-conflict"]).exit == 0
+    }
+    let rows = fixtures()
+    rows[0].title = STALE_DRAFT
+    assert !saved_title(http.Response.json(200, rows))
+    rows[0].title = "Fix tab order"
+    assert saved_title(http.Response.json(200, rows))
+    rows[1].state = "open"
+    assert !saved_title(http.Response.json(200, rows))
+}
