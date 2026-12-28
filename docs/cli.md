@@ -85,6 +85,18 @@ For example, `./build/redweft request GET '/issues?state=pending' --json` exits 
 
 Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It does not accept arbitrary request headers, credentials or private bodies. The CLI is a development interface. Keep it off the network.
 
+## Use a different name in the URL
+
+An HTTP query key can contain a hyphen. Give the parameter a Blood identifier and declare the query key on the service operation. Here is the declaration for the [inbox exercise](../experiments/inbox/README.md) after adding the filter.
+
+```blood
+@http.get(path: "/projects/{project}/issues")
+@http.query_params(assigned_to: "assigned-to")
+fn list(project: u64, state: Option<str>, assigned_to: Option<str>) -> Vec<Issue> fails { http.Answered }
+```
+
+Use `assigned_to` in the layer. Use `assigned-to` in the request. Rebuild the executable and check the input name with `./build/desk match GET /api/inbox/projects/7/issues` in the exercise project. Try an omitted key, `?assigned-to=` and `?assigned-to=lena`. Blood passes an absent optional string as `.None` and an empty value as `.Some("")`.
+
 ## Keep a fixture check as a test
 
 After trying a request in the terminal, call the same fixture function from a Blood test. Check the status first. For a JSON body, `std.json.decode_bytes` reads the response bytes directly. This example runs in the tracker package.

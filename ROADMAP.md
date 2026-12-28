@@ -18,11 +18,13 @@ The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views
 
 The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
-## 4. Measure the development workflow · first comparison complete
+## 4. Measure the development workflow · two comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
-The next comparison should use an application with several services and more than one plausible handler. Keep the model, prompt, fixtures, grading tests and time budget fixed. Count failed runs and report token use if available.
+The [inbox experiment](experiments/inbox/README.md) used two mounted services with the same operation name. All eight submissions passed. The agents with Blood alone finished sooner in every pair. Each Redweft session used `match` to find the handler and also rebuilt the CLI to test requests. The [CLI guide](docs/cli.md#use-a-different-name-in-the-url) now demonstrates the query alias that all eight agents looked up.
+
+For the next comparison, separate time to identify the handler from time to rebuild and verify an edit. Require the same checks in both groups. Keep the model, prompt, fixtures, grading tests and time budget fixed. Count failed runs and report token use if available.
 
 ## 5. Let agents use the application · local prototype implemented
 
