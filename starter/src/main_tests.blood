@@ -44,3 +44,16 @@ test "templates escape names and links encode query values" {
     let text = request(.Get, url.hello(name))
     assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $name!"
 }
+
+test "unexpected card fields offer a fresh form without echoing the request" {
+    let key = api().query_name("greetings.card", "name")?
+    for query in ["old-key=LostValue", "$key=PrivateName&old-key=LostValue", "old%2Dkey=LostValue"] {
+        let reply = request(.Get, "/?$query")
+        assert reply.status == 400
+        let body = std.text.from_utf8_slice(reply.body.as_bytes())?
+        assert body.contains("This card link is invalid.")
+        assert !body.contains("LostValue") && !body.contains("old-key") && !body.contains("PrivateName")
+        assert input_name(reply)
+    }
+    assert request(.Get, "/hello?name=Ada&extra=ok").status == 200
+}

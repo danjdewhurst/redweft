@@ -25,6 +25,7 @@ class CardForm(HTMLParser):
             self.action = attributes["action"]
         if self.in_card and tag == "input" and attributes.get("id") == "name":
             self.key = attributes["name"]
+            self.value = attributes.get("value", "")
 
     def handle_endtag(self, tag):
         if tag == "form":
@@ -105,8 +106,13 @@ def verify(root):
         assert example_form.key == key
 
         stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
+        mixed = card + "&old-key=LostValue"
+        extra = target + "&extra=ok"
         with running(["./build/web"], app) as (port, _):
-            for url, status in [(card, 200), (target, 200), (path, 400), (missing, 404), (stale, 200)]:
+            for url, status in [
+                (card, 200), (target, 200), (path, 400), (missing, 404),
+                (stale, 400), (mixed, 400), (extra, 200),
+            ]:
                 fixture = cli("request", "GET", url)["result"]
                 with closing(HTTPConnection(HOST, port, timeout=5)) as client:
                     client.request("GET", url)
@@ -115,9 +121,15 @@ def verify(root):
                     assert reply.status == status == fixture["status"]
                     if url == card:
                         assert f'href="{target}"' in body and "Ada &amp; Lin!" in body
-                    if url == stale:
-                        assert "world!" in body and "Ada!" not in body
-                    if url == target:
+                    if url in (stale, mixed):
+                        assert reply.getheader("Content-Type").startswith("text/html")
+                        assert "This card link is invalid." in body and "Plain text" not in body
+                        assert all(value not in body for value in ("LostValue", "old-key", "world!", "Ada!", "Ada &amp; Lin"))
+                        recovery = CardForm()
+                        recovery.feed(body)
+                        assert recovery.method == "get" and recovery.value == ""
+                        assert recovery.action + "?" + urlencode({recovery.key: "Ada & Lin"}) == card
+                    if url in (target, extra):
                         assert body == "Hello, Ada & Lin!"
                     if url == path:
                         body = json.loads(body)

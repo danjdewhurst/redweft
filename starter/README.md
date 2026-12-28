@@ -87,4 +87,6 @@ Add `@http.query_params(name: "display-name")` just above `fn card` in the servi
 
 Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card still says **Hello, Ada!** because the template uses `api().query_name("greetings.card", "name")` for the input’s name. The plain-text route still uses `?name=Ada`. Each operation owns its query keys.
 
+Open the old link `/?name=Ada`. The card now returns HTTP 400 and offers a fresh form. Enter a name again to use the new key. The browser and the CLI use the same `CardQueries` layer, which checks the card’s query keys against the service declaration.
+
 Run `./build/greet verify` again. Both examples use generated URLs, so they follow the path and field changes without edits.
