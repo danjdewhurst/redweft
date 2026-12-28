@@ -51,13 +51,20 @@ priv struct ErrorDoc<E> {
 }
 
 @derive(std.Json)
+priv struct CliError {
+    code: str,
+    message: str,
+    @std.Json(omit_empty: true) next_args: Vec<str>,
+}
+
+@derive(std.Json)
 priv struct Reply {
     status: u16,
     content_type: str,
     body: std.json.Value,
 }
 
-priv const HELP: str = "redweft routes [--json]\nredweft inspect ID [--json]\nredweft match METHOD /path [--json]\nredweft request METHOD /path [--json]\nredweft examples [--json]\nredweft example NAME [--json]\nredweft verify [NAME] [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  examples [--json]\n  example NAME [--json]\n  verify [NAME] [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -66,7 +73,12 @@ priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Out
 
 priv fn failure(json: bool, exit: u8, code: str, message: str) -> Output {
     if json {
-        let doc = ErrorDoc { error: Diagnostic { code: code.clone(), message: message.clone() } }
+        let next_args: Vec<str> = match code {
+            "unknown_route" | "unknown_operation" => ["routes", "--json"],
+            "unknown_example" => ["examples", "--json"],
+            _ => [],
+        }
+        let doc = ErrorDoc { error: CliError { code: code.clone(), message: message.clone(), next_args } }
         return Output { exit, stdout: "${std.json.encode(doc)}\n" }
     }
     Output { exit, stdout: "", stderr: "$code  $message" }
@@ -134,7 +146,7 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
             return failure(json, 1, "invalid_example", "Check the name and uniqueness of example $position.")
         }
         let row = rows.get_cloned(item.operation) ??
-            return failure(json, 1, "invalid_example", "Check the operation ID of example $position against redweft routes.")
+            return failure(json, 1, "invalid_example", "Use the same executable with `routes` to check the operation ID of example $position.")
         let expected = item.expected_status ?? routes[row].status
         if (words[0] == "verify" || item.expected_status is .Some) && (expected < 100 || expected > 599) {
             return failure(json, 1, "invalid_example", "Use an HTTP status from 100 to 599 for example $position.")
@@ -158,7 +170,7 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
         if words.len() == 1 {
             return failure(json, 1, "no_examples", "Add a named example to Cli.examples before running verify.")
         }
-        return failure(json, 2, "unknown_example", "Run redweft examples to find an example name.")
+        return failure(json, 2, "unknown_example", "Use the same executable with `examples` to find an example name.")
     }
     if words[0] == "verify" { return verify(cli, selected, json) }
     let verb = selected[0].method
@@ -188,7 +200,7 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
         for op in routes {
             if op.id == words[1] { return success(json, op, describe(op)) }
         }
-        return failure(json, 2, "unknown_operation", "Run redweft routes to find an operation ID.")
+        return failure(json, 2, "unknown_operation", "Use the same executable with `routes` to find an operation ID.")
     }
     if words.len() == 3 && (words[0] == "match" || words[0] == "request") {
         let .Some(verb) = http.derive.method_named(words[1]) else {

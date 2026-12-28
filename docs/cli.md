@@ -12,6 +12,8 @@ For a standalone project, start with the [installation guide](start.md). The ste
 4. Give `redweft.Cli` a callback that provides the fixture layer and `Issues.Http.App` around `http.call`. The callback takes an HTTP method and a local target. Leave it out for inspection alone. Run `cli.run()?` with environment and standard I/O providers at the program root.
 5. Build your main function. After a route edit, rebuild the executable before inspecting or testing it.
 
+Use `--help` on that executable to list its commands. For example, run `./build/desk --help` for the desk example. Use the same executable for follow-up commands in [error reports](#follow-a-command-error).
+
 Blood 0.0.25 exposes the method, path, operation name, summary, wire parameters, success status, response type and typed errors on each generated endpoint. A plain `http.Endpoint` loses the operation and type information. Redweft uses `http.ApiContract` directly. There is no source parser or second route list.
 
 The local operation ID is the lower-case service name followed by a dot and the operation name. Changing a path preserves the ID. Renaming a service or operation changes it. The handler symbol identifies a layer because `blood show` can resolve a layer and a service operation, but cannot resolve a method on a layer.
@@ -230,6 +232,35 @@ The raw request `./build/redweft request GET '/issues?state=pending' --json` exi
 ```
 
 Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It does not accept arbitrary request headers, credentials or private bodies. The CLI is a development interface. Keep it off the network.
+
+### Follow a command error
+
+This checkout adds an optional `error.next_args` array to version 1. Packages through alpha.11 omit it. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
+
+| Error code | Suggested arguments |
+| --- | --- |
+| `unknown_route`, `unknown_operation` | `["routes","--json"]` |
+| `unknown_example` | `["examples","--json"]` |
+| `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only` |
+
+For example, build the [tracker](../README.md#quick-start) and try a missing operation. This Python 3 script checks the suggestion before passing the arguments to the same binary. It prints the available IDs.
+
+```python
+import json
+import subprocess
+
+app = "./build/redweft"
+failed = subprocess.run([app, "inspect", "missing", "--json"], capture_output=True)
+report = json.loads(failed.stdout)
+if failed.returncode == 2 and report["version"] == 1:
+    error = report["error"]
+    if error["code"] == "unknown_operation" and error.get("next_args") == ["routes", "--json"]:
+        routes = subprocess.check_output([app, *error["next_args"]])
+        for route in json.loads(routes)["result"]:
+            print(route["id"])
+```
+
+Pass separate arguments. Keep the executable path under your control. Choose whether to follow the suggestion. Listing routes or examples only reads declarations. Running `example NAME` invokes the fixture again and can print the response body. A verification error never includes the original body or runs the suggested command.
 
 ## Use a different name in the URL
 
