@@ -1,6 +1,6 @@
 namespace desk
 
-@derive(http.Api)
+@derive(http.Api, redweft.Bindings)
 @http.Api(prefix: "/api")
 pub service Root {
     @http.mount(path: "/issues")
@@ -22,18 +22,10 @@ priv layer RootLive: Root {
 pub fn api() -> redweft.Api {
     redweft.Api {
         contract: Root.Http.contract(), handler: "desk.RootLive",
-        mounts: [
-            redweft.Mount {
-                contract: Issues.Http.contract(), handler: "desk.IssuesLive",
-                at: { path => Root.Http.Url {}.issues(path) },
-                effects: .Some([]),
-            },
-            redweft.Mount {
-                contract: Projects.Http.contract(), handler: "desk.ProjectsLive",
-                at: { path => Root.Http.Url {}.projects(path) },
-                effects: .Some([]),
-            },
-        ],
+        mounts: Root.Mounts {
+            issues: redweft.Binding { handler: "desk.IssuesLive", effects: .Some([]) },
+            projects: redweft.Binding { handler: "desk.ProjectsLive", effects: .Some([]) },
+        }.bind(),
     }
 }
 

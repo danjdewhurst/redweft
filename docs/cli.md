@@ -32,7 +32,27 @@ blood show desk.IssuesLive
 
 The first request returns `issue-7`. The second returns `project-7`. Move the issues mount to `/tickets` and rebuild. The operation is still `issues.show` and the handler is still `desk.IssuesLive`. Only its path changes.
 
-Blood combines the child endpoints in the root contract. It keeps the operation name but omits the child service name. Add a `redweft.Mount` to `Api.mounts` for each child you want to identify separately.
+Blood combines the child endpoints in the root contract. It keeps the operation name but omits the child service name. Derive `redweft.Bindings` alongside `http.Api` on the parent to preserve that name. The compiler generates a `Mounts` record with one required field per `@http.mount` operation. Pass the result of `bind()` to the API.
+
+```blood
+redweft.Api {
+    contract: Root.Http.contract(), handler: "desk.RootLive",
+    mounts: Root.Mounts {
+        issues: redweft.Binding { handler: "desk.IssuesLive", effects: .Some([]) },
+        projects: redweft.Binding { handler: "desk.ProjectsLive", effects: .Some([]) },
+    }.bind(),
+}
+```
+
+Each field takes its service from the operation's `http.At` type and its path from the mount declaration. Renaming the mount operation forces you to update the field. The child ID still comes from the service. [This test](../examples/desk/src/bindings_tests.blood) publishes one of two services with identical endpoint metadata in the catalog and checks which path it selects.
+
+Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. The generated record describes direct children. Ordinary routes on the parent keep the parent ID prefix and handler.
+
+The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown. Check each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. Update any [action grants](actions.md) that use an old ID.
+
+### Manual bindings
+
+Use manual bindings with `v0.1.0-alpha.4` or to identify only selected children. Supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
 
 ```blood
 redweft.Mount {
@@ -45,9 +65,7 @@ redweft.Mount {
 
 Use the generated mount URL helper for `at`. Redweft checks each method, path and endpoint against the root contract. A missing row, different metadata or two bindings for the same row fail before inspection, publication or a CLI request.
 
-**Check each binding against a fixture.** Blood drops the child identity when it combines routes. If two children have identical metadata, swapping their URL helpers can point inspection and a grant at the wrong child. Verify each ID, handler and response together as in the [desk CLI test](../tests/cli.py). Keep authorization inside each operation. The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown.
-
-Use static mount paths. Child routes can have path parameters such as `{id}`. Blood 0.0.25 omits parameters introduced by the mount itself from the child contract. If you mount one service twice, give the second binding a distinct scope such as `scope: .Some("archived")` for `archived.show`. A scope accepts ASCII letters, digits, hyphens and underscores. Unbound endpoints keep the root service name and handler. Update any [action grants](actions.md) that use an old ID.
+**Manual binding limit.** If two children have identical metadata, swapping their URL helpers can point inspection and a grant at the wrong child. Deriving `Bindings` removes that choice of URL helper.
 
 ## Find a handler from a URL
 

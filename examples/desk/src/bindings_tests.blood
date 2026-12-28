@@ -1,0 +1,77 @@
+namespace desk
+
+// The flattened rows cannot distinguish these two services.
+@derive(http.Api)
+@http.Api(prefix: "/entries")
+pub service Current {
+    @http.get(path: "/", public: true)
+    fn list() -> str
+}
+
+@derive(http.Api)
+@http.Api(prefix: "/entries")
+pub service Archive {
+    @http.get(path: "/", public: true)
+    fn list() -> str
+}
+
+priv layer Now: Current {
+    fn list() -> str { "new" }
+}
+
+priv layer Past: Archive {
+    fn list() -> str { "old" }
+}
+
+@derive(http.Api, redweft.Bindings)
+@http.Api(prefix: "/v1")
+pub service Library {
+    @http.mount(path: "/recent")
+    fn recent(mut r: http.At<Current.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/history")
+    fn history(mut r: http.At<Archive.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/replica")
+    fn replica(mut r: http.At<Current.Http.Routes>) -> http.Response
+}
+
+priv layer LibraryLive: Library {
+    fn recent(mut r: http.At<Current.Http.Routes>) -> http.Response {
+        provide { Now } { Current.Http.handle(mut r) }
+    }
+    fn history(mut r: http.At<Archive.Http.Routes>) -> http.Response {
+        provide { Past } { Archive.Http.handle(mut r) }
+    }
+    fn replica(mut r: http.At<Current.Http.Routes>) -> http.Response {
+        provide { Now } { Current.Http.handle(mut r) }
+    }
+}
+
+test "the mount cursor identifies identical child contracts and a repeated service" {
+    assert Current.Http.contract().endpoints == Archive.Http.contract().endpoints
+    let api = redweft.Api {
+        contract: Library.Http.contract(), handler: "desk.LibraryLive",
+        mounts: Library.Mounts {
+            history: redweft.Binding { handler: "desk.Past" },
+            replica: redweft.Binding { handler: "desk.Now", scope: .Some("mirror") },
+            recent: redweft.Binding { handler: "desk.Now", effects: .Some([]) },
+        }.bind(),
+    }
+    let url = Library.Http.Url {}
+    let recent = url.recent(Current.Http.Url {}.list())
+    let history = url.history(Archive.Http.Url {}.list())
+    let replica = url.replica(Current.Http.Url {}.list())
+    let first = api.lookup(.Get, recent)?
+    let second = api.lookup(.Get, history)?
+    assert first.id == "current.list" && first.handler == "desk.Now" && first.effects == .Some([])
+    assert second.id == "archive.list" && second.handler == "desk.Past" && second.effects == .None
+    assert api.lookup(.Get, replica)?.id == "mirror.list"
+    let selected = api.catalog(["current.list"])?
+    assert selected.actions.len() == 1 && selected.actions[0].path == recent
+    provide { LibraryLive, Library.Http.App } {
+        assert http.call_req(http.TestReq.get(recent)).body_text()? == "new"
+        assert http.call_req(http.TestReq.get(history)).body_text()? == "old"
+        assert http.call_req(http.TestReq.get(replica)).body_text()? == "new"
+    }
+}

@@ -1,0 +1,119 @@
+namespace redweft
+
+/// Generate a Mounts record with one required Binding per static @http.mount.
+/// Pass Root.Mounts { ... }.bind() to Api.mounts alongside Root.Http.contract().
+@deriver(
+    derive_bindings,
+    outputs: ["struct {T}.Mounts", "fn {T}.Mounts.bind"],
+    uses: [http.Api, http.mount, http.At, http.ApiTable, std.Vec, Binding, Mount, child_binding],
+)
+pub trait Bindings {}
+
+/// Navigation supplied by the application. Blood supplies the service type and path.
+pub struct Binding {
+    pub handler: str,
+    /// Override the child service name when mounting the same service twice.
+    pub scope: Option<str> = .None,
+    /// Include dependencies introduced by the parent. None means unknown.
+    pub effects: Option<Vec<str>> = .None,
+}
+
+/// Runtime helper for generated code. The child's rows already include the mount path.
+pub fn child_binding<R: http.ApiTable>(name: str, base: str, binding: Binding) -> Mount {
+    let rows: Vec<http.EndpointContract> = []
+    R.push_endpoints(base, mut rows)
+    Mount {
+        contract: http.ApiContract { name: name.clone(), endpoints: rows },
+        handler: binding.handler.clone(), scope: binding.scope.clone(), effects: binding.effects.clone(),
+        at: { path => path.clone() },
+    }
+}
+
+priv fn child_name(s: std.meta.Schema, table: std.meta.Ty, operation: str) -> str fails { std.meta.Refused } {
+    // Blood names the generated table <namespace>.<service>.Http.Routes.
+    if std.meta.ty_node(s, table) is .Named { def, .. } {
+        let parts = std.meta.def_info(s, def).path.split(".")
+        let n = parts.len()
+        if n >= 3 && parts[n - 2] == "Http" && parts[n - 1] == "Routes" {
+            return parts[n - 3].clone()
+        }
+    }
+    fail std.meta.Refused { field: operation.clone(), reason: "Supply a generated child service table or use a manual binding." }
+}
+
+priv fn mount_prefix(prefix: str, path: str, operation: str) -> str fails { std.meta.Refused } {
+    let b = http.RouterBuilder.new()
+    try {
+        b.push_prefix(prefix)?
+        b.push_prefix(path)?
+        b.current_prefix().to_owned()
+    } catch {
+        _ => fail std.meta.Refused { field: operation.clone(), reason: "Check the mount path and service prefix." },
+    }
+}
+
+priv fn binding_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let .Service { ops, attrs, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "Apply Bindings to a service." }
+    }
+    let api = std.meta.declared_use(s, "http.Api")?
+    let mount = std.meta.declared_use(s, "http.mount")?
+    let result = std.meta.declared_use(s, "redweft.Mount")?
+    let callee = std.meta.declared_use(s, "redweft.child_binding")?
+    let prefix = "/"
+    for attr in attrs {
+        if attr.by.id == api.id { prefix = std.meta.attr_str(attr.args, "prefix", "/")? }
+    }
+    if prefix.is_empty() { prefix = "/" }
+    let b = std.meta.builder(s)
+    let mount_type = std.meta.push_ty(mut b, .Named { def: result, args: [] })
+    let list = std.meta.declared_use(s, "std.Vec")?
+    let result_type = std.meta.push_ty(mut b, .Named { def: list, args: [mount_type] })
+    let binding = std.meta.declared_use(s, "redweft.Binding")?
+    let field_type = std.meta.push_ty(mut b, .Named { def: binding, args: [] })
+    // The first emitted item is the Mounts record received by bind().
+    let self_type = std.meta.push_ty(mut b, .Named { def: std.meta.emitted_def(0), args: [] })
+    let fields: Vec<std.meta.StructField> = []
+    let values: Vec<std.meta.ListItem> = []
+    for op in ops {
+        for attr in op.attrs {
+            if attr.by.id != mount.id { continue }
+            let name = op.sig.name
+            if op.sig.params.len() != 1 {
+                fail std.meta.Refused { field: name.clone(), reason: "Use a static path on this mount." }
+            }
+            let table = std.meta.instance_item(s, op.sig.params[0].ty, "http.At") ??
+                fail std.meta.Refused { field: name.clone(), reason: "Use a generated HTTP mount cursor." }
+            let service = child_name(s, table, name)?
+            let path = std.meta.attr_str(attr.args, "path", "")?
+            let base = mount_prefix(prefix, path, name)?
+            let label = std.meta.str_lit(mut b, service)
+            let url = std.meta.str_lit(mut b, base)
+            fields.push(std.meta.StructField { name: name.clone(), ty: field_type })
+            let receiver = std.meta.param(mut b, 0)
+            let metadata = std.meta.push_expr(mut b, .Field { field: name.clone(), base: receiver })
+            let body = std.meta.push_expr(mut b, .Call {
+                callee, type_args: [table], has_member: false, member: "",
+                args: [std.meta.read_arg(label), std.meta.read_arg(url), std.meta.read_arg(metadata)],
+            })
+            values.push(.Value { expr: body })
+        }
+    }
+    let param = std.meta.ParamSig { name: "children", ty: self_type, convention: .Read, attrs: [], refined: .None }
+    let body = std.meta.push_expr(mut b, .List { items: values, clause: .None })
+    let items: Vec<std.meta.Item> = [
+        .Struct { name: "${info.name}.Mounts", fields },
+        .Fn {
+            name: "${info.name}.Mounts.bind", params: [param], return_type: result_type,
+            needs: [], overflow: .Default, body,
+        },
+    ]
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
+}
+
+pub fn derive_bindings(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { binding_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
