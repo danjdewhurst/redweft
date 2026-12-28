@@ -328,7 +328,7 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 
 ### Report a count
 
-Build from this checkout. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker now adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
+Use alpha.22 or later. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
 
 To include the count in your own checks, give each expectation a function that counts the items in its response. Use synthetic data and report only counts that are safe to log.
 
@@ -670,7 +670,7 @@ These names describe decoding. Blood 0.0.25 rejects missing required fields and 
 
 ### Report a field error
 
-Build from this checkout. The record above has one `request_id` member. A browser submits `ticket`. A JSON client sends `request-id`. Have the shared validation rule return the Blood member and a message that is safe to show either caller.
+Use alpha.22 or later. The record above has one `request_id` member. A browser submits `ticket`. A JSON client sends `request-id`. Have the shared validation rule return the Blood member and a message that is safe to show either caller.
 
 ```blood
 let issue = redweft.InvalidMember { member: "request_id", message: "Enter an ID." }
