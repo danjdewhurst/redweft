@@ -101,6 +101,8 @@ class Rename(unittest.TestCase):
         self.assertEqual((entry.get("type", "text") or "text").lower(), "text")
         self.assertNotIn("readonly", entry)
         self.assertNotIn("hidden", entry)
+        # This template relies on nesting. An explicit owner could detach the input.
+        self.assertNotIn("form", entry)
         self.assertEqual(entry.get("name"), self.key)
         self.assertTrue(entry.get("id"))
         self.assertIn(entry["id"], page.labels)

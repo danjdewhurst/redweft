@@ -44,7 +44,7 @@ A client compatibility test can pin a public spelling. A separate test should su
 
 ## Repeat the exercise
 
-Use Git, Python 3 and Blood 0.0.25 on Linux. Run these commands from the repository root. The starter files in the alpha.10 tag pin **Redweft alpha.9**, the version used in all eight sessions. Fetch the tag and packages once, then work offline.
+Use Git, Python 3.8 or later and Blood 0.0.25 on Linux. Run these commands from the repository root. The starter files in the alpha.10 tag pin **Redweft alpha.9**, the version used in all eight sessions. Fetch the tag and packages once, then work offline.
 
 ```sh
 set -eu
@@ -124,6 +124,6 @@ This version should pass both grader commands. Start each variation from a fresh
 | Change `page(recipient(value), value)` to `page(recipient(""), "")`. | Direct request, submission and boundary value |
 | Restore the original `redweft.invalid("name", …)` call. | Validation |
 | Set `name="recipient-name"` and call `redweft.invalid("recipient-name", …)`. | Only after the second rename |
-| Add `readonly`, `hidden` or `type="hidden"` to the input. | Form |
+| Add `readonly`, `hidden`, `type="hidden"` or `form="missing"` to the input. | Form |
 
 The last row and checks for the previous alias and a long plain-text name were added after the timed exercise. Regrading the same submissions left the results unchanged. The HTML checks cover this template. They cannot establish that an arbitrary page works in a browser.
