@@ -1,0 +1,91 @@
+namespace redweft
+
+@derive(http.Query)
+priv struct IssueChange {
+    pub title: str,
+    @http.Query(name: "note")
+    pub comment: Option<str>,
+    @http.Query(name: "done")
+    pub is_closed: Option<bool>,
+}
+
+@derive(http.Query)
+priv struct IssueFilter {
+    pub owner: Option<str>,
+    pub closed: Option<bool>,
+}
+
+@derive(http.Api, FormBodies)
+priv service IssueForms {
+    @http.post(path: "/change")
+    @http.form(input)
+    fn change(input: IssueChange) -> str
+
+    @http.post(path: "/filter")
+    @http.form(input)
+    fn filter(input: IssueFilter) -> str
+}
+
+priv layer IssueFormHandlers: IssueForms {
+    fn change(input: IssueChange) -> str { http.format_query(input) }
+    fn filter(input: IssueFilter) -> str { http.format_query(input) }
+}
+
+priv fn issue_forms() -> Api {
+    Api {
+        contract: IssueForms.Http.contract(), handler: "redweft.IssueFormHandlers",
+        form_bodies: IssueForms.form_bodies(),
+    }
+}
+
+test "optional form fields round trip omitted, empty and false values" {
+    let checks = issue_forms().body_checks()?
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    provide { IssueFormHandlers, IssueForms.Http.App, CheckedBodies(checks) } {
+        for (path, body) in [
+            ("/change", "title=A"), ("/change", "title=A&note=&done=false"),
+            ("/filter", ""), ("/filter", "closed=true"),
+        ] {
+            let reply = http.call(.Post, path, form, body)
+            assert reply.status == 200
+            assert std.text.from_utf8_slice(reply.body.as_bytes())? == body
+        }
+    }
+}
+
+test "optional form fields still reject missing required keys and invalid submissions" {
+    let checks = issue_forms().body_checks()?
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    provide { IssueFormHandlers, IssueForms.Http.App, CheckedBodies(checks) } {
+        for body in [
+            "done=true", "title=A&note=x&note=y", "title=A&extra=x",
+            "title=A&is_closed=false", "title=A&done=on",
+        ] {
+            assert http.call(.Post, "/change", form, body).status == 400
+        }
+    }
+}
+
+test "optional form fields retain aliases and types inside a required record" {
+    let cli = Cli { api: issue_forms() }
+    let human = cli.execute(["inspect", "issueforms.change"])
+    assert human.exit == 0 && human.stderr.is_empty()
+    assert human.stdout.contains("field  title  str  required")
+    assert human.stdout.contains("field  note  Option<str>  optional  member comment")
+    assert human.stdout.contains("field  done  Option<bool>  optional  member is_closed")
+    let json = cli.execute(["inspect", "issueforms.change", "--json"])
+    assert json.exit == 0 && json.stderr.is_empty()
+    let input = std.json.Value.parse(json.stdout)?.get("result")?.get("inputs")?.at(0)?
+    assert input.get("required")?.as_bool() == .Some(true)
+    let fields = input.get("fields")?
+    let expected: Vec<(u64, str, str, str)> = [
+        (1, "note", "comment", "Option<str>"), (2, "done", "is_closed", "Option<bool>"),
+    ]
+    for (index, name, member, kind) in expected {
+        let field = fields.at(index)?
+        assert field.get("name")?.as_str() == .Some(name.clone())
+        assert field.get("member")?.as_str() == .Some(member.clone())
+        assert field.get("type_name")?.as_str() == .Some(kind.clone())
+        assert field.get("required")?.as_bool() == .Some(false)
+    }
+}
