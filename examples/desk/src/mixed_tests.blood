@@ -22,6 +22,14 @@ test "lookup agrees with generated dispatch when a local route follows a mount" 
         contract: Mixed.Http.contract(), handler: "desk.MixedHandlers",
         mounts: Mixed.Mounts { reports: redweft.Binding { handler: "desk.IssuesLive" } }.bind(),
     }
+    let manual = redweft.Api {
+        mounts: [redweft.Mount {
+            contract: Issues.Http.contract(), handler: "desk.IssuesLive",
+            at: { path => Mixed.Http.Url {}.reports(path) },
+        }],
+        ..mixed.clone()
+    }
+    assert std.json.encode(manual.routes()?) == std.json.encode(mixed.routes()?)
     let encoded = "/files/guide%2Fstart.txt"
     let issue = "/reports/9"
     assert mixed.lookup(.Get, encoded)?.id == "mixed.file"
