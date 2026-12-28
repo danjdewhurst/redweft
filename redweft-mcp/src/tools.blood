@@ -11,27 +11,43 @@ pub struct Invocation {
     pub arguments: Map<str, str>,
 }
 
-/// Use the same role-scoped catalog as discovery. The operation must check permission again.
-pub fn decode(visible: redweft.Catalog, call: mcp.Tool.Call) -> Invocation fails { redweft.Diagnostic } {
-    let selected = visible.actions.find({ action => action.id == call.name }) ??
-        fail redweft.Diagnostic { code: "unknown_operation", message: "Unknown operation." }
+priv fn unknown_operation() -> redweft.Diagnostic {
+    redweft.Diagnostic { code: "unknown_operation", message: "Unknown operation." }
+}
+
+priv fn granted(visible: redweft.Catalog, id: str) -> redweft.Action fails { redweft.Diagnostic } {
+    visible.actions.find({ action => action.id == id }) ?? fail unknown_operation()
+}
+
+priv fn call_arguments(action: redweft.Action, call: mcp.Tool.Call) -> Map<str, str> fails { redweft.Diagnostic } {
+    if call.name != action.id { fail unknown_operation() }
     let value = call.decode<std.json.Value>() ??
         fail redweft.Diagnostic { code: "invalid_arguments", message: "Expected an argument object." }
-    let arguments = selected.decode_arguments(value)?
+    action.decode_arguments(value)?
+}
+
+/// Use the same role-scoped catalog as discovery. The operation must check permission again.
+pub fn decode(visible: redweft.Catalog, call: mcp.Tool.Call) -> Invocation fails { redweft.Diagnostic } {
+    let selected = granted(visible, call.name)?
+    let arguments = call_arguments(selected, call)?
     Invocation { action: selected, arguments }
 }
 
 /// Decode only the JSON fields of a granted invocation. Read path values from arguments.
 pub fn Invocation.decode_body<T: std.Json>(invocation: Invocation) -> T fails { redweft.Diagnostic } {
+    decode_record<T>(invocation.action, invocation.arguments)?
+}
+
+priv fn decode_record<T: std.Json>(action: redweft.Action, arguments: Map<str, str>) -> T fails { redweft.Diagnostic } {
     let body = std.json.object()
     let invalid = redweft.Diagnostic {
-        code: "invalid_arguments", message: "Check the JSON record for ${invocation.action.id}.",
+        code: "invalid_arguments", message: "Check the JSON record for ${action.id}.",
     }
     let found = false
-    for arg in invocation.action.arguments {
+    for arg in action.arguments {
         if arg.location != "body" { continue }
         found = true
-        let .Some(text) = invocation.arguments.get_cloned(arg.name) else {
+        let .Some(text) = arguments.get_cloned(arg.name) else {
             if arg.required { fail invalid }
             continue
         }

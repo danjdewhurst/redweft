@@ -94,6 +94,35 @@ In this workspace, add `redweft.mcp` and `mcp` as direct dependencies. The [trac
 
 The argument map uses the public names and preserves the difference between an omitted string and an empty one. The [decoder tests](../redweft-mcp/src/tools_tests.blood) pass a real session event to an empty catalog to check denial after a change of permissions. Discovery and decoding perform no I/O. The application owns the session, transport and providers.
 
+## Bind a typed tool
+
+In the current workspace, use a [typed binding](../redweft-mcp/src/inputs.blood) to check an operation when the session starts. For example, the greeting handler expects a single text query parameter. Changing its HTTP name should keep the adapter working. Making the parameter optional should stop setup until the handler can accept an omitted name.
+
+```blood
+let visible = greet.api().catalog(["greetings.hello"])?
+let hello = redweft.mcp.get_text_query(visible, "greetings.hello")?
+let tools = mcp.Catalog.new(tools: [hello.tool()?])?
+```
+
+Keep `hello` for that session. On a `CallTool` event, use the same binding to read the arguments.
+
+```blood
+let name = hello.decode(call)?
+let greeting = provide { greet.Handlers } { greet.Greetings.hello(name) }
+```
+
+| Constructor in `redweft.mcp` | Complete HTTP input | Result of `decode(call)?` |
+| --- | --- | --- |
+| `get_text_query` | GET with one required text query | `str` |
+| `get_optional_text_query` | GET with one optional text query | `Option<str>` |
+| `post_text_path` | POST with one text path parameter | `str` |
+| `post_json<T>` | POST with a JSON record | `T` |
+| `post_path_json<T>` | POST with one text path parameter and a JSON record | `(str, T)` |
+
+For `T`, derive both `std.Json` and `std.JsonSchema` on the HTTP record. The binding checks its schema against the body fields. The [edit test](../redweft-mcp/src/tools_tests.blood) passes the path ID separately to the same operation as HTTP. For other shapes, use the argument map above.
+
+An absent grant or a call for another operation returns `unknown_operation`. An incompatible declaration returns `unsupported_tool` during setup. A bad call returns `invalid_arguments`. Rebuild bindings when the caller’s grants change. Each operation must still authorize every call.
+
 ## Describe a JSON request body
 
 Use a direct POST operation with one explicit `@http.body` parameter. Derive `redweft.JsonBodies` alongside `http.Api`. This excerpt from the [notes tests](../redweft/src/bodies_tests.blood) shows a record with two required strings.

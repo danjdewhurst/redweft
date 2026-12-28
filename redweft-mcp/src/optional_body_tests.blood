@@ -1,6 +1,6 @@
 namespace redweft.mcp
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 priv struct Settings {
     @std.Json(rename: "display-name")
@@ -24,6 +24,46 @@ priv fn accounts_catalog() -> redweft.Catalog fails { redweft.Diagnostic } {
         contract: Accounts.Http.contract(), handler: "accounts.Live", json_bodies: Accounts.json_bodies(),
     }
     api.catalog(["accounts.edit", "accounts.preview"])?
+}
+
+test "a bound preview treats omitted and null settings alike" {
+    let visible = accounts_catalog()?
+    let preview = redweft.mcp.post_json<Settings>(visible, "accounts.preview")?
+    let entry = preview.tool()?
+    assert entry.name == "accounts.preview"
+    for args in ["{}", r#"{"display-name":null,"active":null}"#] {
+        let value = preview.decode(call_for(visible.actions[1], args)?)?
+        assert value.name is .None && value.active is .None
+    }
+}
+
+test "a bound edit separates the path ID and preserves empty display-name and false" {
+    let visible = accounts_catalog()?
+    let edit = redweft.mcp.post_path_json<Settings>(visible, "accounts.edit")?
+    let entry = edit.tool()?
+    assert entry.name == "accounts.edit"
+    let call = call_for(visible.actions[0], r#"{"id":"7","display-name":"","active":false}"#)?
+    let (id, value) = edit.decode(call)?
+    assert id == "7"
+    assert value.name == .Some("") && value.active == .Some(false)
+}
+
+test "a bound preview rejects calls for another visible operation" {
+    let visible = accounts_catalog()?
+    let preview = redweft.mcp.post_json<Settings>(visible, "accounts.preview")?
+    let call = call_for(visible.actions[0], r#"{"id":"7"}"#)?
+    let .Err(error) = try preview.decode(call) else { fail std.NotFound {} }
+    assert error.code == "unknown_operation"
+}
+
+test "JSON bindings require the matching path shape" {
+    let visible = accounts_catalog()?
+    let .Err(extra) = try redweft.mcp.post_json<Settings>(visible, "accounts.edit") else { fail std.NotFound {} }
+    assert extra.code == "unsupported_tool"
+    let .Err(missing) = try redweft.mcp.post_path_json<Settings>(visible, "accounts.preview") else {
+        fail std.NotFound {}
+    }
+    assert missing.code == "unsupported_tool"
 }
 
 test "a body-only tool with no required keys accepts an empty object" {

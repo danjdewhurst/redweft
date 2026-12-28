@@ -76,7 +76,7 @@ test "Boolean tool calls preserve false and omission through a renamed query" {
     }
 }
 
-@derive(std.Json)
+@derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 priv struct Note {
     @std.Json(rename: "request-id")
@@ -133,6 +133,9 @@ test "the path ID is separate from the typed record in a granted edit" {
     let .Err(wrong) = try invocation.decode_body<str>() else { fail std.NotFound {} }
     assert wrong.code == "invalid_arguments" && !wrong.message.contains("quote")
     let result = provide { EditNotes } { Notes.edit(id, note) }
+    let edit = post_path_json<Note>(visible, "notes.edit")?
+    let (bound_id, input) = edit.decode(call)?
+    assert (provide { EditNotes } { Notes.edit(bound_id, input) }) == result
     let response = provide { EditNotes, Notes.Http.App } {
         http.call(.Post, Notes.Http.Url {}.edit("7"), "Content-Type: application/json", std.json.encode(note))
     }
@@ -145,6 +148,32 @@ test "the path ID is separate from the typed record in a granted edit" {
     ] {
         let .Err(error) = try decode(visible, call_for(action, bad)?) else { fail std.NotFound {} }
         assert error.code == "invalid_arguments" && !error.message.contains("private")
+        let .Err(rejected) = try edit.decode(call_for(action, bad)?) else { fail std.NotFound {} }
+        assert rejected.code == error.code && rejected.message == error.message
+    }
+}
+
+test "a changed JSON name or required flag stops tool setup before a call" {
+    let api = redweft.Api {
+        contract: Notes.Http.contract(), handler: "notes.Handlers", json_bodies: Notes.json_bodies(),
+    }
+    let visible = api.catalog(["notes.add"])?
+    let add = post_json<Note>(visible, "notes.add")?
+    let call = call_for(visible.actions[0], r#"{"request-id":"abc","title":"One"}"#)?
+    assert add.decode(call)?.request_id == "abc"
+    let .Err(hidden) = try post_json<Note>(api.catalog([])?, "notes.add") else { fail std.NotFound {} }
+    assert hidden.code == "unknown_operation"
+    for change in ["name", "required", "kind", "location", "method"] {
+        let changed = visible.clone()
+        match change {
+            "name" => changed.actions[0].arguments[0].name = "request_id",
+            "required" => changed.actions[0].arguments[0].required = false,
+            "kind" => changed.actions[0].arguments[0].kind = .Boolean,
+            "location" => changed.actions[0].arguments[0].location = "query",
+            _ => changed.actions[0].method = "GET",
+        }
+        let .Err(problem) = try post_json<Note>(changed, "notes.add") else { fail std.NotFound {} }
+        assert problem.code == "unsupported_tool" && problem.message.contains("notes.add")
     }
 }
 

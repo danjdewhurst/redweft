@@ -1,0 +1,74 @@
+namespace redweft.mcp
+
+@derive(http.Api)
+priv service Titles {
+    @http.get(path: "/titles/find", public: true)
+    @http.query_params(author: "written-by")
+    fn find(author: str) -> str
+
+    @http.get(path: "/titles", public: true)
+    @http.query_params(author: "written-by")
+    fn list(author: Option<str>) -> str
+
+    @http.post(path: "/titles/{slug}/archive", public: true)
+    fn archive(slug: str) -> str
+
+    @http.get(path: "/titles/{slug}/read", public: true)
+    fn read(slug: str) -> str
+
+    @http.get(path: "/titles/page", public: true)
+    fn page(number: u64) -> str
+
+    @http.get(path: "/titles/filter", public: true)
+    fn filter(author: str, year: Option<str>) -> str
+}
+
+priv fn titles_api() -> redweft.Api {
+    redweft.Api { contract: Titles.Http.contract(), handler: "titles.Live" }
+}
+
+test "bound text queries use the generated wire name and distinguish omission from empty text" {
+    let visible = titles_api().catalog(["titles.find", "titles.list"])?
+    let required = get_text_query(visible, "titles.find")?
+    let optional = get_optional_text_query(visible, "titles.list")?
+    let find = visible.actions[0]
+    let list = visible.actions[1]
+    assert required.tool()? == tool(find)?
+    assert optional.tool()? == tool(list)?
+    let call = call_for(find, r#"{"written-by":"Ada"}"#)?
+    assert required.decode(call)? == "Ada"
+    let .Err(missing) = try required.decode(call_for(find, "{}")?) else { fail std.NotFound {} }
+    assert missing.code == "invalid_arguments"
+    assert optional.decode(call_for(list, "{}")?)? is .None
+    assert optional.decode(call_for(list, r#"{"written-by":""}"#)?)? == .Some("")
+    assert optional.decode(call_for(list, r#"{"written-by":"Ada"}"#)?)? == .Some("Ada")
+    let stale = call_for(list, r#"{"author":"Ada"}"#)?
+    let .Err(error) = try optional.decode(stale) else { fail std.NotFound {} }
+    assert error.code == "invalid_arguments"
+    let .Err(other) = try optional.decode(call) else { fail std.NotFound {} }
+    assert other.code == "unknown_operation"
+}
+
+test "a bound POST decodes its text path only with a grant" {
+    let api = titles_api()
+    let visible = api.catalog(["titles.archive"])?
+    let archive = post_text_path(visible, "titles.archive")?
+    let action = visible.actions[0]
+    assert archive.tool()? == tool(action)?
+    assert archive.decode(call_for(action, r#"{"slug":"first-edition"}"#)?)? == "first-edition"
+    let hidden = api.catalog([])?
+    let .Err(error) = try post_text_path(hidden, "titles.archive") else { fail std.NotFound {} }
+    assert error.code == "unknown_operation"
+}
+
+test "text bindings reject incompatible methods, locations, kinds, requiredness and extra inputs" {
+    let visible = titles_api().catalog(["titles.find", "titles.list", "titles.read", "titles.page", "titles.filter"])?
+    for id in ["titles.list", "titles.read", "titles.page", "titles.filter"] {
+        let .Err(error) = try get_text_query(visible, id) else { fail std.NotFound {} }
+        assert error.code == "unsupported_tool"
+    }
+    let .Err(required) = try get_optional_text_query(visible, "titles.find") else { fail std.NotFound {} }
+    assert required.code == "unsupported_tool"
+    let .Err(method) = try post_text_path(visible, "titles.read") else { fail std.NotFound {} }
+    assert method.code == "unsupported_tool"
+}
