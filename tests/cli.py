@@ -620,6 +620,12 @@ priv struct GenericDraft<Tag> { pub title: str, }
                 ("conflicting-title", "issues.submit", 409, False),
                 ("read", "issues.list", 200, True),
             ],
+            "edit-conflict": [
+                ("edit-json", "issues.edit", 200, True),
+                ("retry-form", "issues.rename", 303, True),
+                ("stale-form", "issues.rename", 409, True),
+                ("read", "issues.list", 200, True),
+            ],
         }
         help_text = self.invoke("--help").stdout
         self.assertIn("verify --scenario NAME", help_text)
@@ -673,25 +679,29 @@ priv struct GenericDraft<Tag> { pub title: str, }
 
     def test_verify_all_selects_whole_scenarios_by_operation(self):
         self.assertIn("verify --all --operation ID", self.invoke("--help").stdout)
+        examples = self.document("verify")
         for operation, names in (
             ("issues.submit", ["create-retry"]),
-            ("issues.list", ["close-retry", "create-retry"]),
-            ("issues.edit", []),
+            ("issues.list", ["close-retry", "create-retry", "edit-conflict"]),
+            ("issues.edit", ["edit-conflict"]),
+            ("issues.rename", ["edit-conflict"]),
         ):
             with self.subTest(operation=operation):
                 args = ("verify", "--operation", operation)
                 expected = {
-                    "examples": self.document(*args),
+                    "examples": [row for row in examples if row["operation"] == operation],
                     "scenarios": [self.document("verify", "--scenario", name) for name in names],
                 }
                 self.assertEqual(self.document(*args, "--all"), expected)
                 result = self.invoke("verify", "--all", "--operation", "--json", operation)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(json.loads(result.stdout), {"version": 1, "result": expected})
-                human = "Examples\n" + self.invoke(*args).stdout
+                sections = []
+                if expected["examples"]:
+                    sections.append("Examples\n" + self.invoke(*args).stdout)
                 for name in names:
-                    human += "\nScenario " + self.invoke("verify", "--scenario", name).stdout
-                self.assertEqual(self.invoke(*args, "--all").stdout, human)
+                    sections.append("Scenario " + self.invoke("verify", "--scenario", name).stdout)
+                self.assertEqual(self.invoke(*args, "--all").stdout, "\n".join(sections))
 
     def test_replay_one_scenario_step(self):
         self.assertIn("scenario NAME --step STEP [--json]", self.invoke("--help").stdout)
@@ -706,7 +716,31 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(json.loads(body), retry["body"])
         conflict = self.document("scenario", "create-retry", "--step", "conflicting-title")
         self.assertEqual(conflict["status"], 409)
+        edit = ("scenario", "edit-conflict", "--step")
+        self.assertIn("Review shortcuts", self.document(*edit, "stale-form")["body"])
+        saved = self.document(*edit, "read")["body"][0]
+        self.assertEqual((saved["id"], saved["title"]), (1, "Fix tab order"))
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_edit_conflict_detects_a_write_despite_the_409(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        guard = "if edit is .Ok(true) { item.title = title.clone() }"
+        self.assertEqual(original.count(guard), 1)
+        source.write_text(original.replace(guard, "item.title = title.clone()"))
+        self.binary = self.root / "stale-write"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("verify", "edit-title")[0]["status"], 200)
+        for operation in ("issues.edit", "issues.rename"):
+            error = self.document("verify", "--all", "--operation", operation, exit_code=1)
+            self.assertEqual(error["code"], "unexpected_response")
+            self.assertEqual((error["scenario"], error["name"], error["operation"]),
+                             ("edit-conflict", "read", "issues.list"))
+            self.assertEqual((error["status"], error["expectation"]), (200, "saved-title"))
+        replay = ("scenario", "edit-conflict", "--step")
+        self.assertEqual(self.document(*replay, "stale-form")["status"], 409)
+        self.assertEqual(self.document(*replay, "read")["body"][0]["title"], "Review shortcuts")
 
     def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
         source = self.root / "examples/tracker/src/store.blood"
@@ -1107,6 +1141,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertIn('id="issue-title-error" role="alert">Use 1 to 160', invalid["body"])
         self.assertEqual(self.document(*args, body=previous + b"title=New")["status"], 400)
         self.assertEqual(self.document(*args, body=previous + b"subject=New")["status"], 303)
+        self.document("verify", "--scenario", "edit-conflict")
         self.assertEqual(self.document("example", "edit-title")["body"], {"id": 1, "changed": True})
         paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
         self.assertNotIn("/read/{id}", paths)
@@ -1164,6 +1199,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(op, self.document("inspect", "issues.edit"))
         self.assertEqual(self.document("request", "POST", "/issues/1/title")["status"], 404)
         self.assertEqual(self.document("verify", "--operation", op["id"])[0]["name"], "edit-title")
+        self.document("verify", "--scenario", "edit-conflict")
         body = next(p for p in op["inputs"] if p["location"] == "body")
         self.assertEqual([f["name"] for f in body["fields"]], ["expected_title", "replacement"])
         paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
