@@ -12,7 +12,15 @@ pub fn request(method: http.Method, target: str) -> http.Response {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let cli = redweft.Cli { api: api(), fixture: .Some(request) }
+        let cli = redweft.Cli {
+            api: api(), fixture: .Some(request),
+            examples: [
+                redweft.Example {
+                    name: "close-first", operation: "issues.close",
+                    target: Issues.Http.Url {}.close("1"), fixture: request,
+                },
+            ],
+        }
         cli.run()?
     }
 }

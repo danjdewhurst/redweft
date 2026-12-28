@@ -73,6 +73,7 @@ class DeskTest(ApplicationTest):
         self.assertIn("fn show(", self.blood("show", handler).stdout)
 
     def test_match_precedes_typed_argument_extraction(self):
+        self.assertEqual(self.document("examples"), [])
         target = "/api/projects/not-a-number"
         self.assertEqual(self.document("match", "GET", target), self.document("inspect", "projects.show"))
         self.assertEqual(self.document("request", "GET", target)["status"], 404)
@@ -248,9 +249,56 @@ class CliTest(ApplicationTest):
             self.assertEqual(closed["body"], {"id": 1, "changed": True})
         self.assertEqual(self.document("request", "GET", "/issues")["body"][0]["state"], "open")
 
+    def test_named_examples_run_with_fresh_state(self):
+        self.assertIn("example NAME", self.invoke("--help").stdout)
+        names = self.document("examples")
+        self.assertEqual(names, [{"name": "close-first", "operation": "issues.close"}])
+        self.assertEqual(self.invoke("examples").stdout, "close-first  issues.close\n")
+        direct = self.document("request", "POST", "/issues/1/close")
+        self.assertEqual(direct["body"], {"id": 1, "changed": True})
+        for _ in range(2):
+            self.assertEqual(self.document("example", "close-first"), direct)
+        self.assertEqual(self.document("request", "GET", "/issues")["body"][0]["state"], "open")
+        denied = self.invoke("example", "CLOSE-FIRST", exit_code=2)
+        self.assertEqual(denied.stdout, "")
+        self.assertIn("unknown_example", denied.stderr)
+        self.assertNotIn("CLOSE-FIRST", denied.stderr)
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_example_target_must_match_its_operation_after_a_rebuild(self):
+        source = self.root / "examples/tracker/src/main.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        target = 'Issues.Http.Url {}.close("1")'
+        self.assertEqual(original.count(target), 1)
+        source.write_text(original.replace(target, '"/board/1/close?state=example-value"'))
+        self.binary = self.root / "wrong-example"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        for args in [("examples",), ("example", "close-first")]:
+            error = self.document(*args, exit_code=1)
+            self.assertEqual(error["code"], "invalid_example")
+            self.assertIn("example 1", error["message"])
+            self.assertNotIn("example-value", str(error))
+        self.assertEqual(self.document("inspect", "issues.close")["method"], "POST")
+
+    def test_example_uses_the_moved_route(self):
+        source = self.root / "examples/tracker/src/issues.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        source.write_text(original.replace("/issues/{id}/close", "/tickets/{id}/close"))
+        self.binary = self.root / "moved-example"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("request", "POST", "/issues/1/close")["status"], 404)
+        moved = self.document("request", "POST", "/tickets/1/close")
+        self.assertEqual(moved["body"], {"id": 1, "changed": True})
+        self.assertEqual(self.document("example", "close-first"), moved)
+
     def test_errors(self):
         for args, code in (
             (("inspect", "not-an-id"), "unknown_operation"),
+            (("example", "missing"), "unknown_example"),
+            (("example",), "usage"),
+            (("examples", "unexpected"), "usage"),
             (("request", "INVALID", "/"), "invalid_method"),
             (("request", "GET", "https://example.invalid/"), "invalid_target"),
             (("request", "GET", "//example.invalid/"), "invalid_target"),

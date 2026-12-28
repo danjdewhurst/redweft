@@ -1,0 +1,77 @@
+namespace redweft
+
+priv fn add_note(method: http.Method, target: str) -> http.Response {
+    assert method is .Post && target == "/notes?source=sample"
+    let body = r#"{"request-id":"demo","title":"First"}"#
+    post_note(body, method, target)
+}
+
+priv fn unused_example(name: str, operation: str, target: str) -> Example {
+    Example { name: name.clone(), operation: operation.clone(), target: target.clone(), fixture: forbidden_fixture }
+}
+
+test "examples list only names and IDs and dispatch just the selected POST" {
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [
+            unused_example("rename_2", "notes.edit", "/notes/2"),
+            Example { name: "add-note", operation: "notes.add", target: "/notes?source=sample", fixture: add_note },
+        ],
+    }
+    assert cli.execute(["examples"]).stdout == "rename_2  notes.edit\nadd-note  notes.add\n"
+    let list = cli.execute(["examples", "--json"])
+    assert list.exit == 0 && list.stderr.is_empty()
+    assert std.json.Value.parse(list.stdout)? == std.json.Value.parse(
+        r#"{"version":1,"result":[{"name":"rename_2","operation":"notes.edit"},{"name":"add-note","operation":"notes.add"}]}"#)?
+    let output = cli.execute(["example", "add-note", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    let result = std.json.Value.parse(output.stdout)?.get("result")?
+    assert result.get("status")?.as_u64() == .Some(201)
+    assert result.get("body")?.as_str() == .Some("demo/First")
+}
+
+test "example selection is explicit and never falls back to request" {
+    let cli = Cli { api: notes(), fixture: .Some(forbidden_fixture) }
+    assert std.json.Value.parse(cli.execute(["examples", "--json"]).stdout)?.get("result")? == std.json.Value.parse("[]")?
+    let unknown = cli.execute(["example", "private", "--json"])
+    assert unknown.exit == 2 && unknown.stderr.is_empty() && !unknown.stdout.contains("private")
+    assert std.json.Value.parse(unknown.stdout)?.get("error")?.get("code")?.as_str() == .Some("unknown_example")
+    assert cli.execute(["example"]).exit == 2
+    assert cli.execute(["example", "add", "private"]).exit == 2
+}
+
+test "one invalid example blocks listing and dispatch without exposing its values" {
+    for bad in [
+        unused_example("", "notes.add", "/notes"),
+        unused_example("--json", "notes.add", "/notes"),
+        unused_example("private name", "notes.add", "/notes"),
+        unused_example("privaté", "notes.add", "/notes"),
+        unused_example("run", "notes.edit", "/notes/1"),
+        unused_example("other", "notes.private", "/notes"),
+        unused_example("other", "notes.add", "//private"),
+        unused_example("other", "notes.add", "https://private/notes"),
+        unused_example("other", "notes.add", "/notes?private=%"),
+        unused_example("other", "notes.add", "/notes#private"),
+        unused_example("other", "notes.add", "/notes/private"),
+    ] {
+        let cli = Cli { api: notes(), examples: [unused_example("run", "notes.add", "/notes"), bad.clone()] }
+        let list = cli.execute(["examples"])
+        assert list.exit == 1 && list.stdout.is_empty() && !list.stderr.contains("private")
+        assert list.stderr.contains("invalid_example")
+        let output = cli.execute(["example", "run", "--json"])
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
+        assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+        assert cli.execute(["routes"]).exit == 0
+    }
+}
+
+test "examples follow operation and path changes after a rebuild" {
+    let item = Example { name: "read", operation: "tasks.show", target: "/text", fixture: response_fixture }
+    let renamed = Cli { api: sample([get("detail", "/text")]), examples: [item.clone()] }
+    assert renamed.execute(["example", "read"]).exit == 1
+    let moved = Cli { api: sample([get("show", "/valid")]), examples: [item.clone()] }
+    assert moved.execute(["examples"]).exit == 1
+    let current = Cli { api: sample([get("show", "/text")]), examples: [item] }
+    let reply = current.execute(["example", "read"])
+    assert reply.exit == 0 && reply.stdout == "HTTP 500\noffline\n"
+}
