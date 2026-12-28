@@ -1,0 +1,14 @@
+namespace redweft
+
+/// Check the decoded body. Skip the predicate if the bytes cannot decode as T.
+/// The caller decides which HTTP statuses and media types to accept.
+pub fn check_json<T: std.Json>(reply: http.Response, check: T -> bool from { check }) -> bool {
+    let value = std.json.decode_bytes<T>(reply.body.as_bytes()) ?? return false
+    check(value)
+}
+
+/// Count a JSON array only if every element decodes as T.
+pub fn json_count<T: std.Json>(reply: http.Response) -> Option<u64> {
+    let items = std.json.decode_bytes<Vec<T>>(reply.body.as_bytes()) ?? return .None
+    .Some(items.len())
+}

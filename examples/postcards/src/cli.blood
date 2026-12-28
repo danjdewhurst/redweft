@@ -24,8 +24,9 @@ priv fn both_messages(reply: http.Response) -> bool {
 }
 
 priv fn trimmed(reply: http.Response) -> bool {
-    let draft = std.json.decode_bytes<Draft>(reply.body.as_bytes()) ?? return false
-    draft.recipient_name == "Ada & Lin" && draft.message == "Wish you were here."
+    redweft.check_json<Draft>(reply) { draft =>
+        draft.recipient_name == "Ada & Lin" && draft.message == "Wish you were here."
+    }
 }
 
 priv fn app() -> redweft.Cli {

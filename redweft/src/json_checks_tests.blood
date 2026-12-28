@@ -1,0 +1,38 @@
+namespace redweft
+
+@derive(std.Json)
+priv struct JsonCheckIssue {
+    @std.Json(rename: "issue-title")
+    pub title: str,
+    pub closed: Option<bool>,
+}
+
+test "check_json uses the body even for a plain text error response" {
+    let reply = http.Response.text(409, r#"{"issue-title":"Conflict"}"#)
+    assert check_json<JsonCheckIssue>(reply, { issue => issue.title == "Conflict" && issue.closed is .None })
+    assert !check_json<JsonCheckIssue>(reply, { issue => issue.title == "Resolved" })
+}
+
+test "check_json skips the predicate for malformed JSON and the wrong shape" {
+    for body in ["{", "[]", r#"{"issue-title":42}"#] {
+        let called = false
+        let accepted = check_json<JsonCheckIssue>(http.Response.text(200, body.clone()), { _issue =>
+            called = true
+            true
+        })
+        assert !called
+        assert !accepted
+    }
+}
+
+test "check_json and json_count decode the entire typed array" {
+    let reply = http.Response.text(200, r#"[{"issue-title":"A"},{"issue-title":"B","closed":true}]"#)
+    assert check_json<Vec<JsonCheckIssue>>(reply, { issues =>
+        issues.len() == 2 && issues[0].title == "A" && issues[1].closed == .Some(true)
+    })
+    assert json_count<JsonCheckIssue>(reply) == .Some(2)
+    assert json_count<JsonCheckIssue>(http.Response.text(200, "[]")) == .Some(0)
+    for body in ["[", "{}", r#"[{"issue-title":"A"},{"issue-title":42}]"#] {
+        assert json_count<JsonCheckIssue>(http.Response.text(200, body.clone())) is .None
+    }
+}

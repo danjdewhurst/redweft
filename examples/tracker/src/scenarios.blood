@@ -7,14 +7,14 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 
 priv fn already_closed(reply: http.Response) -> bool {
-    let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
-    result.id == 1 && !result.changed
+    redweft.check_json<Closed>(reply) { result => result.id == 1 && !result.changed }
 }
 
 priv fn both_closed(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.len() == 2 && rows[0].id == 1 && rows[0].state == "closed" &&
-        rows[1].id == 2 && rows[1].state == "closed"
+    redweft.check_json<Vec<Issue>>(reply) { rows =>
+        rows.len() == 2 && rows[0].id == 1 && rows[0].state == "closed" &&
+            rows[1].id == 2 && rows[1].state == "closed"
+    }
 }
 
 priv fn close_retry() -> redweft.Scenario {
@@ -39,10 +39,11 @@ priv fn close_retry() -> redweft.Scenario {
 }
 
 priv fn created_once(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    let expected = fixtures()
-    expected.push(Issue { id: 3, title: example_draft().title, state: "open" })
-    rows == expected
+    redweft.check_json<Vec<Issue>>(reply) { rows =>
+        let expected = fixtures()
+        expected.push(Issue { id: 3, title: example_draft().title, state: "open" })
+        rows == expected
+    }
 }
 
 priv fn create_retry() -> redweft.Scenario {
@@ -85,10 +86,11 @@ priv fn kept_draft(reply: http.Response) -> bool {
 }
 
 priv fn saved_title(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    let expected = fixtures()
-    expected[0].title = example_edit().title
-    rows == expected
+    redweft.check_json<Vec<Issue>>(reply) { rows =>
+        let expected = fixtures()
+        expected[0].title = example_edit().title
+        rows == expected
+    }
 }
 
 priv fn edit_conflict() -> redweft.Scenario {

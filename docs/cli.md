@@ -311,17 +311,15 @@ By itself, `verify` runs all examples in declaration order. It stops at the firs
 
 The [tracker](../examples/tracker/src/main.blood) distinguishes two failures that both return HTTP 200. If the filter includes an open issue, `only-closed-issues` fails. If it returns an empty list, `issue-2-only` fails.
 
-Use alpha.16 or later for named expectations. With alpha.11 through alpha.15, use the single `check` above. To report separate failures, split the check into two functions.
+Named expectations require alpha.16 or later. In this checkout, [`check_json`](../redweft/src/json_checks.blood) decodes the body as the type you specify. Malformed JSON or an incompatible value fails the check without running your predicate. The helper reads the body regardless of status or media type. Check the headers separately if they matter. With older packages, decode the bytes as in [the single check above](#verify-examples).
 
 ```blood
 priv fn only_closed_issues(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.all { issue => issue.state == "closed" }
+    redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "closed" } }
 }
 
 priv fn issue_two_only(reply: http.Response) -> bool {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
-    rows.len() == 1 && rows[0].id == 2
+    redweft.check_json<Vec<Issue>>(reply) { rows => rows.len() == 1 && rows[0].id == 2 }
 }
 ```
 
@@ -356,12 +354,11 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 
 Use alpha.22 or later. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
 
-To include the count in your own checks, give each expectation a function that counts the items in its response. Use synthetic data and report only counts that are safe to log.
+For a JSON array in this checkout, give `json_count` the type of one item. It returns `.Some(0)` for an empty array and `.None` if the body or any item fails to decode. Use a named function for the callback. Report only counts that are safe to log.
 
 ```blood
 priv fn issue_count(reply: http.Response) -> Option<u64> {
-    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
-    .Some(rows.len())
+    redweft.json_count<Issue>(reply)
 }
 ```
 
