@@ -313,6 +313,7 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
     if locate {
         if words.len() != 3 { return .Done(failure(json, 2, "usage", help)) }
         if words[1] == "--operation" {
+            if !selector_value(words[2]) { return .Done(failure(json, 2, "usage", help)) }
             let row = table.rows.get_cloned(words[2]) ?? return .Done(unknown_operation(json))
             return .Locate { operation: table.operations[row].clone(), json }
         }

@@ -249,6 +249,9 @@ class CliTest(ApplicationTest):
             (("INVALID", "/issues"), "invalid_method"),
             (("--operation", "unknown"), "unknown_operation"),
             (("--operation",), "usage"),
+            (("--operation", "--all"), "usage"),
+            (("--operation", "--scenario"), "usage"),
+            (("--operation", "--operation"), "usage"),
             (("GET", "/issues", "--json"), "usage"),
         ]:
             error = self.document("locate", *args, exit_code=2, stdin=self.unwritten_pipe())
