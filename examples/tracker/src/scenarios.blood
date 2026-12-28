@@ -129,8 +129,10 @@ priv fn shows_close_form(reply: http.Response) -> bool {
     let page = filtered_board(reply, "open") ?? return false
     let target = Issues.Http.Url {}.resolve("1", .Some("open"))
     let parts = page.split("<form action=\"$target\" method=\"post\">")
+    if parts.len() != 2 { return false }
+    let form = parts[1].split("</form>")[0]
     page.split("<li ").len() == 2 && page.contains("id=\"issue-1\"") &&
-        parts.len() == 2 && parts[1].split("</form>")[0].contains("aria-label=\"Close issue #1\"")
+        form.contains("<button type=\"submit\" aria-label=\"Close issue #1\">")
 }
 
 priv fn redirected_to_open(reply: http.Response) -> bool {
