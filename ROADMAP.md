@@ -34,7 +34,9 @@ In the [form experiment](experiments/rename/README.md), all eight edits survived
 
 In the [filter repair experiment](experiments/filter/README.md), eight sessions found and fixed the same error. All four that started with `verify` also used `example` to see the records. The [new tracker tests](examples/tracker/src/filter_tests.blood) check the fix against different IDs, several matching rows and an empty store.
 
-Next, make the follow-up command work under any executable name. A tool should be able to inspect a failed example without parsing the error sentence. Keep response bodies out of the verification report.
+[Command errors](docs/cli.md#follow-a-command-error) can now suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
+
+Next, start from a changed operation ID. Can a developer find and run all its examples without invoking unrelated fixtures?
 
 ## 5. Let agents use the application · local prototype implemented
 

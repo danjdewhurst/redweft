@@ -331,7 +331,7 @@ class CliTest(ApplicationTest):
         predicate = "return issue.state == value"
         self.assertEqual(original.count(predicate), 1)
         source.write_text(original.replace(predicate, 'return value == "closed" || issue.state == value'))
-        self.binary = self.root / "wrong-filter"
+        self.binary = self.root / "issue tracker"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
 
         reply = self.document("request", "GET", "/issues?state=closed")
@@ -344,13 +344,18 @@ class CliTest(ApplicationTest):
         self.assertEqual(error, {
             "code": "unexpected_response", "message": error["message"],
             "name": "closed-only", "operation": "issues.list", "status": 200, "expected_status": 200,
+            "next_args": ["example", "closed-only", "--json"],
         })
+        rerun = self.invoke(*error["next_args"])
+        self.assertEqual(rerun.stderr, "")
+        self.assertEqual(json.loads(rerun.stdout), {"version": 1, "result": reply})
         failed = self.invoke("verify", "closed-only", exit_code=1)
         self.assertEqual(failed.stdout, "")
-        for value in ("unexpected_response", "closed-only", "issues.list", "200"):
+        self.assertEqual(failed.stderr, f"unexpected_response  {error['message']}\n")
+        for value in ("example closed-only", "issues.list", "200"):
             self.assertIn(value, failed.stderr)
-        for private in ("/issues", "state=closed", "Fix keyboard navigation", "Update the handbook"):
-            self.assertNotIn(private, failed.stderr + error["message"])
+        for private in ("redweft", str(self.binary), "/issues", "state=closed", "Fix keyboard navigation", "Update the handbook"):
+            self.assertNotIn(private, failed.stderr + json.dumps(error))
 
     def test_example_target_must_match_its_operation_after_a_rebuild(self):
         source = self.root / "examples/tracker/src/main.blood"
@@ -381,11 +386,32 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("example", "close-first"), moved)
         self.assertEqual(self.document("verify", "close-first")[0]["status"], 200)
 
+    def test_recovery_arguments_use_the_same_executable(self):
+        help_text = self.invoke("--help").stdout
+        self.assertNotIn("redweft", help_text)
+        self.assertEqual(help_text, self.document("--help") + "\n")
+        for args, code, command in (
+            (("inspect", "absent"), "unknown_operation", "routes"),
+            (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
+            (("example", "absent"), "unknown_example", "examples"),
+            (("verify", "absent"), "unknown_example", "examples"),
+        ):
+            with self.subTest(args=args):
+                error = self.document(*args, exit_code=2)
+                self.assertEqual(error["code"], code)
+                self.assertEqual(error["next_args"], [command, "--json"])
+                self.assertIn(command, error["message"])
+                self.assertNotIn("redweft", error["message"])
+                self.assertNotIn("absent", json.dumps(error))
+                failed = self.invoke(*args, exit_code=2)
+                self.assertEqual(failed.stdout, "")
+                self.assertEqual(failed.stderr, f"{code}  {error['message']}\n")
+                follow = self.invoke(*error["next_args"])
+                self.assertEqual(follow.stderr, "")
+                self.assertEqual(json.loads(follow.stdout), {"version": 1, "result": self.document(command)})
+
     def test_errors(self):
         for args, code in (
-            (("inspect", "not-an-id"), "unknown_operation"),
-            (("example", "missing"), "unknown_example"),
-            (("verify", "missing"), "unknown_example"),
             (("verify", "close-first", "create-issue"), "usage"),
             (("example",), "usage"),
             (("examples", "unexpected"), "usage"),
@@ -396,11 +422,9 @@ class CliTest(ApplicationTest):
             (("routes", "--json"), "usage"),
             ((), "usage"),
         ):
-            self.assertEqual(self.document(*args, exit_code=2)["code"], code)
-        failed = self.invoke("inspect", "missing", exit_code=2)
-        self.assertEqual(failed.stdout, "")
-        self.assertIn("unknown_operation", failed.stderr)
-        self.assertIn("redweft routes", failed.stderr)
+            error = self.document(*args, exit_code=2)
+            self.assertEqual(error["code"], code)
+            self.assertNotIn("next_args", error)
 
     def test_route_edit(self):
         source = self.root / "examples/tracker/src/issues.blood"
