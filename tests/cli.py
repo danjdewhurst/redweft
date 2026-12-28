@@ -176,35 +176,68 @@ class DeskTest(ApplicationTest):
 class CliTest(ApplicationTest):
     entry = "tracker.main"
 
+    def assert_body_refusals(self, derive, annotation, records, cases):
+        # A deriver stops at its first refusal. Give each record its own service.
+        source = self.root / "redweft/src/body_refusals.blood"
+        self.addCleanup(source.unlink, missing_ok=True)
+        services = []
+        expected = {}
+        for record, reason in cases.items():
+            name = record.partition("<")[0]
+            expected[f"({derive}_for_{name}Api)"] = reason
+            services.append(f"""
+@derive(http.Api, {derive})
+priv service {name}Api {{
+    @http.post(path: "/submit")
+    @http.{annotation}(input)
+    fn submit(input: {record}) -> str
+}}
+""")
+        source.write_text("namespace redweft\n" + records + "".join(services))
+        failed = self.blood("check", str(source.relative_to(self.root)), "--all-errors", "--json", check=False)
+        self.assertEqual(failed.returncode, 1)
+        diagnostics = json.loads(failed.stdout)["diagnostics"]
+        for marker, reason in expected.items():
+            with self.subTest(derive=marker):
+                self.assertIn(reason, "\n".join(d for d in diagnostics if marker in d), diagnostics)
+
     def test_form_derivation_rejects_unsupported_optional_fields(self):
-        source = self.root / "redweft/src/optional_form_tests.blood"
-        original = source.read_text()
-        self.addCleanup(source.write_text, original)
-        for declaration in ["Option<u64>", "Option<str> = .None"]:
-            with self.subTest(declaration=declaration):
-                source.write_text(original.replace("pub comment: Option<str>,", f"pub comment: {declaration},"))
-                failed = self.blood("check", "--json", check=False)
-                self.assertEqual(failed.returncode, 1)
-                self.assertIn("comment: Use a public str, bool, Option<str> or Option<bool>",
-                              " ".join(json.loads(failed.stdout)["diagnostics"]))
+        # Exercise a refusal after a valid field as well as one on the first field.
+        reason = "comment: Use a public str, bool, Option<str> or Option<bool>"
+        self.assert_body_refusals("FormBodies", "form", """
+@derive(http.Query)
+priv struct NumericComment { pub title: str, pub comment: Option<u64>, }
+@derive(http.Query)
+priv struct DefaultComment { pub comment: Option<str> = .None, }
+""", {
+            "NumericComment": reason,
+            "DefaultComment": reason,
+        })
 
     def test_json_body_derivation_refuses_unrepresentable_records(self):
-        source = self.root / "redweft/src/bodies_tests.blood"
-        original = source.read_text()
-        self.addCleanup(source.write_text, original)
-        generic = original.replace("Draft", "Draft<str>").replace("struct Draft<str>", "struct Draft<Tag>")
-        for edited, reason in [
-            (original.replace("@std.Json(deny_unknown_fields)", ""), "Draft: Use a nonempty record"),
-            (original.replace("pub title: str,", "pub title: Option<u64>,"), "title: Use a public str, bool"),
-            (original.replace("pub title: str,", "pub title: Option<bool> = .None,"), "title: Use a public str, bool"),
-            (original.replace("pub title: str,", "@std.Json(raw) pub title: str,"), "title: Use a public str, bool"),
-            (generic, "input: Use a non-generic JSON body record"),
-        ]:
-            with self.subTest(reason=reason):
-                source.write_text(edited)
-                failed = self.blood("check", "--json", check=False)
-                self.assertEqual(failed.returncode, 1)
-                self.assertIn(reason, " ".join(json.loads(failed.stdout)["diagnostics"]))
+        reason = "title: Use a public str, bool, Option<str> or Option<bool>"
+        self.assert_body_refusals("JsonBodies", "body", """
+@derive(std.Json, std.JsonSchema)
+priv struct OpenDraft { pub title: str, }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct NumericDraft { pub request_id: str, pub title: Option<u64>, }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct DefaultDraft { pub title: Option<bool> = .None, }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct RawDraft { @std.Json(raw) pub title: str, }
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct GenericDraft<Tag> { pub title: str, }
+""", {
+            "OpenDraft": "OpenDraft: Use a nonempty record",
+            "NumericDraft": reason,
+            "DefaultDraft": reason,
+            "RawDraft": reason,
+            "GenericDraft<str>": "input: Use a non-generic JSON body record",
+        })
 
     def test_match_returns_only_declaration_data(self):
         op = self.document("inspect", "issues.list")
