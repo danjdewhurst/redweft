@@ -337,6 +337,16 @@ class CliTest(ApplicationTest):
         oversized = "sample-value-é".encode().ljust(65537)
         self.assert_body_error(args, "body_too_large", body=oversized)
         self.assert_body_error(args, "invalid_body_encoding", body=b"sample-value\xff")
+        # Keep a second writer open after communicate finishes sending. An
+        # implementation that reads until EOF before checking size will hang.
+        with subprocess.Popen(
+            [self.binary, *args, "--json"], cwd=self.root, env={"HOME": str(self.root)},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ) as proc:
+            with os.fdopen(os.dup(proc.stdin.fileno()), "wb"):
+                out, err = proc.communicate(oversized, timeout=3)
+            self.assertEqual((proc.returncode, err), (2, b""))
+            self.assertEqual(json.loads(out)["error"]["code"], "body_too_large")
 
     @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
     def test_body_input_refuses_a_terminal_and_reports_io_failures(self):
@@ -653,6 +663,9 @@ class CliTest(ApplicationTest):
         self.assertNotIn('name="request-id"', page)
         self.assertNotIn("/board/issues", page)
         self.assertEqual(self.document("request", "POST", "/board/issues")["status"], 404)
+        args = ("request", "POST", "/new-issue", "--body-stdin", "form")
+        self.assertEqual(self.document(*args, body=b"ticket=k&title=Tea")["status"], 303)
+        self.assertEqual(self.document(*args, body=b"request-id=k&title=Tea")["status"], 400)
         self.assertEqual(self.document("example", "submit-issue")["status"], 303)
         self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
         spec = self.document("request", "GET", "/openapi.json")["body"]
@@ -712,6 +725,9 @@ class CliTest(ApplicationTest):
         body = spec["paths"]["/issues"]["post"]["requestBody"]
         schema = body["content"]["application/json"]["schema"]
         self.assertEqual(schema["required"], ["client-key", "title"])
+        args = ("request", "POST", "/issues", "--body-stdin", "json")
+        self.assertEqual(self.document(*args, body=b'{"client-key":"k","title":"Tea"}')["status"], 201)
+        self.assertEqual(self.document(*args, body=b'{"request_id":"k","title":"Tea"}')["status"], 422)
         listing, stale, invalid, created = self.tool_examples(
             "editor", "issues.create", {"request_id": "demo", "title": "Old key"},
             {"client-key": "!", "title": "Incorrect"}, {"client-key": "demo", "title": "New key"})

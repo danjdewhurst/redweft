@@ -185,7 +185,7 @@ The JSON request returns HTTP 201 with `{"id":3}` in `result.body`. The form ret
 
 `--body-stdin` sets the request media type. `--json` selects the output format. The CLI passes UTF-8 text to the fixture unchanged, including a final newline. Use `printf '%s'` to avoid adding one to a form. The application decodes the body.
 
-Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. The tracker’s write routes have a smaller limit of 8,192 bytes and can return HTTP 413. Bad paths and methods that reach the application can return HTTP 404 or 405.
+Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. The tracker’s JSON and form inputs have a smaller limit of 8,192 bytes and can return HTTP 413. Bad paths and methods that reach the application can return HTTP 404 or 405.
 
 Use synthetic inputs. Commands and URLs can appear in shell history. Responses can echo submitted values. Command diagnostics omit the body.
 
