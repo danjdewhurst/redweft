@@ -26,6 +26,24 @@ priv service Notes {
     @http.body(input)
     fn edit(id: str, input: Draft) -> str
 
+    @http.post(path: "/numbered/{id}", public: true)
+    @http.body(input)
+    fn numbered(input: Draft, id: u64) -> str
+
+    @http.post(path: "/hidden/{id}", public: true)
+    @http.request(req)
+    @http.body(input)
+    fn hidden(id: str, req: http.Request, input: Draft) -> str
+
+    @http.post(path: "/filtered", public: true)
+    @http.query_params(id: "id")
+    @http.body(input)
+    fn filtered(id: str, input: Draft) -> str
+
+    @http.post(path: "/groups/{group}/{id}", public: true)
+    @http.body(input)
+    fn grouped(group: str, id: str, input: Draft) -> str
+
     @http.post(path: "/raw", public: true)
     @http.body(input)
     @http.request(req)
@@ -42,6 +60,10 @@ priv layer NoteHandlers: Notes {
     fn preview(input: Draft) -> str { input.title.clone() }
     fn import_note(input: Draft) -> str { input.title.clone() }
     fn edit(id: str, input: Draft) -> str { "$id/${input.title}" }
+    fn numbered(input: Draft, id: u64) -> str { "$id/${input.title}" }
+    fn hidden(id: str, req: http.Request, input: Draft) -> str { let _ = req; "$id/${input.title}" }
+    fn filtered(id: str, input: Draft) -> str { "$id/${input.title}" }
+    fn grouped(group: str, id: str, input: Draft) -> str { "$group/$id/${input.title}" }
     fn with_request(input: Draft, req: http.Request) -> str { req.header("X-Title") ?? input.title.clone() }
     fn with_head(head: http.RequestHead, input: Draft) -> str { let _ = head; input.title.clone() }
 }
@@ -125,7 +147,11 @@ test "only publication restricts the JSON body plan and mixed inputs" {
         let inputs = api.lookup(.Post, path)?.inputs
         assert inputs.len() == 1 && inputs[0].fields.len() == 2
     }
-    for rejected in ["notes.edit", "notes.import_note", "notes.with_request", "notes.with_head"] {
+    assert api.lookup(.Post, "/hidden/7")?.inputs.len() == 2
+    assert api.lookup(.Post, "/filtered")?.inputs.any({ input => input.location == "query" })
+    for rejected in [
+        "notes.hidden", "notes.filtered", "notes.grouped", "notes.import_note", "notes.with_request", "notes.with_head",
+    ] {
         let .Err(error) = try api.catalog([rejected.clone()]) else { fail std.NotFound {} }
         assert error.code == "unsupported_input"
     }
@@ -181,4 +207,73 @@ test "publishing a JSON body checks the effective route limit" {
     assert tight.code == "unsupported_input"
     api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(minimum) }
     assert api.catalog(["notes.add"])?.actions.len() == 1
+}
+
+test "one path argument joins flat tools but stays outside the JSON request body" {
+    let api = notes()
+    let flat = std.json.Value.parse(r#"{"id":"7","request-id":"k","title":"A"}"#)?
+    let payload = r#"{"request-id":"k","title":"A"}"#
+    for (id, path) in [("notes.edit", "/notes"), ("notes.numbered", "/numbered")] {
+        let catalog = api.catalog([id.clone()])?
+        let action = catalog.actions[0]
+        assert action.arguments.len() == 3
+        let schema = action.input_schema()
+        assert schema.get("properties")?.get("id")?.get("type")?.as_str() == .Some("string")
+        assert action.decode_arguments(flat)?.get("id")? == "7"
+        assert (try action.decode_arguments(std.json.Value.parse(payload)?)) is .Err
+        let op = catalog.openapi("Notes", "1").get("paths")?.get(action.path)?.get("post")?
+        let params = op.get("parameters")?
+        assert (try params.at(1)) is .Err
+        assert params.at(0)?.get("name")?.as_str() == .Some("id")
+        assert params.at(0)?.get("in")?.as_str() == .Some("path")
+        assert params.at(0)?.get("required")?.as_bool() == .Some(true)
+        let body = op.get("requestBody")?.get("content")?.get("application/json")?
+        assert body.get("schema")? == std.JsonSchema.json_schema<Draft>()
+        let response = post_note(payload, .Post, "$path/7")
+        assert response.status == 200 && std.text.from_utf8_slice(response.body.as_bytes())? == "7/A"
+        assert post_note(std.json.encode(flat), .Post, "$path/7").status == 422
+    }
+}
+
+test "path and JSON wire names cannot collide in either declaration order" {
+    let api = notes()
+    for i in 0..api.json_bodies.len() {
+        let id = api.json_bodies[i].operation.clone()
+        if id != "notes.edit" && id != "notes.numbered" { continue }
+        api.json_bodies[i].fields[0].name = "id"
+        let .Err(error) = try api.catalog([id.clone()]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+}
+
+test "a mixed JSON signature needs explicit matching metadata" {
+    let api = notes()
+    let index = api.json_bodies.find_index({ body => body.operation == "notes.edit" }) ?? fail std.NotFound {}
+    assert !api.json_bodies[index].sole_input
+    for other in ["", "old"] {
+        api.json_bodies[index].other_parameter = other.clone()
+        assert api.lookup(.Post, "/notes/7")?.inputs.len() == 2
+        let .Err(error) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+}
+
+test "a JSON edit must be direct with one capture and room for the record" {
+    let api = notes()
+    let row = api.contract.endpoints.find_index({ e => e.operation == "edit" }) ?? fail std.NotFound {}
+    let minimum = std.json.encode(Draft { request_id: "", title: "" }).len()
+    api.contract.endpoints[row].max_body = .Some(minimum - 1)
+    let .Err(tight) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
+    assert tight.code == "unsupported_input"
+    api.contract.endpoints[row].max_body = .Some(minimum)
+    assert api.catalog(["notes.edit"])?.actions.len() == 1
+    api.contract.endpoints[row].path = "/notes/{id}/{extra}"
+    assert (try api.catalog(["notes.edit"])) is .Err
+    api.contract.endpoints[row].path = "/notes/{id}"
+    api.mounts.push(Mount {
+        contract: http.ApiContract { name: "Notes", endpoints: [api.contract.endpoints[row].clone()] },
+        handler: "redweft.NoteHandlers", at: { path => path.clone() },
+    })
+    let .Err(mounted) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
+    assert mounted.code == "invalid_json_body"
 }
