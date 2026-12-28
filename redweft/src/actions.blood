@@ -27,9 +27,18 @@ priv fn path_captures(endpoint: http.EndpointContract, router: http.Router, inde
     -> Set<str> fails { Diagnostic } {
     let path = endpoint.path
     let invalid = Diagnostic { code: "unsupported_input", message: "Check the HTTP path and escapes for ${endpoint.operation}." }
-    if path.starts_with("//") || path.contains("\\") { fail invalid }
+    if path.starts_with("//") { fail invalid }
+    // Permit URI path characters and template braces. The matcher checks '%'.
+    let punctuation = "-._~!$&'()*+,;=:@%{}/"
     for i in 0..path.len() {
-        if path.byte(i) <= 32 || path.byte(i) >= 127 { fail invalid }
+        let b = path.byte(i)
+        if !std.text.is_ascii_alnum(b) &&
+            std.bytes.find_byte(punctuation, 0, punctuation.len(), b) == punctuation.len() { fail invalid }
+    }
+    // URL clients remove both literal and escaped dot segments before dispatch.
+    for part in path.split("/") {
+        let normalized = part.replace("%2e", ".").replace("%2E", ".")
+        if normalized == "." || normalized == ".." { fail invalid }
     }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     let .Found { index: found, param_count, has_query: false, .. } =

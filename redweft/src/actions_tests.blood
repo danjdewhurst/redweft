@@ -98,6 +98,21 @@ test "advertised paths must be usable request targets" {
     assert api.catalog(["tasks.report"])?.actions[0].path == "/reports/100%25"
 }
 
+test "client URL normalization cannot change a published literal path" {
+    for method in [http.Method.Get, http.Method.Post] {
+        for part in [".", "%2E", "%2e.", ".%2E", "%2e%2E", "<file>", "a`b"] {
+            let endpoint = http.EndpointContract { method, ..published("report", "/reports/$part/list") }
+            let api = sample([endpoint])
+            let .Err(error) = try api.catalog(["tasks.report"]) else { fail std.NotFound {} }
+            assert error.code == "unsupported_input"
+        }
+    }
+    for path in ["/.well-known/reports", "/reports/a%2Eb", "/reports/%20", "/reports/%252e"] {
+        let api = sample([published("report", path)])
+        assert api.catalog(["tasks.report"])?.actions[0].path == path
+    }
+}
+
 test "path inputs must match the router captures" {
     let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
     let optional = http.ParamContract { required: false, type_name: "Option<str>", ..id.clone() }

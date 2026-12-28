@@ -25,7 +25,7 @@ See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog 
 
 This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters and declared response statuses. It accepts ordinary GET and POST replies with distinct, flat string parameters. Path inputs must be required and match the route captures. Query inputs can use `str` or `Option<str>`. Streams, upgrades, wildcards and body inputs are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
 
-Use an ASCII path starting with a single slash. Percent-encode spaces and non-ASCII text. Keep queries and fragments out of the path. Redweft checks the template against Blood’s request-target matcher before publishing it.
+Use an ASCII URI path starting with a single slash. Percent-encode spaces and non-ASCII text. Keep queries and fragments out of the path. Redweft rejects literal and escaped dot segments that clients would remove. It checks the template against Blood’s request-target matcher before publishing it.
 
 Blood skips raw request and request-head arguments in the generated parameter list. A buffered handler could read an extra header or body that the catalog cannot see. Publish only operations whose client inputs are explicit in the contract. Test each published operation using the described inputs.
 
