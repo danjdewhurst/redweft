@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.16](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.16). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.18](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.18). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.16 tag still pins alpha.15. To use named checks in an older copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.16/docs/versions.md#upgrade-a-standalone-application) and [add expectations](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.16/docs/cli.md#name-the-check-that-failed) to the example. Updating a dependency leaves your application code unchanged.
+The starter inside the alpha.18 tag still pins alpha.16. If you copied that version, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.18/docs/versions.md#upgrade-a-standalone-application) to use alpha.18. Rebuild both executables after the upgrade.
 
 Keep the lock file in your project. You can now build and test offline.
 
