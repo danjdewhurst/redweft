@@ -76,7 +76,7 @@ On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board
 | 409 | `request_conflict` means the request ID already belongs to a different title. |
 | 413 | Reduce the size of the request body. |
 | 415 | Supply one `Content-Type: application/json` header when creating an issue. |
-| 422 | `invalid_body` means the JSON is malformed or has the wrong fields or types. |
+| 422 | `invalid_body` means the JSON is malformed or has the wrong fields or types. Check `field` when the decoder identifies a declared key. |
 | 503 | The store is unavailable. Check the file and retry when other transactions finish. |
 
 ## What persists

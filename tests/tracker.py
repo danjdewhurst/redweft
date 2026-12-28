@@ -190,13 +190,20 @@ class TrackerTest(TrackerFixture):
         self.seed()
         with self.serve("editor"):
             headers = {"Origin": self.origin, "Content-Type": "application/json"}
-            for body in ('{', '[]', '{"title":"A"}', '{"request_id":"a"}',
-                         '{"request-id":"a","title":"A"}', '{"request_id":1,"title":"A"}',
-                         '{"request_id":"a","title":null}', '{"request_id":"a","title":"A","title":"B"}',
-                         '{"request_id":"a","title":"A","unknown_marker":"value_marker"}'):
+            for body, field in [
+                ('{', None), ('[]', None),
+                ('{"title":"A"}', "request_id"), ('{"request_id":"a"}', "title"),
+                ('{"request-id":"a","title":"A"}', None),
+                ('{"request_id":1,"title":"A"}', "request_id"),
+                ('{"request_id":"a","title":null}', "title"),
+                ('{"request_id":"a","title":"A","title":"B"}', "title"),
+                ('{"request_id":"a","title":"A","unknown_marker":"value_marker"}', None),
+            ]:
                 with self.subTest(body=body):
                     result = self.request("POST", "/issues", 422, headers, body=body)
-                    self.assertEqual(json.loads(result)["code"], "invalid_body")
+                    problem = json.loads(result)
+                    self.assertEqual(problem["code"], "invalid_body")
+                    self.assertEqual(problem.get("field"), field)
                     self.assertNotIn(b"marker", result)
         self.assert_store()
 
