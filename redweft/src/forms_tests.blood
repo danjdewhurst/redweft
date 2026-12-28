@@ -89,6 +89,36 @@ test "one selected operation resolves the names for its own decoder" {
     assert hidden.code == "unpublished_action"
 }
 
+test "one invalid member follows the selected form or JSON field name" {
+    let api = submissions()
+    let issue = InvalidMember { member: "request_id", message: "Enter an ID." }
+    let form = api.operation("submissions.submit")?.field_problem(issue)?
+    assert form.code == "invalid_field" && form.field == "ticket" && form.message == issue.message
+    let reply = api.invalid_member("submissions.create", issue).answer
+    assert reply.status == 400
+    let json = std.json.decode_bytes<Problem>(reply.body.as_bytes())?
+    assert json.code == form.code && json.field == "request-id" && json.message == form.message
+}
+
+test "an invalid member needs a known operation and a bound Blood member" {
+    let api = submissions()
+    let form = api.operation("submissions.submit")?
+    let issue = InvalidMember { member: "ticket", message: "Private diagnostic." }
+    let .Err(error) = try form.field_problem(issue) else { fail std.NotFound {} }
+    assert error.code == "unknown_input"
+    let missing = Api { form_bodies: [], ..api.clone() }
+    let valid = InvalidMember { member: "request_id", ..issue.clone() }
+    for result in [
+        api.invalid_member("submissions.submit", issue),
+        api.invalid_member("submissions.removed", valid),
+        missing.invalid_member("submissions.submit", valid),
+    ] {
+        assert result.answer.status == 500
+        let text = std.text.from_utf8_slice(result.answer.body.as_bytes())?
+        assert text.contains("unknown_input") && !text.contains("Private") && !text.contains("ticket")
+    }
+}
+
 test "form inspection exposes renamed fields only locally" {
     let api = submissions()
     let input = api.lookup(.Post, "/submit")?.inputs[0]

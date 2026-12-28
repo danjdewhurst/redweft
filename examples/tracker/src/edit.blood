@@ -12,9 +12,17 @@ pub struct EditIssue {
 pub struct Edited { pub id: i64, pub changed: bool }
 
 pub fn edit_issue(role: Role, id: str, input: EditIssue) -> Edited needs { Store } fails { http.Answered } {
+    try { save_title(role, id, input)? } catch {
+        http.Answered { answer } => fail http.Answered { answer },
+        error => fail api().invalid_member("issues.edit", error),
+    }
+}
+
+priv fn save_title(role: Role, id: str, input: EditIssue) -> Edited
+    needs { Store } fails { http.Answered, redweft.InvalidMember } {
     if !can_edit(role) { fail denied() }
     let number = issue_id("issues.edit", id)?
-    let title = normalized_title("issues.edit", input.title)?
+    let title = normalized_title(input.title)?
     // Compare the original exactly as read. Older files can contain titles we would trim today.
     let changed = try { Store.edit(number, input.expected_title, title)? } catch { error => fail store_failure(error) }
     Edited { id: number, changed }

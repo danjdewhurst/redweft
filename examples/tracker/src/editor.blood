@@ -32,8 +32,8 @@ priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
     """, "Edit title")
 }
 
-priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, error: http.Response) -> http.Response {
-    if error.status == 409 {
+priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, status: u16) -> http.Response {
+    if status == 409 {
         // A retry with a freshly substituted expected title could overwrite
         // another editor. Keep the draft available without a submit action.
         let url = Issues.Http.Url {}
@@ -50,12 +50,8 @@ priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, er
         </section>
         """, "Edit title")
     }
-    if error.status == 503 {
+    if status == 503 {
         return edit_page(role, id, state, input, 503, "The store is unavailable. Retry with the same title.")
     }
-    if error.status == 400 && (try issue_id("issues.rename", id)) is .Ok {
-        let problem = std.json.decode_bytes<redweft.Problem>(error.body.as_bytes()) ?? return bad_form(role)
-        return edit_page(role, id, state, input, 400, problem.message)
-    }
-    board_error(role, error.status)
+    board_error(role, status)
 }

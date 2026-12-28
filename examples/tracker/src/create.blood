@@ -11,12 +11,6 @@ pub struct CreateIssue {
 @derive(Copy, std.Json, Eq, Show)
 pub struct Created { pub id: i64 }
 
-priv fn invalid_issue_field(operation: str, member: str, message: str) -> http.Answered {
-    let key = api().json_name(operation, member) ??
-        return http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the issue fields.") }
-    redweft.invalid(key, message)
-}
-
 priv fn valid_request_id(id: str) -> bool {
     if id.is_empty() || id.len() > 64 { return false }
     for index in 0..id.len() {
@@ -26,27 +20,34 @@ priv fn valid_request_id(id: str) -> bool {
     true
 }
 
-priv fn normalized_title(operation: str, value: str) -> str fails { http.Answered } {
+priv fn normalized_title(value: str) -> str fails { redweft.InvalidMember } {
     for index in 0..value.len() {
         let byte = value.byte(index)
         if byte < 32 || byte == 127 {
-            fail invalid_issue_field(operation, "title", "Use one line without control characters.")
+            fail redweft.InvalidMember { member: "title", message: "Use one line without control characters." }
         }
     }
     let title = value.trim()
     if title.is_empty() || title.len() > 160 {
-        fail invalid_issue_field(operation, "title", "Use 1 to 160 UTF-8 bytes after trimming spaces.")
+        fail redweft.InvalidMember { member: "title", message: "Use 1 to 160 UTF-8 bytes after trimming spaces." }
     }
     title
 }
 
 /// The same request ID and original normalized title recover the ID even after an edit or close.
 pub fn create_issue(role: Role, input: CreateIssue) -> Created needs { Store } fails { http.Answered } {
+    try { save_issue(role, input)? } catch {
+        http.Answered { answer } => fail http.Answered { answer },
+        error => fail api().invalid_member("issues.create", error),
+    }
+}
+
+priv fn save_issue(role: Role, input: CreateIssue) -> Created needs { Store } fails { http.Answered, redweft.InvalidMember } {
     if !can_edit(role) { fail denied() }
     if !valid_request_id(input.request_id) {
-        fail invalid_issue_field("issues.create", "request_id", "Use 1 to 64 ASCII letters, digits, hyphens or underscores.")
+        fail redweft.InvalidMember { member: "request_id", message: "Use 1 to 64 ASCII letters, digits, hyphens or underscores." }
     }
-    let title = normalized_title("issues.create", input.title)?
+    let title = normalized_title(input.title)?
     let id = try { Store.create(input.request_id, title)? } catch { error => fail store_failure(error) }
     Created { id }
 }

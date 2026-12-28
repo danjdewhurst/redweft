@@ -46,20 +46,17 @@ priv fn issue_form(input: CreateIssue, status: u16 = 200, message: str = "") -> 
     """
 }
 
-priv fn submission_error(role: Role, input: CreateIssue, error: http.Response) -> http.Response {
-    let status = error.status
-    if status == 403 { return board_error(role, status) }
+priv fn submission_error(role: Role, input: CreateIssue, status: u16) -> http.Response {
     if status == 409 {
         return notice(role, status, "This form already created another issue. Use a new form to create a different issue.")
     }
-    let message = if status == 400 {
-        let problem = std.json.decode_bytes<redweft.Problem>(error.body.as_bytes()) ??
-            return bad_form(role)
-        if !valid_request_id(input.request_id) { return bad_form(role) }
-        problem.message.clone()
-    } else if status == 503 {
-        "The store is unavailable. Retry with the same title to recover the issue."
-    } else { return board_error(role, status) }
+    if status == 503 {
+        return submission_page(role, input, 503, "The store is unavailable. Retry with the same title to recover the issue.")
+    }
+    board_error(role, status)
+}
+
+priv fn submission_page(role: Role, input: CreateIssue, status: u16, message: str) -> http.Response {
     let form = issue_form(input, status, message) ?? return board_error(role, 500)
     let board = Issues.Http.Url {}.board(.None, .None)
     document(status, role, html"""
