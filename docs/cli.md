@@ -298,6 +298,8 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 | `error.status` | `200` |
 | `error.next_args` | `["example","closed-only","--json"]` |
 
+To see which records are wrong, run `./build/redweft example closed-only --json` locally. Compare the IDs in `result.body` with the expected `[2]`. If you see `[1, 2]`, check why the filter accepted open issue 1. If you see `[]`, check why it dropped closed issue 2. A [failed check](../experiments/diagnosis/README.md) alone cannot tell you the exact rows.
+
 ### Check one operation
 
 After changing a handler, use the `id` from `match` to find and run its checks. Packages through alpha.11 lack `--operation`.
