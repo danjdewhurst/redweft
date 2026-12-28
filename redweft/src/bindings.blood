@@ -16,6 +16,9 @@ pub struct Binding {
     pub scope: Option<str> = .None,
     /// Include dependencies introduced by the parent. None means unknown.
     pub effects: Option<Vec<str>> = .None,
+    /// Use the child's derives, including when this mount overrides its scope.
+    pub json_bodies: Vec<JsonBody> = [],
+    pub form_bodies: Vec<FormBody> = [],
 }
 
 /// Runtime helper for generated code. The child's rows already include the mount path.
@@ -25,6 +28,7 @@ pub fn child_binding<R: http.ApiTable>(name: str, base: str, binding: Binding) -
     Mount {
         contract: http.ApiContract { name: name.clone(), endpoints: rows },
         handler: binding.handler.clone(), scope: binding.scope.clone(), effects: binding.effects.clone(),
+        json_bodies: binding.json_bodies.clone(), form_bodies: binding.form_bodies.clone(),
         at: { path => path.clone() },
     }
 }

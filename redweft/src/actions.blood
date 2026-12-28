@@ -158,19 +158,17 @@ priv fn build_catalog(api: Api, table: RouteTable, grants: Vec<str>, json_respon
     let replies = response_rows(api, table, json_responses)?
     let remaining = Set.new<str>()
     for id in grants { let _ = remaining.insert(id.clone()) }
-    let bodies = Map.new<str, u64>()
-    for i in 0..api.json_bodies.len() {
-        bodies.insert(api.json_bodies[i].operation.clone(), i)
-    }
     let actions: Vec<Action> = []
     for index in 0..table.operations.len() {
         let op = table.operations[index]
         let endpoint = api.contract.endpoints[index]
         if endpoint.is_public && remaining.remove(op.id) {
-            if bodies.get_cloned(op.id) is .Some(i) {
+            if table.json_bodies.get_cloned(index) is .Some(i) {
                 // bind_body verified the body. Check the full signature too, since
                 // Blood omits Request and RequestHead from the HTTP parameters.
-                let body = api.json_bodies[i]
+                let body = if table.owners.get_cloned(index) is .Some(owner) {
+                    api.mounts[owner].json_bodies[i]
+                } else { api.json_bodies[i] }
                 let alone = body.sole_input && endpoint.params.len() == 1
                 let paired = !body.sole_input && !body.other_parameter.is_empty() && endpoint.params.len() == 2 &&
                     table.router.param_name(index, 1).is_empty() &&
