@@ -50,3 +50,18 @@ test "JSON input errors never replace a reader denial" {
         assert response.status == 403 && Store.list()? == fixtures()
     }
 }
+
+// Use the standard layer here to exercise it from a separate package.
+// The running tracker uses Requests for role checks and custom error pages.
+test "standard body checks reject an extra form key before writing" {
+    let checks = api().body_checks()?
+    let target = Issues.Http.Url {}.submit()
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let data = http.format_query(CreateIssue { request_id: "draft-1", title: "Add filters" })
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, redweft.CheckedBodies(checks) } {
+        assert http.call(.Post, target, form, "$data&extra=x").status == 400
+        assert Store.list()? == fixtures()
+        assert http.call(.Post, target, form, data).status == 303
+        assert Store.list()?.len() == 3 && Store.list()?[2].title == "Add filters"
+    }
+}
