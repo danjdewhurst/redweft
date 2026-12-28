@@ -374,7 +374,7 @@ The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood r
 
 ### Replay one step
 
-Build the tracker from this checkout. Packages through alpha.18 can verify a scenario but cannot show a step’s response. When verification fails, use `error.scenario` and `error.name` to replay that step.
+Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. Try these commands with the tracker.
 
 ```sh
 ./build/redweft scenario close-retry --step retry
@@ -414,7 +414,7 @@ Run a scenario by name to preserve the order of its steps. Plain `verify`, `veri
 
 ## Run all checks
 
-Build the tracker from this checkout. Packages through alpha.18 require a separate command for each scenario. Use this command to run the full set in CI.
+Use alpha.19 or later to run every example and scenario in one command. In CI, build the tracker and run the full set with JSON output.
 
 ```sh
 ./build/redweft verify --all --json
