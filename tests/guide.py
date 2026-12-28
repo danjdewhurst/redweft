@@ -1,4 +1,4 @@
-"""Build the CLI, card preview and optional MCP tool from the published guides."""
+"""Build the CLI, card and form previews and optional MCP tool from the published guides."""
 
 import json
 import os
@@ -14,29 +14,40 @@ def blocks(markdown, language):
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
 
 
-def check_cards(run, project, guide):
+def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
     commands, = blocks(guide, "sh")
-    path = project / "src/cards.blood"
+    path = project / f"src/{name}.blood"
+    binary = f"./{name}"
+    alias = "rename" if name == "cards" else "name"
     offline, *steps = commands.splitlines()
     assert offline == "export BLOOD_OFFLINE=1"
-    renamed = source.replace('rename: "display-name"', 'rename: "recipient"')
+    renamed = source.replace(f'{alias}: "display-name"', f'{alias}: "recipient"')
     for key, contents in [("display-name", source), ("recipient", renamed + "\n" + old_client)]:
         path.write_text(contents)
         output = []
         for line in steps:
             args = shlex.split(line)
-            if args[0] not in ("blood", "./cards"):
-                raise ValueError("Unexpected card guide command")
+            if args[0] not in ("blood", binary):
+                raise ValueError("Unexpected preview guide command")
             result = run(args)
-            if args[0] == "./cards":
+            if args[0] == binary:
                 output.append(result)
-        inspection, listing, reply = output
-        assert f"field  {key}  str  required" in inspection and "member display_name" in inspection
-        assert listing == "welcome  cards.preview\n"
+        if name == "cards":
+            inspection, listing, reply = output
+            assert listing == "welcome  cards.preview\n"
+            greeting = "Welcome, Ada!"
+        else:
+            page, inspection, reply = output
+            assert page.startswith("HTTP 200\n")
+            assert '<form method="post" action="/preview">' in page
+            assert '<label for="guest">Guest name</label>' in page
+            assert f'<input id="guest" name="{key}" required' in page
+            greeting = "Welcome, Ada & Sam!"
+        assert f"field  {key}  str  required  member display_name" in inspection
         result = json.loads(reply)["result"]
-        assert result["status"] == 200 and result["body"] == "Welcome, Ada!"
-        error = json.loads(run(["./cards", "example", "absent", "--json"], exit_code=2))
+        assert result["status"] == 200 and result["body"] == greeting
+        error = json.loads(run([binary, "example", "absent", "--json"], exit_code=2))
         assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
     path.unlink()
 
@@ -72,7 +83,7 @@ def verify(root):
             args, cwd=project, env=env, input=stdin, text=True, capture_output=True, timeout=180,
         )
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
-        if args[0] in ("./greet", "./cards", "./greet-agent"):
+        if args[0] in ("./greet", "./cards", "./forms", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
@@ -135,8 +146,9 @@ def verify(root):
     assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
 
-    check_cards(run, project, (docs / "json-example.md").read_text())
-    assert (project / "package.lock").read_bytes() == locked
+    for name, guide in [("cards", "json-example.md"), ("forms", "form-example.md")]:
+        check_preview(run, project, (docs / guide).read_text(), name)
+        assert (project / "package.lock").read_bytes() == locked
 
     def rebuild(contents):
         (project / "src/main.blood").write_text(contents)
