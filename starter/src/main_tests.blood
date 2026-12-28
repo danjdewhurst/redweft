@@ -1,5 +1,9 @@
 namespace greet
 
+test "run the registered greetings" {
+    checks().assert_verified()
+}
+
 test "greet by name" {
     assert api().lookup(.Get, "/hello")?.id == "greetings.hello"
     let response = request(.Get, "/hello?name=Ada")

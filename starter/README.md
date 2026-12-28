@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.27](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.27). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.28](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.28). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.27 tag still pins alpha.25. If you copied that version, unset `BLOOD_OFFLINE` and [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.27/docs/versions.md#upgrade-a-standalone-application) to alpha.27. Rebuild both executables.
+The starter inside the alpha.28 tag pins alpha.27. For that copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.28/docs/versions.md#upgrade-a-standalone-application) to alpha.28 before using `assert_verified`. The current starter already includes the test below.
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -63,7 +63,9 @@ The first request returns HTTP 200. The second omits the required name and retur
 
 `verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. Use `verify --all --json` to run both examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
 
-The last command runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
+The [Blood test](src/main_tests.blood) runs the same two examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
+
+`./build/greet verify --all --operation greetings.card --json` runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
 
 | `error.expectation` | What to check in the card |
 | --- | --- |
@@ -71,7 +73,7 @@ The last command runs the `card` example and any scenario that calls `greetings.
 | `input-name` | The input starts with `<input id="name" name="…"` and uses the declared query key. |
 | `plain-text-link` | The link starts with `<a href="…"` and uses the generated URL for the same name. |
 
-A failed check exits 1 even when the response is HTTP 200. For example, changing `HELLO` to `"Welcome,"` and rebuilding makes the last command report `escaped-greeting`. Use `./build/greet example card` to read the HTML. The single `hello` check reports the example name without `error.expectation`.
+A failed check exits 1 even when the response is HTTP 200. Try changing `HELLO` to `"Welcome,"`. The Blood test stops at `hello`, which has no named expectation. Rebuild the CLI and run `./build/greet verify card --json` to see `escaped-greeting` in `error.expectation`. Use `./build/greet example card` to read the HTML. Restore `HELLO` and rebuild when finished.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
 

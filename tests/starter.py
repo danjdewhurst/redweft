@@ -185,6 +185,7 @@ def verify(root):
         if first:
             assert cli("verify", "--all", code=1)["error"] == error
         assert json.loads(run("./build/greet", *error["next_args"]))["result"] == actual
+        return error
 
     # Break all three card checks, then fix them in order. HTTP stays at 200.
     # A data attribute contains the same text but cannot submit a name or open a link.
@@ -209,8 +210,15 @@ def verify(root):
     build_cli()
     mismatch("card", "input-name", 'data-name="display-name"')
     page.write_text(broken_link)
+    # The executable still has the old input failure. Blood should see the new source.
+    test = ("blood", "test", "--frozen", "-k", "run the registered greetings")
+    failed = subprocess.run(test, cwd=app, env=env, text=True, capture_output=True, timeout=180)
+    assert failed.returncode == 1 and not failed.stdout, failed
     build_cli()
-    mismatch("card", "plain-text-link", 'data-href="/welcome?')
+    error = mismatch("card", "plain-text-link", 'data-href="/welcome?')
+    assert f'{error["code"]}  {error["message"]}' in failed.stderr, failed.stderr
+    page.write_text(template)
+    run(*test)
     assert (app / "package.lock").read_bytes() == locked
 
 
