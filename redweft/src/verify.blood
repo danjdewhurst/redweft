@@ -21,19 +21,60 @@ priv struct Mismatch {
     @std.Json(omit_empty: true) scenario: Option<str>,
     @std.Json(omit_empty: true) expectation: Option<str>,
     @std.Json(omit_empty: true) observed_count: Option<u64>,
+    @std.Json(omit_empty: true) expected_ids: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) observed_ids: Option<Vec<i64>>,
+    @std.Json(omit_empty: true) ids_truncated: Option<bool>,
+}
+
+priv const ID_LIMIT: u64 = 16
+
+priv struct Observation {
+    count: Option<u64> = .None,
+    expected: Option<Vec<i64>> = .None,
+    observed: Option<Vec<i64>> = .None,
+    truncated: Option<bool> = .None,
+}
+
+priv fn first_ids(ids: Vec<i64>) -> Vec<i64> {
+    let prefix: Vec<i64> = []
+    for id in ids {
+        if prefix.len() == ID_LIMIT { break }
+        prefix.push(id)
+    }
+    prefix
+}
+
+priv fn observe(expectation: Expectation, response: http.Response) -> Observation {
+    if expectation.observed_count is .Some(measure) {
+        return Observation { count: measure(response) }
+    }
+    let measure = expectation.fixture_ids ?? return Observation {}
+    let ids = measure(response) ?? return Observation {}
+    let count = ids.observed.len()
+    let truncated = count > ID_LIMIT || ids.expected.len() > ID_LIMIT
+    Observation {
+        count: .Some(count), expected: .Some(first_ids(ids.expected)), observed: .Some(first_ids(ids.observed)),
+        truncated: if truncated { .Some(true) } else { .None },
+    }
+}
+
+priv fn detail(sample: Observation) -> str {
+    let n = sample.count ?? return ""
+    let size = if n == 1 { " Observed 1 item." } else { " Observed $n items." }
+    let expected = sample.expected ?? return size
+    let observed = sample.observed ?? return size
+    let limit = if sample.truncated is .Some(true) { " Showing up to $ID_LIMIT IDs per list." } else { "" }
+    "$size Expected IDs ${std.json.encode(expected)}. Observed IDs ${std.json.encode(observed)}.$limit"
 }
 
 // Never include raw targets, headers or bodies in a verification report.
 priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario: Option<str>,
-                 expectation: Option<str> = .None, observed_count: Option<u64> = .None) -> Mismatch {
+                 expectation: Option<str> = .None, sample: Observation = Observation {}) -> Mismatch {
     let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
     let reason = if status != expected {
         "Expected HTTP $expected."
     } else if expectation is .Some(label) {
-        let detail = if observed_count is .Some(n) {
-            if n == 1 { " Observed 1 item." } else { " Observed $n items." }
-        } else { "" }
-        "Expectation `$label` failed.$detail"
+        "Expectation `$label` failed.${detail(sample)}"
     } else {
         "The response check failed."
     }
@@ -47,7 +88,9 @@ priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario
     }
     Mismatch {
         code, message, name: name.clone(), operation: operation.clone(), expected_status: expected,
-        status, scenario: scenario.clone(), expectation: expectation.clone(), observed_count, next_args, replay_args,
+        status, scenario: scenario.clone(), expectation: expectation.clone(), next_args, replay_args,
+        observed_count: sample.count, expected_ids: sample.expected.clone(), observed_ids: sample.observed.clone(),
+        ids_truncated: sample.truncated,
     }
 }
 
@@ -67,8 +110,8 @@ priv fn assess(name: str, operation: str, expected: u16, response: http.Response
     for expectation in expectations {
         let predicate = expectation.check
         if !predicate(response) {
-            let count: Option<u64> = if expectation.observed_count is .Some(measure) { measure(response) } else { .None }
-            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()), count)
+            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()),
+                observe(expectation, response))
         }
     }
     Verified {

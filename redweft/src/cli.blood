@@ -1,10 +1,18 @@
 namespace redweft
 
+/// Synthetic numeric IDs suitable for local diagnostics, in fixture order.
+pub struct FixtureIds {
+    pub expected: Vec<i64>,
+    pub observed: Vec<i64>,
+}
+
 pub struct Expectation {
     pub name: str,
     pub check: fn(http.Response) -> bool,
     /// Optional non-sensitive item count. Called only when this check fails.
     pub observed_count: Option<fn(http.Response) -> Option<u64>> = .None,
+    /// Alternative to observed_count. Called only on failure and includes the observed count.
+    pub fixture_ids: Option<fn(http.Response) -> Option<FixtureIds>> = .None,
 }
 
 /// A local request with synthetic inputs supplied by its own fixture.
@@ -175,6 +183,9 @@ priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectation
     }
     let labels = Set.new<str>()
     for expectation in expectations {
+        if expectation.observed_count is .Some && expectation.fixture_ids is .Some {
+            fail InvalidCall { message: "Use either observed_count or fixture_ids for an expectation in $location." }
+        }
         if !register_name(mut labels, expectation.name) {
             fail InvalidCall { message: "Check the names and uniqueness of expectations for $location." }
         }

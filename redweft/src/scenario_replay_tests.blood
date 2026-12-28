@@ -81,19 +81,52 @@ priv fn draft_count(reply: http.Response) -> Option<u64> {
     .Some(1)
 }
 
+priv fn draft_ids(reply: http.Response) -> Option<FixtureIds> {
+    assert draft_returned(reply)
+    .Some(FixtureIds { expected: [7, 2], observed: [2, 7, 2] })
+}
+
+priv fn forbidden_draft_ids(_reply: http.Response) -> Option<FixtureIds> {
+    assert false
+    .None
+}
+
 test "scenario replay stops on the first prefix mismatch and keeps both bodies private" {
-    let wrong = ScenarioStep { name: "wrong", expected_status: .Some(202), check: .Some(forbidden_check), ..note_step() }
+    let wrong = ScenarioStep {
+        name: "wrong", expected_status: .Some(202), check: .None,
+        expectations: [Expectation { name: "never", check: forbidden_check, fixture_ids: .Some(forbidden_draft_ids) }],
+        ..note_step()
+    }
     let rejected = ScenarioStep {
         name: "rejected", check: .None, expectations: [
             Expectation { name: "saved", check: reject_response, observed_count: .Some(draft_count) },
             Expectation { name: "never", check: forbidden_check },
         ], ..note_step()
     }
-    for step in [wrong, rejected] {
+    let changed = ScenarioStep {
+        name: "changed", check: .None, expectations: [
+            Expectation { name: "draft", check: draft_returned, fixture_ids: .Some(forbidden_draft_ids) },
+            Expectation { name: "order", check: reject_response, fixture_ids: .Some(draft_ids) },
+        ], ..note_step()
+    }
+    for step in [wrong, rejected, changed] {
         let cli = replay_cli(step)
         let verified = cli.execute(["verify", "--scenario", "demo", "--json"])
         assert verified.exit == 1 && verified.stdout.contains(step.name)
-        assert verified.stdout.contains("observed_count") == (step.name == "rejected")
+        assert verified.stdout.contains("observed_count") == (step.name != "wrong")
+        assert verified.stdout.contains("expected_ids") == (step.name == "changed")
+        assert verified.stdout.contains("observed_ids") == (step.name == "changed")
+        if step.name == "changed" {
+            let error = std.json.Value.parse(verified.stdout)?.get("error")?
+            assert error.get("code")?.as_str() == .Some("unexpected_response")
+            assert error.get("status")?.as_u64() == .Some(201)
+            assert error.get("expectation")?.as_str() == .Some("order")
+            assert error.get("expected_ids")? == std.json.Value.parse("[7,2]")?
+            assert error.get("observed_ids")? == std.json.Value.parse("[2,7,2]")?
+            assert error.get("observed_count")?.as_u64() == .Some(3)
+            assert error.get("next_args")? == std.json.Value.parse(r#"["inspect","replay.add","--json"]"#)?
+            assert error.get("replay_args")? == std.json.Value.parse(r#"["scenario","demo","--step","changed","--json"]"#)?
+        }
         let output = cli.execute(["scenario", "demo", "--step", "save", "--json"])
         assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
         assert output.stdout == verified.stdout
@@ -105,7 +138,13 @@ test "scenario replay stops on the first prefix mismatch and keeps both bodies p
 
 test "scenario replay validates later and unrelated steps before dispatch" {
     let bad = ScenarioStep { name: "later", operation: "notes.edit", ..save_step() }
+    let both = ScenarioStep {
+        check: .None, expectations: [
+            Expectation { name: "draft", check: draft_returned, observed_count: .Some(draft_count), fixture_ids: .Some(draft_ids) },
+        ], ..note_step()
+    }
     let invalid: Vec<Vec<Scenario>> = [
+        [unused_scenario("run", [save_step(), both])],
         [unused_scenario("run", [save_step(), bad.clone()])],
         [unused_scenario("run", [save_step()]), unused_scenario("other", [bad.clone()])],
     ]
