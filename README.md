@@ -31,6 +31,8 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
+Run `./build/redweft verify closed-only` to [check the filter](docs/cli.md#verify-examples). If the handler returns both issues with HTTP 200, the command exits 1. Omit the name to check all five examples.
+
 To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues.
 
 To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter includes a greeting card, an HTML form and a plain-text view. The same routes work from the terminal.

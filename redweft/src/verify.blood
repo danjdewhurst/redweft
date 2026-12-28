@@ -1,0 +1,59 @@
+namespace redweft
+
+@derive(std.Json)
+priv struct Verified {
+    name: str,
+    operation: str,
+    status: u16,
+    response_checked: bool,
+}
+
+@derive(std.Json)
+priv struct Mismatch {
+    code: str,
+    message: str,
+    name: str,
+    operation: str,
+    expected_status: u16,
+    status: u16,
+}
+
+// Keep both reports independent of the request target, headers and body.
+priv fn mismatch(item: Example, expected: u16, status: u16, json: bool) -> Output {
+    let code = if status != expected { "unexpected_status" } else { "unexpected_response" }
+    let reason = if status != expected { "Expected HTTP $expected." } else { "The response check failed." }
+    let message = "${item.name} (${item.operation}) returned HTTP $status. $reason Inspect it with redweft example ${item.name}."
+    if !json { return failure(false, 1, code, message) }
+    let error = Mismatch {
+        code: code.clone(), message, name: item.name.clone(), operation: item.operation.clone(),
+        expected_status: expected, status,
+    }
+    Output { exit: 1, stdout: "${std.json.encode(ErrorDoc { error })}\n" }
+}
+
+priv fn verify(cli: Cli, selected: Vec<ExampleCall>, json: bool) -> Output {
+    let results: Vec<Verified> = []
+    for step in selected {
+        let item = cli.examples[step.index]
+        let call = item.fixture
+        let response = call(step.method, item.target)
+        if response.status != step.expected {
+            return mismatch(item, step.expected, response.status, json)
+        }
+        if item.check is .Some(check) && !check(response) {
+            return mismatch(item, step.expected, response.status, json)
+        }
+        results.push(Verified {
+            name: item.name.clone(), operation: item.operation.clone(),
+            status: response.status, response_checked: item.check is .Some,
+        })
+    }
+    let lines: Vec<str> = []
+    if !json {
+        for result in results {
+            let scope = if result.response_checked { "status and response" } else { "status only" }
+            lines.push("${result.name}  ${result.operation}  HTTP ${result.status}  $scope")
+        }
+    }
+    success(json, results, std.text.join(lines, "\n"))
+}

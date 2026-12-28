@@ -12,6 +12,8 @@ The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on
 
 The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs requests against an explicit fixture callback. The [tests](examples/tracker/src/issues_tests.blood) cover both states, an omitted filter, invalid values and repeated parameters. A missing provider refuses the request. HTTP errors remain separate from command errors.
 
+Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result after an edit. A [regression test](tests/cli.py) changes the filter to return both issues. The request still returns HTTP 200. Verification reports `unexpected_response` and exits 1.
+
 ## 3. A persistent issue tracker · implemented
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
@@ -30,7 +32,7 @@ The [discovery experiment](experiments/discovery/README.md) timed lookup and edi
 
 In the [form experiment](experiments/rename/README.md), all eight edits survived a second query key change. The grader submitted the rendered form and checked the handler and validation error. A hardcoded control passed the first edit and failed the second. Sessions with a short tip about field helpers finished first in all four pairs. The sessions ran different numbers of checks, so the timing result needs a larger test.
 
-Next, give a developer a named example that still returns HTTP 200 but shows the wrong issues. Can they catch the mistake from the terminal and prove the fix without starting a server?
+Next, measure how developers diagnose and fix a broken filter. Give both groups the same failing application and tests. Give one group the named verification command. Check the fix against new data to catch a hardcoded answer.
 
 ## 5. Let agents use the application · local prototype implemented
 

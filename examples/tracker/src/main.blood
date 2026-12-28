@@ -28,6 +28,32 @@ priv fn submit_example(method: http.Method, target: str) -> http.Response {
     fixture(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(input))
 }
 
+priv fn closed_first(reply: http.Response) -> bool {
+    let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
+    result.id == 1 && result.changed
+}
+
+priv fn created_issue(reply: http.Response) -> bool {
+    let result = std.json.decode_bytes<Created>(reply.body.as_bytes()) ?? return false
+    result.id == 3
+}
+
+priv fn redirected_to_issue(reply: http.Response) -> bool {
+    let board = Issues.Http.Url {}.board(.None)
+    reply.header("Location") == .Some("$board#issue-3")
+}
+
+priv fn closed_only(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.len() == 1 && rows[0].id == 2 && rows[0].state == "closed"
+}
+
+priv fn invalid_state(reply: http.Response) -> bool {
+    let problem = std.json.decode_bytes<redweft.Problem>(reply.body.as_bytes()) ?? return false
+    let key = api().query_name("issues.list", "state") ?? return false
+    problem.code == "invalid_field" && problem.field == key
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
         let cli = redweft.Cli {
@@ -35,15 +61,24 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             examples: [
                 redweft.Example {
                     name: "close-first", operation: "issues.close",
-                    target: Issues.Http.Url {}.close("1"), fixture: request,
+                    target: Issues.Http.Url {}.close("1"), fixture: request, check: .Some(closed_first),
                 },
                 redweft.Example {
                     name: "create-issue", operation: "issues.create",
-                    target: Issues.Http.Url {}.create(), fixture: create_example,
+                    target: Issues.Http.Url {}.create(), fixture: create_example, check: .Some(created_issue),
                 },
                 redweft.Example {
                     name: "submit-issue", operation: "issues.submit",
-                    target: Issues.Http.Url {}.submit(), fixture: submit_example,
+                    target: Issues.Http.Url {}.submit(), fixture: submit_example, check: .Some(redirected_to_issue),
+                },
+                redweft.Example {
+                    name: "closed-only", operation: "issues.list",
+                    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request, check: .Some(closed_only),
+                },
+                redweft.Example {
+                    name: "invalid-state", operation: "issues.list",
+                    target: Issues.Http.Url {}.list(.Some("pending")), fixture: request,
+                    expected_status: .Some(400), check: .Some(invalid_state),
                 },
             ],
         }
