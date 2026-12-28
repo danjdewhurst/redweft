@@ -163,7 +163,9 @@ class CliTest(ApplicationTest):
         self.assertEqual((op["method"], op["path"]), ("GET", "/issues"))
         self.assertEqual(op["handler"], "tracker.Handlers")
         self.assertIn("fn list(", self.blood("show", op["handler"]).stdout)
-        self.assertIn("state", [field["name"] for field in op["inputs"]])
+        self.assertEqual(op["inputs"], [
+            {"name": "state", "location": "query", "type_name": "Option<str>", "required": False},
+        ])
         human = self.invoke("inspect", op["id"])
         self.assertEqual(human.stderr, "")
         for field in ("id", "method", "path", "handler", "response_type"):
@@ -264,7 +266,7 @@ class CliTest(ApplicationTest):
             source.write_text(original)
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
 
-    def test_agent_follows_wire_name(self):
+    def test_alias_is_visible_locally_and_clients_use_only_the_wire_name(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         annotation = '@http.get(path: "/issues", public: true)'
@@ -297,6 +299,22 @@ class CliTest(ApplicationTest):
             self.assertEqual([row["id"] for row in rows], [2])
             self.assertEqual(stale["error"]["code"], -32602)
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+            op = self.document("inspect", "issues.list")
+            self.assertEqual(op["inputs"], [
+                {"name": "filter", "parameter": "state", "location": "query",
+                 "type_name": "Option<str>", "required": False},
+            ])
+            self.assertIn(op, self.document("routes"))
+            self.assertEqual(op, self.document("match", "GET", "/issues?filter=closed"))
+            for args in [("inspect", op["id"]), ("match", "GET", "/issues")]:
+                result = self.invoke(*args)
+                self.assertEqual(result.stderr, "")
+                self.assertIn("query  filter  Option<str>  optional  parameter state", result.stdout)
+            spec = self.document("request", "GET", "/openapi.json")["body"]
+            self.assertEqual(spec["paths"]["/issues"]["get"]["parameters"], [
+                {"in": "query", "name": "filter", "required": False, "schema": {"type": "string"}},
+            ])
+            self.assertNotIn('"parameter"', json.dumps(listing))
             http = self.document("request", "GET", "/issues?filter=pending")
             self.assertEqual(http["status"], 400)
             self.assertEqual(invalid["result"]["structuredContent"], http["body"])

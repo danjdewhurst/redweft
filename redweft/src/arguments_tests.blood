@@ -4,6 +4,9 @@ test "the advertised object schema and argument decoder use the same wire names"
     let id = http.ParamContract { name: "id", wire_name: "id", location: .Path, type_name: "str", required: true }
     let filter = http.ParamContract { name: "search", wire_name: "q", location: .Query, type_name: "Option<str>", required: false }
     let api = sample([published("get", "/tasks/{id}", [id, filter])])
+    let inputs = api.lookup(.Get, "/tasks/3")?.inputs
+    assert inputs[0].name == "id" && inputs[0].parameter == .None
+    assert inputs[1].name == "q" && inputs[1].parameter == .Some("search")
     let failure = api.invalid_field("tasks.get", "search", "Provide a search term.")
     let problem = std.json.Value.parse_bytes(failure.answer.body.as_bytes())?
     assert failure.answer.status == 400 && problem.get("field")?.as_str() == .Some("q")
@@ -12,6 +15,8 @@ test "the advertised object schema and argument decoder use the same wire names"
     let catalog = api.catalog(["tasks.get"])?
     let read = catalog.actions[0]
     let schema = read.input_schema()
+    assert !std.json.encode(schema).contains("search")
+    assert !std.json.encode(catalog.openapi("Tasks", "1")).contains("search")
     assert schema.get("properties")?.get("q")?.get("type")?.as_str() == .Some("string")
     assert std.json.encode(schema.get("required")?) == r#"["id"]"#
     assert schema.get("additionalProperties")?.as_bool() == .Some(false)
