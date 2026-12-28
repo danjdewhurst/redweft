@@ -14,6 +14,14 @@ def blocks(markdown, language):
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
 
 
+def check_verification(output, name, operation):
+    report = json.loads(output)
+    assert report["version"] == 1
+    assert report["result"] == [
+        {"name": name, "operation": operation, "status": 200, "response_checked": True},
+    ]
+
+
 def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
     commands, = blocks(guide, "sh")
@@ -34,11 +42,13 @@ def check_preview(run, project, guide, name):
             if args[0] == binary:
                 output.append(result)
         if name == "cards":
-            inspection, listing, reply = output
+            inspection, listing, reply, report = output
             assert listing == "welcome  cards.preview\n"
+            check_verification(report, "welcome", "cards.preview")
             greeting = "Welcome, Ada!"
         else:
-            page, inspection, reply = output
+            page, inspection, reply, report = output
+            check_verification(report, "guests", "invitations.preview")
             assert page.startswith("HTTP 200\n")
             assert '<form method="post" action="/preview">' in page
             assert '<label for="guest">Guest name</label>' in page
@@ -133,7 +143,8 @@ def verify(root):
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
     for name in ("mcp", "mcp.stdio", "jsonrpc", "redweft.mcp"):
         assert f'name: "{name}"' not in locked.decode()
-    routes, matched, inspect, greeting, missing = output
+    routes, matched, inspect, greeting, missing, report = output
+    check_verification(report, "hello", "greetings.hello")
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
     assert matched == inspect
@@ -164,6 +175,7 @@ def verify(root):
     assert run(["./greet", "request", "GET", "/hello"]).splitlines()[0] == "HTTP 404"
     assert json.loads(run(["./greet", "request", "GET", "/hello", "--json"]))["result"]["status"] == 404
     assert run(["./greet", "request", "GET", "/welcome?name=Ada"]) == greeting
+    assert run(["./greet", "verify", "hello", "--json"]) == report
 
     declaration = '@http.get(path: "/welcome", public: true)'
     aliased = renamed.replace(declaration, declaration + '\n    @http.query_params(name: "display-name")')
@@ -172,6 +184,7 @@ def verify(root):
     update = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert update["result"] == dict(moved["result"], inputs=[dict(field, name="display-name", parameter="name")])
     assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
+    assert run(["./greet", "verify", "hello", "--json"]) == report
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
     assert (project / "package.lock").read_bytes() == locked
 

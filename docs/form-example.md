@@ -63,10 +63,15 @@ priv fn sample(method: http.Method, target: str) -> http.Response {
     }
 }
 
+priv fn welcomed(reply: http.Response) -> bool {
+    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    body == "Welcome, Ada & Sam!"
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     let example = redweft.Example {
         name: "guests", operation: "invitations.preview",
-        target: Invitations.Http.Url {}.preview(), fixture: sample,
+        target: Invitations.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
     }
     provide { std.sys.Host } {
         redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }.run()?
@@ -76,7 +81,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 test "the ampersand stays in the guest name" {
     let reply = sample(.Post, Invitations.Http.Url {}.preview())
     assert reply.status == 200
-    assert std.text.from_utf8_slice(reply.body.as_bytes())? == "Welcome, Ada & Sam!"
+    assert welcomed(reply)
 }
 ```
 
@@ -93,9 +98,12 @@ blood build greet.forms.main --frozen -o ./forms
 ./forms request GET /
 ./forms inspect invitations.preview
 ./forms example guests --json
+./forms verify guests --json
 ```
 
-The GET prints a form with `action="/preview"` and `name="display-name"`. Inspection lists `display-name` as a required string. The example uses `http.format_query` to encode the guest, including the literal ampersand. The JSON result contains status 200 and the body `"Welcome, Ada & Sam!"`.
+The GET prints a form with `action="/preview"` and `name="display-name"`. Inspection lists `display-name` as a required string. The example uses `http.format_query` to encode the guest, including the literal ampersand.
+
+`example guests` shows status 200 and the body `"Welcome, Ada & Sam!"`. The final command checks both values. If the ampersand splits the name into two fields, the check fails even if the handler returns 200.
 
 ## Rename the field
 

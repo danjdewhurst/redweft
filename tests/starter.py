@@ -115,6 +115,16 @@ def verify(root):
     service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
     exercise("/welcome", "/hello", "display-name")
 
+    # Keep both HTTP statuses at 200 but break the greeting in both views.
+    service.write_text(service.read_text().replace('HELLO: str = "Hello,"', 'HELLO: str = "Welcome,"'))
+    run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
+    for name in ("hello", "card"):
+        actual = cli("example", name)["result"]
+        assert actual["status"] == 200 and "Welcome," in actual["body"]
+        error = cli("verify", name, code=1)["error"]
+        assert error["code"] == "unexpected_response" and error["name"] == name
+        assert error["status"] == 200 and "body" not in error
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="redweft-starter-") as directory:
