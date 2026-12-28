@@ -52,6 +52,8 @@ The [form](../examples/tracker/src/forms.blood) carries a fresh request ID in a 
 
 ## Try the JSON endpoints
 
+Use `state` to filter the list. The tracker [checks query keys](cli.md#reject-stale-query-keys) on both the board and the JSON list. An old bookmark such as `/issues?status=closed` returns HTTP 400 with `invalid_query` and the current key. Omit the filter to see every issue. Remove unrelated tracking parameters from links to either page.
+
 In a second terminal, replace the sample URL with the printed URL. Omit the trailing slash.
 
 ```sh

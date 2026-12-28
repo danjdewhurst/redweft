@@ -639,6 +639,26 @@ class TrackerTest(TrackerFixture):
                          location="/#issue-3")
         self.assert_created(dict(request_id="a", title="Test"))
 
+    def test_board_and_api_reject_unknown_filters(self):
+        self.seed()
+        for role in ("reader", "editor"):
+            with self.serve(role):
+                for query in ("?status=closed", "?state=open&draft=private"):
+                    problem = self.get(query, 400)
+                    self.assertEqual(problem["code"], "invalid_query")
+                    self.assertIn("state=closed", problem["message"])
+                    page = self.request("GET", "/" + query, 400, content_type="text/html").decode()
+                    self.assertIn('href="/">Return to issues</a>', page)
+                    for value in ("draft", "private", "status=closed", ISSUES[0]["title"], ISSUES[1]["title"]):
+                        self.assertNotIn(value, page)
+                        self.assertNotIn(value, str(problem))
+                    for path in ("/", "/issues"):
+                        self.assertEqual(self.request("HEAD", path + query, 400), b"")
+                self.assertEqual(self.get(), ISSUES)
+                self.assertEqual(self.get("?st%61te=closed"), [ISSUES[1]])
+                self.assertIn(ISSUES[0]["title"].encode(), self.request("GET", "/?state=open&focus=1"))
+        self.assert_store()
+
     def test_board_and_api_share_persistent_state(self):
         self.seed()
         with self.serve("editor"):

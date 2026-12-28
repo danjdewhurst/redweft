@@ -39,6 +39,20 @@ test "invalid state names the constraint without echoing input" {
     assert !body.contains("sensitive")
 }
 
+test "stale filters cannot expose rows or override a permission denial" {
+    for target in ["/issues?status=closed", "/?status=closed"] {
+        let response = request(.Get, target)
+        assert response.status == 400
+        let body = std.text.from_utf8_slice(response.body.as_bytes())?
+        for issue in fixtures() { assert !body.contains(issue.title) }
+        provide { Memory, FixtureIds, Handlers(.Anonymous), Issues.Http.App, Requests(.Anonymous) } {
+            for method in [http.Method.Get, http.Method.Head] {
+                assert http.call(method, target).status == 403
+            }
+        }
+    }
+}
+
 test "permissions apply inside operations even when called without HTTP" {
     provide { Memory } {
         let .Err(anonymous) = try list_issues(.Anonymous, .None) else { fail std.NotFound {} }
