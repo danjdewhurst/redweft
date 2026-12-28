@@ -28,7 +28,7 @@ priv fn prepare() -> redweft.BodyChecks fails { redweft.Diagnostic } {
 
 Prepare the checks once when you set up the service. Use the same service for the bindings, contract and generated app. Rebuild the checks after changing the service.
 
-Preparation validates the whole route table. Each JSON or form parameter needs a direct record binding with required fields. Packages through alpha.17 support strings. This checkout also supports Booleans in [forms](cli.md#inspect-a-post-form) and [JSON](actions.md#describe-a-json-request-body). Blood decodes the values after the layer checks the request.
+Preparation validates the whole route table. Each JSON or form parameter needs a direct record binding with required fields. Use alpha.18 or later for Boolean fields in [forms](cli.md#inspect-a-post-form) and [JSON](actions.md#describe-a-json-request-body). Earlier versions of the layer support strings only. Blood decodes the values after the layer checks the request.
 
 A missing binding, raw body parameter or streamed record gives `unsupported_input`. Ordinary route inspection still works without bindings. If preparation fails, report the diagnostic and stop setup.
 
