@@ -65,6 +65,19 @@ priv fn collect(mut bundle: Bundle, dir: str) needs { std.sys.Fs } fails { Failu
     }
 }
 
+// Only retry reads and content-addressed asset operations. A lost reply to
+// deployment creation can mean Pages already accepted the deployment.
+priv fn repeatable(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock } fails { Failure, std.sys.IoError } {
+    for delay in [1i64, 2i64] {
+        try { return request(endpoint, token, args)? } catch {
+            Failure { .. } => std.time.sleep(std.time.seconds(delay)),
+            _ => ?,
+        }
+    }
+    request(endpoint, token, args)?
+}
+
 priv fn request(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
     needs { std.sys.Process } fails { Failure, std.sys.IoError } {
     // Read the header on stdin so credentials do not appear in process arguments.
@@ -93,11 +106,11 @@ priv fn result(endpoint: str, body: str) -> std.json.Value fails { Failure } {
 }
 
 priv fn assets(path: str, token: str, body: str) -> std.json.Value
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failure, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure, std.sys.IoError } {
     let file = std.fs_ops.TempFile.create("pages")?
     defer std.fs_ops.TempFile.remove(move file)
     file.write_all(body)?
-    request("/pages/assets/$path", token, ["--header", "Content-Type: application/json", "--data-binary", "@${file.path()}"])?
+    repeatable("/pages/assets/$path", token, ["--header", "Content-Type: application/json", "--data-binary", "@${file.path()}"])?
 }
 
 priv fn field(obj: std.json.Value, key: str) -> str fails { Failure } {
@@ -107,14 +120,14 @@ priv fn field(obj: std.json.Value, key: str) -> str fails { Failure } {
 }
 
 priv fn deploy(account: str, token: str)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Failure, std.sys.IoError } {
     let bundle = Bundle { manifest: Map.new<str, str>(), hashes: [], assets: [] }
     collect(mut bundle, "")?
     if !bundle.manifest.contains("/index.html") || !std.sys.Fs.exists("$ROOT/_headers")? {
         fail Failure { message: "Build the release site before publishing." }
     }
     let project = "/accounts/$account/pages/projects/redweft"
-    let jwt = field(request("$project/upload-token", token, [])?, "jwt")?
+    let jwt = field(repeatable("$project/upload-token", token, [])?, "jwt")?
     let hashes = std.json.encode(Hashes { hashes: bundle.hashes })
     let missing = assets("check-missing", jwt, hashes)?
     let upload = std.json.decode<Vec<str>>(missing.encode()) ?? fail Failure { message: "Expected a list of asset keys." }
@@ -132,7 +145,11 @@ priv fn deploy(account: str, token: str)
         size += asset.value.len()
     }
     if !pending.is_empty() { let _ = assets("upload", jwt, std.json.encode(pending))? }
-    let _ = assets("upsert-hashes", jwt, hashes)?
+    // This cache only avoids repeat uploads on subsequent deployments.
+    let cached: Option<std.json.Value> = try assets("upsert-hashes", jwt, hashes)
+    if cached.is_none() {
+        std.sys.Stdio.eprintln("Pages could not update the asset cache. The next deployment may upload files again.")
+    }
 
     let file = std.fs_ops.TempFile.create("manifest")?
     defer std.fs_ops.TempFile.remove(move file)
@@ -145,7 +162,7 @@ priv fn deploy(account: str, token: str)
     let id = field(request("$project/deployments", token, form)?, "id")?
     for _ in 0..30 {
         std.time.sleep(std.time.seconds(2))
-        let result = request("$project/deployments/$id", token, [])?
+        let result = repeatable("$project/deployments/$id", token, [])?
         let stage = result.get("latest_stage") ?? .Null
         let status = field(stage, "status")?
         if status == "failure" { fail Failure { message: "Cloudflare deployment $id failed." } }
