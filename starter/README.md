@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.15](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.15). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.16](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.16). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter in the alpha.15 release tag still pins alpha.12. Both versions support the `--operation` option below. If `version` shows an earlier release, [upgrade your copy](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.15/docs/versions.md#upgrade-a-standalone-application) before continuing. Use alpha.15 or later for the [JSON and form request checks](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.15/docs/request-checks.md).
+The starter inside the alpha.16 tag still pins alpha.15. To use named checks in an older copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.16/docs/versions.md#upgrade-a-standalone-application) and [add expectations](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.16/docs/cli.md#name-the-check-that-failed) to the example. Updating a dependency leaves your application code unchanged.
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -55,7 +55,15 @@ blood show greet.Handlers
 
 The match identifies `greetings.hello` in `greet.Handlers`. Blood maps the layer to [src/main.blood](src/main.blood). The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `card` example checks the escaped name, the input’s query key and the link to the plain text. The last command checks only the card operation. If a check fails, the command exits 1. Use `./build/greet example card` to read the HTML.
+`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. The last command runs only the `card` example. It checks the HTML in order and stops at the first failure.
+
+| `error.expectation` | What to check in the card |
+| --- | --- |
+| `escaped-greeting` | The HTML contains `<span>Hello,</span> Ada &amp; Lin!`. |
+| `input-name` | The input starts with `<input id="name" name="…"` and uses the declared query key. |
+| `plain-text-link` | The link starts with `<a href="…"` and uses the generated URL for the same name. |
+
+A failed check exits 1 even when the response is HTTP 200. For example, changing `HELLO` to `"Welcome,"` and rebuilding makes the last command report `escaped-greeting`. Use `./build/greet example card` to read the HTML. The single `hello` check reports the example name without `error.expectation`.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
 
