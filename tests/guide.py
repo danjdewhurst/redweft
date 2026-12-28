@@ -286,7 +286,7 @@ def verify(root):
     moved = json.loads(run(["./greet", "match", "GET", "/welcome", "--json"]))
     assert moved["result"] == dict(route, path="/welcome")
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == moved["result"]
-    check_location(run(["./greet", "locate", "GET", "/welcome?name=Ada", "--json"]), moved["result"])
+    check_location(run(["./greet", "locate", "--operation", route["id"], "--json"]), moved["result"])
     gone = json.loads(run(["./greet", "match", "GET", "/hello", "--json"], exit_code=2))
     assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
     assert gone["error"]["next_args"] == ["routes", "--json"]

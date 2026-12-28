@@ -75,10 +75,9 @@ def verify(root):
             "verify_args": ["verify", "--all", "--operation", "greetings.hello", "--json"],
         }
         assert location == {"version": 1, "result": expected}
-        if missing == "/hello":
-            assert cli("locate", "--operation", "greetings.hello") == location
-            gone = cli("locate", "GET", missing, code=2)
-            assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
+        assert cli("locate", "--operation", "greetings.hello") == location
+        gone = cli("locate", "GET", missing, code=2)
+        assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
         examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card")]
         assert cli("examples")["result"] == examples
         checks = [dict(item, status=200, response_checked=True) for item in examples]

@@ -88,6 +88,6 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                     ],
                 },
             ],
-        }.run()?
+        }.run_in_project()?
     }
 }

@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.21) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.23](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.23) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 For a ready-made application with a browser form and a CLI, [copy the starter](../starter/README.md).
 
@@ -18,7 +18,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.21", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.23", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -73,7 +73,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         target: Greetings.Http.Url {}.hello("Ada"), fixture: request, check: .Some(greeted),
     }
     provide { std.sys.Host } {
-        redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }.run()?
+        redweft.Cli { api: api(), fixture: .Some(request), examples: [example] }.run_in_project()?
     }
 }
 
@@ -113,6 +113,7 @@ blood build greet.main --frozen -o ./greet
 ./greet routes
 ./greet match GET /hello
 ./greet inspect greetings.hello
+./greet locate GET '/hello?name=Ada' --json
 ./greet request GET '/hello?name=Ada'
 ./greet request GET '/hello' --json
 ./greet verify --operation greetings.hello --json
@@ -120,7 +121,11 @@ blood build greet.main --frozen -o ./greet
 
 Check `version` and `source.tag` in the package information. The tag should be the version with a leading `v`. The `source.commit` field identifies the exact revision from the lock file.
 
-`match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter. Use `blood show greet.Handlers` to read the implementation.
+`match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter.
+
+Run [`locate`](cli.md#locate-a-layer-in-the-current-checkout) from the project root. It finds `greet.Handlers` in `src/main.blood`. After an edit, rebuild and pass the arguments in `result.verify_args` to `./greet` to check the operation. To read the layer in the terminal, run `blood show greet.Handlers`.
+
+`run_in_project()` uses the process provider in `std.sys.Host` to run `blood map` offline for `locate`. If you only need the other commands, use `run()` without the process provider.
 
 The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `name`. The route still matches, then Blood rejects the missing input with HTTP 400 in the JSON result. Both requests exit 0.
 
@@ -132,7 +137,7 @@ Try a POST without starting a server. [Submit an HTML form](form-example.md) or 
 
 ## 4. Change the route
 
-Change `/hello` to `/welcome` in the declaration and tests, then rebuild. The ID stays `greetings.hello`. On the old path, `./greet match GET /hello --json` now exits 2 with `unknown_route`. Running `./greet request GET /hello` returns HTTP 404.
+Change `/hello` to `/welcome` in the declaration and tests, then rebuild. Run `./greet locate --operation greetings.hello --json`. The ID and file stay the same. The path is now `/welcome`. On the old path, `./greet match GET /hello --json` exits 2 with `unknown_route`. Running `./greet request GET /hello` returns HTTP 404.
 
 Next, add `@http.query_params(name: "display-name")` directly below `@http.get`. Keep the Blood parameter `name`. In the tests, use `?display-name=Ada` in the request and `"display-name"` for the argument and schema property. Run `blood test --frozen` and rebuild.
 
