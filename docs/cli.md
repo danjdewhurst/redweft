@@ -963,7 +963,7 @@ blood test --frozen -k 'run registered checks for the issue list'
 
 This runs the two list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
 
-Use `assert_verified()` for every check or `assert_verified(.Handler("tracker.Handlers"))` for every operation on that handler. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
+Use `assert_verified()` for every check. To cover a handler, replace `.Operation("issues.list")` with `.Handler("tracker.Handlers")`. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
 
 For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Invalid` for a setup or selection error and `VerificationError.Failed` for a response mismatch. Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
 
