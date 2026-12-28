@@ -28,7 +28,7 @@ class CardForm(HTMLParser):
             raise CardError("Remove duplicate attributes from the form and its controls.")
         if tag == "h1":
             self.in_heading = True
-        if tag in ("base", "fieldset", "select", "textarea", "template") or "form" in attr:
+        if tag in ("base", "datalist", "fieldset", "select", "textarea", "template") or "form" in attr:
             raise CardError("Use the starter's single form with inline text and hidden inputs.")
         if tag == "form":
             if self.action is not None or (attr.get("method") or "").lower() != "get" or attr.get("action") != "/":

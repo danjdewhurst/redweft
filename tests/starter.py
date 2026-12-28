@@ -27,6 +27,7 @@ def check_controls():
     assert read_card(page(hidden + field)).target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
     invalid_pages = [
         page('<input id="name">'), page(field + field), page(field.replace("name=", "data-name=")),
+        page(f"<datalist>{field}</datalist>"),
         page(field).replace("<form ", '<form method="post" '),
         page(field).replace("<form ", '<form action="/wrong" '),
         page(field).replace("<button ", '<button type="button" '),
