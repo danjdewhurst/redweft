@@ -75,7 +75,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -189,10 +189,14 @@ priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, ta
     fail InvalidCall { message: "Check the local target of $location against its operation." }
 }
 
-priv fn examples(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> Output {
+priv enum CheckSelection { All, ByOperation(str), Named(str) }
+
+@derive(Copy)
+priv enum ExampleCommand { List, Run, Verify, VerifyAll }
+
+priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
     let names = Set.new<str>()
-    let by_operation = words.len() == 3
-    let all = words == ["verify", "--all"]
+    let verifying = command is .Verify || command is .VerifyAll
     let entries: Vec<ExampleInfo> = []
     let selected: Vec<CheckedCall> = []
     for i in 0..cli.examples.len() {
@@ -200,34 +204,35 @@ priv fn examples(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> Ou
         let location = "example ${i + 1}"
         let call = try {
             check_names(mut names, item.name, item.check is .Some, item.expectations, location)?
-            checked_call(cli.api, table, i, item.operation, item.target, item.expected_status, location, words[0] == "verify")?
+            checked_call(cli.api, table, i, item.operation, item.target, item.expected_status, location, verifying)?
         } catch {
             error => return failure(json, 1, "invalid_example", error.message),
         }
-        if by_operation && item.operation != words[2] { continue }
-        if words[0] == "examples" {
+        if selection is .ByOperation(id) && item.operation != id { continue }
+        if selection is .Named(name) && item.name != name { continue }
+        if command is .List {
             entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
-        } else if all || words.len() != 2 || item.name == words[1] {
+        } else {
             selected.push(call)
         }
     }
     // Delay dispatch until every declaration has passed validation.
-    if all { return verify_all(cli, table, selected, json) }
-    if by_operation && !table.rows.contains(words[2]) { return unknown_operation(json) }
-    if words[0] == "examples" {
+    if command is .VerifyAll { return verify_all(cli, table, selected, selection, json) }
+    if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
+    if command is .List {
         let lines = ["${e.name}  ${e.operation}" for e in entries]
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() {
-        if by_operation {
+        if selection is .ByOperation {
             return failure(json, 1, "no_examples", "Add a named example for this operation to Cli.examples before running verify.")
         }
-        if words.len() == 1 {
+        if selection is .All {
             return failure(json, 1, "no_examples", "Add a named example to Cli.examples before running verify.")
         }
         return failure(json, 2, "unknown_example", "Use the same executable with `examples` to find an example name.")
     }
-    if words[0] == "verify" { return verify(cli, selected, json) }
+    if command is .Verify { return verify(cli, selected, json) }
     let verb = selected[0].method
     let item = cli.examples[selected[0].index]
     let call = item.fixture
@@ -258,8 +263,13 @@ priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
     .Done(inspect_or_example(cli, table, words, json))
 }
 
+// A mount scope can itself start with hyphens. Reserve only the selector flags.
+priv fn selector_value(word: str) -> bool {
+    word != "--operation" && word != "--scenario" && word != "--all"
+}
+
 priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> Output {
-    let selector = words.len() == 3 && words[2] != "--operation" && words[2] != "--scenario" && words[2] != "--all"
+    let selector = words.len() == 3 && selector_value(words[2])
     let scoped = selector && words[1] == "--operation"
     let replay = words.len() == 4 && words[0] == "scenario" && words[2] == "--step" &&
         !words[1].starts_with("-") && !words[3].starts_with("-")
@@ -267,10 +277,23 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
         (selector && words[0] == "verify" && words[1] == "--scenario") {
         return scenarios(cli, table, words, json)
     }
-    if (words.len() == 2 && words[0] == "example") ||
-        (words.len() == 2 && words[0] == "verify" && words[1] != "--operation" && words[1] != "--scenario") ||
-        ((words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify")) {
-        return examples(cli, table, words, json)
+    if (words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify") {
+        let command: ExampleCommand = if words[0] == "examples" { .List } else { .Verify }
+        let selection: CheckSelection = if scoped { .ByOperation(words[2].clone()) } else { .All }
+        return examples(cli, table, command, selection, json)
+    }
+    if words.len() == 2 && words[0] == "example" {
+        return examples(cli, table, .Run, .Named(words[1].clone()), json)
+    }
+    if words.len() == 2 && words[0] == "verify" && words[1] != "--operation" && words[1] != "--scenario" {
+        if words[1] == "--all" { return examples(cli, table, .VerifyAll, .All, json) }
+        return examples(cli, table, .Verify, .Named(words[1].clone()), json)
+    }
+    if words.len() == 4 && words[0] == "verify" {
+        let id = if words[1] == "--all" && words[2] == "--operation" { words[3] }
+            else if words[1] == "--operation" && words[3] == "--all" { words[2] }
+            else { return failure(json, 2, "usage", HELP) }
+        if selector_value(id) { return examples(cli, table, .VerifyAll, .ByOperation(id.clone()), json) }
     }
     if words.len() == 1 && words[0] == "routes" {
         let lines = ["${op.method} ${op.path}  ${op.id}" for op in table.operations]
