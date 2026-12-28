@@ -1,0 +1,143 @@
+namespace sitegen
+
+priv fn render(path: str, title: str, content: html.Html, latest: str) -> http.Response {
+    let origin = "https://redweft.ddewhurst.com"
+    let repo = REPO
+    let url = "$origin${path}"
+    let label = "${title} · Redweft"
+    let description = "Inspect routes and run requests offline with Redweft, a web framework for Blood. Browse guides, examples and release downloads."
+    let canonical = if path == "/404.html" {
+        html"<meta name=\"robots\" content=\"noindex\">"
+    } else {
+        html"<link rel=\"canonical\" href=\"$url\">"
+    }
+    let navigation = if latest.is_empty() { html.Html.empty() } else {
+        html"<a href=\"/docs/$latest/\">Documentation</a><a href=\"/#examples\">Examples</a>"
+    }
+    let revision = if latest.is_empty() { "main" } else { latest.clone() }
+    let document = html"""
+    <!doctype html>
+    <html lang="en"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>$label</title>
+    <meta name="description" content="$description">
+    $canonical
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Redweft">
+    <meta property="og:title" content="$label">
+    <meta property="og:description" content="$description">
+    <meta property="og:url" content="$url">
+    <meta property="og:image" content="$origin/social.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Redweft, web framework for Blood">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="$label">
+    <meta name="twitter:description" content="$description">
+    <meta name="twitter:image" content="$origin/social.png">
+    <meta name="twitter:image:alt" content="Redweft, web framework for Blood">
+    <meta name="theme-color" content="#0e1220">
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32">
+    <link rel="icon" href="/mark.svg" type="image/svg+xml" sizes="any">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
+    <link rel="stylesheet" href="/style.css">
+    </head><body>
+    <header><a class="brand" href="/"><img src="/mark.svg" alt="">Redweft</a>
+    <nav>$navigation
+    <a href="/releases/">Releases</a><a href="$repo">GitHub ↗</a></nav></header>
+    <main>$content</main>
+    <footer><a href="$repo/blob/$revision/LICENSE">MIT licence</a><a href="$repo">GitHub ↗</a></footer>
+    </body></html>
+    """
+    http.Response.html(200, move document)
+}
+
+priv fn home(tag: str, docs: Vec<str>) -> html.Html {
+    let examples: Vec<html.Html> = []
+    let base = "/docs/$tag/"
+    for (file, path, label, title, summary) in [
+        ("README.md", "#quick-start", "GET /issues", "Filter issues", "Send a request from the terminal and check which issues come back."),
+        ("starter/README.md", "starter/", "GET /hello", "Build a greeting card", "Take a name from an HTML form and return a personalised greeting."),
+        ("examples/postcards/README.md", "examples/postcards/", "POST /preview", "Preview a postcard", "Correct a draft one field at a time. Use the same validator for HTML and JSON."),
+        ("docs/actions.md", "actions/", "MCP", "Connect an agent", "Give a reader access to one tool and try it with two sample issues."),
+    ] {
+        if docs.contains(file) {
+            examples.push(html"""
+            <a href="$base$path">
+            <span>$label</span><h3>$title →</h3>$summary</a>
+            """)
+        }
+    }
+    html"""
+
+    <section class="hero"><div><a class="version" href="/releases/$tag/">$tag ↗</a>
+    <h1>Redweft</h1>
+    <p>A web framework for Blood. Find a route, inspect its inputs and run it without starting a server.</p>
+    <div class="buttons"><a href="${base}#quick-start">Get started →</a>
+    <a href="$REPO/archive/refs/tags/$tag.zip">↓ Source ZIP</a></div></div></section>
+    <section id="examples"><h2>Examples</h2><div class="examples">
+    $examples
+    </div></section>
+    """
+}
+
+priv fn release_name(r: Release) -> str {
+    let name = r.name ?? ""
+    if name.is_empty() { r.tag_name.clone() } else { name.clone() }
+}
+
+priv fn release_index(versions: Vec<Release>) -> html.Html {
+    let sections: Vec<html.Html> = []
+    for r in versions {
+        let tag = r.tag_name
+        let name = release_name(r)
+        let date = r.published_at ?? ""
+        let kind = if r.prerelease { "Prerelease" } else { "Stable" }
+        sections.push(html"""
+
+        <section><small>${date[0..10]} · $kind</small>
+        <h2>$name</h2><a href="/docs/$tag/">Documentation</a> ·
+        <a href="/releases/$tag/">Notes and downloads</a></section>
+        """)
+    }
+    html"<article class=\"release\"><h1>Releases</h1>\n$sections</article>"
+}
+
+priv fn notes(r: Release, body: html.Html) -> html.Html {
+    let tag = r.tag_name
+    let name = release_name(r)
+    let downloads: Vec<html.Html> = []
+    for asset in r.assets {
+        if asset.state != "uploaded" { continue }
+        let url = "$REPO/releases/download/$tag/"
+        std.url.encode_component(mut url, asset.name)
+        downloads.push(html" · <a href=\"$url\">${asset.name}</a>")
+    }
+    html"""
+    <article class="release">
+    <a href="/releases/">← All releases</a><h1>$name</h1>
+    <a href="/docs/$tag/">Documentation</a> · <a href="$REPO/releases/tag/$tag">GitHub release ↗</a>
+    <h2>Downloads</h2>
+    <a href="$REPO/archive/refs/tags/$tag.zip">Source (.zip)</a> · <a href="$REPO/archive/refs/tags/$tag.tar.gz">Source (.tar.gz)</a>$downloads
+    $body</article>
+    """
+}
+
+priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: html.Html) -> html.Html {
+    let links: Vec<html.Html> = []
+    for entry in entries {
+        let href = route(tag, entry.file)
+        let title = entry.title
+        links.push(if file == entry.file {
+            html"<a href=\"$href\" aria-current=\"page\">$title</a>"
+        } else { html"<a href=\"$href\">$title</a>" })
+    }
+    html"""
+    <div class="guide">
+    <aside><strong>$tag</strong><a href="/releases/">All versions ↗</a>
+    $links
+    <a href="/releases/$tag/">Release notes</a><a href="$REPO/blob/$tag/$file">View source ↗</a></aside>
+    <article>$body</article></div>
+    """
+}

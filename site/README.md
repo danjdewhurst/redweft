@@ -6,24 +6,48 @@ uses its tagged README, guides, starter, tracker image and source links. The
 quick start checks out the selected tag. GitHub supplies the notes, source
 archives and uploaded assets.
 
+The [Blood generator](src/main.blood) reads guides and images in one Git
+batch per tag. It renders guides with Blood’s `md` and `html` packages. It uses
+[Redweft’s static site generator](../docs/static-sites.md) for every page and
+asset. It checks local links, anchors, metadata, downloads and icons before
+swapping the staged directory into `site/dist/`. A failed check leaves the
+previous build in place. Staging skips per-file disk syncs. Regenerate the
+site after a power loss.
+
 ## Build
 
-With Node.js 24, npm, Git and an authenticated GitHub CLI, run from this directory
+Use Blood 0.0.25 with its matching `std-store`, Git and an authenticated
+GitHub CLI. Run these commands from the repository root on Linux.
 
 ```sh
 git fetch origin --tags
-npm ci
-npm run build
-npm test
+blood pkg fetch
+blood test --frozen sitegen
+blood build sitegen.main --dev --frozen -o ./build/sitegen
+./build/sitegen
 ```
 
-The output in `dist/` is ready to serve at the domain root. To rebuild offline
-after installing dependencies and fetching tags, save a release list first.
+The output in `site/dist/` is ready to serve at the domain root. The Latin
+variable font comes from `@fontsource-variable/inter` 6.0.1. Its
+[licence](public/inter-license.txt) ships with the font.
+
+## Rebuild offline
+
+Save a release list while connected. Keep the file private because the GitHub
+CLI can include draft notes. The generator skips drafts and accepts both
+paginated and flat release lists.
 
 ```sh
-gh api --paginate --slurp repos/danjdewhurst/redweft/releases | jq 'add' > /tmp/redweft-releases.json
-npm run build -- /tmp/redweft-releases.json
-npm test
+releases=$(mktemp)
+gh api --paginate --slurp repos/danjdewhurst/redweft/releases > "$releases"
+```
+
+Once you have the tags, dependencies and release list, you can compile and
+build offline. The executable only needs Git and the local files in this mode.
+
+```sh
+BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
+./build/sitegen "$releases"
 ```
 
 ## Publish
@@ -34,7 +58,9 @@ main and publishes only after validation. Use the manual workflow on main
 after late asset uploads or a release made with the built-in GitHub Actions
 token, which can suppress release events.
 
-Cloudflare Pages uses the Direct Upload project `redweft` and production
+The [Blood publisher](src/publish/main.blood) uses curl for HTTPS. It uploads
+missing assets, submits the manifest and host configuration, then checks the
+deployment status. Cloudflare Pages uses the Direct Upload project `redweft` and production
 branch `main`. GitHub Actions needs the variable `CLOUDFLARE_ACCOUNT_ID` and
 the secret `CLOUDFLARE_API_TOKEN` with Pages Edit. Associate the custom domain
 in Pages before pointing its CNAME at `redweft.pages.dev`. Keep DNS credentials

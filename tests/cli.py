@@ -19,6 +19,8 @@ class ApplicationTest(unittest.TestCase):
         cls.root = Path(project.name)
         for name in ("workspace.blood", "package.lock"):
             shutil.copyfile(ROOT / name, cls.root / name)
+        shutil.copytree(ROOT / "site/src", cls.root / "site/src")
+        shutil.copyfile(ROOT / "site/package.blood", cls.root / "site/package.blood")
         for name in ("redweft", "redweft-mcp", "examples"):
             for source in (ROOT / name).rglob("*.blood"):
                 destination = cls.root / source.relative_to(ROOT)

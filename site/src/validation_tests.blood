@@ -1,0 +1,42 @@
+namespace sitegen
+
+test "site validation checks anchors across pages and local asset paths" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("out/docs")?
+        std.sys.write_text("out/docs/index.html", "<h2 id=\"start\">Start</h2>")?
+        std.sys.write_text("out/logo.svg", "<svg/>")?
+        let files = Set.new<str>()
+        collect_files("out", "", mut files)?
+        check_links("out", files, "/docs/index.html",
+            "<h2 id=\"start\">Start</h2><a href=\"#start\">Jump</a><img src=\"/logo.svg\">")?
+        check_links("out", files, "/index.html", "<a href=\"/docs/#start\">Start</a>")?
+        for link in ["/docs/#removed", "/missing/", "#missing"] {
+            try {
+                check_links("out", files, "/docs/index.html", "<a href=\"$link\">Missing</a>")?
+                assert false
+            } catch {
+                redweft.Diagnostic { message, .. } => assert message.contains(link),
+                _ => ?,
+            }
+        }
+    }
+}
+
+test "site validation requires both release archives" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("out/docs/v1")?
+        std.sys.Fs.make_dir_all("out/releases/v1")?
+        std.sys.write_text("out/releases/index.html", "<a href=\"/releases/v1/\">v1</a>")?
+        let notes = "<a href=\"/docs/v1/\">Docs</a><a href=\"/archive/refs/tags/v1.zip\">ZIP</a>"
+        std.sys.write_text("out/releases/v1/index.html", notes)?
+        try {
+            check_downloads("out")?
+            assert false
+        } catch {
+            redweft.Diagnostic { code, .. } => assert code == "missing_download",
+            _ => ?,
+        }
+        std.sys.write_text("out/releases/v1/index.html", "$notes<a href=\"/archive/refs/tags/v1.tar.gz\">Tar</a>")?
+        check_downloads("out")?
+    }
+}
