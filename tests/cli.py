@@ -70,13 +70,19 @@ class CliTest(unittest.TestCase):
     def test_public_description(self):
         spec = self.document("request", "GET", "/openapi.json")["body"]
         self.assertEqual(spec["openapi"], "3.1.0")
-        self.assertEqual(list(spec["paths"]), ["/issues"])
+        self.assertEqual(list(spec["paths"]), ["/issues", "/issues/{id}/close"])
         op = spec["paths"]["/issues"]["get"]
         self.assertEqual(op["operationId"], "issues.list")
         self.assertEqual(op["parameters"], [
             {"in": "query", "name": "state", "required": False, "schema": {"type": "string"}},
         ])
         self.assertIn("200", op["responses"])
+        write = spec["paths"]["/issues/{id}/close"]["post"]
+        self.assertEqual(write["operationId"], "issues.close")
+        self.assertEqual(write["parameters"], [
+            {"in": "path", "name": "id", "required": True, "schema": {"type": "string"}},
+            {"in": "header", "name": "Origin", "required": True, "schema": {"type": "string"}},
+        ])
         for local in ("Handlers", "tracker.Store", "handler", "effects", "issues.board", "issues.resolve"):
             self.assertNotIn(local, json.dumps(spec))
 
@@ -151,6 +157,47 @@ class CliTest(unittest.TestCase):
             diagnostics = " ".join(json.loads(failed.stdout)["diagnostics"])
             for field in ("duplicate route", "Get /issues", "again", "list"):
                 self.assertIn(field, diagnostics)
+        finally:
+            source.write_text(original)
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+
+    def test_agent_follows_wire_name(self):
+        source = self.root / "examples/tracker/src/issues.blood"
+        original = source.read_text()
+        annotation = '@http.get(path: "/issues", public: true)'
+        self.assertEqual(original.count(annotation), 1)
+        agent = self.root / "tracker-agent"
+        try:
+            source.write_text(original.replace(annotation, annotation + '\n    @http.query_params(state: "filter")'))
+            self.blood("build", "tracker.agent.main", "--dev", "-o", str(agent))
+            meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}}
+            lines = [
+                {"id": 1, "method": "tools/list", "params": {"_meta": meta}},
+                {"id": 2, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "issues.list", "arguments": {"filter": "closed"}}},
+                {"id": 3, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "issues.list", "arguments": {"state": "closed"}}},
+                {"id": 4, "method": "tools/call", "params": {
+                    "_meta": meta, "name": "issues.list", "arguments": {"filter": "pending"}}},
+            ]
+            proc = subprocess.run(
+                [agent, "memory", "reader"], cwd=self.root, env={"HOME": str(self.root)},
+                input="".join(json.dumps(dict(line, jsonrpc="2.0")) + "\n" for line in lines),
+                text=True, capture_output=True, check=True, timeout=10,
+            )
+            self.assertEqual(proc.stderr, "")
+            listing, filtered, stale, invalid = map(json.loads, proc.stdout.splitlines())
+            schema = listing["result"]["tools"][0]["inputSchema"]
+            self.assertEqual(list(schema["properties"]), ["filter"])
+            rows = filtered["result"]["structuredContent"]["issues"]
+            self.assertEqual([row["id"] for row in rows], [2])
+            self.assertEqual(stale["error"]["code"], -32602)
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+            http = self.document("request", "GET", "/issues?filter=pending")
+            self.assertEqual(http["status"], 400)
+            self.assertEqual(invalid["result"]["structuredContent"], http["body"])
+            self.assertEqual(http["body"]["field"], "filter")
         finally:
             source.write_text(original)
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))

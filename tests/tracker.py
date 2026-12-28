@@ -23,7 +23,7 @@ ISSUES = [
 ]
 
 
-class TrackerTest(unittest.TestCase):
+class TrackerFixture(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="tracker-")
         self.addCleanup(directory.cleanup)
@@ -107,6 +107,8 @@ class TrackerTest(unittest.TestCase):
     def close_issue(self, path=CLOSE, status=200):
         return json.loads(self.request("POST", path, status, {"Origin": self.origin}))
 
+
+class TrackerTest(TrackerFixture):
     def test_commands(self):
         self.invoke("serve", self.db, "admin", exit_code=2)
         self.invoke("migrate", exit_code=2)

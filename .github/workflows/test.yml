@@ -42,5 +42,7 @@ jobs:
           python3 tests/cli.py
           blood build tracker.local.main --dev --frozen -o ./build/tracker
           python3 tests/tracker.py ./build/tracker
+          blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
+          python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
       - name: Verify the standalone guide against the published package
         run: python3 tests/guide.py

@@ -30,7 +30,7 @@ pub service Issues {
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }
 
     /// Close an issue once. Only editors can close issues.
-    @http.post(path: "/issues/{id}/close")
+    @http.post(path: "/issues/{id}/close", public: true)
     fn close(id: str) -> Closed fails { http.Answered }
 
     /// Show the issue tracker in a browser.
@@ -87,10 +87,13 @@ pub layer Handlers(role: Role): Issues needs { Store } {
 pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
     let grants: Vec<str> = []
     if can_list(role) { grants.push("issues.list") }
+    if can_close(role) { grants.push("issues.close") }
     api().catalog(grants)?
 }
 
 priv fn can_list(role: Role) -> bool { role != .Anonymous }
+
+priv fn can_close(role: Role) -> bool { role == .Editor }
 
 priv fn denied() -> http.Answered {
     http.Answered { answer: http.Response.error_json(403, "forbidden", "Permission required.") }
@@ -106,7 +109,7 @@ priv fn store_failure(error: StoreError) -> http.Answered {
 
 priv fn validate_state(state: Option<str>) fails { http.Answered } {
     if state is .Some(value) && value != "open" && value != "closed" {
-        fail redweft.invalid("state", "Expected open or closed.")
+        fail api().invalid_field("issues.list", "state", "Expected open or closed.")
     }
 }
 
@@ -128,10 +131,10 @@ pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store }
 }
 
 pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {
-    if role != .Editor { fail denied() }
+    if !can_close(role) { fail denied() }
     let number = std.num.parse_i64(id) ?? 0
     if number <= 0 || "$number" != id {
-        fail redweft.invalid("id", "Expected a positive decimal issue ID.")
+        fail api().invalid_field("issues.close", "id", "Expected a positive decimal issue ID.")
     }
     let changed = try { Store.close(number)? } catch { error => fail store_failure(error) }
     Closed { id: number, changed }

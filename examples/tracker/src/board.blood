@@ -22,7 +22,7 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         </svg>
         """
     }
-    let action = if open && role is .Editor {
+    let action = if open && can_close(role) {
         let target = Issues.Http.Url {}.resolve("${issue.id}", state)
         html"""
         <form action="$target" method="post">

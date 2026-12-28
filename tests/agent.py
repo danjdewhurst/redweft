@@ -1,0 +1,257 @@
+"""Run with python3 -B tests/agent.py PATH_TO_TRACKER_AGENT PATH_TO_TRACKER."""
+
+from contextlib import closing
+import json
+import os
+import sqlite3
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from tracker import ISSUES, TrackerFixture
+
+
+def request(number, method, **params):
+    return json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
+
+
+def call(number, name, arguments):
+    return request(number, "tools/call", name=name, arguments=arguments)
+
+
+INITIALIZE = request(0, "initialize", protocolVersion="2025-11-25", capabilities={},
+                     clientInfo={"name": "acceptance", "version": "1"})
+READY = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+class AgentTest(TrackerFixture):
+    def agent(self, *args, data="", status=0):
+        proc = subprocess.run([self.agent_binary, *args], cwd=self.root, env=self.options["env"],
+                              input=data.encode(), capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, status)
+        if status:
+            self.assertEqual(proc.stdout, b"")
+            self.assertTrue(proc.stderr.strip())
+        else:
+            self.assertEqual(proc.stderr, b"")
+        return proc.stdout
+
+    def exchange(self, role, *lines, ids, persistent=False):
+        # Leave the last frame unterminated to exercise the EOF flush.
+        store = ["sqlite", self.db] if persistent else ["memory"]
+        output = self.agent(*store, role, data="\n".join(lines))
+        self.assertTrue(output.endswith(b"\n"))
+        replies = [json.loads(line) for line in output.splitlines()]
+        self.assertEqual([reply.get("id") for reply in replies], list(ids))
+        for reply in replies:
+            self.assertEqual(reply["jsonrpc"], "2.0")
+            self.assertNotEqual("result" in reply, "error" in reply)
+        return replies
+
+    def session(self, role, *lines, persistent=False):
+        init, *replies = self.exchange(role, INITIALIZE, READY, *lines,
+                                       ids=range(len(lines) + 1), persistent=persistent)
+        self.assertEqual(init["result"]["protocolVersion"], "2025-11-25")
+        caps = init["result"]["capabilities"]
+        if role == "anonymous":
+            self.assertEqual(caps, {})
+        else:
+            self.assertIn("tools", caps)
+        return replies
+
+    def catalog(self, reply, *, editor=False):
+        tools = reply["result"]["tools"]
+        expected = {"issues.list": ("state", [])}
+        if editor:
+            expected["issues.close"] = ("id", ["id"])
+        self.assertCountEqual([tool["name"] for tool in tools], expected)
+        self.assertNotRegex(json.dumps(reply), r'tracker\.(Handlers|Issues)|\.blood|"handler"|"source"')
+        for tool in tools:
+            field, required = expected[tool["name"]]
+            schema = tool["inputSchema"]
+            self.assertEqual(schema["type"], "object")
+            self.assertIs(schema["additionalProperties"], False)
+            self.assertIs(tool["annotations"]["readOnlyHint"], field == "state")
+            self.assertEqual(list(schema["properties"]), [field])
+            self.assertEqual(schema["properties"][field]["type"], "string")
+            self.assertEqual(schema.get("required", []), required)
+
+    def content(self, reply, *, error=False):
+        result = reply["result"]
+        self.assertIs(result.get("isError", False), error)
+        item, = result["content"]
+        self.assertEqual(item["type"], "text")
+        self.assertEqual(json.loads(item["text"]), result["structuredContent"])
+        return result["structuredContent"]
+
+    def test_usage(self):
+        for args in [(), ("memory",), ("unknown", "reader"), ("memory", "admin"),
+                     ("sqlite", "", "reader"), ("sqlite", "reader"), ("sqlite", "db", "admin")]:
+            with self.subTest(args=args):
+                self.agent(*args, status=2)
+
+    def test_readme_session(self):
+        example = Path(__file__).resolve().parents[1] / "examples/tracker/reader.jsonl"
+        replies = self.agent("memory", "reader", data=example.read_text())
+        init, tools, closed = map(json.loads, replies.splitlines())
+        self.assertEqual([init["id"], tools["id"], closed["id"]], [1, 2, 3])
+        self.catalog(tools)
+        self.assertEqual(self.content(closed), {"issues": ISSUES[1:]})
+
+    def test_anonymous(self):
+        replies = self.session("anonymous", request(1, "tools/list"),
+                               call(2, "issues.list", {}), call(3, "issues.close", {"id": "1"}))
+        for reply in replies:
+            self.assertEqual(reply["error"]["code"], -32601)
+
+    def test_reader(self):
+        tools, denied, all_issues, opened, closed = self.session(
+            "reader", request(1, "tools/list"), call(2, "issues.close", {"id": "1"}),
+            call(3, "issues.list", {}), call(4, "issues.list", {"state": "open"}),
+            call(5, "issues.list", {"state": "closed"}))
+        self.catalog(tools)
+        self.assertEqual(denied["error"]["code"], -32602)
+        self.assertEqual(self.content(all_issues), {"issues": ISSUES})
+        self.assertEqual(self.content(opened), {"issues": ISSUES[:1]})
+        self.assertEqual(self.content(closed), {"issues": ISSUES[1:]})
+
+    def test_editor_retry_and_fresh_process(self):
+        tools, first, retry, after = self.session(
+            "editor", request(1, "tools/list"), call(2, "issues.close", {"id": "1"}),
+            call(3, "issues.close", {"id": "1"}), call(4, "issues.list", {}))
+        self.catalog(tools, editor=True)
+        for reply, changed in [(first, True), (retry, False)]:
+            value = self.content(reply)
+            self.assertEqual(value, {"id": 1, "changed": changed})
+            self.assertIs(value["changed"], changed)
+        self.assertEqual(self.content(after), {"issues": [dict(ISSUES[0], state="closed"), ISSUES[1]]})
+        fresh, = self.session("editor", call(1, "issues.list", {}))
+        self.assertEqual(self.content(fresh), {"issues": ISSUES})
+
+    def test_invalid_arguments(self):
+        duplicate = ('{"jsonrpc":"2.0","id":7,"method":"tools/call",'
+                     '"params":{"name":"issues.close","arguments":{"id":"1","id":"1"}}}')
+        *errors, after = self.session(
+            "editor", call(1, "issues.close", []), call(2, "issues.close", {}),
+            call(3, "issues.close", {"id": "1", "extra": True}),
+            call(4, "issues.close", {"id": 1}), call(5, "issues.close", {"id": None}),
+            call(6, "issues.list", {"state": None}), duplicate, call(8, "issues.list", {}))
+        for reply in errors:
+            self.assertEqual(reply["error"]["code"], -32602, reply["id"])
+        self.assertEqual(self.content(after), {"issues": ISSUES})
+
+    def test_domain_errors(self):
+        state, invalid, missing, after = self.session(
+            "editor", call(1, "issues.list", {"state": "bad-state-marker"}),
+            call(2, "issues.close", {"id": "01"}), call(3, "issues.close", {"id": "42"}),
+            call(4, "issues.list", {}))
+        self.assertNotIn("bad-state-marker", json.dumps(state))
+        for reply, field in [(state, "state"), (invalid, "id")]:
+            problem = self.content(reply, error=True)
+            self.assertEqual(problem["code"], "invalid_field")
+            self.assertEqual(problem["field"], field)
+        self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
+        self.assertEqual(self.content(after), {"issues": ISSUES})
+
+    def test_missing_store_has_no_fallback(self):
+        tools, read, write = self.session(
+            "editor", request(1, "tools/list"), call(2, "issues.list", {}),
+            call(3, "issues.close", {"id": "1"}), persistent=True)
+        self.catalog(tools, editor=True)
+        for reply in read, write:
+            self.assertEqual(self.content(reply, error=True)["code"], "store_unavailable")
+            self.assertNotIn(str(self.db), json.dumps(reply))
+        self.assertFalse(self.db.exists())
+
+    def test_invalid_writes_leave_sqlite_unchanged(self):
+        self.seed()
+        wrong_type, invalid, missing = self.session(
+            "editor", call(1, "issues.close", {"id": 1}), call(2, "issues.close", {"id": "01"}),
+            call(3, "issues.close", {"id": "42"}), persistent=True)
+        self.assertEqual(wrong_type["error"]["code"], -32602)
+        self.assertEqual(self.content(invalid, error=True)["field"], "id")
+        self.assertEqual(self.content(missing, error=True)["code"], "issue_not_found")
+        self.assert_store()
+
+    def test_retry_after_broken_output(self):
+        self.seed()
+        # A handshake-free call can commit before the first response detects the disconnect.
+        close = request(1, "tools/call", _meta=META, name="issues.close", arguments={"id": "1"})
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as output:
+            proc = subprocess.run(
+                [self.agent_binary, "sqlite", self.db, "editor"], cwd=self.root, env=self.options["env"],
+                input=(close + "\n").encode(), stdout=output, stderr=subprocess.PIPE, timeout=10,
+            )
+        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
+        self.assert_store(closed, (1,))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(b"agent_failed", proc.stderr)
+        retry, = self.session("editor", call(1, "issues.close", {"id": "1"}), persistent=True)
+        self.assertIs(self.content(retry)["changed"], False)
+        self.assert_store(closed, (1,))
+
+    def test_agent_then_http(self):
+        self.seed()
+        with self.serve("editor"):
+            spec = json.loads(self.request("GET", "/openapi.json"))
+            denied, = self.session("reader", call(1, "issues.close", {"id": "1"}), persistent=True)
+            self.assertEqual(denied["error"]["code"], -32602)
+            self.assert_store()
+            tools, first, retry = self.session(
+                "editor", request(1, "tools/list"), call(2, "issues.close", {"id": "1"}),
+                call(3, "issues.close", {"id": "1"}), persistent=True)
+            self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
+                             [op["operationId"] for path in spec["paths"].values() for op in path.values()])
+            self.assertIs(self.content(first)["changed"], True)
+            self.assertIs(self.content(retry)["changed"], False)
+            self.assertEqual(self.get("?state=open"), [])
+            self.assertIn(b"No open issues", self.request("GET", "/?state=open"))
+            self.assertEqual(self.close_issue(), {"id": 1, "changed": False})
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
+
+    def test_board_then_agent(self):
+        self.seed()
+        with self.serve("editor"):
+            self.request("POST", "/board/1/close", 303, {"Origin": self.origin}, location="/")
+        listing, retry = self.session("editor", call(1, "issues.list", {"state": "closed"}),
+                                      call(2, "issues.close", {"id": "1"}), persistent=True)
+        closed = [dict(ISSUES[0], state="closed"), ISSUES[1]]
+        self.assertEqual(self.content(listing), {"issues": closed})
+        self.assertEqual(self.content(retry), {"id": 1, "changed": False})
+        self.assert_store(closed, (1,))
+
+    def test_busy_writer_can_retry(self):
+        self.seed()
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("BEGIN IMMEDIATE")
+            busy, = self.session("editor", call(1, "issues.close", {"id": "1"}), persistent=True)
+            self.assertEqual(self.content(busy, error=True)["code"], "store_unavailable")
+        self.assert_store()
+        success, = self.session("editor", call(1, "issues.close", {"id": "1"}), persistent=True)
+        self.assertIs(self.content(success)["changed"], True)
+        self.assert_store([dict(ISSUES[0], state="closed"), ISSUES[1]], (1,))
+
+    def test_parse_error_recovery(self):
+        _, bad, good = self.exchange("reader", INITIALIZE, READY, "{",
+                                     call(1, "issues.list", {}), ids=[0, None, 1])
+        self.assertNotIn("id", bad)
+        self.assertEqual(bad["error"]["code"], -32700)
+        self.assertEqual(self.content(good), {"issues": ISSUES})
+
+    def test_modern_discovery(self):
+        discovery, tools = self.exchange("reader", request(1, "server/discover", _meta=META),
+                                         request(2, "tools/list", _meta=META), ids=[1, 2])
+        self.assertIn("2026-07-28", discovery["result"]["supportedVersions"])
+        self.assertIn("tools", discovery["result"]["capabilities"])
+        self.catalog(tools)
+
+
+if __name__ == "__main__":
+    AgentTest.agent_binary = Path(sys.argv.pop(1)).resolve(strict=True)
+    AgentTest.binary = Path(sys.argv.pop(1)).resolve(strict=True)
+    unittest.main()
