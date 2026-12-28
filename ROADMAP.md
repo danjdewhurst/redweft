@@ -32,7 +32,9 @@ The [discovery experiment](experiments/discovery/README.md) timed lookup and edi
 
 In the [form experiment](experiments/rename/README.md), all eight edits survived a second query key change. The grader submitted the rendered form and checked the handler and validation error. A hardcoded control passed the first edit and failed the second. Sessions with a short tip about field helpers finished first in all four pairs. The sessions ran different numbers of checks, so the timing result needs a larger test.
 
-In the [filter repair experiment](experiments/filter/README.md), eight sessions found and fixed the same error. All four that started with `verify` also used `example` to see the records. The [new tracker tests](examples/tracker/src/filter_tests.blood) check the fix against different IDs, several matching rows and an empty store.
+In the [filter repair experiment](experiments/filter/README.md), eight sessions found and fixed the same error. All four that started with `verify` also used `example` to see the records. The [tracker tests](examples/tracker/src/filter_tests.blood) check the fix against different IDs, several matching rows and an empty store.
+
+The CLI can now [name the first failed check](docs/cli.md#name-the-check-that-failed). A [regression test](tests/cli.py) breaks the closed filter in two ways. Both return HTTP 200. The report distinguishes an open issue in the results from a missing issue. We have yet to measure whether that helps a developer diagnose the error.
 
 [Command errors](docs/cli.md#follow-a-command-error) can now suggest arguments for the same executable. A tool can list the available routes or rerun a failed example without parsing the error sentence. The verification report still omits the response body.
 
