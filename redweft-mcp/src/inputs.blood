@@ -1,0 +1,98 @@
+namespace redweft.mcp
+
+// Keep the granted action private so discovery and decoding use the same keys.
+// A binding lasts only as long as its caller's catalog.
+pub struct TextTool { action: redweft.Action }
+pub struct OptionalTextTool { action: redweft.Action }
+pub struct JsonTool<T> { action: redweft.Action }
+pub struct PathJsonTool<T> { action: redweft.Action, key: str }
+
+priv fn unsupported(id: str, expected: str) -> redweft.Diagnostic {
+    redweft.Diagnostic { code: "unsupported_tool", message: "Check $id. Expected $expected." }
+}
+
+priv fn single_text(visible: redweft.Catalog, id: str, method: str, location: str, required: bool)
+    -> redweft.Action fails { redweft.Diagnostic } {
+    let action = granted(visible, id)?
+    if action.method != method || action.arguments.len() != 1 ||
+        action.arguments[0].location != location || action.arguments[0].kind != .Text ||
+        action.arguments[0].required != required {
+        let presence = if required { "required" } else { "optional" }
+        fail unsupported(id, "$method with one $presence text $location parameter")
+    }
+    action
+}
+
+/// Bind a GET with one required text query parameter for this caller.
+pub fn get_text_query(visible: redweft.Catalog, id: str) -> TextTool fails { redweft.Diagnostic } {
+    TextTool { action: single_text(visible, id, "GET", "query", true)? }
+}
+
+/// Bind a GET with one optional text query parameter. An empty string stays present.
+pub fn get_optional_text_query(visible: redweft.Catalog, id: str) -> OptionalTextTool fails { redweft.Diagnostic } {
+    OptionalTextTool { action: single_text(visible, id, "GET", "query", false)? }
+}
+
+/// Bind a POST with one required text path parameter and no body.
+pub fn post_text_path(visible: redweft.Catalog, id: str) -> TextTool fails { redweft.Diagnostic } {
+    TextTool { action: single_text(visible, id, "POST", "path", true)? }
+}
+
+priv fn check_record<T: std.JsonSchema>(action: redweft.Action) fails { redweft.Diagnostic } {
+    if action.method != "POST" || action.arguments.is_empty() ||
+        !(action.arguments.all { arg => arg.location == "body" }) ||
+        action.input_schema() != std.JsonSchema.json_schema<T>() {
+        fail unsupported(action.id, "a POST with the declared JSON record")
+    }
+}
+
+/// Bind a POST whose entire argument object is the declared JSON body.
+pub fn post_json<T: std.Json + std.JsonSchema>(visible: redweft.Catalog, id: str)
+    -> JsonTool<T> fails { redweft.Diagnostic } {
+    let action = granted(visible, id)?
+    check_record<T>(action)?
+    JsonTool<T> { action }
+}
+
+/// Bind a POST with one required text path parameter and a JSON body.
+pub fn post_path_json<T: std.Json + std.JsonSchema>(visible: redweft.Catalog, id: str)
+    -> PathJsonTool<T> fails { redweft.Diagnostic } {
+    let action = granted(visible, id)?
+    let fields = action.arguments.filter { arg => arg.location == "body" }
+    let path = action.arguments.find({ arg => arg.location == "path" && arg.required && arg.kind == .Text }) ??
+        fail unsupported(id, "one required text path parameter")
+    if fields.len() + 1 != action.arguments.len() {
+        fail unsupported(id, "a path parameter and a JSON record only")
+    }
+    check_record<T>(redweft.Action { arguments: fields, ..action.clone() })?
+    PathJsonTool<T> { action, key: path.name.clone() }
+}
+
+pub fn TextTool.tool(binding: TextTool) -> mcp.Tool fails { mcp.Error } { tool(binding.action)? }
+pub fn OptionalTextTool.tool(binding: OptionalTextTool) -> mcp.Tool fails { mcp.Error } { tool(binding.action)? }
+pub fn JsonTool.tool<T>(binding: JsonTool<T>) -> mcp.Tool fails { mcp.Error } { tool(binding.action)? }
+pub fn PathJsonTool.tool<T>(binding: PathJsonTool<T>) -> mcp.Tool fails { mcp.Error } { tool(binding.action)? }
+
+priv fn required_text(arguments: Map<str, str>, key: str) -> str fails { redweft.Diagnostic } {
+    arguments.get_cloned(key) ?? fail redweft.Diagnostic { code: "invalid_arguments", message: "Supply $key." }
+}
+
+pub fn TextTool.decode(binding: TextTool, call: mcp.Tool.Call) -> str fails { redweft.Diagnostic } {
+    let action = binding.action
+    required_text(call_arguments(action, call)?, action.arguments[0].name)?
+}
+
+pub fn OptionalTextTool.decode(binding: OptionalTextTool, call: mcp.Tool.Call) -> Option<str> fails { redweft.Diagnostic } {
+    let action = binding.action
+    call_arguments(action, call)?.get_cloned(action.arguments[0].name)
+}
+
+pub fn JsonTool.decode<T: std.Json>(binding: JsonTool<T>, call: mcp.Tool.Call) -> T fails { redweft.Diagnostic } {
+    decode_record<T>(binding.action, call_arguments(binding.action, call)?)?
+}
+
+pub fn PathJsonTool.decode<T: std.Json>(binding: PathJsonTool<T>, call: mcp.Tool.Call)
+    -> (str, T) fails { redweft.Diagnostic } {
+    let arguments = call_arguments(binding.action, call)?
+    (required_text(arguments, binding.key)?, decode_record<T>(binding.action, arguments)?)
+}
