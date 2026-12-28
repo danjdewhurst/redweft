@@ -195,6 +195,7 @@ class DeskTest(ApplicationTest):
         issues = self.document("inspect", "issues.show")
         projects = self.document("inspect", "projects.show")
         self.assertEqual(self.document("routes"), [issues, projects])
+        self.assertEqual(self.document("routes", "--unchecked"), [issues, projects])
         for op, handler, name in [(issues, "desk.IssuesLive", "issue"),
                                   (projects, "desk.ProjectsLive", "project")]:
             self.assertEqual(op["handler"], handler)
@@ -216,6 +217,7 @@ class DeskTest(ApplicationTest):
         updated = dict(issues, path="/api/tickets/{id}")
         self.assertEqual(self.document("inspect", issues["id"]), updated)
         self.assertEqual(self.document("routes"), [updated, projects])
+        self.assertEqual(self.document("routes", "--unchecked"), [updated, projects])
         self.assertEqual(self.document("match", "GET", "/api/issues/7", exit_code=2)["code"], "unknown_route")
         self.assertEqual(self.document("match", "GET", "/api/tickets/7"), updated)
         self.assertEqual(self.document("match", "GET", "/api/projects/7"), projects)
@@ -226,6 +228,21 @@ class DeskTest(ApplicationTest):
 
 class CliTest(ApplicationTest):
     entry = "tracker.main"
+
+    def test_routes_unchecked_excludes_examples_and_whole_scenario_registrations(self):
+        self.assertIn("--unchecked", self.invoke("--help").stdout)
+        operations = self.document("routes")
+        covered = {item["operation"] for item in self.document("examples")}
+        self.assertNotIn("issues.rename", covered)
+        for group in self.document("scenarios"):
+            covered.update(step["operation"] for step in group["steps"])
+        self.assertIn("issues.rename", covered)
+        expected = [op for op in operations if op["id"] not in covered]
+        self.assertIn("issues.board", [op["id"] for op in expected])
+        self.assertEqual(self.document("routes", "--unchecked"), expected)
+        text = self.invoke("routes", "--unchecked")
+        self.assertEqual(text.stderr, "")
+        self.assertEqual(text.stdout, "".join(f'{op["method"]} {op["path"]}  {op["id"]}\n' for op in expected))
 
     def test_locate_returns_the_declared_get_and_replayable_check(self):
         target = "/issues?state=closed"
@@ -954,6 +971,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
         for args in [
             ("examples",), ("example", "close-first"), ("verify",), ("verify", "create-issue"),
+            ("routes", "--unchecked"),
             ("examples", "--operation", "issues.list"), ("verify", "--operation", "issues.list"),
         ]:
             recovery = self.assert_invalid_call(
@@ -982,6 +1000,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
         for args in [
             ("scenarios",), ("scenario", "create-retry", "--step", "retry-form"),
+            ("routes", "--unchecked"),
             ("verify", "--scenario", "create-retry"), ("verify", "--all"),
         ]:
             recovery = self.assert_invalid_call(
@@ -1075,6 +1094,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
             (("request", "GET", "//example.invalid/"), "invalid_target"),
             (("request",), "usage"),
             (("routes", "--json"), "usage"),
+            (("routes", "--unchecked", "--unchecked"), "usage"),
+            (("routes", "--unchecked", "issues.list"), "usage"),
             ((), "usage"),
         ):
             error = self.document(*args, exit_code=2)

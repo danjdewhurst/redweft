@@ -79,7 +79,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -352,6 +352,29 @@ priv fn selector_value(word: str) -> bool {
     word != "--operation" && word != "--scenario" && word != "--all"
 }
 
+priv fn route_list(operations: Vec<Operation>, json: bool) -> Output {
+    let lines = ["${op.method} ${op.path}  ${op.id}" for op in operations]
+    success(json, operations, std.text.join(lines, "\n"))
+}
+
+// Validate each registry once. A step counts even when it only sets up a later check.
+priv fn unchecked_routes(cli: Cli, table: RouteTable, json: bool) -> Output {
+    let examples = try { checked_examples(cli, table, .List, .All)? } catch {
+        error => return failure(json, 1, "invalid_example", error.message, error.next_args),
+    }
+    let scenarios = try { checked_scenarios(cli, table, .All, true)? } catch {
+        error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
+    }
+    let registered = Set.new<str>()
+    for item in examples.entries { registered.insert(item.operation.clone()) }
+    for group in scenarios {
+        for step in cli.scenarios[group.index].steps { registered.insert(step.operation.clone()) }
+    }
+    let gaps = [op.clone() for op in table.operations if !registered.contains(op.id)]
+    if !json && gaps.is_empty() { return Output { exit: 0, stdout: "" } }
+    route_list(gaps, json)
+}
+
 priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: bool, help: str) -> Output {
     let selector = words.len() == 3 && selector_value(words[2])
     let scoped = selector && words[1] == "--operation"
@@ -380,8 +403,10 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
         if selector_value(id) { return examples(cli, table, .VerifyAll, .ByOperation(id.clone()), json) }
     }
     if words.len() == 1 && words[0] == "routes" {
-        let lines = ["${op.method} ${op.path}  ${op.id}" for op in table.operations]
-        return success(json, table.operations, std.text.join(lines, "\n"))
+        return route_list(table.operations, json)
+    }
+    if words.len() == 2 && words[0] == "routes" && words[1] == "--unchecked" {
+        return unchecked_routes(cli, table, json)
     }
     if words.len() == 2 && words[0] == "inspect" {
         let row = table.rows.get_cloned(words[1]) ?? return unknown_operation(json)
