@@ -1,14 +1,22 @@
 namespace tracker
 
 @derive(Copy, Eq, Show)
-pub enum StoreError { Missing, Conflict, Unavailable }
+pub enum StoreError { Missing, Conflict, TitleConflict, Unavailable }
 
 pub service Store {
     fn list() -> Vec<Issue> fails { StoreError }
     /// Retry with the same request ID and normalized title to recover the original ID.
     fn create(request_id: str, title: str) -> i64 fails { StoreError }
+    /// Compare exact titles. Retrying an applied edit returns false, even after close.
+    fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError }
     /// Only a transition from open to closed returns true.
     fn close(id: i64) -> bool fails { StoreError }
+}
+
+priv fn should_edit(current: str, expected_title: str, title: str) -> Result<bool, StoreError> {
+    if current == title { return .Ok(false) }
+    if current != expected_title { return .Err(.TitleConflict) }
+    .Ok(true)
 }
 
 priv struct Receipt { id: i64, title: str }
@@ -44,6 +52,20 @@ pub layer Memory: Store {
             Option.Some(id)
         })
         created ?? fail StoreError.Conflict
+    }
+
+    fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError } {
+        let changed: Result<bool, StoreError> = std.sync.Shared.with_mutex(state, { mut data =>
+            for item in mut data.issues {
+                if item.id == id {
+                    let edit = should_edit(item.title, expected_title, title)
+                    if edit is .Ok(true) { item.title = title.clone() }
+                    return edit
+                }
+            }
+            Result.Err(StoreError.Missing)
+        })
+        changed?
     }
 
     fn close(id: i64) -> bool fails { StoreError } {

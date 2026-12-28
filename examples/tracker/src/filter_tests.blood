@@ -8,6 +8,10 @@ priv layer OtherIssues(rows: Vec<Issue>): Store {
         fail StoreError.Unavailable
     }
 
+    fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError } {
+        fail StoreError.Unavailable
+    }
+
     fn close(id: i64) -> bool fails { StoreError } { fail StoreError.Unavailable }
 }
 

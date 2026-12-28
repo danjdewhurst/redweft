@@ -31,7 +31,7 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
-Run `./build/redweft verify --operation issues.list` to [check both filter cases](docs/cli.md#check-one-operation). If the handler returns both issues with HTTP 200 for the closed filter, the command exits 1. Use `verify closed-only` for that case or `verify` for all five examples.
+Run `./build/redweft verify --operation issues.list` to [check both filter cases](docs/cli.md#check-one-operation). If the handler returns both issues with HTTP 200 for the closed filter, the command exits 1. Use `verify closed-only` for that case or `verify` for all six examples.
 
 To try a write, run `./build/redweft example close-first` twice. Both calls return `"changed":true` because each [named example](docs/cli.md#run-a-named-example) starts with fresh issues.
 
@@ -47,9 +47,9 @@ Create and close issues without JavaScript. Restart the tracker as a reader to s
 
 ## Let an agent use the tracker
 
-The [action guide](docs/actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can also create and close them. If a reply goes missing, retry with the same request ID and title to recover the issue ID.
+The [action guide](docs/actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can create, [rename](docs/tracker.md#edit-a-title) and close them. An edit includes the title you read, so a different title saved by another editor causes a conflict.
 
-Run `./build/redweft inspect issues.create` to see the required fields. Use `./build/redweft example create-issue` to send a sample POST offline.
+Run `./build/redweft inspect issues.edit` to see the path ID and both JSON fields. Use `./build/redweft example edit-title` to try an edit offline.
 
 Try the [sample session](examples/tracker/reader.jsonl) with two disposable issues. It needs no running server or model.
 

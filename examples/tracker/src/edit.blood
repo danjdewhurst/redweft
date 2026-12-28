@@ -1,0 +1,20 @@
+namespace tracker
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct EditIssue {
+    pub expected_title: str,
+    pub title: str,
+}
+
+@derive(Copy, std.Json, Eq, Show)
+pub struct Edited { pub id: i64, pub changed: bool }
+
+pub fn edit_issue(role: Role, id: str, input: EditIssue) -> Edited needs { Store } fails { http.Answered } {
+    if !can_edit(role) { fail denied() }
+    let number = issue_id("issues.edit", id)?
+    let title = normalized_title("issues.edit", input.title)?
+    // Compare the original exactly as read. Older files can contain titles we would trim today.
+    let changed = try { Store.edit(number, input.expected_title, title)? } catch { error => fail store_failure(error) }
+    Edited { id: number, changed }
+}

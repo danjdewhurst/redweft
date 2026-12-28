@@ -17,3 +17,51 @@ test "tracker tools require the text arguments accepted by the shared operations
         }
     }
 }
+
+test "edit requires one text path and the exact JSON wire fields" {
+    let catalog = tracker.catalog(.Editor)?
+    let action = catalog.actions.find({ a => a.id == "issues.edit" }) ?? fail std.NotFound {}
+    assert supports(action)
+    let path = action.arguments.find_index({ arg => arg.location == "path" }) ?? fail std.NotFound {}
+    let field = action.arguments.find_index({ arg => arg.name == "expected_title" }) ?? fail std.NotFound {}
+    let changed = action.clone()
+    changed.arguments[path].location = "query"
+    assert !supports(changed)
+    changed.arguments[path].location = "path"
+    changed.arguments[path].required = false
+    assert !supports(changed)
+    changed.arguments[path].required = true
+    changed.arguments[path].kind = .Unsigned64
+    assert !supports(changed)
+    let extra = action.clone()
+    extra.arguments.push(redweft.Argument { name: "other", location: "path", required: true })
+    assert !supports(extra)
+    let body = action.clone()
+    body.arguments[field].name = "expected-title"
+    assert !supports(body)
+    body.arguments[field].name = "expected_title"
+    body.arguments[field].location = "query"
+    assert !supports(body)
+}
+
+test "an editor invocation still checks the calling role and reads the path by wire name" {
+    let catalog = tracker.catalog(.Editor)?
+    let action = catalog.actions.find({ a => a.id == "issues.edit" }) ?? fail std.NotFound {}
+    let path = action.arguments.find_index({ arg => arg.location == "path" }) ?? fail std.NotFound {}
+    action.arguments[path].name = "issue-id"
+    assert supports(action)
+    let arguments = Map.new<str, str>()
+    arguments.insert("issue-id", "1")
+    arguments.insert("expected_title", tracker.fixtures()[0].title.clone())
+    arguments.insert("title", "Updated")
+    let request = redweft.mcp.Invocation { action, arguments }
+    provide { tracker.Memory } {
+        for role in [tracker.Role.Anonymous, tracker.Role.Reader] {
+            let denied = invoke(role, request)?
+            assert denied.status is .Error
+            assert tracker.Store.list()? == tracker.fixtures()
+        }
+        let _ = invoke(.Editor, request)?
+        assert tracker.Store.list()?[0].title == "Updated"
+    }
+}

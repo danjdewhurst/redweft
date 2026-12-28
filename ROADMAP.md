@@ -18,7 +18,7 @@ Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result afte
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
 
-The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
+The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, competing edits, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create, an edit and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
 Editors can [create issues](docs/tracker.md#use-the-board) in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode one record as a form or JSON offline. Retrying the same request across interfaces leaves one issue and one receipt.
 
@@ -43,6 +43,8 @@ Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation
 The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.
 
 The [adapter tests](tests/agent.py) check anonymous discovery, direct reader denial and editor retries. They drop a create reply and recover its ID through the other interface, in both directions. They also close an issue through MCP, verify it on the board and retry over HTTP. Starting at the form and retrying through MCP also leaves one event in SQLite.
+
+The tracker now [edits a title](docs/tracker.md#edit-a-title) through one operation. OpenAPI puts the ID in the path. MCP accepts the ID and both titles in one object. The tests lose an edit reply on each interface and retry through the other. Moving the route and renaming a field also changes the offline example and both public descriptions.
 
 ## Before a public runtime release
 
