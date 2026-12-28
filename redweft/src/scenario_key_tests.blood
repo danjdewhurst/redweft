@@ -45,6 +45,18 @@ priv fn key_step(name: str, id: str, key: str = "note-id") -> ScenarioStep {
     }.with_json(Draft { request_id: id.clone(), title: "private" })
 }
 
+test "a scenario key still compares the third response before resolving the next target" {
+    let later = ScenarioStep { target_from: .Some(forbidden_target), ..follow_note() }
+    let cli = note_cli([key_step("create", "41"), key_step("confirm", "41"), key_step("read", "42"), later])
+    let result = cli.execute(["verify", "--all", "--json"])
+    let error = std.json.Value.parse(result.stdout)?.get("error")?
+    assert result.exit == 1 && result.stderr.is_empty()
+    assert error.get("name")?.as_str() == .Some("read") && error.get("expectation")?.as_str() == .Some("note-id")
+    assert !result.stdout.contains("41") && !result.stdout.contains("42")
+    assert cli.execute(["scenario", "demo", "--step", "edit", "--json"]).stdout == result.stdout
+    assert cli.execute(["scenario", "demo", "--step", "read"]).stdout == "HTTP 201\n42/private\n"
+}
+
 test "scenario keys are independent within a sequence and reset between fixtures" {
     let one: Vec<ScenarioStep> = [
         key_step("first", "x"), key_step("second", "y", "copy-id"),
