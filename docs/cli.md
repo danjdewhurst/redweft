@@ -142,7 +142,7 @@ Build the desk or tracker from alpha.23 or later. Run `locate` from the workspac
 ./build/desk locate --operation projects.show --json
 ```
 
-Both commands point to `desk.ProjectsLive` in `examples/desk/src/projects.blood`. The JSON result includes the same `operation` as `match` or `inspect`, a workspace-relative `file` and a `verify_args` array. Pass those arguments to the same executable after rebuilding. A lookup does not run any checks or promise coverage. The desk has no checks for this operation, so verification returns `no_checks`.
+Both commands point to `desk.ProjectsLive` in `examples/desk/src/projects.blood`. The JSON result includes the same `operation` as `match` or `inspect`, a workspace-relative `file` and a `verify_args` array. Pass those arguments to the same executable after rebuilding. The desk has no checks for this operation, so verification returns `no_checks`.
 
 Try an operation with checks after the [quick start](../README.md#quick-start).
 
@@ -150,6 +150,10 @@ Try an operation with checks after the [quick start](../README.md#quick-start).
 ./build/redweft locate GET '/issues?state=closed'
 ./build/redweft verify --all --operation issues.list --json
 ```
+
+In this checkout, `locate` also lists the registered checks. The tracker lists `closed-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+
+In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
 To enable this in your own CLI, call `cli.run_in_project()?` with `std.sys.Host` as in [desk](../examples/desk/src/main.blood). It needs `std.sys.Process` in addition to the environment and standard I/O providers. The regular `cli.run()?` and in-memory calls can still match and inspect routes without process access.
 
@@ -546,7 +550,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `routes` | Array of operations in declaration order. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
-| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | `operation`, `file` and `verify_args` in a project CLI. |
+| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | `operation`, `file`, `verify_args` and, in this checkout, `checks` in a project CLI. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
 | `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |

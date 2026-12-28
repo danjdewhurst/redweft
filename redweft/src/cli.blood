@@ -258,20 +258,24 @@ priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, posi
     }
 }
 
-priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
+priv fn checked_examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection)
+    -> ExamplePlan fails { InvalidCall } {
     let plan = ExamplePlan { command, selection: selection.clone(), names: Set.new<str>() }
-    try {
-        for i in 0..cli.examples.len() {
-            let item = cli.examples[i]
-            plan.add(cli, table, i, item.name, item.operation, item.target,
-                     item.expected_status, item.check is .Some, item.expectations)?
-        }
-        for i in 0..cli.request_examples.len() {
-            let item = cli.request_examples[i]
-            plan.add(cli, table, cli.examples.len() + i, item.name, item.operation, item.target,
-                     item.expected_status, item.check is .Some, item.expectations)?
-        }
-    } catch {
+    for i in 0..cli.examples.len() {
+        let item = cli.examples[i]
+        plan.add(cli, table, i, item.name, item.operation, item.target,
+                 item.expected_status, item.check is .Some, item.expectations)?
+    }
+    for i in 0..cli.request_examples.len() {
+        let item = cli.request_examples[i]
+        plan.add(cli, table, cli.examples.len() + i, item.name, item.operation, item.target,
+                 item.expected_status, item.check is .Some, item.expectations)?
+    }
+    plan
+}
+
+priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
+    let plan = try { checked_examples(cli, table, command, selection)? } catch {
         error => return failure(json, 1, "invalid_example", error.message),
     }
     let ExamplePlan { entries, selected, missing_fixture, .. } = plan
@@ -315,7 +319,7 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
         if words[1] == "--operation" {
             if !selector_value(words[2]) { return .Done(failure(json, 2, "usage", help)) }
             let row = table.rows.get_cloned(words[2]) ?? return .Done(unknown_operation(json))
-            return .Locate { operation: table.operations[row].clone(), json }
+            return prepare_location(cli, table, table.operations[row], json)
         }
     }
     if body || locate || (words.len() == 3 && (words[0] == "match" || words[0] == "request")) {
@@ -328,7 +332,7 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
             error => return .Done(failure(json, 2, error.code, error.message)),
         }
         let op = table.operations[index]
-        if locate { return .Locate { operation: op.clone(), json } }
+        if locate { return prepare_location(cli, table, op, json) }
         return .Done(success(json, op, describe(op)))
     }
     .Done(inspect_or_example(cli, table, words, json, help))

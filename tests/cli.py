@@ -112,6 +112,7 @@ class DeskTest(ApplicationTest):
             expected = {
                 "operation": operation,
                 "file": file.relative_to(self.root).as_posix(),
+                "checks": {"examples": [], "scenarios": []},
                 "verify_args": ["verify", "--all", "--operation", operation_id, "--json"],
             }
             self.assertEqual(self.document("locate", *target), expected)
@@ -121,7 +122,7 @@ class DeskTest(ApplicationTest):
             self.assertEqual(check.stderr, "")
             human = self.invoke("locate", *target)
             self.assertEqual(human.stderr, "")
-            for value in (expected["file"], operation_id, operation["handler"]):
+            for value in (expected["file"], operation_id, operation["handler"], "none registered"):
                 self.assertIn(value, human.stdout)
 
     def test_locate_rejects_a_stale_handler(self):
@@ -230,13 +231,31 @@ class CliTest(ApplicationTest):
         expected = {
             "operation": self.document("inspect", "issues.list"),
             "file": "examples/tracker/src/issues.blood",
+            "checks": {
+                "examples": ["closed-only", "invalid-state"],
+                "scenarios": ["close-retry", "create-retry", "edit-conflict"],
+            },
             "verify_args": ["verify", "--all", "--operation", "issues.list", "--json"],
         }
-        self.assertEqual(json.loads(located.stdout), {"version": 1, "result": expected})
-        check = self.invoke(*expected["verify_args"])
+        document = json.loads(located.stdout)
+        self.assertEqual(document, {"version": 1, "result": expected})
+        result = document["result"]
+        check = self.invoke(*result["verify_args"])
         self.assertEqual(check.stderr, "")
-        self.assertTrue(json.loads(check.stdout)["result"]["examples"])
+        replay = json.loads(check.stdout)["result"]
+        self.assertEqual(result["checks"], {
+            kind: [row["name"] for row in rows] for kind, rows in replay.items()
+        })
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+    def test_locate_names_a_scenario_once_for_two_matching_steps(self):
+        args = ("locate", "--operation", "issues.rename")
+        self.assertEqual(self.document(*args)["checks"], {
+            "examples": [], "scenarios": ["edit-conflict"],
+        })
+        human = self.invoke(*args)
+        self.assertEqual(human.stderr, "")
+        self.assertEqual(human.stdout.count("edit-conflict"), 1)
 
     def test_locate_validates_the_request_before_lookup(self):
         help_text = self.invoke("--help").stdout
@@ -911,6 +930,13 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertIn("example 1", error["message"])
             self.assertNotIn("example-value", str(error))
         self.assertEqual(self.document("inspect", "issues.close")["method"], "POST")
+        location = self.document("locate", "--operation", "issues.close")
+        self.assertEqual(location["file"], "examples/tracker/src/issues.blood")
+        self.assertIsNone(location["checks"])
+        self.assertNotIn("example-value", str(location))
+        replay = self.invoke(*location["verify_args"], exit_code=1)
+        self.assertEqual(replay.stderr, "")
+        self.assertEqual(json.loads(replay.stdout)["error"]["code"], "invalid_example")
 
     def test_example_uses_the_moved_route(self):
         source = self.root / "examples/tracker/src/issues.blood"

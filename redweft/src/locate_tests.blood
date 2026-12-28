@@ -39,3 +39,41 @@ test "inspection without a project can select a route but never calls a fixture 
     let missing = cli.execute(["locate", "--operation", "tasks.old"])
     assert missing.exit == 2 && missing.stderr.starts_with("unknown_operation")
 }
+
+test "source lookup lists callback and request examples and whole scenarios without calling them" {
+    let other = ScenarioStep { name: "edit", operation: "notes.edit", target: "/notes/2" }
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture), body_fixture: .Some(reject_body),
+        examples: [
+            unused_example("first", "notes.add", "/notes?token=private"),
+            unused_example("skip", "notes.edit", "/notes/2"),
+        ],
+        request_examples: [save_step()],
+        scenarios: [
+            unused_scenario("both", [other.clone(), save_step(), ScenarioStep { name: "retry", ..save_step() }]),
+            unused_scenario("unrelated", [other]),
+            unused_scenario("again", [save_step()]),
+        ],
+    }
+    let .Locate { checks, .. } = prepare(cli, ["locate", "POST", "/notes?token=private"]) else {
+        fail std.NotFound {}
+    }
+    let names = checks ?? fail std.NotFound {}
+    assert names.examples == ["first", "save"]
+    assert names.scenarios == ["both", "again"]
+    assert describe_checks(checks, "notes.add") ==
+        "Examples  first, save\nScenarios  both, again\nCheck  verify --all --operation notes.add"
+}
+
+test "invalid declarations leave the source resolvable and make check names unknown" {
+    let stale = unused_example("stale", "notes.edit", "/old/2")
+    let duplicate = unused_scenario("invalid", [save_step(), save_step()])
+    for cli in [Cli { api: notes(), examples: [stale] }, Cli { api: notes(), scenarios: [duplicate] }] {
+        let .Locate { operation, checks, .. } = prepare(cli, ["locate", "--operation", "notes.add", "--json"]) else {
+            fail std.NotFound {}
+        }
+        assert operation.handler == "redweft.NoteHandlers" && checks is .None
+        assert std.json.encode(checks) == "null"
+        assert describe_checks(checks, operation.id).starts_with("Checks  unavailable\n")
+    }
+}
