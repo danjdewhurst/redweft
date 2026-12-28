@@ -259,7 +259,7 @@ class CliTest(ApplicationTest):
             "file": "examples/tracker/src/issues.blood",
             "checks": {
                 "examples": ["closed-only", "open-only", "invalid-state"],
-                "scenarios": ["close-retry", "create-retry", "edit-conflict"],
+                "scenarios": ["close-retry", "create-retry", "edit-conflict", "create-edit"],
             },
             "verify_args": ["verify", "--all", "--operation", "issues.list", "--json"],
         }
@@ -731,6 +731,12 @@ priv struct GenericDraft<Tag> { pub title: str, }
                 ("read-open", "issues.board", 200, True),
                 ("read-closed", "issues.board", 200, True),
             ],
+            "create-edit": [
+                ("create", "issues.create", 201, True),
+                ("edit", "issues.edit", 200, True),
+                ("reopen", "issues.editor", 200, True),
+                ("read", "issues.list", 200, True),
+            ],
         }
         help_text = self.invoke("--help").stdout
         self.assertIn("verify --scenario NAME", help_text)
@@ -742,7 +748,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document("scenarios"), catalog)
         form_id = self.document("match", "POST", "/board/issues")["id"]
         self.assertEqual(self.document("scenarios", "--operation", form_id), [catalog[1]])
-        self.assertEqual(self.document("scenarios", "--operation", "issues.list"), catalog[:3])
+        self.assertEqual(self.document("scenarios", "--operation", "issues.list"), catalog[:3] + [catalog[4]])
         for operation in ("issues.board", "issues.resolve"):
             self.assertEqual(self.document("scenarios", "--operation", operation), [catalog[3]])
         self.assertEqual(self.document("scenarios", "--operation", "issues.icon"), [])
@@ -800,8 +806,10 @@ priv struct GenericDraft<Tag> { pub title: str, }
         examples = self.document("verify")
         for operation, names in (
             ("issues.submit", ["create-retry"]),
-            ("issues.list", ["close-retry", "create-retry", "edit-conflict"]),
-            ("issues.edit", ["edit-conflict"]),
+            ("issues.list", ["close-retry", "create-retry", "edit-conflict", "create-edit"]),
+            ("issues.create", ["create-retry", "create-edit"]),
+            ("issues.edit", ["edit-conflict", "create-edit"]),
+            ("issues.editor", ["create-edit"]),
             ("issues.rename", ["edit-conflict"]),
             ("issues.board", ["close-form"]),
             ("issues.resolve", ["close-form"]),
@@ -859,6 +867,74 @@ priv struct GenericDraft<Tag> { pub title: str, }
         reply = self.parse_document(self.invoke(*args))
         self.assertEqual(reply["status"], error["status"])
         return reply["body"]
+
+    def test_create_edit_uses_an_assigned_id_after_an_allocation_change(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        start = "let next_id: i64 = 1"
+        self.assertEqual(original.count(start), 1)
+        source.write_text(original.replace(start, "let next_id: i64 = 41"))
+        self.binary = self.root / "new-ids"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+
+        args = ("scenario", "create-edit", "--step")
+        before = self.document("request", "GET", "/issues")["body"]
+        created = self.document(*args, "create")["body"]
+        self.assertEqual(created, {"id": 41})
+        self.assertEqual(self.document(*args, "edit")["body"], {"id": 41, "changed": True})
+        editor = self.document(*args, "reopen")["body"]
+        self.assertIn('action="/board/41/edit"', editor)
+        self.assertIn('name="title" value="Add state filters"', editor)
+        self.assertIn('name="expected-title" value="Add state filters"', editor)
+        self.assertEqual(self.document(*args, "read")["body"], before + [
+            {"id": 41, "title": "Add state filters", "state": "open"},
+        ])
+        self.assertEqual(self.document("request", "GET", "/issues")["body"], before)
+        located = self.document("locate", "GET", "/board/41/edit")
+        self.assertEqual(located["checks"], {"examples": [], "scenarios": ["create-edit"]})
+        report = self.parse_document(self.invoke(*located["verify_args"]))
+        self.assertEqual(report, {"examples": [], "scenarios": [self.document("verify", "--scenario", "create-edit")]})
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
+        # The write receipts still agree. Change only the ID that the last read reports.
+        listing = "std.sync.Shared.with_mutex(state, { data => data.issues.clone() })"
+        allocated = source.read_text()
+        self.assertEqual(allocated.count(listing), 1)
+        source.write_text(allocated.replace(listing, f"""let rows = {listing}
+        if rows.len() == 3 {{ rows[2].id = 42 }}
+        rows"""))
+        self.binary = self.root / "different-id"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document(*args, "create")["body"], created)
+        self.assertEqual(self.document(*args, "edit")["body"], {"id": 41, "changed": True})
+        error = self.document("verify", "--scenario", "create-edit", exit_code=1)
+        self.assertEqual((error["code"], error["name"], error["expectation"], error["status"]),
+                         ("unexpected_response", "read", "issue-id", 200))
+        self.assertNotIn("41", str(error))
+        self.assertNotIn("42", str(error))
+        self.assertEqual(self.replay_failure(error), before + [
+            {"id": 42, "title": "Add state filters", "state": "open"},
+        ])
+
+    def test_create_edit_detects_an_unrelated_write_after_a_successful_edit(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        start = "let changed: Result<bool, StoreError> = std.sync.Shared.with_mutex(state, { mut data =>"
+        self.assertEqual(original.count(start), 1)
+        source.write_text(original.replace(start, start + '\n            data.issues[0].state = "closed"'))
+        self.binary = self.root / "unrelated-edit"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("scenario", "create-edit", "--step", "edit")["body"],
+                         {"id": 3, "changed": True})
+        error = self.document("verify", "--all", "--operation", "issues.editor", exit_code=1)
+        self.assertEqual((error["code"], error["scenario"], error["name"], error["status"], error["expectation"]),
+                         ("unexpected_response", "create-edit", "read", 200, "only-new-issue-changed"))
+        self.assertNotIn("Add state filters", str(error))
+        rows = self.replay_failure(error)
+        self.assertEqual(rows[0]["state"], "closed")
+        self.assertEqual(rows[-1]["title"], "Add state filters")
 
     def test_close_form_detects_a_missing_write_despite_the_redirect(self):
         source = self.root / "examples/tracker/src/store.blood"
@@ -1434,6 +1510,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document(*args, body=previous + b"title=New")["status"], 400)
         self.assertEqual(self.document(*args, body=previous + b"subject=New")["status"], 303)
         self.document("verify", "--scenario", "edit-conflict")
+        self.document("verify", "--scenario", "create-edit")
         self.assertEqual(self.document("example", "edit-title")["body"], {"id": 1, "changed": True})
         paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]
         self.assertNotIn("/read/{id}", paths)
@@ -1492,6 +1569,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document("request", "POST", "/issues/1/title")["status"], 404)
         self.assertEqual(self.document("verify", "--operation", op["id"])[0]["name"], "edit-title")
         self.document("verify", "--scenario", "edit-conflict")
+        self.document("verify", "--scenario", "create-edit")
         body = next(p for p in op["inputs"] if p["location"] == "body")
         self.assertEqual([f["name"] for f in body["fields"]], ["expected_title", "replacement"])
         paths = self.document("request", "GET", "/openapi.json")["body"]["paths"]

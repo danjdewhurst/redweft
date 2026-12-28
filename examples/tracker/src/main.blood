@@ -88,7 +88,7 @@ priv fn checks() -> redweft.Cli {
     redweft.Cli {
         api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
         response_catalog: .Some(response_catalog),
-        scenarios: [close_retry(), create_retry(), edit_conflict(), close_form()],
+        scenarios: [close_retry(), create_retry(), edit_conflict(), close_form(), create_edit()],
         request_examples: [
             redweft.ScenarioStep {
                 name: "close-first", operation: "issues.close",

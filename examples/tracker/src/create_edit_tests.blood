@@ -1,0 +1,28 @@
+namespace tracker
+
+test "create-edit accepts a fresh ID and checks both saved titles" {
+    let cli = redweft.Cli { api: api(), scenarios: [create_edit()] }
+    cli.assert_verified(.Operation("issues.editor"))
+    assert receipt_id(http.Response.json(201, Created { id: 41 })) == .Some("41")
+    assert receipt_id(http.Response.json(201, Created { id: 1 })) is .None
+    assert receipt_id(http.Response.json(201, Created { id: 0 })) is .None
+    assert !title_changed(http.Response.json(200, Edited { id: 41, changed: false }))
+    let correct = EditIssue { expected_title: NEW_TITLE, title: NEW_TITLE }
+    let old = example_draft().title
+    assert shows_saved_title(edit_page(.Editor, "41", .None, correct))
+    assert !shows_saved_title(edit_page(.Editor, "41", .None, EditIssue { title: old.clone(), ..correct.clone() }))
+    assert !shows_saved_title(edit_page(.Editor, "41", .None, EditIssue { expected_title: old.clone(), ..correct }))
+}
+
+test "create-edit checks the new title and the original rows independently of the ID" {
+    let rows = fixtures()
+    assert !only_new_issue_changed(http.Response.json(200, rows))
+    rows.push(Issue { id: 41, title: NEW_TITLE, state: "open" })
+    assert only_new_issue_changed(http.Response.json(200, rows))
+    assert listed_id(http.Response.json(200, rows)) == .Some("41")
+    rows[2].title = example_draft().title
+    assert !only_new_issue_changed(http.Response.json(200, rows))
+    rows[2].title = NEW_TITLE
+    rows[1].state = "open"
+    assert !only_new_issue_changed(http.Response.json(200, rows))
+}
