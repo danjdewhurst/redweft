@@ -202,10 +202,11 @@ priv service {name}Api {{
                 self.assertIn(reason, "\n".join(d for d in diagnostics if marker in d), diagnostics)
 
     def test_form_derivation_rejects_unsupported_optional_fields(self):
+        # Exercise a refusal after a valid field as well as one on the first field.
         reason = "comment: Use a public str, bool, Option<str> or Option<bool>"
         self.assert_body_refusals("FormBodies", "form", """
 @derive(http.Query)
-priv struct NumericComment { pub comment: Option<u64>, }
+priv struct NumericComment { pub title: str, pub comment: Option<u64>, }
 @derive(http.Query)
 priv struct DefaultComment { pub comment: Option<str> = .None, }
 """, {
@@ -220,7 +221,7 @@ priv struct DefaultComment { pub comment: Option<str> = .None, }
 priv struct OpenDraft { pub title: str, }
 @derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-priv struct NumericDraft { pub title: Option<u64>, }
+priv struct NumericDraft { pub request_id: str, pub title: Option<u64>, }
 @derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
 priv struct DefaultDraft { pub title: Option<bool> = .None, }
