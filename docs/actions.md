@@ -250,7 +250,25 @@ For the [same schema in the terminal](cli.md#inspect-a-json-response), run `./bu
 
 Only granted public GET and POST operations can publish a schema. Use a record or a vector of records with required public `str`, `bool` and `i64` fields. The derive supports individual field renames and `@std.Json(deny_unknown_fields)`. Use the standard derived codecs. A custom encoder can disagree with its schema.
 
-Other replies keep their status description. These include text, raw responses, records with optional fields, HTTP 204 and 205, and error statuses. Omit the second catalog argument to keep all responses status-only. A repeated or stale binding returns `invalid_json_response`. Pair bindings with their original service. Two types with the same short name can be indistinguishable in the HTTP contract.
+Other replies keep their status description. These include text, raw responses, records with optional fields, HTTP 204 and 205, and error statuses. Omit the second catalog argument to keep the root service’s responses status-only. A repeated or stale binding returns `invalid_json_response`. Pair bindings with their original service. Two types with the same short name can be indistinguishable in the HTTP contract.
+
+### Choose a response schema per mount
+
+In this checkout, put each child’s `json_responses()` on its [binding](cli.md#inspect-a-mounted-body) or manual `Mount`. The [parcel test](../redweft/src/responses_tests.blood) mounts the same service twice. Only the south depot supplies response schemas.
+
+```blood
+let mounts = DepotRoot.Mounts {
+    north: redweft.Binding { handler: "redweft.Depot" },
+    south: redweft.Binding {
+        handler: "redweft.Depot", scope: .Some("warehouse"),
+        json_responses: Parcels.json_responses(),
+    },
+}.bind()
+```
+
+Pass `mounts` to `Api.mounts`. With `api.catalog(["parcels.list", "warehouse.list"])?`, both paths appear in OpenAPI. The north list has a status description. The south list also describes the array and its `tracking-code` field. Remove `warehouse.list` from the grants to omit the south list entirely.
+
+Keep the child’s derived IDs unchanged. Redweft applies the scope on each mount. Passing the child’s records as the second argument of the parent catalog returns `invalid_json_response`.
 
 ## Supported shape
 

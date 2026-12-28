@@ -57,19 +57,19 @@ priv fn invalid_body(operation: str, parameter: str, kind: str) -> Diagnostic {
 priv fn bind_records(api: Api, mut table: RouteTable, owner: Option<u64>,
     json: Vec<JsonBody>, forms: Vec<FormBody>) fails { Diagnostic } {
     if json.is_empty() && forms.is_empty() { return }
-    let child: Option<Map<str, u64>> = if owner is .Some(index) {
+    let child: Option<ChildRows> = if owner is .Some(index) {
         .Some(child_rows(api.mounts[index], table)?)
     } else { .None }
     for i in 0..json.len() {
         let body = json[i]
         let row = binding_row(table, child, body.operation)
-            ?? fail invalid_body(body.operation, body.parameter, "json")
+            ?? fail missing_binding(child, body.operation, invalid_body(body.operation, body.parameter, "json"))
         bind_body(api.contract.endpoints[row], mut table.operations[row], .Body, body.parameter, body.record, body.fields)?
         table.json_bodies.insert(row, i)
     }
     for body in forms {
         let row = binding_row(table, child, body.operation)
-            ?? fail invalid_body(body.operation, body.parameter, "form")
+            ?? fail missing_binding(child, body.operation, invalid_body(body.operation, body.parameter, "form"))
         bind_body(api.contract.endpoints[row], mut table.operations[row], .Form, body.parameter, body.record, body.fields)?
     }
 }

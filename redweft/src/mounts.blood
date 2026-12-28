@@ -12,6 +12,8 @@ pub struct Mount {
     /// Attach the original child declarations before applying the scope.
     pub json_bodies: Vec<JsonBody> = [],
     pub form_bodies: Vec<FormBody> = [],
+    /// The child's original response bindings. These grant no access.
+    pub json_responses: Vec<JsonResponse> = [],
 }
 
 priv fn valid_name(name: str) -> bool {
@@ -29,7 +31,13 @@ priv fn mount_id(mount: Mount, endpoint: http.EndpointContract) -> str {
 
 // A repeated service has the same derived IDs at each mount. Only the owner
 // knows which scoped rows the child declarations refer to.
-priv fn child_rows(mount: Mount, table: RouteTable) -> Map<str, u64> fails { Diagnostic } {
+priv struct ChildRows {
+    rows: Map<str, u64>,
+    service: str,
+    scope: str,
+}
+
+priv fn child_rows(mount: Mount, table: RouteTable) -> ChildRows fails { Diagnostic } {
     let rows = Map.new<str, u64>()
     for endpoint in mount.contract.endpoints {
         let id = mount_id(mount, endpoint)
@@ -38,15 +46,27 @@ priv fn child_rows(mount: Mount, table: RouteTable) -> Map<str, u64> fails { Dia
         }
         rows.insert(operation_id(mount.contract.name, endpoint), row)
     }
-    rows
+    ChildRows {
+        rows, service: std.text.ascii_lower_str(mount.contract.name),
+        scope: std.text.ascii_lower_str(mount.scope.clone() ?? mount.contract.name.clone()),
+    }
 }
 
 // Parent metadata must never attach to a child, even if its scope matches.
-priv fn binding_row(table: RouteTable, child: Option<Map<str, u64>>, id: str) -> Option<u64> {
-    if child is .Some(rows) { return rows.get_cloned(id) }
+priv fn binding_row(table: RouteTable, child: Option<ChildRows>, id: str) -> Option<u64> {
+    if child is .Some(source) { return source.rows.get_cloned(id) }
     let row = table.rows.get_cloned(id) ?? return .None
     if table.owners.contains(row) { return .None }
     .Some(row)
+}
+
+priv fn missing_binding(child: Option<ChildRows>, id: str, error: Diagnostic) -> Diagnostic {
+    let .Some(source) = child else { return error.clone() }
+    let parts = id.split(".")
+    let hint = if parts.len() == 2 && source.rows.contains("${source.service}.${parts[1]}") {
+        "Use the original ID ${source.service}.${parts[1]}."
+    } else { "Check the original ${source.service}.* IDs on the child service." }
+    Diagnostic { code: error.code.clone(), message: "${error.message} Check mount ${source.scope}. $hint" }
 }
 
 // A duplicate has no unique owner. Name all matching bindings without guessing their order.
