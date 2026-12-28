@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.5) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.6) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 ## 1. Declare the dependencies
 
@@ -16,7 +16,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.5", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.6", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -111,6 +111,8 @@ Check `version` and `source.tag` in the package information. The tag should be t
 `match` finds the declaration for `GET /hello`. It prints the same operation as `inspect greetings.hello`, including the required `name` query parameter. Use `blood show greet.Handlers` to read the implementation.
 
 The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `name`. The route still matches, then Blood rejects the missing input with HTTP 400 in the JSON result. Both requests exit 0.
+
+At this point you can [offer the same greeting as an MCP tool](greeting-tool.md) or continue with a route edit.
 
 ## 4. Change the route
 

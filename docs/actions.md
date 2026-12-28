@@ -72,6 +72,8 @@ See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog 
 
 The [optional `redweft.mcp` package](../redweft-mcp/src/tools.blood) converts selected actions into Blood MCP tools and decodes calls. An application that only uses the CLI or OpenAPI needs the core `redweft` package alone.
 
+For a standalone project, [connect a greeting handler to an MCP client](greeting-tool.md). The example includes a complete session you can try without an agent.
+
 In this workspace, add `redweft.mcp` and `mcp` as direct dependencies. The [tracker package](../examples/tracker/package.blood) also uses `mcp.stdio` for transport and `jsonrpc` for replies. Use the [tracker adapter](../examples/tracker/src/agent.blood) as a working example.
 
 1. Build a catalog for the caller with `api.catalog(grants)?`. Check each argument’s location, kind and required flag against its handler. The tracker accepts only `.Text` and keeps its own rules for valid issue IDs.

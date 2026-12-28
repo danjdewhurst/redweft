@@ -1,4 +1,4 @@
-"""Build and exercise the published package directly from the installation guide."""
+"""Build the CLI and optional MCP tool from the published installation guides."""
 
 import json
 import os
@@ -10,60 +10,91 @@ import subprocess
 import tempfile
 
 
+def blocks(markdown, language):
+    return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
+
+
+def check_session(run, sample, key, rejected):
+    request = json.loads(sample.splitlines()[-1])
+    request["id"] = 4
+    request["params"]["arguments"] = rejected
+    output = run(["./greet-agent"], stdin=sample + json.dumps(request) + "\n")
+    replies = [json.loads(line) for line in output.splitlines()]
+    assert [reply["id"] for reply in replies] == [1, 2, 3, 4]
+    assert replies[0]["result"]["serverInfo"]["name"] == "greet"
+    tool, = replies[1]["result"]["tools"]
+    assert tool["name"] == "greetings.hello"
+    schema = tool["inputSchema"]
+    assert schema["properties"] == {key: {"type": "string"}} and schema["required"] == [key]
+    assert replies[2]["result"]["content"] == [{"type": "text", "text": "Hello, Ada!"}]
+    assert replies[3]["error"]["code"] == -32602
+
+
 def verify(root):
-    guide = Path(__file__).resolve().parents[1] / "docs" / "start.md"
-    markdown = guide.read_text()
-    manifest, source = re.findall(r"^```blood\n(.*?)^```$", markdown, re.M | re.S)
-    commands, = re.findall(r"^```sh\n(.*?)^```$", markdown, re.M | re.S)
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    markdown = (docs / "start.md").read_text()
+    manifest, source = blocks(markdown, "blood")
     project = root / "project"
     (project / "src").mkdir(parents=True)
     (project / "package.blood").write_text(manifest)
     (project / "src/main.blood").write_text(source)
     env = os.environ.copy()
 
-    def run(args, exit_code=0):
+    def run(args, exit_code=0, *, stdin=None):
         proc = subprocess.run(
-            args, cwd=project, env=env, text=True, capture_output=True, timeout=180,
+            args, cwd=project, env=env, input=stdin, text=True, capture_output=True, timeout=180,
         )
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
-        if args[0] == "./greet":
+        if args[0] in ("./greet", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
-    output = []
-    locked = None
-    installed = None
-    for line in commands.splitlines():
-        if line == "export BLOOD_OFFLINE=1":
-            env["BLOOD_OFFLINE"] = "1"
-            continue
-        args = shlex.split(line)
-        if args[0] not in ("blood", "./greet"):
-            raise ValueError("Unexpected guide command")
-        result = run(args)
-        if args == ["blood", "pkg", "lock"]:
-            # Exercise fetch as a new checkout with only the sources and lock.
-            copy = root / "checkout"
-            shutil.copytree(project / "src", copy / "src")
-            for name in ("package.blood", "package.lock"):
-                shutil.copyfile(project / name, copy / name)
-            locked = (project / "package.lock").read_bytes()
-            project = copy
-            env["BLOOD_PKG_CACHE"] = str(root / "empty-cache")
-        if args[0] == "./greet":
-            output.append(result)
-        if args[:4] == ["blood", "pkg", "info", "redweft"]:
-            installed = json.loads(result)
+    def install(guide, name):
+        nonlocal project
+        commands, = blocks(guide, "sh")
+        output = []
+        locked = installed = None
+        for line in commands.splitlines():
+            if line == "unset BLOOD_OFFLINE":
+                env.pop("BLOOD_OFFLINE", None)
+                continue
+            if line == "export BLOOD_OFFLINE=1":
+                env["BLOOD_OFFLINE"] = "1"
+                continue
+            args = shlex.split(line)
+            if args[0] not in ("blood", "./greet"):
+                raise ValueError("Unexpected guide command")
+            result = run(args)
+            if args == ["blood", "pkg", "lock"]:
+                # Fetch as a new checkout with only the sources and lock.
+                copy = root / name
+                shutil.copytree(project / "src", copy / "src")
+                for filename in ("package.blood", "package.lock"):
+                    shutil.copyfile(project / filename, copy / filename)
+                locked = (project / "package.lock").read_bytes()
+                project = copy
+                env["BLOOD_PKG_CACHE"] = str(root / f"{name}-cache")
+            if args[0] == "./greet":
+                output.append(result)
+            if args[:4] == ["blood", "pkg", "info", name]:
+                installed = json.loads(result)
 
-    assert locked and (project / "package.lock").read_bytes() == locked
-    assert installed and installed["source"]["kind"] == "git"
+        assert env.get("BLOOD_OFFLINE") == "1"
+        assert locked and (project / "package.lock").read_bytes() == locked
+        assert installed and installed["source"]["kind"] == "git"
+        tag = installed["source"]["tag"]
+        assert tag == "v" + installed["version"]
+        package, = (dep for dep in locked.decode().split("LockedDep {") if f'name: "{name}"' in dep)
+        assert f'version: "{installed["version"]}"' in package
+        assert f'ref: "refs/tags/{tag}"' in package
+        assert f'commit: "{installed["source"]["commit"]}"' in package
+        return installed, locked, output
+
+    installed, locked, output = install(markdown, "redweft")
     tag = installed["source"]["tag"]
-    assert tag == "v" + installed["version"]
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
-    package, = (dep for dep in locked.decode().split("LockedDep {") if 'name: "redweft"' in dep)
-    assert f'version: "{installed["version"]}"' in package
-    assert f'ref: "refs/tags/{tag}"' in package
-    assert f'commit: "{installed["source"]["commit"]}"' in package
+    for name in ("mcp", "mcp.stdio", "jsonrpc", "redweft.mcp"):
+        assert f'name: "{name}"' not in locked.decode()
     routes, matched, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
@@ -101,6 +132,27 @@ def verify(root):
     assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
     assert (project / "package.lock").read_bytes() == locked
+
+    # Start the optional guide from the original route, then repeat the edit.
+    guide = (docs / "greeting-tool.md").read_text()
+    extra, agent = blocks(guide, "blood")
+    sample, = blocks(guide, "jsonl")
+    deps = "    deps: [\n"
+    (project / "package.blood").write_text(manifest.replace(deps, deps + extra))
+    (project / "src/main.blood").write_text(source)
+    (project / "src/agent.blood").write_text(agent)
+    adapter, updated, _ = install(guide, "redweft.mcp")
+    core = json.loads(run(["blood", "pkg", "info", "redweft", "--frozen", "--json"]))
+    for package in (core, adapter):
+        assert package["source"]["tag"] == tag
+        assert package["source"]["commit"] == installed["source"]["commit"]
+    check_session(run, sample, "name", {})
+    (project / "src/main.blood").write_text(aliased)
+    run(["blood", "test", "--frozen"])
+    run(["blood", "build", "greet.agent.main", "--dev", "--frozen", "-o", "./greet-agent"])
+    renamed_sample = sample.replace('"name":"Ada"', '"display-name":"Ada"')
+    check_session(run, renamed_sample, "display-name", {"name": "Ada"})
+    assert (project / "package.lock").read_bytes() == updated
 
 
 if __name__ == "__main__":
