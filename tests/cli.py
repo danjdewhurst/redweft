@@ -881,6 +881,12 @@ priv struct GenericDraft<Tag> { pub title: str, }
         predicate = "return issue.state == value"
         self.assertEqual(original.count(predicate), 1)
         source.write_text(original.replace(predicate, 'return value == "closed" || issue.state == value'))
+        # The previous build still passes. The one-command check must see the edit.
+        args = ("verify", "--all", "--operation", "issues.list")
+        previous = self.document(*args)
+        current = self.blood("run", "--dev", self.entry, "--", *args, "--json", check=False)
+        self.assertEqual(current.returncode, 1)
+        self.assertEqual(self.document(*args), previous)
         self.binary = self.root / "issue tracker"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
 
@@ -890,6 +896,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document("example", "closed-only"), reply)
         self.assertEqual(self.document("verify", "invalid-state")[0]["status"], 400)
         error = self.document("verify", exit_code=1)
+        self.assertEqual(json.loads(current.stdout), {"version": 1, "error": error})
         self.assertEqual(self.document("verify", "--operation", "issues.list", exit_code=1), error)
         self.assertEqual(self.document("verify", "--operation", "issues.create")[0]["status"], 201)
         self.assertTrue(error["message"])

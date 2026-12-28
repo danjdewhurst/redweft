@@ -532,7 +532,18 @@ Either list can be empty. If both are empty, the command exits 1 with `no_checks
 
 With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls the handler. Use `verify --operation ID` for examples alone on alpha.12 or later.
 
+After an edit, use `blood run` from the workspace root. Pass the [lookup result’s `verify_args`](#locate-a-layer-in-the-current-checkout) after `--`. Try it on the tracker’s issue list.
+
 ```sh
+blood run --dev --frozen tracker.main -- verify --all --operation issues.list --json
+```
+
+Blood builds the current source and runs the CLI. A failed check exits 1 with a JSON error. A build failure happens before the CLI starts, so check the compiler diagnostics if there is no report. The executable at `./build/redweft` still contains the previous build.
+
+For several commands, build once and use that executable. Here is how to check the form handler.
+
+```sh
+blood build tracker.main --dev --frozen -o ./build/redweft
 ./build/redweft match POST /board/issues --json
 ./build/redweft verify --all --operation issues.submit
 ```
