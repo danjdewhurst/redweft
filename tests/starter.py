@@ -194,7 +194,11 @@ def verify(root):
 
     def mismatch(name, expectation, evidence, *, first=True):
         actual = cli("example", name)["result"]
-        assert actual["status"] == 200 and evidence in actual["body"]
+        assert actual["status"] == 200
+        if isinstance(evidence, str):
+            assert evidence in actual["body"]
+        else:
+            assert actual["body"] == evidence
         error = cli("verify", name, code=1)["error"]
         assert error["code"] == "unexpected_response" and error["name"] == name
         assert error["status"] == 200 and "body" not in error
@@ -228,6 +232,7 @@ def verify(root):
     build_cli()
     mismatch("hello", None, "Welcome,")
     mismatch("card", "escaped-greeting", "Welcome,", first=False)
+    mismatch("message", None, {"text": "Welcome, Ada & Lin!"}, first=False)
 
     service.write_text(original)
     build_cli()
