@@ -550,7 +550,9 @@ Pass each form key to the HTML input’s `name` attribute, as in the [tracker fo
 
 For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.json_name("submissions.create", "request_id")?` also work. A missing member or the wrong decoder gives `unknown_input`.
 
-The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+The form derive covers direct, non-generic records of public, required `str` or `bool` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+
+Build from this checkout for Boolean fields. Packages through alpha.17 accept only strings. For a required Boolean, use a select control with values `true` and `false`. An unchecked checkbox omits the field. A checked box without a value sends `on`. Both fail decoding. Blood also accepts `1` and `0`.
 
 Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or binding to a child identified in `Api.mounts` returns `invalid_form_body`. As with JSON, invalid bindings stop inspection and catalog construction before Redweft selects grants. A valid form left out of the grants has no effect on other actions.
 

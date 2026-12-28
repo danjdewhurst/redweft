@@ -18,7 +18,7 @@ pub trait JsonBodies {}
 )
 pub trait FormBodies {}
 
-/// A required string in a JSON or form record. Only name is sent to clients.
+/// A required string or Boolean in a JSON or form record. Clients see the wire name.
 @derive(std.Json)
 pub struct JsonField {
     pub name: str,
@@ -74,7 +74,8 @@ priv fn bind_body(endpoint: http.EndpointContract, mut operation: Operation, loc
     let members = Set.new<str>()
     let names = Set.new<str>()
     for key in fields {
-        if key.name.is_empty() || key.member.is_empty() || !key.required || key.type_name != "str" ||
+        if key.name.is_empty() || key.member.is_empty() || !key.required ||
+            (key.type_name != "str" && key.type_name != "bool") ||
             !members.insert(key.member.clone()) || !names.insert(key.name.clone()) {
             fail invalid_body(operation.id, parameter, kind)
         }
@@ -100,19 +101,23 @@ priv fn body_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.D
     let rename = if form { "name" } else { "rename" }
     let kind = if form { "form" } else { "JSON" }
     for f in fields {
-        if !(std.meta.ty_node(s, f.ty) is .Str) || f.private || !(f.default is .Required) || f.refined is .Some ||
+        let field_type = std.meta.ty_node(s, f.ty)
+        if (!(field_type is .Str) && !(field_type is .Bool)) ||
+            f.private || !(f.default is .Required) || f.refined is .Some ||
             (f.attrs.any { a => a.key != rename }) {
             fail std.meta.Refused { field: f.name.clone(), reason: if form {
-                "Use a public required str field with an optional @http.Query(name: ...)."
-            } else { "Use a public required str field with an optional @std.Json(rename: ...)." } }
+                "Use a public required str or bool field with an optional @http.Query(name: ...)."
+            } else { "Use a public required str or bool field with an optional @std.Json(rename: ...)." } }
         }
         let key = std.meta.attr_str(f.attrs, rename, f.name)?
         if key.is_empty() { fail std.meta.Refused { field: f.name.clone(), reason: "Give the field a nonempty $kind name." } }
         let name = std.meta.str_lit(mut b, key)
         let member = std.meta.str_lit(mut b, f.name)
+        let type_name = std.meta.str_lit(mut b, if field_type is .Bool { "bool" } else { "str" })
         let value = std.meta.push_expr(mut b, .StructInit { ty, type_args: [], fields: [
             std.meta.FieldInit { name: "name", value: name },
             std.meta.FieldInit { name: "member", value: member },
+            std.meta.FieldInit { name: "type_name", value: type_name },
         ] })
         items.push(.Value { expr: value })
     }

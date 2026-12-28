@@ -155,3 +155,52 @@ test "a non-body action cannot decode as an empty object" {
     let .Err(problem) = try invocation.decode_body<std.json.Value>() else { fail std.NotFound {} }
     assert problem.code == "invalid_arguments"
 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Preference {
+    pub label: str,
+    @std.Json(rename: "is-public")
+    pub shared: bool,
+}
+
+@derive(http.Api, redweft.JsonBodies)
+priv service Profiles {
+    @http.post(path: "/profiles/{id}", public: true)
+    @http.body(input)
+    fn save(id: str, input: Preference) -> str
+}
+
+priv fn profiles_catalog() -> redweft.Catalog fails { redweft.Diagnostic } {
+    let api = redweft.Api {
+        contract: Profiles.Http.contract(), handler: "profiles.Live", json_bodies: Profiles.json_bodies(),
+    }
+    api.catalog(["profiles.save"])?
+}
+
+test "typed bodies preserve Boolean fields and strings that look like booleans" {
+    let visible = profiles_catalog()?
+    let action = visible.actions[0]
+    for flag in [false, true] {
+        let args = "{\"id\":\"7\",\"label\":\"false\",\"is-public\":$flag}"
+        let invocation = decode(visible, call_for(action, args)?)?
+        let value = invocation.decode_body<Preference>()?
+        assert invocation.arguments.get("id")? == "7"
+        assert value.shared == flag && value.label == "false"
+    }
+    let invalid = call_for(action, r#"{"id":"7","label":"false","is-public":"false"}"#)?
+    assert (try decode(visible, invalid)) is .Err
+}
+
+test "typed bodies reject invalid Boolean text in a manually assembled invocation" {
+    let action = profiles_catalog()?.actions[0]
+    for text in ["private-input", "0", "TRUE", ""] {
+        let args = Map.new<str, str>()
+        args.insert("id", "7")
+        args.insert("label", "false")
+        args.insert("is-public", text.clone())
+        let invocation = Invocation { action: action.clone(), arguments: args }
+        let .Err(problem) = try invocation.decode_body<std.json.Value>() else { fail std.NotFound {} }
+        assert problem.code == "invalid_arguments" && !problem.message.contains("private-input")
+    }
+}

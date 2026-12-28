@@ -126,9 +126,17 @@ Use the same service for both generated calls. The derive reads the actual param
 
 Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `application/json`. The MCP tool accepts the same object, for example `{"request-id":"abc","title":"One"}`. The object has no outer `input` key. After `redweft.mcp.decode` checks the grant and arguments, `call.decode<Draft>()?` reads the typed record. Check permission and validate the values inside the shared operation.
 
-The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
+The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` or `bool` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
 
-Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. Any explicit route limit must fit the object with all values set to empty strings. Allow more space for real inputs and check the server's own limits.
+Build from this checkout for Boolean fields. Packages through alpha.17 accept only strings. In the [profile example](../redweft-mcp/src/tools_tests.blood), `label` is a string and `is-public` is a Boolean. Send this body to `POST /profiles/7`.
+
+```json
+{"label":"false","is-public":false}
+```
+
+For MCP, include `"id":"7"` in the same object. After checking the grant, call `decode_body<Preference>()` on the invocation to recover both field types. The decoder leaves the path ID out of the record.
+
+Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. A route limit must fit the smallest object, with empty strings and `true` for each Boolean. Allow another byte for each `false`, plus room for real text and formatting. Check the server's own limits.
 
 To enforce the HTTP media type and declared byte limit during local tests, [check the request before dispatch](request-checks.md). MCP calls bypass the HTTP layer. Keep permissions and business rules in the operation shared by both interfaces.
 

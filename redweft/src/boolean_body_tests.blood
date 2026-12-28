@@ -1,0 +1,108 @@
+namespace redweft
+
+@derive(http.Query, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Revision {
+    pub title: str,
+    @http.Query(name: "done")
+    @std.Json(rename: "closed")
+    pub is_closed: bool,
+}
+
+@derive(http.Api, JsonBodies, FormBodies)
+priv service Revisions {
+    @http.post(path: "/issues/{id}", public: true)
+    @http.body(input)
+    fn edit(id: str, input: Revision) -> str
+
+    @http.post(path: "/submit", public: true)
+    @http.form(input)
+    fn submit(input: Revision) -> str
+}
+
+priv layer RevisionHandlers: Revisions {
+    fn edit(id: str, input: Revision) -> str { "$id/${input.title}/${input.is_closed}" }
+    fn submit(input: Revision) -> str { "${input.title}/${input.is_closed}" }
+}
+
+priv fn revisions() -> Api {
+    Api {
+        contract: Revisions.Http.contract(), handler: "redweft.RevisionHandlers",
+        json_bodies: Revisions.json_bodies(), form_bodies: Revisions.form_bodies(),
+    }
+}
+
+test "boolean body inspection preserves required types and decoder names" {
+    let api = revisions()
+    for (id, location, name) in [
+        ("revisions.edit", "body", "closed"), ("revisions.submit", "form", "done"),
+    ] {
+        let input = api.operation(id)?.inputs[if location == "body" { 1 } else { 0 }]
+        let fields = input.fields
+        assert input.location == location && fields.len() == 2
+        assert fields[1].name == name
+        assert fields[0].member == "title" && fields[0].name == "title"
+        assert fields[0].type_name == "str" && fields[0].required
+        assert fields[1].member == "is_closed" && fields[1].type_name == "bool" && fields[1].required
+    }
+}
+
+test "boolean body decoders distinguish false from missing and malformed values" {
+    let checks = revisions().body_checks()?
+    let json = "Content-Type: application/json"
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    provide { RevisionHandlers, Revisions.Http.App, CheckedBodies(checks) } {
+        let edit = http.call(.Post, "/issues/7", json, r#"{"title":"A","closed":false}"#)
+        assert edit.status == 200 && std.text.from_utf8_slice(edit.body.as_bytes())? == "7/A/false"
+        let close = http.call(.Post, "/issues/7", json, r#"{"title":"A","closed":true}"#)
+        assert close.status == 200 && std.text.from_utf8_slice(close.body.as_bytes())? == "7/A/true"
+        assert http.call(.Post, "/issues/7", json, r#"{"title":"A"}"#).status == 422
+        assert http.call(.Post, "/issues/7", json, r#"{"title":"A","closed":"false"}"#).status == 422
+
+        let submit = http.call(.Post, "/submit", form, "title=A&done=false")
+        assert submit.status == 200 && std.text.from_utf8_slice(submit.body.as_bytes())? == "A/false"
+        let digit = http.call(.Post, "/submit", form, "title=A&done=1")
+        assert digit.status == 200 && std.text.from_utf8_slice(digit.body.as_bytes())? == "A/true"
+        assert http.call(.Post, "/submit", form, "title=A").status == 400
+        assert http.call(.Post, "/submit", form, "title=A&done=on").status == 400
+        assert http.call(.Post, "/submit", form, "title=A&done=2").status == 400
+    }
+}
+
+test "boolean body publication requires a native JSON boolean and excludes forms" {
+    let api = revisions()
+    let .Err(form) = try api.catalog(["revisions.submit"]) else { fail std.NotFound {} }
+    assert form.code == "unsupported_input"
+    let catalog = api.catalog(["revisions.edit"])?
+    let action = catalog.actions[0]
+    let schema = action.input_schema()
+    assert std.json.encode(schema.get("required")?) == r#"["id","title","closed"]"#
+    assert schema.get("properties")?.get("closed")?.get("type")?.as_str() == .Some("boolean")
+    let op = catalog.openapi("Issues", "1").get("paths")?.get("/issues/{id}")?.get("post")?
+    assert op.get("parameters")?.at(0)?.get("name")?.as_str() == .Some("id")
+    let body = op.get("requestBody")?.get("content")?.get("application/json")?
+    assert body.get("schema")? == std.JsonSchema.json_schema<Revision>()
+    let args = action.decode_arguments(std.json.Value.parse(r#"{"id":"7","title":"A","closed":false}"#)?)?
+    assert args.get("id")? == "7" && args.get("title")? == "A" && args.get("closed")? == "false"
+    let bad = std.json.Value.parse(r#"{"id":"7","title":"A","closed":"false"}"#)?
+    let .Err(error) = try action.decode_arguments(bad) else { fail std.NotFound {} }
+    assert error.code == "invalid_arguments"
+}
+
+test "boolean body publication fits exactly the shortest JSON record" {
+    let api = revisions()
+    let shortest = std.json.encode(Revision { title: "", is_closed: true })
+    let longer = std.json.encode(Revision { title: "", is_closed: false })
+    let minimum = shortest.len()
+    api.contract.endpoints[0].max_body = .Some(minimum - 1)
+    let .Err(tight) = try api.catalog(["revisions.edit"]) else { fail std.NotFound {} }
+    assert tight.code == "unsupported_input"
+    api.contract.endpoints[0].max_body = .Some(minimum)
+    assert api.catalog(["revisions.edit"])?.actions.len() == 1
+    let checks = api.body_checks()?
+    let json = "Content-Type: application/json"
+    provide { RevisionHandlers, Revisions.Http.App, CheckedBodies(checks) } {
+        assert http.call(.Post, "/issues/7", json, shortest).status == 200
+        assert http.call(.Post, "/issues/7", json, longer).status == 413
+    }
+}
