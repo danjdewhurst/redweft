@@ -50,12 +50,33 @@ test "published actions require ordinary GET or POST responses" {
     let remove = http.EndpointContract { method: .Delete, ..route.clone() }
     let stream = http.EndpointContract { route_kind: .Sse, ..route.clone() }
     let upgrade = http.EndpointContract { route_kind: .Upgrade, ..route.clone() }
+    let informational = http.EndpointContract { status: 199, ..route.clone() }
     let bad_status = http.EndpointContract { status: 600, ..route }
-    for endpoint in [remove, stream, upgrade, bad_status] {
+    for endpoint in [remove, stream, upgrade, informational, bad_status] {
         let api = sample([endpoint.clone()])
         assert api.catalog([])?.actions.is_empty()
         let .Err(error) = try api.catalog(["tasks.run"]) else { fail std.NotFound {} }
         assert error.code == "unsupported_action"
+    }
+}
+
+@derive(http.Api)
+priv service Uploads {
+    @http.post(path: "/pipe", body_plan: .Pipe, public: true)
+    @http.request(req)
+    fn pipe(req: http.Request) -> str
+
+    @http.post(path: "/spool", body_plan: .Spool, max_body: 1024, public: true)
+    @http.request(req)
+    fn spool(req: http.Request) -> str
+}
+
+test "request streams with no contract parameters cannot be published" {
+    let api = Api { contract: Uploads.Http.contract(), handler: "app.Uploads" }
+    for operation in api.routes()? {
+        assert operation.inputs.is_empty()
+        let .Err(error) = try api.catalog([operation.id.clone()]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
     }
 }
 

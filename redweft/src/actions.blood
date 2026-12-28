@@ -23,8 +23,11 @@ pub struct Catalog {
 
 priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Router, index: u64) -> Action fails { Diagnostic } {
     if (op.method != "GET" && op.method != "POST") || endpoint.route_kind != .Reply ||
-        op.status < 100 || op.status > 599 {
+        op.status < 200 || op.status > 599 {
         fail Diagnostic { code: "unsupported_action", message: "Check the GET or POST response and status for ${op.id}." }
+    }
+    if endpoint.body_plan is .Pipe || endpoint.body_plan is .Spool { .. } {
+        fail Diagnostic { code: "unsupported_input", message: "Remove the streamed request body from ${op.id}." }
     }
     if op.path.contains("/*") || (endpoint.params.any { param => param.wildcard }) {
         fail Diagnostic { code: "unsupported_input", message: "Replace the wildcard path in ${op.id}." }

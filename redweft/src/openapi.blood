@@ -23,10 +23,10 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
     if require_origin && action.method == "POST" {
         params.push(parameter("Origin", "header", true))
     }
-    let success = std.json.object()
-    success.push("description", .Str("Success"))
+    let response = std.json.object()
+    response.push("description", .Str("HTTP ${action.status}"))
     let responses = std.json.object()
-    responses.push("${action.status}", std.json.ObjectBuilder.finish(move success))
+    responses.push("${action.status}", std.json.ObjectBuilder.finish(move response))
     let operation = std.json.object()
     operation.push("operationId", .Str(action.id.clone()))
     operation.push("summary", .Str(action.summary.clone()))
@@ -37,17 +37,17 @@ priv fn describe_action(action: Action, require_origin: bool) -> std.json.Value 
 
 /// Emit only the catalog's granted operations. Use a relative server URL.
 pub fn Catalog.openapi(catalog: Catalog, title: str, version: str, require_origin: bool = false) -> std.json.Value {
+    let groups = Map.new<str, std.json.ObjectBuilder>()
+    for action in catalog.actions {
+        let index = groups.ensure(action.path.clone(), std.json.object())
+        groups.with_value_mut(index, { mut verbs =>
+            verbs.push(std.text.ascii_lower_str(action.method), describe_action(action, require_origin))
+        })
+    }
     let paths = std.json.object()
-    let seen = Set.new<str>()
-    for first in catalog.actions {
-        if !seen.insert(first.path.clone()) { continue }
-        let verbs = std.json.object()
-        for action in catalog.actions {
-            if action.path == first.path {
-                verbs.push(std.text.ascii_lower_str(action.method), describe_action(action, require_origin))
-            }
-        }
-        paths.push(first.path, std.json.ObjectBuilder.finish(move verbs))
+    let entries = Map.into_entries(move groups)
+    for (path, verbs) in move entries {
+        paths.push(path, std.json.ObjectBuilder.finish(move verbs))
     }
     let info = std.json.object()
     info.push("title", .Str(title.clone()))

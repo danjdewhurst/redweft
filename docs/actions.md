@@ -25,4 +25,6 @@ See the [tracker policy](../examples/tracker/src/issues.blood) and the [catalog 
 
 This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters and declared response statuses. It accepts ordinary GET and POST replies with distinct, flat string parameters. Path inputs must be required and match the route captures. Query inputs can use `str` or `Option<str>`. Streams, upgrades, wildcards and body inputs are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
 
+Blood skips raw request and request-head arguments in the generated parameter list. A buffered handler could read an extra header or body that the catalog cannot see. Publish only operations whose client inputs are explicit in the contract. Test each published operation using the described inputs.
+
 The description omits handler symbols, internal service dependencies and Blood type names. Summaries and parameter names are public text. Keep them suitable for the client. The application validates the values. The document does not infer domain rules, success payload schemas or error payloads.
