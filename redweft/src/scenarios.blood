@@ -134,7 +134,7 @@ priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> O
         else if words.len() == 3 { .ByOperation(words[2].clone()) }
         else { .All }
     let selected = try { checked_scenarios(cli, table, selection, listing)? } catch {
-        error => return failure(json, 1, "invalid_scenario", error.message),
+        error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
     }
     if listing {
         if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }

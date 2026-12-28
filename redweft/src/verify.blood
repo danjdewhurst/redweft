@@ -113,7 +113,7 @@ priv struct Verification {
 priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedExample>, selection: CheckSelection, json: bool) -> Output {
     // An invalid scenario must prevent even the first example from running.
     let plans = try { checked_scenarios(cli, table, selection)? } catch {
-        error => return failure(json, 1, "invalid_scenario", error.message),
+        error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
     }
     if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
     if selected.is_empty() && plans.is_empty() {

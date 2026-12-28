@@ -921,24 +921,41 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertIn("issue-2-only", empty["message"])
         self.assertNotIn("only-closed-issues", empty["message"])
 
+    def assert_invalid_call(self, args, code, position, private, next_args):
+        error = self.document(*args, exit_code=1)
+        self.assertEqual(error["code"], code)
+        self.assertIn(position, error["message"])
+        for value in private:
+            self.assertNotIn(value, str(error))
+        self.assertNotIn("replay_args", error)
+        human = self.invoke(*args, exit_code=1)
+        self.assertEqual(human.stdout, "")
+        self.assertEqual(human.stderr, f"{code}  {error['message']}\n")
+        self.assertEqual(error.get("next_args"), next_args)
+        return error["next_args"]
+
     def test_example_target_must_match_its_operation_after_a_rebuild(self):
         source = self.root / "examples/tracker/src/main.blood"
         original = source.read_text()
         self.addCleanup(source.write_text, original)
         target = 'Issues.Http.Url {}.close("1")'
         self.assertEqual(original.count(target), 1)
-        source.write_text(original.replace(target, '"/board/1/close?state=example-value"'))
+        source.write_text(original.replace(
+            target, '"/board/1/close?state=example-value", headers: "X-Test: header-value", body: "body-value"',
+        ))
         self.binary = self.root / "wrong-example"
         self.blood("build", self.entry, "--dev", "-o", str(self.binary))
         for args in [
             ("examples",), ("example", "close-first"), ("verify",), ("verify", "create-issue"),
             ("examples", "--operation", "issues.list"), ("verify", "--operation", "issues.list"),
         ]:
-            error = self.document(*args, exit_code=1)
-            self.assertEqual(error["code"], "invalid_example")
-            self.assertIn("example 1", error["message"])
-            self.assertNotIn("example-value", str(error))
-        self.assertEqual(self.document("inspect", "issues.close")["method"], "POST")
+            recovery = self.assert_invalid_call(
+                args, "invalid_example", "example 1",
+                ("/board/1/close", "example-value", "header-value", "body-value"),
+                ["inspect", "issues.close", "--json"],
+            )
+        operation = self.parse_document(self.invoke(*recovery))
+        self.assertEqual((operation["id"], operation["method"]), ("issues.close", "POST"))
         location = self.document("locate", "--operation", "issues.close")
         self.assertEqual(location["file"], "examples/tracker/src/issues.blood")
         self.assertIsNone(location["checks"])
@@ -946,6 +963,26 @@ priv struct GenericDraft<Tag> { pub title: str, }
         replay = self.invoke(*location["verify_args"], exit_code=1)
         self.assertEqual(replay.stderr, "")
         self.assertEqual(json.loads(replay.stdout)["error"]["code"], "invalid_example")
+
+    def test_unknown_scenario_operation_suggests_routes_after_a_rebuild(self):
+        source = self.root / "examples/tracker/src/scenarios.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        step = 'name: "retry-form", operation: "issues.submit"'
+        self.assertEqual(original.count(step), 1)
+        source.write_text(original.replace(step, step.replace("issues.submit", "removed.submit")))
+        self.binary = self.root / "wrong-scenario"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        for args in [
+            ("scenarios",), ("scenario", "create-retry", "--step", "retry-form"),
+            ("verify", "--scenario", "create-retry"), ("verify", "--all"),
+        ]:
+            recovery = self.assert_invalid_call(
+                args, "invalid_scenario", "scenario 2 step 2",
+                ("removed.submit", "Content-Type", "demo-1"), ["routes", "--json"],
+            )
+        routes = self.parse_document(self.invoke(*recovery))
+        self.assertIn("issues.submit", [route["id"] for route in routes])
 
     def test_example_uses_the_moved_route(self):
         source = self.root / "examples/tracker/src/issues.blood"

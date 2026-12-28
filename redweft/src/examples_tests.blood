@@ -109,10 +109,30 @@ test "one invalid example blocks listing and dispatch without exposing its value
         let output = cli.execute(["example", "run", "--json"])
         assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
         assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
-        assert !output.stdout.contains("next_args")
         assert cli.execute(["verify", "run", "--json"]).stdout == output.stdout
         assert cli.execute(["routes"]).exit == 0
     }
+}
+
+test "only a stale operation or target suggests a route command for a request example" {
+    let cli = Cli {
+        api: notes(), examples: [unused_example("first", "notes.add", "/notes")],
+        request_examples: [ScenarioStep { target: "/private", ..save_step() }],
+    }
+    let stale = cli.execute(["verify", "--all", "--json"])
+    assert stale.exit == 1 && stale.stderr.is_empty() && !stale.stdout.contains("private")
+    assert stale.stdout.contains("example 2")
+    let error = std.json.Value.parse(stale.stdout)?.get("error")?
+    assert error.get("next_args")? == std.json.Value.parse(r#"["inspect","notes.add","--json"]"#)?
+    assert cli.execute(["examples", "--json"]).stdout == stale.stdout
+    cli.request_examples[0].operation = "notes.private"
+    let removed = cli.execute(["example", "first", "--json"])
+    assert removed.exit == 1 && !removed.stdout.contains("private")
+    let unknown = std.json.Value.parse(removed.stdout)?.get("error")?
+    assert unknown.get("next_args")? == std.json.Value.parse(r#"["routes","--json"]"#)?
+    cli.request_examples[0].name = "first"
+    let duplicate = cli.execute(["verify", "--json"])
+    assert duplicate.exit == 1 && !duplicate.stdout.contains("next_args")
 }
 
 test "examples follow operation and path changes after a rebuild" {

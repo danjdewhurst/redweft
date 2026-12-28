@@ -131,6 +131,28 @@ test "invalid scenarios block listing and verification before any fixture runs" 
     }
 }
 
+test "a stale scenario step suggests the declared route before any fixture runs" {
+    let cases: Vec<(str, str, Vec<str>)> = [
+        ("notes.edit", "/notes?source=private", ["inspect", "notes.edit", "--json"]),
+        ("notes.private", "/notes", ["routes", "--json"]),
+    ]
+    for (operation, target, args) in cases {
+        let step = ScenarioStep { name: "edit", operation: operation.clone(), target: target.clone(), ..save_step() }
+        let cli = Cli {
+            api: notes(), examples: [unused_example("first", "notes.add", "/notes")],
+            scenarios: [unused_scenario("write", [save_step(), step])],
+        }
+        let result = cli.execute(["verify", "--all", "--operation", "notes.add", "--json"])
+        assert result.exit == 1 && result.stderr.is_empty() && !result.stdout.contains("private")
+        assert result.stdout.contains("scenario 1 step 2") && !result.stdout.contains("replay_args")
+        let error = std.json.Value.parse(result.stdout)?.get("error")?
+        assert error.get("next_args")? == std.json.Value.parse(std.json.encode(args))?
+        assert cli.execute(args).exit == 0
+        assert cli.execute(["scenarios", "--json"]).stdout == result.stdout
+        assert cli.execute(["scenario", "write", "--step", "save", "--json"]).stdout == result.stdout
+    }
+}
+
 test "invalid scenarios do not affect routes or ordinary example verification" {
     let cli = Cli {
         api: notes(), scenarios: [unused_scenario("empty", [])],
