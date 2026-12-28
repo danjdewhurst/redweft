@@ -1,0 +1,67 @@
+namespace postcards
+
+priv fn page(draft: Draft, issues: Vec<redweft.InvalidMember>, ready: bool) -> http.Response fails { redweft.Diagnostic } {
+    let controls = api().operation("postcards.preview")?.form_controls(issues)?
+    let recipient = controls.control("recipient_name", "recipient")?
+    let note = controls.control("message", "message")?
+    // Browsers discard the first newline after a textarea start tag.
+    let note_value = "\n${draft.message}"
+    let url = Postcards.Http.Url {}
+    let title = if issues.is_empty() { "Postcards" } else { "Check your postcard" }
+    let state = if ready { "ready" } else { "draft" }
+    let button = if ready { "Update preview" } else { "Preview postcard" }
+    let card = if ready { draft.clone() } else {
+        Draft { recipient_name: "Lin", message: "The fog lifted just in time for sunset. I saved you a spot on the rocks." }
+    }
+    let caption = if ready { "Your preview" } else { "Sample postcard" }
+    let document = html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Redweft</title>
+      <link rel="icon" href="data:,">
+      ${styles()}
+    </head>
+    <body>
+      <header>
+        <strong>
+          <svg viewBox="0 0 38 29" aria-hidden="true">
+            <rect x="1" y="1" width="36" height="27" rx="4" fill="currentColor"/>
+            <path d="M2 3l17 13L36 3" stroke="#f7f4ec" stroke-width="2.5" fill="none"/>
+          </svg>
+          Redweft Post
+        </strong>
+        <a href="${url.compose()}">Start over</a>
+      </header>
+      <main class="$state">
+        <form method="post" action="${url.preview()}" novalidate>
+          <h1>Write a postcard</h1>
+          <p>Try a message here. Nothing is saved or sent.</p>
+          <label for="${recipient.id}">To</label>
+          <input id="${recipient.id}" name="${recipient.name}" value="${draft.recipient_name}" required
+                 aria-invalid="${recipient.aria_invalid}" aria-describedby="${recipient.error_id}" autocomplete="off">
+          <p class="error" id="${recipient.error_id}">${recipient.message}</p>
+          <label for="${note.id}">Message</label>
+          <textarea id="${note.id}" name="${note.name}" rows="4" required
+                    aria-invalid="${note.aria_invalid}" aria-describedby="${note.error_id}">$note_value</textarea>
+          <p class="error" id="${note.error_id}">${note.message}</p>
+          <button type="submit">$button <span aria-hidden="true">→</span></button>
+        </form>
+        <figure>
+          <div class="postcard">
+            ${coast()}
+            <div class="letter">
+              <p>Dear ${card.recipient_name},</p>
+              <p>${card.message}</p>
+            </div>
+          </div>
+          <figcaption>$caption</figcaption>
+        </figure>
+      </main>
+    </body>
+    </html>
+    """
+    http.Response.html(if issues.is_empty() { 200 } else { 400 }, move document)
+}

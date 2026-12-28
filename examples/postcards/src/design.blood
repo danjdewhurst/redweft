@@ -1,0 +1,71 @@
+namespace postcards
+
+priv fn coast() -> html.Html {
+    html"""
+    <svg class="coast" viewBox="0 0 600 258" role="img" aria-label="Sunset over a lighthouse on a rocky coast">
+      <path fill="#ffc18a" d="M0 0h600v258H0z"/>
+      <circle fill="#fff1bc" cx="202" cy="137" r="87"/>
+      <path fill="#f59b71" d="M0 83h81l28 7h88l-49 7H0zm278-24h124l37 5h70l-38 5H244z"/>
+      <path fill="#b75856" d="M0 125l48-11 37 9 45 3 63 28H0zm206 29 101-22 66-30 94 4 133 22v43z"/>
+      <path fill="#307675" d="M0 151h600v107H0z"/>
+      <path fill="#f9d997" d="M142 151h127l-66 5h36l-8 4h-71l47-4zm12 16h64l-8 3h-84zm44 9h52l-64 4zm-5 12-56 7 92-4zm-10 14h44l-14 4h-50zm-4 17 61-4-25 5z"/>
+      <path fill="#173e4b" d="M0 122l59 20 26 23 59 18-61-2-83-8zm600-20-48-21-36 16-54 5-44 20-34 7-54 38 38 5-60 19-23 27-46 13-14 27h375z"/>
+      <path fill="#df6e4e" d="M330 167l54-38 34-7 44-20 54-5-55 21-48 19-6 12-27 6-14 13zm-45 51 23-27 60-19 23 2-67 28-22 18-63 11z"/>
+      <path fill="#77aba0" d="M0 202l86-11 36 4-69 5 82 2-135 11zm600-69-66 24-49-1-56 24 91-16zm-63 64-89 12-103 49h39l53-28 56-20z"/>
+      <path fill="#fff1bc" d="M422 124l8-66h19l8 52zm-37-11h36v9l-36 8z"/>
+      <path fill="#d94d39" d="M425 97l2-15h25l2 12zm-4-37 18-15 19 15zm-42 53 12-11h27l6 11z"/>
+      <path fill="#173e4b" d="M430 60h18v12h-18zm-6 12h31v4h-31zm14-35h3v11h-3zm-4 67h7v13h-7zm-40 12h6v9h-6z"/>
+      <path fill="#fff1bc" d="M433 62h5v8h-5zm8 0h4v8h-4z"/>
+      <path d="M62 60q14-2 22 9 4-10 20-15m-4 26q10-1 14 5 4-7 13-9m184 14q10-3 17 4 2-7 11-11"
+            stroke="#173e4b" stroke-width="3" fill="none"/>
+      <path fill="#173e4b" d="M0 258v-38l38 3 30 13 25-2 72 24z"/>
+    </svg>
+    """
+}
+
+priv fn styles() -> html.Html {
+    html"""
+    <style>
+      * {box-sizing:border-box}
+      body {margin:auto; width:min(90%,1090px); color:#193944; background:#f7f4ec; font:16px/1.5 system-ui,sans-serif}
+      header, strong, button {display:flex; align-items:center; justify-content:space-between}
+      header {padding:26px 0; border-bottom:1px solid #bfbeb2}
+      strong {gap:12px; font:700 25px Georgia,serif; letter-spacing:-1px}
+      strong svg {width:32px; color:#bd442b}
+      a {padding:10px 0; color:inherit; font-weight:600; text-underline-offset:4px}
+      main {display:grid; grid-template-columns: 39% 53%; gap:8%; align-items:center; margin:9vh 0}
+      h1 {font:normal clamp(2rem,4vw,3.5rem)/1.1 Georgia,serif; letter-spacing:-.05em; margin:0}
+      h1+p, figcaption {font-size:.95rem; color:#526360}
+      label {display:block; margin:22px 0 6px; font-weight:650}
+      input, textarea, button {width:100%; padding:12px 16px; border:1px solid #828e8a; border-radius:6px; font:inherit; background:#fffefa; color:inherit}
+      textarea {display:block; resize:vertical; min-height:110px}
+      [aria-invalid=true] {border-color:#ad281d; box-shadow:0 0 0 1px #ad281d}
+      .error {margin:6px 0; color:#982217; font-size:.95rem}
+      .error:empty {display:none}
+      button {background:#b13f25; margin-top:24px; color:white; font-weight:650; border:0; cursor:pointer}
+      button span {font:24px/1 system-ui,sans-serif}
+      button:hover {background:#962d18}
+      :focus-visible {outline:3px solid #006f84; outline-offset:4px}
+      form, figure {min-width:0; margin:0}
+      .postcard {padding:14px; background:#fffdf5; box-shadow:0 14px 38px -17px #59321f63,0 1px 4px #442e1c28}
+      .ready {align-items:start}
+      .draft .postcard {transform:rotate(2deg)}
+      .coast {display:block; width:100%}
+      .letter {padding:6% 5%; font:italic clamp(1.2rem,2vw,1.6rem)/1.38 Georgia,serif; overflow-wrap:anywhere}
+      .letter p {margin:0; white-space:pre-wrap}
+      .letter p+p {margin-top:.5em}
+      figcaption {text-align:center; margin-top:22px}
+      @media(max-width:800px) {
+        body {max-width:560px}
+        header {padding:12px 0}
+        strong {font-size:20px; gap:8px}
+        main {display:flex; flex-direction:column; gap:36px; margin:30px 0}
+        form, figure {width:100%}
+        .ready figure {order:-1}
+        .postcard {padding:9px}
+        .draft .postcard {transform:none}
+        figcaption {margin-top:12px}
+      }
+    </style>
+    """
+}

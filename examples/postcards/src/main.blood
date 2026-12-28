@@ -1,0 +1,69 @@
+namespace postcards
+
+@derive(http.Query, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Draft {
+    @http.Query(name: "to")
+    @std.Json(rename: "recipient")
+    pub recipient_name: str,
+    pub message: str,
+}
+
+@derive(http.Api, redweft.FormBodies, redweft.JsonBodies)
+pub service Postcards {
+    /// Open a blank postcard.
+    @http.get(path: "/")
+    fn compose() -> http.Response
+
+    /// Preview the card or return the draft with its field errors.
+    @http.post(path: "/preview", max_body: 8192)
+    @http.form(input)
+    fn preview(input: Draft) -> http.Response
+
+    /// Return the trimmed postcard or all invalid fields.
+    @http.post(path: "/api/preview", max_body: 8192)
+    @http.body(input)
+    fn check(input: Draft) -> Draft fails { http.Answered }
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Postcards.Http.contract(), handler: "postcards.Handlers", effects: .Some([]),
+        form_bodies: Postcards.form_bodies(), json_bodies: Postcards.json_bodies(),
+    }
+}
+
+// Both clients use the same rules and the same Blood member names.
+priv fn validate(input: Draft) -> Result<Draft, Vec<redweft.InvalidMember>> {
+    let issues: Vec<redweft.InvalidMember> = []
+    let recipient_name = input.recipient_name.trim()
+    let message = input.message.trim()
+    if recipient_name.is_empty() {
+        issues.push(redweft.InvalidMember { member: "recipient_name", message: "Enter a recipient." })
+    }
+    if message.is_empty() {
+        issues.push(redweft.InvalidMember { member: "message", message: "Write a message." })
+    }
+    if !issues.is_empty() { return .Err(issues) }
+    .Ok(Draft { recipient_name, message })
+}
+
+pub layer Handlers: Postcards {
+    fn compose() -> http.Response {
+        page(Draft { recipient_name: "", message: "" }, [], false) ?? return http.Response.status(500)
+    }
+
+    fn preview(input: Draft) -> http.Response {
+        match validate(input) {
+            .Ok(card) => page(card, [], true) ?? return http.Response.status(500),
+            .Err(issues) => page(input, issues, false) ?? return http.Response.status(500),
+        }
+    }
+
+    fn check(input: Draft) -> Draft fails { http.Answered } {
+        match validate(input) {
+            .Ok(card) => card,
+            .Err(issues) => fail api().invalid_members("postcards.check", issues),
+        }
+    }
+}
