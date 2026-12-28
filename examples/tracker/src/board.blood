@@ -22,7 +22,7 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         </svg>
         """
     }
-    let action = if open && can_edit(role) {
+    let close = if open && can_edit(role) {
         let target = Issues.Http.Url {}.resolve("${issue.id}", state)
         html"""
         <form action="$target" method="post">
@@ -33,6 +33,18 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         </form>
         """
     } else { html.Html.empty() }
+    let actions = if can_edit(role) {
+        let edit = Issues.Http.Url {}.editor("${issue.id}", state)
+        html"""
+        <div class="actions">
+          <a href="$edit" aria-label="Edit title of issue #${issue.id}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12-5 1zM13 7l4 4"/></svg>
+            Edit title
+          </a>
+          $close
+        </div>
+        """
+    } else { html.Html.empty() }
     html"""
     <li id="issue-${issue.id}" tabindex="-1">
       $mark
@@ -40,7 +52,7 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         <h2>${issue.title}</h2>
         <p><span>#${issue.id}</span> <span class="dot">·</span> $label</p>
       </div>
-      $action
+      $actions
     </li>
     """
 }
@@ -108,10 +120,10 @@ priv fn notice(role: Role, status: u16, message: str) -> http.Response {
     document(status, role, body)
 }
 
-priv fn document(status: u16, role: Role, body: html.Html) -> http.Response {
+priv fn document(status: u16, role: Role, body: html.Html, heading: str = "Issues") -> http.Response {
     let access = match role { .Editor => "Editor", .Reader => "Read only", .Anonymous => "Guest" }
     let icon = Issues.Http.Url {}.icon()
-    let title = if status >= 400 { "Issue error" } else { "Issues" }
+    let title = if status >= 400 { "Issue error" } else { heading }
     let page = html"""
     <!doctype html>
     <html lang="en">
@@ -127,7 +139,7 @@ priv fn document(status: u16, role: Role, body: html.Html) -> http.Response {
         <div class="wrap">
           ${weave()}
           <div class="brand">Redweft <span>$access</span></div>
-          <h1>Issues</h1>
+          <h1>$heading</h1>
         </div>
       </header>
       <main class="wrap">$body</main>
