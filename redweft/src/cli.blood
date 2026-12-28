@@ -38,6 +38,7 @@ priv struct ExampleInfo {
 @derive(Copy)
 priv struct CheckedCall {
     index: u64,
+    row: u64,
     method: http.Method,
     expected: u16,
 }
@@ -80,6 +81,9 @@ pub struct CliError {
     pub code: str,
     pub message: str,
     @std.Json(omit_empty: true) pub next_args: Vec<str>,
+    @std.Json(omit_empty: true) pub scenario: Option<str> = .None,
+    @std.Json(omit_empty: true) pub name: Option<str> = .None,
+    @std.Json(omit_empty: true) pub operation: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -107,11 +111,15 @@ priv fn cli_error(code: str, message: str, suggestion: Vec<str> = []) -> CliErro
 }
 
 priv fn failure(json: bool, exit: u8, code: str, message: str, suggestion: Vec<str> = []) -> Output {
+    command_failure(json, exit, cli_error(code, message, suggestion))
+}
+
+priv fn command_failure(json: bool, exit: u8, move error: CliError) -> Output {
     if json {
-        let doc = ErrorDoc { error: cli_error(code, message, suggestion) }
+        let doc = ErrorDoc { error }
         return Output { exit, stdout: "${std.json.encode(doc)}\n" }
     }
-    Output { exit, stdout: "", stderr: "$code  $message" }
+    Output { exit, stdout: "", stderr: "${error.code}  ${error.message}" }
 }
 
 priv fn unknown_operation(json: bool) -> Output {
@@ -198,8 +206,8 @@ priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectation
     }
 }
 
-priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, target: str,
-                     status: Option<u16>, location: str, verify_status: bool = true) -> CheckedCall fails { InvalidCall } {
+priv fn checked_operation(api: Api, table: RouteTable, index: u64, operation: str,
+                          status: Option<u16>, location: str, verify_status: bool = true) -> CheckedCall fails { InvalidCall } {
     let row = table.rows.get_cloned(operation) ?? fail InvalidCall {
         message: "Use the same executable with `routes` to check the operation ID of $location.",
         next_args: ["routes", "--json"],
@@ -209,9 +217,17 @@ priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, ta
     if (verify_status || status is .Some) && (expected < 100 || expected > 599) {
         fail InvalidCall { message: "Use an HTTP status from 100 to 599 for $location." }
     }
-    if (try route_index(table.router, route.method, target)) is .Ok(found) && found == row {
-        return CheckedCall { index, method: route.method, expected }
-    }
+    CheckedCall { index, row, method: route.method, expected }
+}
+
+priv fn matches_target(call: CheckedCall, router: http.Router, target: str) -> bool {
+    (try route_index(router, call.method, target)) is .Ok(found) && found == call.row
+}
+
+priv fn checked_call(api: Api, table: RouteTable, index: u64, operation: str, target: str,
+                     status: Option<u16>, location: str, verify_status: bool = true) -> CheckedCall fails { InvalidCall } {
+    let call = checked_operation(api, table, index, operation, status, location, verify_status)?
+    if matches_target(call, table.router, target) { return call }
     // Only a registered ID may appear in a hint. The target may contain fixture data.
     fail InvalidCall {
         message: "The target of $location does not match its operation. Use `inspect $operation` to check the route.",
@@ -295,6 +311,9 @@ priv fn checked_examples(cli: Cli, table: RouteTable, command: ExampleCommand, s
     }
     for i in 0..cli.request_examples.len() {
         let item = cli.request_examples[i]
+        if item.target_from is .Some {
+            fail InvalidCall { message: "Use a fixed target for example ${cli.examples.len() + i + 1}. Only scenarios have a preceding response." }
+        }
         plan.add(cli, table, cli.examples.len() + i, item.name, item.operation, item.target,
                  item.expected_status, item.check is .Some, item.expectations)?
     }

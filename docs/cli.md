@@ -637,13 +637,39 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 ```
 
-Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
+Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
 Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
 Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Listing, verification and replay validate all scenario declarations before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
 
 Run a scenario by name to preserve the order of its steps. Plain `verify`, `verify NAME` and `verify --operation ID` select examples only.
+
+### Use the preceding response
+
+When a create request assigns an ID, use that ID to edit the new record. In this checkout, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets.
+
+Here is a callback for the tracker’s `Created` response. It decodes the receipt and uses the generated URL for `issues.edit`.
+
+```blood
+priv fn edit_created(reply: http.Response) -> Option<str> {
+    let created = std.json.decode_bytes<Created>(reply.body.as_bytes()) ?? return .None
+    let url = Issues.Http.Url {}
+    .Some(url.edit("${created.id}"))
+}
+```
+
+Use this step immediately after creating an issue titled `Add filters`.
+
+```blood
+redweft.ScenarioStep {
+    name: "edit", operation: "issues.edit", target_from: .Some(edit_created),
+}.with_json(EditIssue { expected_title: "Add filters", title: "Add state filters" })
+```
+
+The callback runs once after the preceding step passes its status and response checks. Returning `.None` stops the scenario with `unresolved_target`. Redweft checks the returned path and optional query with the [route matcher](#find-a-handler-from-a-url). A malformed target or a path for another operation stops the scenario with `unexpected_target`. Neither failure sends the edit.
+
+Listing checks the declarations without calling the fixture or callback. Replaying the create step stops before the callback. Replaying the edit runs the create step again in a fresh fixture. A single request example and the first step of a scenario always need a fixed target.
 
 ## Run all checks
 
@@ -749,10 +775,13 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
+| 1 | A scenario could not build or match the next target. | `unresolved_target`, `unexpected_target` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 1 | The CLI could not resolve a unique handler layer in this checkout. | `source_unavailable` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_handler`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
+
+For `unresolved_target` and `unexpected_target`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, the preceding response and HTTP status fields.
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. It can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
 
@@ -777,6 +806,8 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
+| `unresolved_target` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |
+| `unexpected_target` | Inspect the intended operation with `["inspect","ID","--json"]`. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
 For example, if you move the close route and an example still uses the old path, follow `["inspect","issues.close","--json"]`. Compare the declared path with the target at the position in the error message. Use a generated URL to keep them in sync. The report omits the target. A duplicate example name or an invalid status has no route suggestion.
@@ -1046,7 +1077,11 @@ This runs all registered list examples and each complete scenario that uses the 
 
 Use `assert_verified()` for every check. To cover a handler, replace `.Operation("issues.list")` with `.Handler("tracker.Handlers")`. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
 
-For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Invalid` for a setup or selection error and `VerificationError.Failed` for a response mismatch. Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
+For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Failed` for a response mismatch.
+
+Match `VerificationError.Invalid` for a setup, selection or [target error](#use-the-preceding-response). Check the error code before retrying. With `unresolved_target` or `unexpected_target`, earlier steps have already run and may have changed the fixture. For example, the create request can succeed before the edit step fails to build its URL. Use a fresh fixture for each run.
+
+Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
 
 ### Try a different input
 
