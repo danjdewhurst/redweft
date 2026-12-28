@@ -30,7 +30,7 @@ Preparation validates the whole route table. Each JSON or form parameter needs a
 
 ## Choose how to answer
 
-The layer runs after Blood matches a route. It selects a record by method and route pattern, so a path capture or query string does not change which fields apply. Routes without a record pass through.
+The layer runs after Blood matches a route. It selects a record by method and route pattern, so a path capture or query string does not change which fields apply. When Blood routes an implicit `HEAD` to a `GET` handler, the same checks apply. An explicit `HEAD` uses its own declaration. Routes without a record pass through.
 
 ```blood
 priv layer CheckInput(checks: redweft.BodyChecks): http.App needs { http.App } {

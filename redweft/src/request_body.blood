@@ -12,7 +12,7 @@ pub struct RequestBody {
     pub kind: BodyKind,
     pub max_bytes: Option<u64>,
     pub fields: Vec<JsonField>,
-    method: http.Method,
+    methods: http.MethodSet,
     pattern: str,
 }
 
@@ -41,12 +41,19 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
             if !(endpoint.body_plan is .Buffer { .. }) {
                 fail Diagnostic { code: "unsupported_input", message: "Use a buffered body for ${op.id}." }
             }
+            // Blood dispatches implicit HEAD to a reply GET while retaining
+            // the incoming method. An explicit HEAD gets its own policy.
+            let methods = http.MethodSet.of(endpoint.method)
+            if endpoint.method == .Get && endpoint.route_kind == .Reply &&
+                !(api.contract.endpoints.any { e => e.method == .Head && e.path == endpoint.path }) {
+                methods.insert(.Head)
+            }
             records.push(RequestBody {
                 operation: op.id.clone(),
                 kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
                 max_bytes: endpoint.body_plan.effective_max_body(endpoint.max_body),
                 fields: input.fields.clone(),
-                method: endpoint.method, pattern: endpoint.path.clone(),
+                methods, pattern: endpoint.path.clone(),
             })
         }
     }
@@ -55,10 +62,10 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
 
 priv fn applies(body: RequestBody, req: http.Request) -> bool {
     let pattern = req.route_pattern() ?? return false
-    req.method() == body.method && pattern == body.pattern
+    body.methods.contains(req.method()) && pattern == body.pattern
 }
 
-/// Select by exact method and matched pattern. Routes without a record return None.
+/// Select by dispatched method and pattern, including implicit HEAD on reply GET.
 pub fn BodyChecks.select(checks: BodyChecks, req: http.Request) -> Option<RequestBody> {
     checks.records.find({ body => applies(body, req) })
 }

@@ -113,3 +113,43 @@ test "body checks validate the entire service and refuse streaming records" {
     let .Err(problem) = try stream.body_checks() else { fail std.NotFound {} }
     assert problem.code == "unsupported_input" && problem.message.contains("submissions.submit")
 }
+
+@derive(http.Api, FormBodies)
+priv service Previews {
+    @http.get(path: "/implicit/{id}", max_body: 16)
+    @http.form(input)
+    fn implicit(id: str, input: Submission) -> str
+
+    @http.get(path: "/explicit")
+    @http.form(input)
+    fn page(input: Submission) -> str
+
+    @http.head(path: "/explicit", status: 204)
+    fn metadata() -> ()
+}
+
+priv layer PreviewHandlers: Previews {
+    fn implicit(id: str, input: Submission) -> str { "$id/${input.title}" }
+    fn page(input: Submission) -> str { input.title.clone() }
+    fn metadata() -> () {}
+}
+
+test "implicit HEAD uses the GET record and explicit HEAD keeps its own policy" {
+    let api = Api {
+        contract: Previews.Http.contract(), handler: "redweft.PreviewHandlers",
+        form_bodies: Previews.form_bodies(),
+    }
+    let checks = api.body_checks()?
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let valid = "ticket=x&title=y"
+    provide { PreviewHandlers, Previews.Http.App, CheckedSubmissions(checks) } {
+        for method in [http.Method.Get, http.Method.Head] {
+            assert http.call(method, "/implicit/7", form, valid).status == 200
+            assert http.call(method, "/implicit/7", "", valid).status == 415
+            assert http.call(method, "/implicit/7", form, "$valid+").status == 413
+            assert http.call(method, "/implicit/7", form, "ticket=x&bad=y").status == 400
+        }
+        assert http.call(.Get, "/explicit", "", valid).status == 415
+        assert http.call(.Head, "/explicit").status == 204
+    }
+}
