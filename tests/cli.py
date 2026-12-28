@@ -997,7 +997,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(missing["code"], "no_checks")
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
-    def test_locate_check_catches_a_filter_that_always_selects_closed(self):
+    def test_locate_check_rejects_the_wrong_open_issue(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         self.addCleanup(source.write_text, original)
@@ -1020,6 +1020,15 @@ priv struct GenericDraft<Tag> { pub title: str, }
         replay = self.parse_document(self.invoke(*error["next_args"]))
         self.assertEqual(replay, self.document("request", "GET", "/issues?state=open"))
         self.assertEqual([(row["id"], row["state"]) for row in replay["body"]], [(2, "closed")])
+
+        # Returning an open issue with a different ID must fail the identity check.
+        fixture = 'Issue { id: 1, title: "Fix keyboard navigation", state: "open" }'
+        self.assertEqual(original.count(fixture), 1)
+        source.write_text(original.replace(fixture, fixture.replace("id: 1", "id: 7")))
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        wrong = self.parse_document(self.invoke(*location["verify_args"], exit_code=1))
+        self.assertEqual(wrong, dict(error, expectation="issue-1-only", observed_ids=[7], message=wrong["message"]))
+        self.assertNotIn("Fix keyboard navigation", wrong["message"])
 
     def test_verify_rejects_wrong_closed_issues_at_expected_status(self):
         source = self.root / "examples/tracker/src/issues.blood"

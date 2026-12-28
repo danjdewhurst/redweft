@@ -1017,7 +1017,7 @@ export BLOOD_OFFLINE=1
 blood test --frozen -k 'run registered checks for the issue list'
 ```
 
-This runs the two list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
+This runs all registered list examples and each complete scenario that uses the list. A failed expectation prints the same diagnostic as `verify --all --operation issues.list`. If the filter returns the wrong issue, the test shows the [expected and observed fixture IDs](#report-fixture-ids). You do not need to build the CLI first.
 
 Use `assert_verified()` for every check. To cover a handler, replace `.Operation("issues.list")` with `.Handler("tracker.Handlers")`. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
 
