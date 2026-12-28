@@ -32,7 +32,7 @@ Preparation validates the whole route table. Each JSON or form parameter needs a
 
 ## Choose how to answer
 
-For standard HTTP errors, this checkout provides `redweft.CheckedBodies(checks)`. Skip the `CheckInput` block below and replace `CheckInput(checks)` with `redweft.CheckedBodies(checks)` in the [offline test](#test-both-encodings-offline). If you use the greeting guide’s alpha.15 pin, keep the block and the test as written.
+For standard HTTP errors, alpha.16 and later provide `redweft.CheckedBodies(checks)`. Skip the `CheckInput` block below and replace `CheckInput(checks)` with `redweft.CheckedBodies(checks)` in the [offline test](#test-both-encodings-offline). If you use the greeting guide’s alpha.15 pin, keep the block and the test as written.
 
 Both layers return the HTTP status and reason phrase on a failed check. They pass the decoder and handler responses through unchanged. Use a custom layer like the [tracker’s](../examples/tracker/src/requests.blood) if you need an HTML error page or a JSON error that omits submitted values.
 

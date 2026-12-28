@@ -187,7 +187,7 @@ The JSON request returns HTTP 201 with `{"id":3}` in `result.body`. The form ret
 
 Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. Bad paths and methods that reach the application can return HTTP 404 or 405.
 
-Check the route before sending a large request. In this checkout, `./build/redweft inspect issues.create` shows `max 8192 bytes` on the body input. That limit covers the entire encoded request body, including a final newline. A request with 8,193 bytes fits through the CLI but gets HTTP 413 from the tracker.
+Check the route before sending a large request. With alpha.16 or later, `./build/redweft inspect issues.create` shows `max 8192 bytes` on the body input. That limit covers the entire encoded request body, including a final newline. A request with 8,193 bytes fits through the CLI but gets HTTP 413 from the tracker.
 
 Use synthetic inputs. Commands and URLs can appear in shell history. Responses can echo submitted values. Command diagnostics omit the body.
 
@@ -257,7 +257,7 @@ By itself, `verify` runs all examples in declaration order. It stops at the firs
 
 The [tracker](../examples/tracker/src/main.blood) distinguishes two failures that both return HTTP 200. If the filter includes an open issue, `only-closed-issues` fails. If it returns an empty list, `issue-2-only` fails.
 
-Use this checkout for named expectations. With alpha.11 through alpha.15, use the single `check` above. To report separate failures, split the check into two functions.
+Use alpha.16 or later for named expectations. With alpha.11 through alpha.15, use the single `check` above. To report separate failures, split the check into two functions.
 
 ```blood
 priv fn only_closed_issues(reply: http.Response) -> bool {
