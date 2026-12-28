@@ -456,6 +456,32 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.assertEqual(human.count("max 8192 bytes"), 1)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_inspect_response(self):
+        self.assertIn("inspect ID --response", self.invoke("--help").stdout)
+        spec = self.document("request", "GET", "/openapi.json")["body"]
+        for path in spec["paths"].values():
+            for op in path.values():
+                status, = op["responses"]
+                schema = op["responses"][status]["content"]["application/json"]["schema"]
+                args = ("inspect", op["operationId"], "--response")
+                result = self.document(*args, stdin=self.unwritten_pipe())
+                self.assertEqual(result, {"operation": op["operationId"], "status": int(status), "schema": schema})
+                human = self.invoke(*args)
+                self.assertEqual(human.stderr, "")
+                title, body = human.stdout.splitlines()
+                self.assertEqual(title, f'{op["operationId"]}  HTTP {status}')
+                self.assertEqual(json.loads(body), schema)
+        denied = self.document("inspect", "issues.board", "--response", exit_code=1)
+        self.assertEqual(denied["code"], "unpublished_action")
+        self.assertEqual(denied["next_args"], ["inspect", "issues.board", "--json"])
+        self.assertEqual(json.loads(self.invoke(*denied["next_args"]).stdout)["result"]["id"], "issues.board")
+        unknown = self.document("inspect", "issues.gone", "--response", exit_code=2)
+        self.assertEqual(unknown["code"], "unknown_operation")
+        self.assertEqual(unknown["next_args"], ["routes", "--json"])
+        for args in [("--response",), ("--response", "issues.list"), ("issues.list", "--response", "--response")]:
+            self.assertEqual(self.document("inspect", *args, exit_code=2)["code"], "usage")
+        self.assertFalse(list(self.root.rglob("*.sqlite*")))
+
     def test_public_description(self):
         spec = self.document("request", "GET", "/openapi.json")["body"]
         self.assertEqual(spec["openapi"], "3.1.0")
@@ -1242,6 +1268,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
             spec = self.document("request", "GET", "/openapi.json")["body"]
             reply = spec["paths"]["/tickets"]["get"]["responses"]["200"]
             item = reply["content"]["application/json"]["schema"]["items"]
+            inspected = self.document("inspect", "issues.list", "--response")
+            self.assertEqual(inspected["schema"]["items"], item)
             self.assertEqual(item["required"], ["id", "title", "progress"])
             self.assertEqual(set(item["properties"]), set(item["required"]))
             self.assertEqual(item["properties"]["progress"], {"type": "string"})

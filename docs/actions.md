@@ -246,6 +246,8 @@ let visible = api().catalog(grants, Issues.json_responses())?
 let document = visible.openapi("Redweft issue tracker", "1", true)
 ```
 
+For the [same schema in the terminal](cli.md#inspect-a-json-response), run `./build/redweft inspect issues.list --response --json`. The tracker CLI uses `try catalog(.Editor)` for local inspection. A reader’s catalog still excludes the write operations.
+
 Only granted public GET and POST operations can publish a schema. Use a record or a vector of records with required public `str`, `bool` and `i64` fields. The derive supports individual field renames and `@std.Json(deny_unknown_fields)`. Use the standard derived codecs. A custom encoder can disagree with its schema.
 
 Other replies keep their status description. These include text, raw responses, records with optional fields, HTTP 204 and 205, and error statuses. Omit the second catalog argument to keep all responses status-only. A repeated or stale binding returns `invalid_json_response`. Pair bindings with their original service. Two types with the same short name can be indistinguishable in the HTTP contract.

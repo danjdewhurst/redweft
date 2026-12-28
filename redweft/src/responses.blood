@@ -115,3 +115,37 @@ priv fn response_rows(api: Api, table: RouteTable, replies: Vec<JsonResponse>) -
     }
     rows
 }
+
+@derive(std.Json)
+priv struct ResponseDescription {
+    operation: str,
+    status: u16,
+    schema: Option<std.json.Value>,
+}
+
+priv fn inspect_response(cli: Cli, op: Operation, public: bool, json: bool) -> Output {
+    let fallback: Vec<str> = ["inspect", op.id.clone(), "--json"]
+    let provider = cli.response_catalog ?? return failure(json, 1, "missing_catalog",
+        "Set Cli.response_catalog to inspect public JSON responses.", fallback)
+    let catalog = match provider() {
+        .Err(error) => return failure(json, 1, error.code, error.message, fallback),
+        .Ok(value) => value,
+    }
+    let found = catalog.actions.filter { action => action.id == op.id }
+    if !public || found.is_empty() {
+        return failure(json, 1, "unpublished_action", "This catalog does not publish ${op.id}.", fallback)
+    }
+    let action = found[0]
+    if found.len() != 1 || action.method != op.method || action.path != op.path || action.status != op.status {
+        let error = invalid_response(op.id)
+        return failure(json, 1, error.code, error.message, fallback)
+    }
+    let result = ResponseDescription {
+        operation: op.id.clone(), status: op.status, schema: action.response_schema.clone(),
+    }
+    let summary = match result.schema {
+        .Some(schema) => schema.encode(),
+        .None => "JSON schema unavailable.",
+    }
+    success(json, result, "${op.id}  HTTP ${op.status}\n$summary")
+}

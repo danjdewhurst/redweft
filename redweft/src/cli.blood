@@ -53,6 +53,8 @@ pub struct Cli {
     pub scenarios: Vec<Scenario> = [],
     /// Each entry runs on its own through body_fixture, after the callback examples.
     pub request_examples: Vec<ScenarioStep> = [],
+    /// Build the local role's public catalog only for inspect ID --response.
+    pub response_catalog: Option<fn() -> Result<Catalog, Diagnostic>> = .None,
 }
 
 pub struct Output {
@@ -87,7 +89,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -438,9 +440,11 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
     if words.len() == 2 && words[0] == "routes" && words[1] == "--unchecked" {
         return unchecked_routes(cli, table, json)
     }
-    if words.len() == 2 && words[0] == "inspect" {
+    let response = words.len() == 3 && words[2] == "--response"
+    if (words.len() == 2 || response) && words[0] == "inspect" && words[1] != "--response" {
         let row = table.rows.get_cloned(words[1]) ?? return unknown_operation(json)
         let op = table.operations[row]
+        if response { return inspect_response(cli, op, cli.api.contract.endpoints[row].is_public, json) }
         return success(json, op, describe(op))
     }
     failure(json, 2, "usage", help)

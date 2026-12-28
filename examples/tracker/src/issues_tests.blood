@@ -128,3 +128,19 @@ test "anonymous callers discover no actions and readers can discover the list" {
     let visible = catalog(.Reader)?
     assert visible.actions.len() == 1 && visible.actions[0].id == "issues.list"
 }
+
+priv fn reader_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> { try catalog(.Reader) }
+priv fn anonymous_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> { try catalog(.Anonymous) }
+
+test "response inspection follows the selected role without storage or a request fixture" {
+    let read: Vec<str> = ["inspect", "issues.list", "--response", "--json"]
+    let write: Vec<str> = ["inspect", "issues.create", "--response", "--json"]
+    let reader = redweft.Cli { api: api(), response_catalog: .Some(reader_catalog) }
+    let anonymous = redweft.Cli { api: api(), response_catalog: .Some(anonymous_catalog) }
+    assert reader.execute(read).exit == 0
+    assert checks().execute(write).exit == 0
+    for denied in [reader.execute(write), anonymous.execute(read), anonymous.execute(write)] {
+        assert denied.exit == 1 && denied.stderr.is_empty()
+        assert denied.stdout.contains("unpublished_action") && !denied.stdout.contains("properties")
+    }
+}

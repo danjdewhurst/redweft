@@ -64,10 +64,15 @@ priv fn invalid_state(reply: http.Response) -> bool {
     }
 }
 
+priv fn response_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> {
+    try catalog(.Editor)
+}
+
 priv fn checks() -> redweft.Cli {
     let draft = example_draft()
     redweft.Cli {
         api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
+        response_catalog: .Some(response_catalog),
         scenarios: [close_retry(), create_retry(), edit_conflict(), close_form()],
         request_examples: [
             redweft.ScenarioStep {
