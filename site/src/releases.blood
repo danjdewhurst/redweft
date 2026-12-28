@@ -1,0 +1,90 @@
+namespace sitegen
+
+priv const REPO: str = "https://github.com/danjdewhurst/redweft"
+
+@derive(std.Json)
+priv struct Asset { name: str, state: str }
+
+@derive(std.Json)
+priv struct Release {
+    tag_name: str,
+    published_at: Option<str>,
+    name: Option<str> = .None,
+    body: Option<str> = .None,
+    id: u64 = 0,
+    draft: bool = false,
+    prerelease: bool = false,
+    assets: Vec<Asset> = [],
+}
+
+priv fn version_parts(text: str, numeric: bool) -> bool {
+    let parts = text.split(".")
+    if numeric && parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_alnum(b) || (numeric && !std.text.is_ascii_digit(b)) { return false }
+        }
+    }
+    true
+}
+
+priv fn version(tag: str) -> bool {
+    if !tag.starts_with("v") { return false }
+    let parts = tag[1..tag.len()].clone().split("-")
+    version_parts(parts[0], true) &&
+        (parts.len() == 1 || (parts.len() == 2 && version_parts(parts[1], false)))
+}
+
+priv fn published(releases: Vec<Release>) -> Vec<Release> {
+    let result: Vec<Release> = []
+    for r in releases {
+        let date = r.published_at ?? ""
+        if !r.draft && date.len() >= 10 && date.is_char_boundary(10) && version(r.tag_name) {
+            result.push(r.clone())
+        }
+    }
+    result.sort_by(|a: Release, b: Release| -> Ordering {
+        match std.text.cmp(b.published_at ?? "", a.published_at ?? "") {
+            .Equal => std.Ord.cmp(b.id, a.id),
+            other => other,
+        }
+    })
+    result
+}
+
+priv fn run(program: str, move args: Vec<str>) -> str
+    needs { std.sys.Process } fails { std.sys.IoError, redweft.Diagnostic } {
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.Nonzero { .. } => fail redweft.Diagnostic {
+            code: "source_unavailable", message: "Check $program and the requested source: ${std.text.join(cmd.args, " ")}",
+        },
+        _ => ?,
+    }
+}
+
+priv fn releases(args: Vec<str>) -> Vec<Release> needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
+    if args.len() > 1 {
+        fail redweft.Diagnostic { code: "usage", message: "Run ./build/sitegen [releases.json] from the repository root." }
+    }
+    let data = if args.is_empty() {
+        std.bytes.of_str(run("gh", ["api", "--paginate", "--slurp", "repos/danjdewhurst/redweft/releases?per_page=100"])?)
+    } else { std.sys.Fs.read(args[0])? }
+    release_list(data)?
+}
+
+// Accept both paginated GitHub CLI output and existing flat offline snapshots.
+priv fn release_list(data: Vec<u8>) -> Vec<Release> fails { std.json.Bad } {
+    if (try std.json.decode_bytes<Vec<Vec<Release>>>(data)) is .Ok(batches) {
+        let all: Vec<Release> = []
+        for batch in batches {
+            for item in batch { all.push(item.clone()) }
+        }
+        return published(all)
+    }
+    published(std.json.decode_bytes<Vec<Release>>(data)?)
+}

@@ -1,0 +1,94 @@
+namespace sitegen
+
+priv fn add(mut site: redweft.StaticSite, latest: str, path: str, title: str, content: html.Html)
+    fails { redweft.Diagnostic } {
+    site.page(path, render(path, title, content, latest))?
+}
+
+// Use the exact tag for both content and link resolution, including older guides.
+priv fn add_release(mut site: redweft.StaticSite, latest: str, release: Release, repo: str, stage: str)
+    needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let tag = release.tag_name
+    let ref = "refs/tags/$tag"
+    let files = run("git", ["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
+    let entries = pages(files)
+    let docs = [item.file.clone() for item in entries]
+    let images = [file.clone() for file in files if file.starts_with("docs/") && file.ends_with(".png")]
+    if tag == latest { add(mut site, latest, "/", "Web framework for Blood", home(tag, docs))? }
+    let data = read_blobs(repo, ref, docs, images, stage)?
+    let at = 0u64
+    for file in images {
+        site.asset("/docs/$tag/$file", blob(data, mut at, ref, file)?)?
+    }
+    for entry in entries {
+        let file = entry.file
+        let text = std.text.from_utf8(blob(data, mut at, ref, file)?) ??
+            fail redweft.Diagnostic { code: "invalid_markdown", message: "Expected UTF-8 in $ref:$file." }
+        let body = html.Html.raw_trusted(markdown(guide_text(tag, file, text), file, tag, docs, images)?)
+        add(mut site, latest, route(tag, file), "${entry.title} · $tag", guide(tag, file, entries, body))?
+    }
+    let body = html.Html.raw_trusted(markdown(release.body ?? "", "README.md", tag, docs, images)?)
+    add(mut site, latest, "/releases/$tag/", tag, notes(release, body))?
+}
+
+priv fn build(versions: Vec<Release>, repo: str, root: str)
+    needs { std.sys.Fs, std.sys.Process } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let site = redweft.StaticSite.new()
+    let assets = Set.new<str>()
+    collect_files("site/public", "", mut assets)?
+    for path in assets.items_view() { site.asset(path, std.sys.Fs.read("site/public$path")?)? }
+    for file in ["style.css", "mark.svg", "weave.svg", "_headers"] {
+        site.asset("/$file", std.sys.Fs.read("site/$file")?)?
+    }
+    let stage = "$root/.redweft-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 0o700)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let latest = if versions.is_empty() { "" } else { versions[0].tag_name.clone() }
+    add(mut site, latest, "/404.html", "Page not found", html"""
+    <article class="release"><h1>Page not found</h1>
+    <a href="/releases/">Find a published version</a></article>
+    """)?
+    if versions.is_empty() {
+        for path in ["/", "/docs/", "/releases/"] {
+            add(mut site, latest, path, "Releases", html"""
+            <article class="release"><h1>Redweft</h1>
+            <p>No releases are currently published.</p><a href="$REPO">View the project on GitHub ↗</a></article>
+            """)?
+        }
+    } else {
+        site.asset("/_redirects", std.bytes.of_str("/docs /docs/$latest/ 302\n/docs/ /docs/$latest/ 302\n"))?
+        add(mut site, latest, "/releases/", "Releases", release_index(versions))?
+        for release in versions { add_release(mut site, latest, release, repo, stage)? }
+    }
+    let output = "$stage/output"
+    site.write_staged(output)?
+    validate(output)?
+    let dist = "$root/dist"
+    if std.sys.Fs.exists(dist)? { std.sys.Fs.exchange(output, dist)? }
+    else { std.sys.Fs.rename(output, dist)? }
+}
+
+pub fn main() -> u8 fails { std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            let versions = releases(std.os.args())?
+            build(versions, ".", "site")?
+            std.sys.Stdio.write_out("Built and checked site/dist for ${versions.len()} releases.\n")?
+        } catch {
+            redweft.Diagnostic { code, message } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                return 1
+            },
+            std.json.Bad { .. } => {
+                std.sys.Stdio.eprintln("invalid_releases  Supply a GitHub releases array or the paginated output of gh api --paginate --slurp.")
+                return 1
+            },
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("site_io  Check that $path exists and the build has access to it.")
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}
