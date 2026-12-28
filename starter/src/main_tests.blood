@@ -1,0 +1,45 @@
+namespace greet
+
+test "greet by name" {
+    assert api().lookup(.Get, "/hello")?.id == "greetings.hello"
+    let response = request(.Get, "/hello?name=Ada")
+    assert response.status == 200
+    assert std.text.from_utf8_slice(response.body.as_bytes())? == "Hello, Ada!"
+    assert request(.Get, "/hello").status == 400
+}
+
+test "a client sees only granted operations" {
+    assert api().catalog([])?.actions.is_empty()
+    let visible = api().catalog(["greetings.hello"])?
+    let hello = visible.actions[0]
+    assert hello.id == "greetings.hello"
+    assert hello.arguments[0].name == "name" && hello.arguments[0].required
+    let schema = hello.input_schema()
+    assert schema.get("properties")?.get("name")?.get("type")?.as_str() == .Some("string")
+}
+
+test "the card and its text link agree on the name" {
+    let url = Greetings.Http.Url {}
+    for name in ["", "   ", "  Ada  "] {
+        let expected = if name.trim().is_empty() { "world" } else { "Ada" }
+        let card = request(.Get, url.card(.Some(name.clone())))
+        let body = std.text.from_utf8_slice(card.body.as_bytes())?
+        assert body.contains("$expected!")
+        assert body.contains(url.hello(expected))
+        let text = request(.Get, url.hello(name))
+        assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $expected!"
+    }
+    assert request(.Get, "/?name=Ada&name=Tim").status == 400
+}
+
+test "templates escape names and links encode query values" {
+    let url = Greetings.Http.Url {}
+    let name = "\"A&B\" <em>"
+    let card = request(.Get, url.card(.Some(name.clone())))
+    let body = std.text.from_utf8_slice(card.body.as_bytes())?
+    assert !body.contains("<em>")
+    assert body.contains("&quot;A&amp;B&quot; &lt;em&gt;")
+    assert body.contains(url.hello(name))
+    let text = request(.Get, url.hello(name))
+    assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $name!"
+}

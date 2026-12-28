@@ -47,3 +47,5 @@ jobs:
           python3 -B tests/agent.py ./build/tracker-agent ./build/tracker
       - name: Verify the standalone guide against the published package
         run: python3 tests/guide.py
+      - name: Run the standalone starter before and after a route edit
+        run: python3 -B tests/starter.py

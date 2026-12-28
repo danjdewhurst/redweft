@@ -1,0 +1,78 @@
+namespace greet
+
+priv fn logo() -> http.Response {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <g fill="none" stroke-width="5">
+        <path stroke="#e02f53" d="M3 10 22 29M10 3 29 22"/>
+        <path stroke="#fa7950" d="M3 22 22 3M10 29 29 10"/>
+        <path stroke="#e02f53" d="M8 15 17 24M15 8 24 17"/>
+      </g>
+    </svg>
+    """
+    http.Response { status: 200, content_type: "image/svg+xml", headers: "", body: .Text(svg) }
+}
+
+priv fn landscape() -> html.Html {
+    html"""
+    <svg class="landscape" viewBox="0 0 440 360" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <pattern id="print" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(25)">
+          <path d="M0 0V6" stroke="#ffedc6" stroke-width="1.5"/>
+        </pattern>
+        <path id="star" d="M0 -9Q0 0 7 0Q0 0 0 9Q0 0 -7 0Q0 0 0 -9Z"/>
+      </defs>
+      <path fill="#1b213c" d="M0 0h440v360H0z"/>
+      <g fill="#ffe9bd">
+        <circle cx="260" cy="159" r="93"/>
+        <use href="#star" x="70" y="106"/><use href="#star" x="151" y="58"/>
+        <use href="#star" x="384" y="83"/><use href="#star" x="98" y="165"/>
+        <circle cx="348" cy="47" r="2"/><circle cx="118" cy="117" r="2"/>
+        <circle cx="53" cy="46" r="2"/><circle cx="403" cy="141" r="2"/>
+      </g>
+      <path d="M-10 200 75 215 150 185 196 201 289 147 360 192 460 133V375H-10Z" fill="#ff9b75"/>
+      <path d="M-10 215Q81 161 190 239T460 220V375H-10Z" fill="#f25157"/>
+      <path d="M-10 290Q129 316 230 241T460 185V375H-10Z" fill="#b12049"/>
+      <path d="M-10 290Q129 316 230 241T460 185V375H-10Z" fill="url(#print)" opacity=".54"/>
+      <path d="M-10 230Q90 221 235 307T460 295V375H-10Z" fill="#5c264a"/>
+      <path d="M-10 337Q84 286 187 323T460 258V375H-10Z" fill="#1b213c"/>
+    </svg>
+    """
+}
+
+priv fn styles() -> html.Html {
+    html"""
+    <style>
+      * {box-sizing:border-box}
+      body {margin:0; min-height:100svh; display:grid; place-items:center; background:#f7f3ed; color:#1b213c; font:16px/1.5 system-ui,sans-serif}
+      main {width:min(880px,90vw); margin:2em 0 4em}
+      header,a,button {display:flex; align-items:center; justify-content:space-between}
+      header {margin:0 0 25px}
+      a {gap:8px; color:inherit; font-weight:600; text-decoration:none; font-size:15px; min-height:44px}
+      a:first-child {font-size:23px; font-weight:750; letter-spacing:-1px}
+      a:hover {color:#b12049}
+      header svg {width:16px}
+      section {display:grid; grid-template-columns:minmax(0,1fr) 50%; background:#fffaf0; border-radius:18px; overflow:hidden; box-shadow:0 16px 38px -22px #4d342e55,0 0 0 1px #29190812}
+      h1 {min-width:0; align-self:center; margin:40px 10%; font:italic clamp(4.3rem,8.5vw,5.7rem)/.99 Georgia,serif; letter-spacing:-.045em; overflow-wrap:anywhere; color:#bf2243}
+      h1 span {display:block; color:#1b213c; font-style:normal}
+      .landscape {display:block; width:100%; height:100%; min-height:340px}
+      form {display:grid; grid-template-columns:1fr auto; gap:8px 12px; margin-top:36px}
+      label {grid-column:1/-1; font-weight:650}
+      input,button {min-width:0; padding:12px 17px; border-radius:10px; font:inherit}
+      input {color:inherit; border:1px solid #9e9a98; background:white}
+      button {border:0; background:#b12049; color:white; font-weight:650; cursor:pointer; gap:22px; padding-inline:22px}
+      button span {font-size:23px; line-height:1}
+      button:hover {background:#941735}
+      :focus-visible {outline:3px solid #3c62b0; outline-offset:4px}
+      @media(max-width:740px) {
+        main {width:min(440px,90vw); margin:22px 0 38px}
+        header {margin-bottom:14px}
+        section {grid-template-columns:minmax(0,1fr)}
+        .landscape {grid-row:1; height:clamp(162px,56vw,268px); min-height:0}
+        h1 {font-size:clamp(3.5rem,16vw,4.6rem); margin:26px 9% 32px}
+        form {margin-top:24px}
+        button {gap:9px; padding-inline:16px}
+      }
+    </style>
+    """
+}

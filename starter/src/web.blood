@@ -1,0 +1,7 @@
+namespace greet.web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host, greet.Handlers, greet.Greetings.Http.App } {
+        redweft.serve_local()?
+    }
+}
