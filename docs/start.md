@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.12) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.15) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 For a ready-made application with a browser form and a CLI, [copy the starter](../starter/README.md).
 
@@ -18,7 +18,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.12", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.15", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -128,7 +128,7 @@ The final command uses the ID from `match` to [check every example for the opera
 
 To try the service over HTTP, save the starter’s [web entry point](../starter/src/web.blood) as `src/web.blood`. Run `blood build greet.web.main --dev --frozen -o ./build/web` and then `./build/web`. Append `hello?name=Ada` to the printed URL. This example defines only `/hello`. Press Ctrl+C to stop the [local server](cli.md#serve-the-same-routes-locally).
 
-Try a POST without starting a server. [Submit an HTML form](form-example.md) or [send a JSON record](json-example.md). You can also [offer the greeting as an MCP tool](greeting-tool.md) or continue with a route edit.
+Try a POST without starting a server. [Submit an HTML form](form-example.md) or [send a JSON record](json-example.md). To reject extra fields or the wrong media type, [check both encodings together](request-checks.md). You can also [offer the greeting as an MCP tool](greeting-tool.md) or continue with a route edit.
 
 ## 4. Change the route
 

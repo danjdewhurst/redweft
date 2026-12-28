@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
 
-This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.12](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.12). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood 0.0.25 package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.15](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.15). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The `--operation` option below needs alpha.12 or later. The starter in the alpha.12 release tag still pins alpha.11. If `version` shows an older package, [upgrade your copy](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.12/docs/versions.md#upgrade-a-standalone-application) before continuing.
+The starter in the alpha.15 release tag still pins alpha.12. Both versions support the `--operation` option below. If `version` shows an earlier release, [upgrade your copy](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.15/docs/versions.md#upgrade-a-standalone-application) before continuing. Use alpha.15 or later for the [JSON and form request checks](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.15/docs/request-checks.md).
 
 Keep the lock file in your project. You can now build and test offline.
 

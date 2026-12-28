@@ -6,7 +6,9 @@ Use `api.body_checks()` with [alpha.15 or later](versions.md#find-a-feature). Th
 
 ## Prepare one set of checks
 
-Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Put them and the following code in the same file under `namespace greet.checks` in an application with `redweft` and `http` dependencies.
+In the [greeting application](start.md), create `src/checks.blood` with `namespace greet.checks` on the first line. Keep `src/main.blood` unchanged.
+
+Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the three blocks in this guide to the same file.
 
 ```blood
 priv layer Handlers: Submissions {
