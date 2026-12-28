@@ -1,0 +1,58 @@
+namespace tracker
+
+// The sample issues and the application's examples stay unchanged.
+priv layer OtherIssues(rows: Vec<Issue>): Store {
+    fn list() -> Vec<Issue> { rows.clone() }
+
+    fn create(request_id: str, title: str) -> i64 fails { StoreError } {
+        fail StoreError.Unavailable
+    }
+
+    fn close(id: i64) -> bool fails { StoreError } { fail StoreError.Unavailable }
+}
+
+priv fn query(rows: Vec<Issue>, path: str) -> http.Response {
+    provide { OtherIssues(rows), FixtureIds, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
+        http.call(.Get, path)
+    }
+}
+
+priv fn expect_rows(rows: Vec<Issue>, path: str, expected: Vec<Issue>) fails { std.json.Bad } {
+    let reply = query(rows, path)
+    assert reply.status == 200
+    assert std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes())? == expected
+}
+
+test "a filter selects exact records in store order" {
+    let first = Issue { id: 83, title: "Check the tab order", state: "closed" }
+    let second = Issue { id: 2, title: "Split the examples", state: "open" }
+    let third = Issue { id: 14, title: "More than one", state: "closed" }
+    let last = Issue { id: 7, title: "Read & write", state: "open" }
+    let rows: Vec<Issue> = [first.clone(), second.clone(), third.clone(), last.clone()]
+    expect_rows(rows, "/issues", rows)?
+    expect_rows(rows, "/issues?state=closed", [first.clone(), third.clone()])?
+    expect_rows(rows, "/issues?state=open", [second.clone(), last.clone()])?
+    expect_rows([third.clone(), first.clone()], "/issues?state=cl%6Fsed", [third, first])?
+    expect_rows([second, last], "/issues?state=closed", [])?
+    expect_rows([], "/issues?state=open", [])?
+    expect_rows([], "/issues", [])?
+}
+
+test "the board uses the same state constraint" {
+    let rows: Vec<Issue> = [
+        Issue { id: 10, title: "A note", state: "closed" },
+        Issue { id: 2, title: "A second note", state: "open" },
+    ]
+    let reply = query(rows, "/?state=closed")
+    assert reply.status == 200
+    let page = std.text.from_utf8_slice(reply.body.as_bytes())?
+    assert page.contains("id=\"issue-10\"") && !page.contains("id=\"issue-2\"")
+}
+
+test "bad filters still fail on an empty store" {
+    let invalid = query([], "/issues?state=paused")
+    assert invalid.status == 400
+    let problem = std.json.decode_bytes<redweft.Problem>(invalid.body.as_bytes())?
+    assert problem.code == "invalid_field" && problem.field == "state"
+    assert query([], "/issues?state=open&state=closed").status == 400
+}

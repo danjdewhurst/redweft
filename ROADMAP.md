@@ -22,7 +22,7 @@ The [HTTP tests](tests/tracker.py) create temporary databases, submit the form, 
 
 Editors can [create issues](docs/tracker.md#use-the-board) in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode one record as a form or JSON offline. Retrying the same request across interfaces leaves one issue and one receipt.
 
-## 4. Measure the development workflow · four comparisons complete
+## 4. Measure the development workflow · five comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
@@ -32,7 +32,9 @@ The [discovery experiment](experiments/discovery/README.md) timed lookup and edi
 
 In the [form experiment](experiments/rename/README.md), all eight edits survived a second query key change. The grader submitted the rendered form and checked the handler and validation error. A hardcoded control passed the first edit and failed the second. Sessions with a short tip about field helpers finished first in all four pairs. The sessions ran different numbers of checks, so the timing result needs a larger test.
 
-Next, measure how developers diagnose and fix a broken filter. Give both groups the same failing application and tests. Give one group the named verification command. Check the fix against new data to catch a hardcoded answer.
+In the [filter repair experiment](experiments/filter/README.md), eight sessions found and fixed the same error. All four that started with `verify` also used `example` to see the records. The [new tracker tests](examples/tracker/src/filter_tests.blood) check the fix against different IDs, several matching rows and an empty store.
+
+Next, make the follow-up command work under any executable name. A tool should be able to inspect a failed example without parsing the error sentence. Keep response bodies out of the verification report.
 
 ## 5. Let agents use the application · local prototype implemented
 
