@@ -94,6 +94,8 @@ Open `/api/issues/7` and `/api/projects/7` on the printed URL. Expect `issue-7` 
 
 The URL reports the bound port. A route conflict can still stop the process during startup. To check readiness in a script, request a known route and check its status.
 
+Run `python3 -B tests/desk.py` to [test both mounts](../tests/desk.py) over HTTP. It rebuilds a temporary copy with `/issues` moved to `/tickets` and checks that the old path disappears.
+
 Use test data on a trusted machine. Any local program can send those headers. Check permissions inside the operation. The [tracker](tracker.md) supplies a role and an explicit store before it calls the same helper.
 
 ## Find a handler from a URL

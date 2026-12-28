@@ -40,6 +40,7 @@ jobs:
           blood build tracker.main --frozen -o ./build/redweft
           ./build/redweft request GET '/issues?state=closed' --json
           python3 tests/cli.py
+          python3 -B tests/desk.py
           blood build tracker.local.main --dev --frozen -o ./build/tracker
           python3 tests/tracker.py ./build/tracker
           blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
