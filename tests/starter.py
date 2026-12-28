@@ -111,6 +111,10 @@ def verify(root):
         assert (app / "package.lock").read_bytes() == locked
     env["BLOOD_OFFLINE"] = "1"
     run("blood", "pkg", "fetch", "--offline", "--frozen")
+    installed = json.loads(run("blood", "pkg", "info", "redweft", "--frozen", "--json"))
+    tag = installed["source"]["tag"]
+    assert tag == "v" + installed["version"]
+    assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in (app / "README.md").read_text()
     exercise("/hello", "/welcome", "name")
     for filename in ("main.blood", "main_tests.blood"):
         file = app / "src" / filename
