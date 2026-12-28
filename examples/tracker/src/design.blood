@@ -74,8 +74,22 @@ priv fn styles() -> html.Html {
       nav a[aria-current=page] span {background:#fee7ea; color:#a41339}
       .json {font-size:14px; min-height:44px; gap:4px}
       main svg {width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round}
+      .create {padding:22px 0 26px; border-bottom:1px solid #e5e6ec}
+      .create label {font-weight:630; font-size:15px}
+      .create div {display:flex; gap:12px; margin-top:8px}
+      .create input[type=text] {min-width:0; flex:1; height:46px; padding:0 14px; font:inherit; color:inherit; background:#fff; border:1px solid #b4b8c5; border-radius:8px}
+      .create input::placeholder {color:#686e7c}
+      .create input[aria-invalid=true] {border-color:#b51640}
+      .create p {color:#a41339; margin-top:4px; font-weight:500}
+      .create p:empty {display:none}
+      .create button {background:#b61843; border-color:#b61843; color:#fff; padding:0 18px; justify-content:center}
+      .create button:hover {background:#981039}
+      .create button:active {background:#7b0c30}
+      .back {margin-top:18px; width:fit-content; color:#a41339; text-decoration:underline; text-underline-offset:3px}
       ul {padding:0; margin:0; list-style:none}
       li {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:14px; padding:26px 0; border-bottom:1px solid #e5e6ec}
+      li:target {background:#fff4f4; box-shadow:-10px 0 #fff4f4,10px 0 #fff4f4; scroll-margin:18px}
+      li:last-child:target {margin-bottom:18px}
       .status {width:22px; height:22px; margin-top:2px; color:#7848c1}
       .status.open {color:#128056}
       h2 {font-size:18px; letter-spacing:-.42px; line-height:1.45; font-weight:630; overflow-wrap:anywhere}
@@ -102,6 +116,11 @@ priv fn styles() -> html.Html {
         h2 {font-size:17px}
         form {grid-column:2}
         button {min-height:44px}
+      }
+      @media(max-width:480px) {
+        .create {padding:16px 0 20px}
+        .create div {flex-direction:column; gap:10px}
+        .create input[type=text] {flex:none}
       }
       @media(max-width:400px) {
         .bar {flex-wrap:wrap; padding-top:0}

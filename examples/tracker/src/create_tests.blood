@@ -24,7 +24,7 @@ test "the JSON request layer rejects ambiguous headers and invalid bodies before
     let route = Issues.Http.Url {}.create()
     let header = "Content-Type: application/json"
     let draft = std.json.encode(CreateIssue { request_id: "draft-1", title: "Add filters" })
-    provide { Memory, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
         for headers in [
             "", "Content-Type:", "Content-Type: application/jsonp", "$header, text/plain",
             "$header\r\ncontent-type: text/plain", "$header  \r\nX-Other: test\r\nContent-Type: application/json",
@@ -45,7 +45,7 @@ test "the JSON request layer rejects ambiguous headers and invalid bodies before
 }
 
 test "JSON input errors never replace a reader denial" {
-    provide { Memory, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
+    provide { Memory, FixtureIds, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
         let response = http.call(.Post, Issues.Http.Url {}.create(), "X-Role: editor", "{")
         assert response.status == 403 && Store.list()? == fixtures()
     }

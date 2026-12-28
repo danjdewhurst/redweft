@@ -2,13 +2,14 @@ namespace tracker
 
 pub fn api() -> redweft.Api {
     redweft.Api {
-        contract: Issues.Http.contract(), handler: "tracker.Handlers", effects: .Some(["tracker.Store"]),
-        json_bodies: Issues.json_bodies(),
+        contract: Issues.Http.contract(), handler: "tracker.Handlers",
+        effects: .Some(["tracker.Store", "tracker.RequestIds"]),
+        json_bodies: Issues.json_bodies(), form_bodies: Issues.form_bodies(),
     }
 }
 
 priv fn fixture(method: http.Method, target: str, headers: str, body: str) -> http.Response {
-    provide { Memory, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
         http.call(method, target, headers, body)
     }
 }
@@ -20,6 +21,11 @@ pub fn request(method: http.Method, target: str) -> http.Response {
 priv fn create_example(method: http.Method, target: str) -> http.Response {
     let input = CreateIssue { request_id: "demo-1", title: "Add filters" }
     fixture(method, target, "Content-Type: application/json", std.json.encode(input))
+}
+
+priv fn submit_example(method: http.Method, target: str) -> http.Response {
+    let input = CreateIssue { request_id: "demo-1", title: "Add filters" }
+    fixture(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(input))
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
@@ -34,6 +40,10 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 redweft.Example {
                     name: "create-issue", operation: "issues.create",
                     target: Issues.Http.Url {}.create(), fixture: create_example,
+                },
+                redweft.Example {
+                    name: "submit-issue", operation: "issues.submit",
+                    target: Issues.Http.Url {}.submit(), fixture: submit_example,
                 },
             ],
         }

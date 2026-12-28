@@ -29,7 +29,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             provide { tracker.Persistent(path) } {
                 let _ = tracker.Store.list() ?? return error("store_unavailable", "Check the database and run tracker migrate FILE.")
                 // One role applies to every client of this local process.
-                provide { tracker.Handlers(role), tracker.Issues.Http.App, tracker.Requests(role) } {
+                provide { tracker.LiveIds, tracker.Handlers(role), tracker.Issues.Http.App, tracker.Requests(role) } {
                     redweft.serve_local() ?? return error("serve_failed", "Check the routes and local loopback interface.")
                 }
             }

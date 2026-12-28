@@ -23,7 +23,7 @@ pub fn fixtures() -> Vec<Issue> {
 @derive(Copy, Eq, Show)
 pub enum Role { Anonymous, Reader, Editor }
 
-@derive(http.Api, redweft.JsonBodies)
+@derive(http.Api, redweft.JsonBodies, redweft.FormBodies)
 pub service Issues {
     /// List issues, optionally filtering by open or closed state.
     @http.get(path: "/issues", public: true)
@@ -42,6 +42,11 @@ pub service Issues {
     @http.get(path: "/")
     fn board(state: Option<str>) -> http.Response
 
+    /// Create an issue from the board and show the saved row.
+    @http.post(path: "/board/issues", status: 303, max_body: 8192)
+    @http.form(input)
+    fn submit(input: CreateIssue) -> http.Response
+
     /// Close an issue from the board and return to the current filter.
     @http.post(path: "/board/{id}/close", status: 303)
     @http.query_params(state: "state")
@@ -56,7 +61,7 @@ pub service Issues {
     fn icon() -> http.Response
 }
 
-pub layer Handlers(role: Role): Issues needs { Store } {
+pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
     fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered } {
         list_issues(role, state)?
     }
@@ -74,6 +79,14 @@ pub layer Handlers(role: Role): Issues needs { Store } {
             let issues = load_issues(role, state)?
             board_page(role, issues, state)
         } catch { error => board_error(role, error.answer.status) }
+    }
+
+    fn submit(input: CreateIssue) -> http.Response {
+        try {
+            let created = create_issue(role, input)?
+            let board = Issues.Http.Url {}.board(.None)
+            http.Response.status(303).with_header("Location", "$board#issue-${created.id}")
+        } catch { error => submission_error(role, input, error.answer) }
     }
 
     fn resolve(id: str, state: Option<str>) -> http.Response {

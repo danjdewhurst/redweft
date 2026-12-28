@@ -323,6 +323,9 @@ class TrackerTest(TrackerFixture):
             key = self.form_key(self.request("GET", "/"))
             invalid = '"><em>draft</em>&' + "é" * 80
             page = self.board_create(dict(request_id=key, title=invalid), 400)
+            self.assertIn(b"<title>Issue error", page)
+            self.assertIn(b'aria-invalid="true"', page)
+            self.assertIn(b'aria-describedby="issue-error"', page)
             self.assertNotIn(b"<em>draft</em>", page)
             self.assertEqual(self.form_key(page, invalid), key)
             self.assert_store()
@@ -330,6 +333,8 @@ class TrackerTest(TrackerFixture):
             with closing(sqlite3.connect(self.db)) as db:
                 db.execute("BEGIN IMMEDIATE")
                 page = self.board_create(draft, 503)
+                self.assertIn(b'aria-invalid="false"', page)
+                self.assertIn(b"Retry", page)
                 self.assertEqual(self.form_key(page, draft["title"]), key)
             self.assert_store()
             self.board_create(draft)
