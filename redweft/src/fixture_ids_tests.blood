@@ -29,21 +29,36 @@ test "empty fixture IDs appear as an empty list without the response" {
     assert cli.execute(["verify", "read"]).stderr == "unexpected_response  $message"
 }
 
-priv fn long_lists(_reply: http.Response) -> Option<FixtureIds> {
-    let keys: Vec<i64> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 99177]
-    .Some(FixtureIds { expected: keys.clone(), observed: keys })
+priv fn limit_ids(extra_expected: bool, extra_observed: bool) -> Option<FixtureIds> {
+    let expected: Vec<i64> = [-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let observed = expected.clone()
+    if extra_expected { expected.push(99177) }
+    if extra_observed { observed.push(99178) }
+    .Some(FixtureIds { expected, observed })
 }
 
 test "fixture IDs are bounded without truncating the count" {
-    let cli = id_example(Expectation { name: "rows", check: reject_response, fixture_ids: .Some(long_lists) })
-    let result = cli.execute(["verify", "--json"])
-    assert result.exit == 1 && !result.stdout.contains("99177")
-    let error = std.json.Value.parse(result.stdout)?.get("error")?
-    let prefix = std.json.Value.parse("[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]")?
-    assert error.get("expected_ids")? == prefix && error.get("observed_ids")? == prefix
-    assert error.get("ids_truncated")?.as_bool() == .Some(true)
-    assert error.get("observed_count")?.as_u64() == .Some(17)
-    assert cli.execute(["verify"]).stderr.contains("Showing up to 16 IDs per list.")
+    let cases: Vec<(fn(http.Response) -> Option<FixtureIds>, u64, bool)> = [
+        ({ _reply => limit_ids(false, false) }, 16, false),
+        ({ _reply => limit_ids(true, false) }, 16, true),
+        ({ _reply => limit_ids(false, true) }, 17, true),
+        ({ _reply => limit_ids(true, true) }, 17, true),
+    ]
+    let prefix = std.json.Value.parse("[-1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]")?
+    for (report, count, truncated) in cases {
+        let cli = id_example(Expectation { name: "rows", check: reject_response, fixture_ids: .Some(report) })
+        let result = cli.execute(["verify", "--json"])
+        assert result.exit == 1 && !result.stdout.contains("99177") && !result.stdout.contains("99178")
+        let error = std.json.Value.parse(result.stdout)?.get("error")?
+        assert error.get("expected_ids")? == prefix && error.get("observed_ids")? == prefix
+        assert error.get("observed_count")?.as_u64() == .Some(count)
+        if truncated {
+            assert error.get("ids_truncated")?.as_bool() == .Some(true)
+        } else {
+            assert !result.stdout.contains("ids_truncated")
+        }
+        assert cli.execute(["verify"]).stderr.contains("Showing up to 16 IDs per list.") == truncated
+    }
 }
 
 test "unavailable fixture IDs leave the ordinary failure unchanged" {
