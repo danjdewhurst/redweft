@@ -1,0 +1,52 @@
+namespace sitegen
+
+priv struct Guide { file: str, title: str }
+
+priv fn guides() -> Vec<Guide> {
+    [
+        Guide { file: "README.md", title: "Overview" },
+        Guide { file: "docs/start.md", title: "Getting started" },
+        Guide { file: "starter/README.md", title: "Starter app" },
+        Guide { file: "examples/postcards/README.md", title: "Postcards" },
+        Guide { file: "docs/cli.md", title: "Local CLI" },
+        Guide { file: "docs/static-sites.md", title: "Static sites" },
+        Guide { file: "docs/tracker.md", title: "Issue tracker" },
+        Guide { file: "docs/form-example.md", title: "HTML forms" },
+        Guide { file: "docs/json-example.md", title: "JSON requests" },
+        Guide { file: "docs/request-checks.md", title: "Request checks" },
+        Guide { file: "docs/actions.md", title: "OpenAPI and MCP" },
+        Guide { file: "docs/greeting-tool.md", title: "Greeting tool" },
+        Guide { file: "docs/versions.md", title: "Version guide" },
+        Guide { file: "ROADMAP.md", title: "Roadmap" },
+    ]
+}
+
+priv fn route(tag: str, file: str) -> str {
+    let start = if file.starts_with("docs/") { 5u64 } else { 0u64 }
+    let base = "/docs/$tag/"
+    if file.ends_with("README.md") { return "$base${file[start..file.len() - 9]}" }
+    "$base${file[start..file.len() - 3]}/"
+}
+
+priv fn pages(files: Vec<str>) -> Vec<Guide> {
+    let entries: Vec<Guide> = []
+    for item in guides() {
+        if files.contains(item.file) { entries.push(item.clone()) }
+    }
+    for file in files {
+        if file.starts_with("docs/") && file.ends_with(".md") && !(entries.any { g => g.file == file }) {
+            entries.push(Guide { file: file.clone(), title: file.clone() })
+        }
+    }
+    entries
+}
+
+priv fn guide_text(tag: str, file: str, text: str) -> str {
+    let source = text.replace("git clone $REPO.git", "git clone --branch $tag $REPO.git")
+    if file != "README.md" { return source }
+    let first = source.find("\n") ?? source.len()
+    if source.starts_with("![") && source[0..first].ends_with("](docs/redweft.svg)") {
+        return "# Documentation\n\n${source[first..source.len()].trim()}"
+    }
+    "# Documentation\n\n$source"
+}

@@ -1,0 +1,37 @@
+namespace sitegen
+
+// cat-file returns one size line, exactly that many bytes, and a newline per
+// request. Markdown and PNGs can both contain newlines, including at the end.
+priv fn blob(bytes: [u8], mut at: u64, ref: str, file: str) -> Vec<u8> fails { redweft.Diagnostic } {
+    let invalid = redweft.Diagnostic { code: "source_unavailable", message: "Check the Git object $ref:$file." }
+    let end = std.bytes.find_byte(bytes, at, bytes.len(), 10)
+    if end == bytes.len() { fail invalid }
+    let size = std.text.from_utf8_slice(bytes[at..end]) ?? fail invalid
+    let count = std.num.parse_u64(size) ?? fail invalid
+    let start = end + 1
+    if count >= bytes.len() - start || bytes[start + count] != 10 { fail invalid }
+    at = start + count + 1
+    std.slice.to_vec(bytes[start..start + count])
+}
+
+// One process per tag, with binary output kept in the private staging directory.
+priv fn read_blobs(repo: str, ref: str, docs: Vec<str>, images: Vec<str>, stage: str) -> Vec<u8>
+    needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let input = ""
+    for file in images { input.push("$ref:$file\n") }
+    for file in docs { input.push("$ref:$file\n") }
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", repo.clone(), "cat-file", "--batch=%(objectsize)"]
+    cmd.stdout = .File { path: "$stage/blobs" }
+    let child = std.sys.spawn_stdin(cmd)?
+    try { child.write_all(input)? } catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    if child.close()?.status != (.Code { code: 0 }) {
+        fail redweft.Diagnostic { code: "source_unavailable", message: "Check the Git objects for $ref." }
+    }
+    std.sys.Fs.read("$stage/blobs")?
+}

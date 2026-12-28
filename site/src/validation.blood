@@ -1,0 +1,116 @@
+namespace sitegen
+
+// Check the staged files themselves, including cross-version links, before
+// replacing a working build. Only read paths discovered in that directory.
+priv fn collect_files(root: str, dir: str, mut files: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list("$root$dir")? {
+        let path = "$dir/${entry.name}"
+        if entry.kind == .Dir { collect_files(root, path, mut files)? }
+        if entry.kind == .File { files.insert(path.clone()) }
+    }
+}
+
+priv fn check_metadata(path: str, page: str) fails { redweft.Diagnostic } {
+    let origin = "https://redweft.ddewhurst.com"
+    let route = path.replace("/index.html", "/")
+    let url = "$origin$route"
+    if (path != "/404.html" && !page.contains("rel=\"canonical\" href=\"$url\"")) ||
+        !page.contains("property=\"og:url\" content=\"$url\"") ||
+        !page.contains("name=\"twitter:card\" content=\"summary_large_image\"") ||
+        !page.contains("property=\"og:image\" content=\"$origin/social.png\"") ||
+        !page.contains("name=\"twitter:image\" content=\"$origin/social.png\"") {
+        fail redweft.Diagnostic { code: "invalid_metadata", message: "Check the canonical URL and social cards in $path." }
+    }
+}
+
+priv fn check_links(root: str, files: Set<str>, path: str, page: str)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    // Both the layout and the Markdown renderer quote attributes with double quotes.
+    for attr in [" href=\"", " src=\""] {
+        let at = 0u64
+        while at < page.len() {
+            let start = (page.find_from(attr, at) ?? break) + attr.len()
+            let end = page.find_from("\"", start) ?? break
+            at = end + 1
+            let link = page[start..end].clone()
+            if link.starts_with("//") || (!link.starts_with("/") && !link.starts_with("#")) { continue }
+            let parts = link.split("#")
+            let target = parts[0].split("?")[0].clone()
+            if target.is_empty() { target = path.clone() }
+            if target.ends_with("/") { target.push("index.html") }
+            if !files.contains(target) {
+                fail redweft.Diagnostic { code: "missing_file", message: "Check $link in $path." }
+            }
+            if parts.len() > 1 && !parts[1].is_empty() {
+                let id = " id=\"${parts[1]}\""
+                let found = if target == path { page.contains(id) }
+                    else { std.sys.Fs.read_text("$root$target")?.contains(id) }
+                if !found {
+                    fail redweft.Diagnostic { code: "missing_anchor", message: "Check $link in $path." }
+                }
+            }
+        }
+    }
+}
+
+priv fn check_downloads(root: str) needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let index = std.sys.Fs.read_text("$root/releases/index.html")?
+    let tags = 0u64
+    for entry in std.sys.Fs.list("$root/docs")? {
+        if entry.kind != .Dir { continue }
+        let tag = entry.name
+        tags = tags + 1
+        let notes = std.sys.Fs.read_text("$root/releases/$tag/index.html")?
+        if !index.contains("href=\"/releases/$tag/\"") || !notes.contains("href=\"/docs/$tag/\"") ||
+            !notes.contains("/archive/refs/tags/$tag.zip\"") || !notes.contains("/archive/refs/tags/$tag.tar.gz\"") {
+            fail redweft.Diagnostic { code: "missing_download", message: "Check documentation and downloads for $tag." }
+        }
+    }
+    if tags == 0 && !std.sys.Fs.read_text("$root/index.html")?.contains("No releases") {
+        fail redweft.Diagnostic { code: "missing_versions", message: "Check the home page for an empty release list." }
+    }
+}
+
+@derive(std.Json)
+priv struct Icon {
+    src: str,
+    sizes: str,
+    purpose: Option<str>,
+}
+
+@derive(std.Json)
+priv struct WebManifest {
+    icons: Vec<Icon>,
+}
+
+priv fn check_png(root: str, files: Set<str>, path: str, size: str)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let invalid = redweft.Diagnostic { code: "invalid_icon", message: "Expected a $size PNG at $path." }
+    if !files.contains(path) { fail invalid }
+    let data = std.sys.Fs.read("$root$path")?
+    if data.len() < 24 || std.bytes.load_u32_be(data, 0) != 0x89504e47 { fail invalid }
+    let width = std.bytes.load_u32_be(data, 16)
+    let height = std.bytes.load_u32_be(data, 20)
+    if "${width}x$height" != size { fail invalid }
+}
+
+priv fn validate(root: str) needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let files = Set.new<str>()
+    collect_files(root, "", mut files)?
+    for path in files.items_view() {
+        if path.ends_with(".html") {
+            let page = std.sys.Fs.read_text("$root$path")?
+            check_metadata(path, page)?
+            check_links(root, files, path, page)?
+        }
+    }
+    check_downloads(root)?
+    check_png(root, files, "/social.png", "1200x630")?
+    check_png(root, files, "/apple-touch-icon.png", "180x180")?
+    let manifest = std.json.decode<WebManifest>(std.sys.Fs.read_text("$root/site.webmanifest")?) ??
+        fail redweft.Diagnostic { code: "invalid_manifest", message: "Check icons in site.webmanifest." }
+    if !(manifest.icons.any { icon => icon.purpose == .Some("maskable") }) {
+        fail redweft.Diagnostic { code: "missing_maskable_icon", message: "Declare a maskable icon in site.webmanifest." }
+    }
+    for icon in manifest.icons { check_png(root, files, icon.src, icon.sizes)? }
+}

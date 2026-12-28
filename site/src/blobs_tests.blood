@@ -1,0 +1,19 @@
+namespace sitegen
+
+test "Git batches preserve binary bytes, empty files and embedded newlines" {
+    let data: Vec<u8> = [51, 10, 0, 255, 10, 10, 48, 10, 10, 49, 10, 65, 10]
+    let at = 0u64
+    assert blob(data, mut at, "tag", "image.png")? == [0u8, 255u8, 10u8]
+    assert blob(data, mut at, "tag", "empty.md")?.is_empty()
+    assert blob(data, mut at, "tag", "guide.md")? == [65u8]
+    assert at == data.len()
+}
+
+test "missing or truncated Git objects identify the tag and file" {
+    for input in ["", "tag:path missing\n", "1", "2\na\n", "1\na!", "18446744073709551615\n"] {
+        let at = 0u64
+        let .Err(error) = try blob(std.bytes.of_str(input), mut at, "tag", "path") else { assert false; return }
+        assert error.code == "source_unavailable" && error.message.contains("tag:path")
+        assert at == 0
+    }
+}

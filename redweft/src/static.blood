@@ -1,0 +1,100 @@
+namespace redweft
+
+priv struct StaticFile {
+    path: str,
+    bytes: Vec<u8>,
+}
+
+/// An explicit list of public pages and assets. Planning needs no filesystem.
+pub struct StaticSite {
+    files: Vec<StaticFile>,
+    paths: Set<str>,
+    directories: Set<str>,
+}
+
+pub fn StaticSite.new() -> StaticSite {
+    StaticSite { files: [], paths: Set.new<str>(), directories: Set.new<str>() }
+}
+
+priv fn static_path(path: str) -> bool {
+    if !path.starts_with("/") || path.ends_with("/") || path.contains("//") { return false }
+    for part in path.split("/") {
+        if part == "." || part == ".." { return false }
+    }
+    let punctuation = "-._~/"
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if !std.text.is_ascii_alnum(b) &&
+            std.bytes.find_byte(punctuation, 0, punctuation.len(), b) == punctuation.len() {
+            return false
+        }
+    }
+    true
+}
+
+/// Add a binary file at a root-relative URL. Reject both file and directory collisions.
+pub fn StaticSite.asset(mut site: StaticSite, path: str, move bytes: Vec<u8>) fails { Diagnostic } {
+    if !static_path(path) {
+        fail Diagnostic { code: "invalid_static_path", message: "Use a root-relative file path with URL-safe segments." }
+    }
+    if site.paths.contains(path) || site.directories.contains(path) {
+        fail Diagnostic { code: "static_conflict", message: "Another output already uses $path." }
+    }
+    let parents: Vec<str> = []
+    let parent = std.path.parent(path) ?? "/"
+    while parent != "/" {
+        if site.paths.contains(parent) {
+            fail Diagnostic { code: "static_conflict", message: "File $parent blocks output $path." }
+        }
+        parents.push(parent.clone())
+        parent = std.path.parent(parent) ?? "/"
+    }
+    for dir in parents { site.directories.insert(dir.clone()) }
+    site.paths.insert(path.clone())
+    site.files.push(StaticFile { path: path.clone(), bytes })
+}
+
+/// Export a successful HTML response. Directory URLs get an index document.
+pub fn StaticSite.page(mut site: StaticSite, path: str, move response: http.Response) fails { Diagnostic } {
+    if path.is_empty() {
+        fail Diagnostic { code: "invalid_static_path", message: "Use / for the home page." }
+    }
+    if response.status != 200 || !response.content_type.split(";")[0].trim().eq_ignore_ascii_case("text/html") {
+        fail Diagnostic { code: "invalid_static_response", message: "Expected HTTP 200 text/html for $path. Got HTTP ${response.status}." }
+    }
+    let output = if path.ends_with(".html") { path.clone() }
+        else if path.ends_with("/") { "${path}index.html" }
+        else { "$path/index.html" }
+    site.asset(output, std.slice.to_vec(response.body.as_bytes()))?
+}
+
+/// Create a fresh directory under an existing parent. Discard it on I/O failure.
+pub fn StaticSite.write(site: StaticSite, root: str) needs { std.sys.Fs } fails { Diagnostic, std.sys.IoError } {
+    write_tree(site, root, false)?
+}
+
+/// Write directly to a new, private staging directory without syncing each file.
+/// Validate and publish the completed tree separately. Rebuild after a power loss.
+pub fn StaticSite.write_staged(site: StaticSite, root: str) needs { std.sys.Fs } fails { Diagnostic, std.sys.IoError } {
+    write_tree(site, root, true)?
+}
+
+priv fn write_tree(site: StaticSite, root: str, staged: bool) needs { std.sys.Fs } fails { Diagnostic, std.sys.IoError } {
+    if std.sys.Fs.exists(root)? {
+        fail Diagnostic { code: "static_output_exists", message: "Choose a new output directory. $root already exists." }
+    }
+    std.sys.Fs.create_dir_mode(root, 0o755)?
+    errdefer { std.sys.Fs.remove_tree(root) ?? () }
+    for file in site.files {
+        let parent = std.path.parent(file.path) ?? "/"
+        if parent != "/" { std.sys.Fs.make_dir_all("$root$parent")? }
+        let path = "$root${file.path}"
+        if staged {
+            let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?
+            defer std.sys.Fs.close(move fd)?
+            std.sys.Fs.write_all(fd, file.bytes)?
+        } else {
+            std.sys.Fs.write(path, file.bytes)?
+        }
+    }
+}

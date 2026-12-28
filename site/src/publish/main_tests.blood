@@ -1,0 +1,27 @@
+namespace sitegen.publish
+
+test "Pages deduplicates identical assets and excludes host configuration" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ROOT/docs")?
+        for path in ["/index.html", "/docs/index.html", "/_headers", "/_redirects"] {
+            std.sys.write_text("$ROOT$path", "Hello")?
+        }
+        let bundle = Bundle { manifest: Map.new<str, str>(), hashes: [], assets: [] }
+        collect(mut bundle, "")?
+        // Same key as Wrangler 4.177.0 for a .html file containing the five bytes Hello.
+        let key = "dc588dbef011357af2fff7abacb61c5b"
+        assert bundle.manifest.len() == 2
+        assert bundle.manifest.get("/index.html")? == key
+        assert bundle.manifest.get("/docs/index.html")? == key
+        assert bundle.assets.len() == 1
+        assert bundle.assets[0].key == key && bundle.assets[0].value == "SGVsbG8="
+        assert std.json.encode(bundle.assets[0].metadata) == r#"{"contentType":"text/html"}"#
+    }
+}
+
+test "Pages needs confirmation before using an API result" {
+    assert result("test", r#"{"success":true,"result":"ok"}"#)?.as_str() == .Some("ok")
+    for body in ["", "{}", r#"{"success":false,"result":"ignored"}"#] {
+        assert (try result("test", body)) is .Err
+    }
+}

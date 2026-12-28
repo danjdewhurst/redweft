@@ -1,0 +1,84 @@
+namespace sitegen
+
+// Keep the published anchors. Blood's default slugs collapse runs of dashes,
+// but GitHub retains each space and dash, including in headings like "--help".
+priv fn heading_ids(text: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    let counts = Map.new<str, u64>()
+    md.parse_events(text, .Gfm, |batch, mut _| {
+        for event in batch.events {
+            if event is .Heading { text: span, .. } {
+                let heading = std.text.from_utf8_lossy(span.slice(batch.text))
+                let slug = ""
+                for c in std.text.lower(heading).chars() {
+                    if c == ' ' { slug.push("-") }
+                    else if c == '-' || c == '_' || std.text.is_alphanumeric(c) { std.text.push_char(mut slug, c) }
+                }
+                let id = slug.clone()
+                let suffix = counts.lookup(slug) ?? 0u64
+                while counts.contains(id) {
+                    suffix += 1
+                    id = "$slug-$suffix"
+                }
+                counts.insert(move slug, suffix)
+                if suffix > 0 { counts.insert(id.clone(), 0) }
+                ids.push(move id)
+            }
+        }
+    })
+    ids
+}
+
+// Input comes from the safe Markdown renderer. Keep its URL encoding and
+// attribute escaping intact. Resolve relative paths from the tagged source.
+priv fn destination(link: str, file: str, tag: str, docs: Vec<str>, images: Vec<str>) -> str {
+    let source = "$REPO/blob/$tag/"
+    let local = if link.starts_with(source) { "/${link[source.len()..link.len()]}" }
+        else if link.starts_with("#") || link.starts_with("//") || link.contains(":") { return link.clone() }
+        else { link.clone() }
+    let hash = local.find("#") ?? local.len()
+    let query = local.find("?") ?? local.len()
+    let name = local[0..std.num.min(hash, query)].clone()
+    let parent = std.path.parent("/$file") ?? "/"
+    let path = if name.is_empty() { "/$file" } else { std.path.normalize(std.path.join(parent, name)) }
+    let key = path[1..path.len()].clone()
+    let url = if docs.contains(key) { route(tag, key) }
+        else if images.contains(key) { "/docs/$tag/$key" }
+        else { "$source$key" }
+    "$url${local[hash..local.len()]}"
+}
+
+priv fn markdown(text: str, file: str, tag: str, docs: Vec<str>, images: Vec<str>) -> str fails { redweft.Diagnostic } {
+    // Raw HTML stays escaped, so only md can emit these opening tags.
+    let rendered = md.to_html_with(text, md.Options.gfm())
+    let ids = heading_ids(text)
+    let heading = 0u64
+    let out = ""
+    let at = 0u64
+    let invalid = redweft.Diagnostic { code: "invalid_markdown", message: "Check Markdown output for $file at $tag." }
+    while at < rendered.len() {
+        let start = rendered.find_from("<", at) ?? break
+        out.push(rendered[at..start])
+        let tail = rendered[start..rendered.len()]
+        if tail.starts_with("<a href=\"") || tail.starts_with("<img src=\"") {
+            let begin = (rendered.find_from("\"", start) ?? fail invalid) + 1
+            let end = rendered.find_from("\"", begin) ?? fail invalid
+            out.push(rendered[start..begin])
+            out.push(destination(rendered[begin..end].clone(), file, tag, docs, images))
+            at = end
+        } else if tail.starts_with("<h") && tail.len() >= 4 && tail.byte(3) == '>' &&
+            tail.byte(2) >= '1' && tail.byte(2) <= '6' {
+            if heading >= ids.len() { fail invalid }
+            out.push("${tail[0..3]} id=\"${ids[heading]}\"")
+            heading += 1
+            at = start + 3
+        } else {
+            out.push("<")
+            at = start + 1
+        }
+    }
+    if heading != ids.len() { fail invalid }
+    out.push(rendered[at..rendered.len()])
+    // md emits XHTML void tags. Use the same HTML5 spelling as the page layout.
+    out.replace(" />", ">")
+}

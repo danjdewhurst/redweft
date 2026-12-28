@@ -1,0 +1,10 @@
+Package {
+    name: "sitegen"
+    entry: "sitegen.main"
+    deps: [
+        Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "md", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "redweft", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

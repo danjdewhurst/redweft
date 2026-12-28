@@ -1,0 +1,191 @@
+namespace sitegen.publish
+
+// Cloudflare Pages Direct Upload. The API token is for project endpoints only.
+// Asset operations use the project's short-lived upload token.
+priv const ROOT: str = "site/dist"
+priv const API: str = "https://api.cloudflare.com/client/v4"
+
+@derive(std.Json)
+priv struct Metadata {
+    @std.Json(rename: "contentType")
+    content_type: str,
+}
+
+@derive(std.Json)
+priv struct Asset {
+    key: str,
+    value: str,
+    metadata: Metadata,
+    base64: bool,
+}
+
+@derive(std.Json)
+priv struct Hashes { hashes: Vec<str> }
+
+priv struct Bundle {
+    manifest: Map<str, str>,
+    assets: Vec<Asset>,
+    hashes: Vec<str>,
+}
+
+priv struct Failure { message: str }
+
+priv fn mime(ext: str) -> str {
+    match ext {
+        "html" => "text/html",
+        "css" => "text/css",
+        "txt" => "text/plain",
+        "ico" => "image/x-icon",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "woff2" => "font/woff2",
+        "webmanifest" => "application/manifest+json",
+        _ => "application/octet-stream",
+    }
+}
+
+// Pages uses the first 16 BLAKE3 bytes of padded base64 followed by the extension.
+priv fn collect(mut bundle: Bundle, dir: str) needs { std.sys.Fs } fails { Failure, std.sys.IoError } {
+    for entry in std.sys.Fs.list("$ROOT$dir")? {
+        let path = "$dir/${entry.name}"
+        if entry.kind == .Dir {
+            collect(mut bundle, path)?
+            continue
+        }
+        if entry.kind != .File { fail Failure { message: "Expected a regular file at $path." } }
+        if path == "/_headers" || path == "/_redirects" { continue }
+        let ext = std.path.extension(path) ?? ""
+        let value = std.enc.base64_str(std.sys.Fs.read("$ROOT$path")?, .Standard)
+        let digest = std.enc.hex_32(std.hash.blake3("$value$ext"))
+        let key = digest[0..32].clone()
+        bundle.manifest.insert(path.clone(), key.clone())
+        if bundle.hashes.contains(key) { continue }
+        bundle.hashes.push(key.clone())
+        bundle.assets.push(Asset { key, value, metadata: Metadata { content_type: mime(ext) }, base64: true })
+    }
+}
+
+// Only retry reads and content-addressed asset operations. A lost reply to
+// deployment creation can mean Pages already accepted the deployment.
+priv fn repeatable(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
+    needs { std.sys.Process, std.sys.Clock } fails { Failure, std.sys.IoError } {
+    for delay in [1i64, 2i64] {
+        try { return request(endpoint, token, args)? } catch {
+            Failure { .. } => std.time.sleep(std.time.seconds(delay)),
+            _ => ?,
+        }
+    }
+    request(endpoint, token, args)?
+}
+
+priv fn request(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
+    needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    // Read the header on stdin so credentials do not appear in process arguments.
+    let cmd = std.sys.command("curl")
+    cmd.args = ["--disable", "--silent", "--fail", "--max-time", "120", "--header", "@-", "$API$endpoint"]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let child = std.sys.spawn_stdin(cmd)?
+    try { child.write_all("Authorization: Bearer $token\n")? } catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    let output = child.close()?
+    if output.status != (.Code { code: 0 }) {
+        fail Failure { message: "Cloudflare request failed at $endpoint. Check credentials and network access." }
+    }
+    result(endpoint, output.stdout)?
+}
+
+priv fn result(endpoint: str, body: str) -> std.json.Value fails { Failure } {
+    let bad = Failure { message: "Cloudflare did not confirm success at $endpoint." }
+    let reply = std.json.Value.parse(body) ?? fail bad
+    if (reply.get("success") ?? .Null).as_bool() != .Some(true) { fail bad }
+    reply.get("result") ?? .Null
+}
+
+priv fn assets(path: str, token: str, body: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure, std.sys.IoError } {
+    let file = std.fs_ops.TempFile.create("pages")?
+    defer std.fs_ops.TempFile.remove(move file)
+    file.write_all(body)?
+    repeatable("/pages/assets/$path", token, ["--header", "Content-Type: application/json", "--data-binary", "@${file.path()}"])?
+}
+
+priv fn field(obj: std.json.Value, key: str) -> str fails { Failure } {
+    let text = (obj.get(key) ?? .Null).as_str() ?? ""
+    if text.is_empty() { fail Failure { message: "Cloudflare omitted $key." } }
+    text
+}
+
+priv fn deploy(account: str, token: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Failure, std.sys.IoError } {
+    let bundle = Bundle { manifest: Map.new<str, str>(), hashes: [], assets: [] }
+    collect(mut bundle, "")?
+    if !bundle.manifest.contains("/index.html") || !std.sys.Fs.exists("$ROOT/_headers")? {
+        fail Failure { message: "Build the release site before publishing." }
+    }
+    let project = "/accounts/$account/pages/projects/redweft"
+    let jwt = field(repeatable("$project/upload-token", token, [])?, "jwt")?
+    let hashes = std.json.encode(Hashes { hashes: bundle.hashes })
+    let missing = assets("check-missing", jwt, hashes)?
+    let upload = std.json.decode<Vec<str>>(missing.encode()) ?? fail Failure { message: "Expected a list of asset keys." }
+    let pending: Vec<Asset> = []
+    let size = 0u64
+    for asset in bundle.assets {
+        if !upload.contains(asset.key) { continue }
+        // Keep each batch under Pages' 40 MiB and 2,000-file limits.
+        if pending.len() == 2000 || size + asset.value.len() > 41943040 {
+            let _ = assets("upload", jwt, std.json.encode(pending))?
+            pending.clear()
+            size = 0
+        }
+        pending.push(asset.clone())
+        size += asset.value.len()
+    }
+    if !pending.is_empty() { let _ = assets("upload", jwt, std.json.encode(pending))? }
+    // This cache only avoids repeat uploads on subsequent deployments.
+    let cached: Option<std.json.Value> = try assets("upsert-hashes", jwt, hashes)
+    if cached.is_none() {
+        std.sys.Stdio.eprintln("Pages could not update the asset cache. The next deployment may upload files again.")
+    }
+
+    let file = std.fs_ops.TempFile.create("manifest")?
+    defer std.fs_ops.TempFile.remove(move file)
+    file.write_all(std.json.encode(bundle.manifest))?
+    let form: Vec<str> = ["-F", "manifest=<${file.path()}", "-F", "branch=main", "-F", "_headers=@$ROOT/_headers"]
+    if std.sys.Fs.exists("$ROOT/_redirects")? {
+        form.push("-F")
+        form.push("_redirects=@$ROOT/_redirects")
+    }
+    let id = field(request("$project/deployments", token, form)?, "id")?
+    for _ in 0..30 {
+        std.time.sleep(std.time.seconds(2))
+        let result = repeatable("$project/deployments/$id", token, [])?
+        let stage = result.get("latest_stage") ?? .Null
+        let status = field(stage, "status")?
+        if status == "failure" { fail Failure { message: "Cloudflare deployment $id failed." } }
+        if status == "success" && field(stage, "name")? == "deploy" { return }
+    }
+    fail Failure { message: "Check the status of Cloudflare deployment $id." }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let account = std.sys.Env.var("CLOUDFLARE_ACCOUNT_ID") ?? ""
+        let token = std.sys.Env.var("CLOUDFLARE_API_TOKEN") ?? ""
+        if account.is_empty() || token.is_empty() {
+            std.sys.Stdio.eprintln("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.")
+            return 1
+        }
+        try { deploy(account, token)? } catch {
+            Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}
