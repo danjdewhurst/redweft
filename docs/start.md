@@ -1,6 +1,6 @@
 # Build your first Redweft application
 
-Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.4) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
+Build a greeting service that accepts a name at `GET /hello`. This guide uses the [published Redweft package](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.5) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
 ## 1. Declare the dependencies
 
@@ -16,7 +16,7 @@ Package {
     deps: [
         Dep {
             name: "redweft"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.4", path: "redweft" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.5", path: "redweft" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -112,6 +112,12 @@ Check `version` and `source.tag` in the package information. The tag should be t
 
 The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `name`. The route still matches, then Blood rejects the missing input with HTTP 400 in the JSON result. Both requests exit 0.
 
-Try changing `/hello` to `/welcome` in the declaration and tests, then rebuild. The ID stays `greetings.hello`. On the old path, `./greet match GET /hello --json` now exits 2 with `unknown_route`. Running `./greet request GET /hello` returns HTTP 404.
+## 4. Change the route
+
+Change `/hello` to `/welcome` in the declaration and tests, then rebuild. The ID stays `greetings.hello`. On the old path, `./greet match GET /hello --json` now exits 2 with `unknown_route`. Running `./greet request GET /hello` returns HTTP 404.
+
+Next, add `@http.query_params(name: "display-name")` directly below `@http.get`. Keep the Blood parameter `name`. In the tests, use `?display-name=Ada` in the request and `"display-name"` for the argument and schema property. Run `blood test --frozen` and rebuild.
+
+Run `./greet match GET /welcome --json`. The input now has `"name":"display-name"` and `"parameter":"name"`. Try `./greet request GET '/welcome?display-name=Ada'` to get the same greeting. Using only the old key now returns HTTP 400.
 
 Read the [CLI contract](cli.md#output-contract) for exit codes and the JSON schema. The [desk example](cli.md#inspect-mounted-services) shows how to find handlers on two mounted services. The [tracker example](../examples/tracker/src/issues.blood) adds an optional filter and field-specific validation. The [action guide](actions.md) shows how to supply role grants and connect an HTTP or MCP client.
