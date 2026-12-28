@@ -246,7 +246,10 @@ test "mounted responses describe only the selected binding and grant" {
     let details = std.json.Value.parse(result.stdout)?.get("result")?
     assert south.response_schema == .Some(details.get("schema")?.clone())
     assert local.execute(["inspect", "parcels.list", "--response"]).stdout.contains("unavailable")
-    let reader = std.json.encode(api.catalog(["warehouse.list"])?.openapi("Warehouse", "1"))
+    let spec = api.catalog(["warehouse.list"])?.openapi("Warehouse", "1")
+    let reply = spec.get("paths")?.get(south.path)?.get("get")?.get("responses")?.get("200")?
+    assert reply.get("content")?.get("application/json")?.get("schema")? == details.get("schema")?
+    let reader = std.json.encode(spec)
     assert reader.contains("/dispatch/south/parcels") && reader.contains("tracking-code")
     for hidden in ["north", "send", "reference", "private", "Depot"] { assert !reader.contains(hidden) }
     provide { Dispatchers, DepotRoot.Http.App } {
@@ -260,14 +263,19 @@ test "mounted responses describe only the selected binding and grant" {
 test "mounted responses keep the parent and each child's binding indexes separate" {
     let api = depots()
     let replies = Parcels.json_responses()
-    api.mounts[0].json_responses = [replies[1].clone(), replies[0].clone()]
+    let north = Mount {
+        contract: Parcels.Http.contract(), at: { path => "/dispatch/north$path" },
+        handler: "redweft.Depot", json_responses: [replies[1].clone(), replies[0].clone()],
+    }
+    // Manual and generated mounts can appear in a different order from the routes.
+    api.mounts = [api.mounts[1].clone(), north]
     let catalog = api.catalog(["depotroot.list", "parcels.list", "warehouse.list"], DepotRoot.json_responses())?
     assert catalog.actions.len() == 3
     assert catalog.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Dispatch>())
     for index in 1..catalog.actions.len() {
         assert catalog.actions[index].response_schema == .Some(std.JsonSchema.json_schema<Vec<Parcel>>())
     }
-    api.mounts[1].scope = .Some("southern")
+    api.mounts[0].scope = .Some("southern")
     assert api.catalog(["southern.send"])?.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Dispatch>())
     assert (try api.catalog(["warehouse.send"])) is .Err
 }
@@ -281,6 +289,12 @@ test "mounted responses reject stale and duplicate bindings even without grants"
         broken.mounts[1].json_responses.push(JsonResponse { operation: id.clone(), ..first.clone() })
         let .Err(error) = try broken.catalog([]) else { fail std.NotFound {} }
         assert error.code == "invalid_json_response"
+        if id == "warehouse.list" {
+            assert error.message.contains("mount warehouse") && error.message.contains("original ID parcels.list")
+        }
+        if id == "parcels.gone" {
+            assert error.message.contains("mount warehouse") && error.message.contains("parcels.gone")
+        }
     }
     api.mounts[1].json_responses[0].record = "Dispatch"
     let .Err(stale) = try api.catalog(["parcels.list"]) else { fail std.NotFound {} }

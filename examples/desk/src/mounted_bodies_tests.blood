@@ -124,6 +124,7 @@ test "mounted records reject stale, duplicate and cross-service declarations bef
     api.mounts[1].json_bodies[0].operation = "drafts.edit"
     let .Err(scoped) = try api.catalog(["notes.edit"]) else { fail std.NotFound {} }
     assert scoped.code == "invalid_json_body"
+    assert scoped.message.contains("mount drafts") && scoped.message.contains("original ID notes.edit")
     let duplicate = notebook()
     duplicate.mounts[1].form_bodies.push(Notes.form_bodies()[0].clone())
     let .Err(form) = try duplicate.body_checks() else { fail std.NotFound {} }
