@@ -722,10 +722,10 @@ Suppose a notes service returns `{"revision":"r7"}` when you read a note. To sav
 In a service that accepts `SaveNote` as JSON, decode the preceding reply and return a typed body. A missing or empty revision stops the edit.
 
 ```blood
-@derive(Copy, std.Json)
+@derive(std.Json)
 pub struct NoteVersion { pub revision: str }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 pub struct SaveNote { pub expected_revision: str, pub title: str }
 
 priv fn save_body(reply: http.Response) -> Option<redweft.ScenarioBody> {
