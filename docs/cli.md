@@ -221,7 +221,7 @@ Try an operation with checks after the [quick start](../README.md#quick-start).
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the three scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the four scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
@@ -572,7 +572,7 @@ Use the tracker from alpha.24 or later. Two editors start with the same title. T
 ./build/redweft scenario edit-conflict --step read --json
 ```
 
-The first command runs the whole `edit-conflict` scenario once. The form handler has no separate example. Use `issues.edit` instead of `issues.rename` to include the `edit-title` JSON example too.
+The first command runs the whole `edit-conflict` scenario once. The form handler has no separate example. Select `issues.edit` to include the `edit-title` JSON example and [an edit that follows a create](#use-the-preceding-response).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
@@ -649,9 +649,24 @@ Run a scenario by name to preserve the order of its steps. Plain `verify`, `veri
 
 ### Use the preceding response
 
-When a create request assigns an ID, use that ID to edit the new record. In this checkout, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets.
+When a create request assigns an ID, use that ID to edit the new record. Build the tracker from this checkout and run the [create-edit scenario](../examples/tracker/src/create_edit.blood).
 
-Here is a callback for the tracker’s `Created` response. It decodes the receipt and uses the generated URL for `issues.edit`.
+```sh
+./build/redweft verify --scenario create-edit
+./build/redweft scenario create-edit --step edit --json
+./build/redweft scenario create-edit --step read --json
+```
+
+| Step | What the tracker checks |
+| --- | --- |
+| `create` | The receipt gives a new ID for `Add filters`. |
+| `edit` | The JSON request uses that ID. The edit reports a change. |
+| `reopen` | The ID from the edit response opens the editor. The text field and hidden comparison field both contain `Add state filters`. |
+| `read` | The two original issues are unchanged. The only new issue is open and has the saved title. |
+
+Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/cli.py) makes the store assign ID 41 and checks that both requests follow it.
+
+In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
 ```blood
 priv fn edit_created(reply: http.Response) -> Option<str> {
@@ -706,7 +721,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs seven examples and four scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs seven examples and five scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -721,7 +736,7 @@ A successful `verify --all` can leave a new handler untested. With alpha.25 or l
 ./build/redweft routes --unchecked --json
 ```
 
-For example, the tracker lists `issues.editor`. It leaves out `issues.board` because the [close form scenario](#check-the-close-form) uses that operation. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
+The tracker lists `issues.openapi` and `issues.icon`. It leaves out `issues.editor` because the [create-edit scenario](#use-the-preceding-response) opens the form. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
 
 The command keeps route declaration order. When every operation has a check, it prints no text or an empty JSON array in `result` and exits 0. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
 
@@ -758,7 +773,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all seven examples and four scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all seven examples and five scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
 
 The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 

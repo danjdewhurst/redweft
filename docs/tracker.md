@@ -122,4 +122,6 @@ An edit compares and updates the title in one transaction. It preserves the crea
 
 After the [quick start](../README.md#quick-start), run `./build/redweft verify --scenario create-retry` to check a [JSON create and form retry](cli.md#retry-a-json-create-through-a-form). Run `./build/redweft verify --scenario edit-conflict` to [check a competing title edit](cli.md#check-a-competing-title-edit). Both scenarios check the final rows in memory without opening SQLite.
 
+Run `./build/redweft verify --scenario create-edit` to [edit a newly created issue](cli.md#use-the-preceding-response). The scenario takes the ID from each receipt, reopens the form and checks the saved title and both original issues.
+
 Run `python3 tests/tracker.py ./build/tracker` to check the actual server. The [tests](../tests/tracker.py) race two writers, drop a reply, restart after a write and check the rows with Python’s SQLite library. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation, editing and closing. They check the resulting rows after reopening the store and retrying.

@@ -1,0 +1,76 @@
+namespace tracker
+
+priv const NEW_TITLE: str = "Add state filters"
+
+priv fn new_issue_id(id: i64) -> bool {
+    id > 0 && !fixtures().any({ row => row.id == id })
+}
+
+priv fn received_new_id(reply: http.Response) -> bool {
+    redweft.check_json<Created>(reply) { result => new_issue_id(result.id) }
+}
+
+priv fn edit_created(reply: http.Response) -> Option<str> {
+    let created = std.json.decode_bytes<Created>(reply.body.as_bytes()) ?? return .None
+    let url = Issues.Http.Url {}
+    .Some(url.edit("${created.id}"))
+}
+
+priv fn edited_new_issue(reply: http.Response) -> bool {
+    redweft.check_json<Edited>(reply) { result => result.changed && new_issue_id(result.id) }
+}
+
+priv fn reopen_edited(reply: http.Response) -> Option<str> {
+    let edited = std.json.decode_bytes<Edited>(reply.body.as_bytes()) ?? return .None
+    let url = Issues.Http.Url {}
+    .Some(url.editor("${edited.id}", .None))
+}
+
+priv fn shows_saved_title(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let rename = api().operation("issues.rename") ?? return false
+    let expected = rename.form_name("expected_title") ?? return false
+    let title = title_control(.Ready, rename) ?? return false
+    let forms = page.split("<form ")
+    if forms.len() != 2 { return false }
+    let form = forms[1].split("</form>")[0]
+    form.contains("<input type=\"hidden\" name=\"$expected\" value=\"$NEW_TITLE\"") &&
+        form.contains("<input type=\"text\" id=\"${title.id}\" name=\"${title.name}\" value=\"$NEW_TITLE\"")
+}
+
+priv fn only_new_issue_changed(reply: http.Response) -> bool {
+    redweft.check_json<Vec<Issue>>(reply) { rows =>
+        let expected = fixtures()
+        if rows.len() != expected.len() + 1 { return false }
+        let id = rows[expected.len()].id
+        if !new_issue_id(id) { return false }
+        expected.push(Issue { id, title: NEW_TITLE, state: "open" })
+        rows == expected
+    }
+}
+
+priv fn create_edit() -> redweft.Scenario {
+    let url = Issues.Http.Url {}
+    let draft = example_draft()
+    redweft.Scenario {
+        name: "create-edit", fixture: run_scenario,
+        steps: [
+            redweft.ScenarioStep {
+                name: "create", operation: "issues.create", target: url.create(),
+                expectations: [redweft.Expectation { name: "new-id", check: received_new_id }],
+            }.with_json(draft),
+            redweft.ScenarioStep {
+                name: "edit", operation: "issues.edit", target_from: .Some(edit_created),
+                expectations: [redweft.Expectation { name: "changed", check: edited_new_issue }],
+            }.with_json(EditIssue { expected_title: draft.title, title: NEW_TITLE }),
+            redweft.ScenarioStep {
+                name: "reopen", operation: "issues.editor", target_from: .Some(reopen_edited),
+                expectations: [redweft.Expectation { name: "saved-title", check: shows_saved_title }],
+            },
+            redweft.ScenarioStep {
+                name: "read", operation: "issues.list", target: url.list(.None),
+                expectations: [redweft.Expectation { name: "only-new-issue-changed", check: only_new_issue_changed }],
+            },
+        ],
+    }
+}
