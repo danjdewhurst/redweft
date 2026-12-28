@@ -1,5 +1,6 @@
 """Run with python3 tests/tracker.py PATH_TO_TRACKER."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from html.parser import HTMLParser
 from http.client import HTTPConnection
@@ -12,11 +13,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from urllib.parse import urlencode
 
 from server import HOST, running
 
+TITLE = "/issues/1/title"
 CLOSE = "/issues/1/close"
 BOARD_CREATE = "/board/issues"
 FORM_TYPE = "application/x-www-form-urlencoded"
@@ -25,6 +28,7 @@ ISSUES = [
     {"id": 1, "title": "Fix keyboard navigation", "state": "open"},
     {"id": 2, "title": "Update the handbook", "state": "closed"},
 ]
+EDIT = {"expected_title": ISSUES[0]["title"], "title": "Fix shortcuts"}
 
 
 def form_body(draft):
@@ -202,10 +206,120 @@ class TrackerTest(TrackerFixture):
             self.assertEqual(self.get("?state=closed"), ISSUES[1:])
             self.assertEqual(self.get("?state=other", 400)["field"], "state")
             self.request("POST", CLOSE, 403, {"Origin": self.origin, "X-Role": "editor"})
+            headers = {"Origin": self.origin, "X-Role": "editor", "Content-Type": "application/json"}
+            self.request("POST", TITLE, 403, headers, body=json.dumps(EDIT))
             self.assertNotIn(b"<form", self.request("GET", "/"))
             self.board_create(status=403)
             self.request("POST", "/board/1/close", 403, {"Origin": self.origin})
         self.assert_store()
+
+    def edit_issue(self, edit=EDIT, status=200, path=TITLE):
+        headers = {"Origin": self.origin, "Content-Type": "application/json"}
+        return json.loads(self.request("POST", path, status, headers, body=json.dumps(edit)))
+
+    def test_edit_rejections(self):
+        self.seed()
+        with self.serve("editor"):
+            media = {"Content-Type": "application/json"}
+            origin = {"Origin": self.origin}
+            body = json.dumps(EDIT)
+            self.request("POST", TITLE, 422, origin | media, body="{")
+            duplicate = body[:-1] + ', "title":"Other"}'
+            self.request("POST", TITLE, 422, origin | media, body=duplicate)
+            self.request("POST", TITLE, 403, media, body=body)
+            self.request("POST", TITLE, 403, dict(media, Origin="https://example.invalid"), body=body)
+            self.request("POST", TITLE, 415, origin, body=body)
+            self.request("POST", TITLE, 413, origin | media, body=body.ljust(8193))
+            for draft in [
+                {"title": "New"}, {"expected_title": "Old"},
+                dict(EDIT, expected_title=1), dict(EDIT, title=None), dict(EDIT, state="closed"),
+            ]:
+                with self.subTest(draft=draft):
+                    self.assertEqual(self.edit_issue(draft, 422)["code"], "invalid_body")
+            self.assertEqual(self.edit_issue(dict(EDIT, title="  "), 400)["field"], "title")
+            self.assertEqual(self.edit_issue(EDIT, 400, "/issues/01/title")["field"], "id")
+            self.assertEqual(self.edit_issue(EDIT, 404, "/issues/3/title")["code"], "issue_not_found")
+            stale = dict(EDIT, expected_title=" " + EDIT["expected_title"])
+            self.assertEqual(self.edit_issue(stale, 409)["code"], "title_conflict")
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                self.assertEqual(self.edit_issue(status=503)["code"], "store_unavailable")
+            self.assert_store()
+            self.assertEqual(self.edit_issue(), {"id": 1, "changed": True})
+        self.assert_store([dict(ISSUES[0], title=EDIT["title"]), ISSUES[1]])
+
+    def test_edit_closed_issue_and_retry_after_restart(self):
+        self.seed()
+        path = "/issues/3/title"
+        edit = dict(expected_title=CREATE["title"], title="  Filters & <tags>  ")
+        saved = dict(id=3, title="Filters & <tags>", state="closed")
+        receipts = [(CREATE["request_id"], 3, CREATE["title"])]
+        with self.serve("editor", stop=signal.SIGKILL):
+            paths = json.loads(self.request("GET", "/openapi.json"))["paths"]
+            self.assertEqual(paths["/issues/{id}/title"]["post"]["operationId"], "issues.edit")
+            self.assertEqual(self.create_issue(), {"id": 3})
+            self.assertTrue(self.close_issue("/issues/3/close")["changed"])
+            self.assertEqual(self.edit_issue(edit, path=path), {"id": 3, "changed": True})
+        with self.serve("editor"):
+            self.assertEqual(self.edit_issue(edit, path=path), {"id": 3, "changed": False})
+            self.assertEqual(self.create_issue(), {"id": 3})
+            self.assertEqual(self.create_issue(dict(CREATE, title=saved["title"]), 409)["code"],
+                             "request_conflict")
+            self.assertEqual(self.get("?state=closed"), [ISSUES[1], saved])
+            page = self.request("GET", "/?state=closed")
+            self.assertIn(b"Filters &amp; &lt;tags&gt;", page)
+            self.assertNotIn(CREATE["title"].encode(), page)
+            self.assert_store(ISSUES + [saved], (3,), receipts)
+            newer = dict(expected_title=saved["title"], title="Latest")
+            self.assertEqual(self.edit_issue(newer, path=path), {"id": 3, "changed": True})
+            self.assertEqual(self.edit_issue(edit, 409, path)["code"], "title_conflict")
+        self.assert_store(ISSUES + [dict(saved, title="Latest")], (3,), receipts)
+
+    def race_writes(self, first, second):
+        ready = Barrier(2, timeout=5)
+
+        def post(port, edit, *, synchronize=True):
+            headers = {"Origin": f"http://{HOST}:{port}"}
+            path, body = CLOSE, None
+            if edit is not None:
+                headers["Content-Type"] = "application/json"
+                path, body = TITLE, json.dumps(edit)
+            with closing(HTTPConnection(HOST, port, timeout=5)) as conn:
+                conn.connect()
+                if synchronize:
+                    ready.wait()
+                conn.request("POST", path, body=body, headers=headers)
+                response = conn.getresponse()
+                return response.status, json.loads(response.read())
+
+        args = [self.binary, "serve", self.db, "editor"]
+        with running(args, self.root) as (a, _), running(args, self.root) as (b, _):
+            ports, edits = (a, b), (first, second)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(post, ports, edits))
+            # Both requests have finished, so retry a busy writer once without contention.
+            for i, (status, problem) in enumerate(results):
+                if status == 503:
+                    self.assertEqual(problem["code"], "store_unavailable")
+                    results[i] = post(ports[i], edits[i], synchronize=False)
+            return results
+
+    def test_race_edits(self):
+        self.seed()
+        edits = [EDIT, dict(EDIT, title="Fix tab order")]
+        results = self.race_writes(*edits)
+        statuses = [status for status, _ in results]
+        self.assertCountEqual(statuses, [200, 409])
+        winner = statuses.index(200)
+        self.assertEqual(results[winner][1], {"id": 1, "changed": True})
+        self.assertEqual(results[1 - winner][1]["code"], "title_conflict")
+        self.assert_store([dict(ISSUES[0], title=edits[winner]["title"]), ISSUES[1]])
+
+    def test_race_edit_and_close(self):
+        self.seed()
+        results = self.race_writes(EDIT, None)
+        self.assertEqual(results, [(200, {"id": 1, "changed": True})] * 2)
+        self.assert_store([dict(ISSUES[0], title=EDIT["title"], state="closed"), ISSUES[1]], (1,))
 
     def test_create_retry_after_close(self):
         self.seed()
