@@ -2,3 +2,4 @@
 /build/
 *.sqlite
 *.sqlite-*
+__pycache__/

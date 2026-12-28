@@ -5,17 +5,16 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
-import re
-import select
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
-HOST = "127.0.0.1"
+from server import HOST, running
+
 CLOSE = "/issues/1/close"
 ISSUES = [
     {"id": 1, "title": "Fix keyboard navigation", "state": "open"},
@@ -59,35 +58,10 @@ class TrackerFixture(unittest.TestCase):
 
     @contextmanager
     def serve(self, role, *, stop=signal.SIGTERM):
-        proc = subprocess.Popen([self.binary, "serve", self.db, role], **self.options)
-        try:
-            # A partial line must not block readline indefinitely.
-            deadline = time.monotonic() + 10
-            line = b""
-            while b"\n" not in line:
-                ready, _, _ = select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))
-                self.assertTrue(ready, f"startup timed out: {line!r}")
-                chunk = os.read(proc.stdout.fileno(), 128)
-                self.assertTrue(chunk and len(line) + len(chunk) <= 128, line + chunk)
-                line += chunk
-            match = re.fullmatch(rb"http://127\.0\.0\.1:([1-9][0-9]{0,4})/\n", line)
-            self.assertIsNotNone(match, line)
-            self.port = int(match[1])
-            self.assertLessEqual(self.port, 65535)
-            self.origin = f"http://{HOST}:{self.port}"
-            yield
-            self.assertIsNone(proc.poll(), "server exited before shutdown")
-        finally:
-            proc.send_signal(stop)
-            try:
-                stdout, stderr = proc.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate(timeout=5)
-                self.fail(f"server did not stop on {stop.name}")
-        self.assertEqual(proc.returncode, -signal.SIGKILL if stop == signal.SIGKILL else 0, stderr)
-        self.assertEqual(stdout, b"")
-        self.assertEqual(stderr, b"")
+        with running([self.binary, "serve", self.db, role], self.root, stop=stop) as (port, proc):
+            self.port = port
+            self.origin = f"http://{HOST}:{port}"
+            yield proc
 
     def request(self, method, path, status=200, headers=None, *, location=None):
         with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
@@ -187,6 +161,30 @@ class TrackerTest(TrackerFixture):
         with self.serve("reader", stop=signal.SIGINT):
             self.assertEqual(self.get(), ISSUES)
         self.assert_store()
+
+    def test_shutdown_finishes_a_large_response(self):
+        self.invoke("migrate", self.db)
+        # Keep the response larger than a typical socket buffer.
+        title = "abcd" * 2048
+        rows = [(i, f"Fixture {i} {title}", "open") for i in range(1, 721)]
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executemany("INSERT INTO issues(id,title,state) VALUES(?,?,?)", rows)
+            db.commit()
+        for stop in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=stop.name), self.serve("reader", stop=None) as proc:
+                with closing(HTTPConnection(HOST, self.port, timeout=10)) as client:
+                    client.connect()
+                    client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+                    client.request("GET", "/issues")
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    start = response.read(1024)
+                    self.assertEqual(len(start), 1024)
+                    proc.send_signal(stop)
+                    issues = json.loads(start + response.read())
+                    self.assertEqual(len(issues), len(rows))
+                    for issue, row in zip(issues, rows):
+                        self.assertEqual((issue["id"], issue["title"], issue["state"]), row)
 
     def test_retry_after_restart(self):
         self.seed()
