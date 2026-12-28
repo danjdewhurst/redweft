@@ -71,6 +71,12 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
     let names = Set.new<str>()
     let arguments: Vec<Argument> = []
     for value in op.inputs {
+        if value.location == "form" {
+            fail Diagnostic {
+                code: "unsupported_input",
+                message: "${op.id} accepts a form. Remove it from the grants or expose a separate JSON POST.",
+            }
+        }
         if value.location == "body" {
             if value.fields.is_empty() {
                 fail Diagnostic {

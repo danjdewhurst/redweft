@@ -10,7 +10,7 @@ pub struct Api {
     pub mounts: Vec<Mount> = [],
     /// Optional record fields from Service.json_bodies() on the same service.
     pub json_bodies: Vec<JsonBody> = [],
-    /// Optional private form fields from Service.form_bodies().
+    /// Optional local field names from Service.form_bodies().
     pub form_bodies: Vec<FormBody> = [],
 }
 
@@ -146,9 +146,7 @@ priv fn validated_routes(api: Api) -> (http.Router, Vec<Operation>) fails { Diag
     }
     for body in api.form_bodies {
         let row = ids.get_cloned(body.operation) ?? fail invalid_body(body.operation, body.parameter, "form")
-        if owners.contains(row) || api.contract.endpoints[row].is_public {
-            fail invalid_body(body.operation, body.parameter, "form")
-        }
+        if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "form") }
         bind_body(api.contract.endpoints[row], mut routes[row], .Form, body.parameter, body.record, body.fields)?
     }
     (router, routes)

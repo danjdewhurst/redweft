@@ -166,12 +166,12 @@ Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, 
 
 Inputs carry `name`, `location`, `type_name` and `required`. Use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
 
-A [described JSON body](actions.md#describe-a-json-request-body) also has a `fields` array. Each entry gives the JSON key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
+A [described JSON body](actions.md#describe-a-json-request-body) or [form](#inspect-a-post-form) also has a `fields` array. Each entry gives the wire key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed, including an HTTP 400, 404 or 500. | See `result.status` on requests. |
-| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `binary_response`, `invalid_json` |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 
 For example, `./build/redweft request GET '/issues?state=pending' --json` exits 0.
@@ -215,6 +215,38 @@ let input = html"""
 Add `@http.query_params(name: "display-name")` to `card` and rebuild. The input now submits `display-name`. Its `id` can stay `name` so the label still works. For a field error, `api().invalid_field("greetings.card", "name", "Enter a name.")` uses that same query key.
 
 `query_name` looks up a direct query parameter, including an optional or repeated value. Blood 0.0.25 reports a query record as one input and omits its individual keys. Use direct parameters for these forms. A missing or ambiguous declaration, a record or a non-query input returns an `unknown_input` diagnostic. Handle that as a configuration error. Form rendering does not require a public action or grant.
+
+### Inspect a POST form
+
+Use `redweft.FormBodies` from the workspace to keep a form’s HTML names in sync with `@http.form`. This excerpt uses one record for a [form and a JSON endpoint](../redweft/src/forms_tests.blood).
+
+```blood
+@derive(http.Query, std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Submission {
+    @http.Query(name: "ticket")
+    @std.Json(rename: "request-id")
+    pub request_id: str,
+    pub title: str,
+}
+
+@derive(http.Api, redweft.FormBodies, redweft.JsonBodies)
+pub service Submissions {
+    @http.post(path: "/submit")
+    @http.form(input)
+    fn submit(input: Submission) -> str
+
+    @http.post(path: "/api", public: true)
+    @http.body(input)
+    fn create(input: Submission) -> str
+}
+```
+
+Set `contract: Submissions.Http.contract()`, `form_bodies: Submissions.form_bodies()` and `json_bodies: Submissions.json_bodies()` on the same `redweft.Api`. Use `api.form_name("submissions.submit", "request_id")?` as the HTML input’s `name`. It returns `ticket`. The JSON helper `api.json_name("submissions.create", "request_id")?` still returns `request-id`. A missing member or the wrong helper gives `unknown_input`.
+
+The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. A stale, duplicate or mounted binding returns `invalid_form_body`. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+
+These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Check those separately when the application requires an exact form.
 
 ## Keep a fixture check as a test
 

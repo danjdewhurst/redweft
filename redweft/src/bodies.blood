@@ -37,7 +37,7 @@ pub struct JsonBody {
     pub fields: Vec<JsonField>,
 }
 
-/// Local metadata for one private form endpoint.
+/// Local metadata for one direct form endpoint.
 pub struct FormBody {
     pub operation: str,
     pub parameter: str,
