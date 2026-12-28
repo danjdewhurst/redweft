@@ -146,7 +146,7 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
 /// Each grant must match one explicitly public route. Ordering follows the service declaration.
 /// A catalog describes what a client may discover. Operations must still authorize every call.
 pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
-    let (router, operations) = validated_routes(api)?
+    let table = validated_routes(api)?
     let remaining = Set.new<str>()
     for id in grants { let _ = remaining.insert(id.clone()) }
     let bodies = Map.new<str, u64>()
@@ -154,8 +154,8 @@ pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
         bodies.insert(api.json_bodies[i].operation.clone(), i)
     }
     let actions: Vec<Action> = []
-    for index in 0..operations.len() {
-        let op = operations[index]
+    for index in 0..table.operations.len() {
+        let op = table.operations[index]
         let endpoint = api.contract.endpoints[index]
         if endpoint.is_public && remaining.remove(op.id) {
             if bodies.get_cloned(op.id) is .Some(i) {
@@ -164,13 +164,13 @@ pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
                 let body = api.json_bodies[i]
                 let alone = body.sole_input && endpoint.params.len() == 1
                 let paired = !body.sole_input && !body.other_parameter.is_empty() && endpoint.params.len() == 2 &&
-                    router.param_name(index, 1).is_empty() &&
+                    table.router.param_name(index, 1).is_empty() &&
                     (endpoint.params.any { p => p.location == .Path && p.name == body.other_parameter })
                 if !alone && !paired {
                     fail Diagnostic { code: "unsupported_input", message: "Use a JSON body alone or with one path parameter for ${op.id}." }
                 }
             }
-            actions.push(action(op, endpoint, router, index)?)
+            actions.push(action(op, endpoint, table.router, index)?)
         }
     }
     for id in grants {

@@ -69,6 +69,30 @@ test "a repeated mount needs its own stable scope" {
     assert named.catalog(["audiobooks.list"])?.actions[0].path == "/music/all"
 }
 
+test "CLI selectors follow a renamed mount even when both children have the same operation" {
+    let second = Mount { at: { path => "/music$path" }, scope: .Some("Audio"), ..books() }
+    let cli = Cli {
+        api: library([second, books()]),
+        examples: [unused_example("sample", "audio.list", "/music/all")],
+        scenarios: [unused_scenario("browse", [
+            ScenarioStep { name: "search", operation: "audio.list", target: "/music/all" },
+        ])],
+    }
+    assert cli.execute(["inspect", "audio.list", "--json"]).stdout ==
+        cli.execute(["match", "GET", "/music/all", "--json"]).stdout
+    assert cli.execute(["examples", "--operation", "audio.list"]).stdout == "sample  audio.list\n"
+    assert cli.execute(["scenarios", "--operation", "audio.list"]).stdout == "browse\n  search  audio.list\n"
+    cli.api.mounts[0].scope = .Some("Music")
+    assert cli.execute(["inspect", "audio.list"]).exit == 2
+    assert cli.api.operation("music.list")?.path == "/music/all"
+    assert cli.execute(["examples"]).stderr.contains("invalid_example")
+    assert cli.execute(["scenarios"]).stderr.contains("invalid_scenario")
+    cli.examples[0].operation = "music.list"
+    cli.scenarios[0].steps[0].operation = "music.list"
+    assert cli.execute(["examples", "--operation", "music.list"]).stdout == "sample  music.list\n"
+    assert cli.execute(["scenarios", "--operation", "music.list"]).stdout == "browse\n  search  music.list\n"
+}
+
 test "a different path or changed contract fails before inspection and publication" {
     let stale = Mount { at: { path => "/missing$path" }, ..books() }
     let changed = http.EndpointContract { is_public: false, ..collection("/all") }
