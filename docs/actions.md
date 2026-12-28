@@ -122,9 +122,36 @@ Grant `notes.add` to expose a required OpenAPI `requestBody` with media type `ap
 
 The derive accepts a nonempty record with `@std.Json(deny_unknown_fields)` and public, required `str` fields. Use individual `rename` annotations. Generic records, optional fields, defaults, custom codecs, nested values and record-wide renaming are outside this subset. Explicit JSON bodies on the service must meet these rules even if private. Other services can keep plain `http.Api`.
 
-Publication requires a buffered body as the only client input. Mixed inputs, form data, mounted body bindings and undescribed bodies cannot be published. Any explicit route limit must fit the object with all values set to empty strings. Allow more space for real inputs and check the server's own limits.
+Publication requires a buffered JSON POST. Use the record alone or with [one required path parameter](#edit-a-record-by-id). A JSON body with query parameters, headers or additional captures returns `unsupported_input`. Form data, mounted body bindings and undescribed bodies cannot be published. Any explicit route limit must fit the object with all values set to empty strings. Allow more space for real inputs and check the server's own limits.
 
 A missing operation, mismatched parameter or duplicate binding returns `invalid_json_body`. Blood exposes short record names in its contract. If two services have identical short names and signatures, Redweft cannot detect a swapped binding.
+
+### Edit a record by ID
+
+Add this operation to `Notes` and grant `notes.edit` to an editor. Use both packages from this checkout. Packages through alpha.12 require the JSON record to be the only input.
+
+```blood
+@http.post(path: "/notes/{id}", public: true)
+@http.body(input)
+fn edit(id: str, input: Draft) -> str
+```
+
+For note 7, an HTTP client sends `POST /notes/7` with the JSON body `{"request-id":"abc","title":"One"}`. OpenAPI puts `id` in the path parameters. With [`serve_local`](cli.md#serve-the-same-routes-locally), include the server’s `Origin` without a trailing slash.
+
+The MCP tool accepts one flat object, `{"id":"7","request-id":"abc","title":"One"}`. The path name and JSON keys must be distinct.
+
+In the MCP dispatcher, check the call against the editor’s current catalog and read the ID separately. The [adapter test](../redweft-mcp/src/tools_tests.blood) sends the same values over both interfaces.
+
+```blood
+let invocation = redweft.mcp.decode(visible, call)?
+if invocation.action.id == "notes.edit" {
+    let id = invocation.arguments.get("id")?
+    let input = invocation.decode_body<Draft>()?
+    return Notes.edit(id, input)
+}
+```
+
+`decode_body` uses only the declared JSON fields. Decoding the whole call as `Draft` would fail because `id` is an extra field. A missing body or a record that fails decoding returns `invalid_arguments`. Check permission and validate both the ID and the record inside the operation.
 
 ## Supported shape
 
