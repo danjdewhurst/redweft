@@ -1,6 +1,6 @@
 # Which command helps diagnose a broken filter?
 
-**All eight sessions identified the fault and made the same one-line fix.** Each submission passed all 96 tests in a fresh copy. The sessions that started with `verify` also ran `example` to read the records. Each session that started with `example` needed only that one CLI call.
+**All eight sessions identified the fault and made the same one-line fix.** Each submission passed all 96 tests in a fresh copy. The sessions that started with `verify` followed its suggestion to run `example`. Each session that started with `example` used one CLI call.
 
 For a local investigation, use [`example`](../../docs/cli.md#run-a-named-example) to inspect the response. In a build, [`verify`](../../docs/cli.md#verify-examples) can stop the job when the status is 200 but the records are wrong.
 
@@ -24,6 +24,8 @@ Four pairs, one model and one short task cannot establish a reliable speed diffe
 Each fresh session got a copy of the [alpha.11](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.11) workspace with one change to the shared state predicate. When the requested state was `closed`, it accepted every issue. A request returned HTTP 200 with open issue 1 and closed issue 2. We built the broken CLI once and gave every session that same executable, the same [task](task.md) and the same tests.
 
 The two versions of the [README](guide.md) differed by one word. Four sessions started with `example closed-only --json`. It exits 0 and shows the records. The other four started with `verify closed-only --json`. It exits 1 and identifies the failing example, operation and status. Both groups could use any other local inspection command.
+
+The alpha.11 JSON error says “Inspect it with `redweft example closed-only`.” All four sessions that saw this message ran the suggested subcommand. We did not test whether they would have looked at the records without that prompt.
 
 Before editing the source, each session had to write a one-sentence diagnosis. To pass, it had to identify the shared predicate, explain why open issues appeared, preserve the existing tests and fixtures and pass independent grading within the change scope. The time budget for the session was 300 seconds. Grading ran separately.
 
