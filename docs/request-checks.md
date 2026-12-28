@@ -32,6 +32,10 @@ Preparation validates the whole route table. Each JSON or form parameter needs a
 
 ## Choose how to answer
 
+For standard HTTP errors, this checkout provides `redweft.CheckedBodies(checks)`. Skip the `CheckInput` block below and replace `CheckInput(checks)` with `redweft.CheckedBodies(checks)` in the [offline test](#test-both-encodings-offline). If you use the greeting guide’s alpha.15 pin, keep the block and the test as written.
+
+Both layers return the HTTP status and reason phrase on a failed check. They pass the decoder and handler responses through unchanged. Use a custom layer like the [tracker’s](../examples/tracker/src/requests.blood) if you need an HTML error page or a JSON error that omits submitted values.
+
 The layer runs after Blood matches a route. It selects a record by method and route pattern, so a path capture or query string does not change which fields apply. When Blood routes an implicit `HEAD` to a `GET` handler, the same checks apply. An explicit `HEAD` uses its own declaration. Routes without a record pass through.
 
 ```blood
@@ -63,7 +67,9 @@ priv layer CheckInput(checks: redweft.BodyChecks): http.App needs { http.App } {
 3. Send one `Content-Type` header. Use `application/json` or `application/x-www-form-urlencoded`. Matching ignores case and parameters after a semicolon. Repeated headers and comma-separated values fail.
 4. In a form, each decoded wire name must appear exactly once. Missing, extra, repeated or malformed keys fail. Blood decodes the record after these checks, including JSON field validation.
 
-You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` to choose an error response. Use `field.name` for the wire name. Keep caller values out of diagnostics. For writes, check permissions in the operation on every call. The tracker also checks the editor role before it examines the input.
+You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` to choose an error response. Use `field.name` for the wire name. Keep caller values out of diagnostics.
+
+Check permissions in the operation on every call. `CheckedBodies` has no role information. The tracker also checks the editor role before it examines the input.
 
 ## Test both encodings offline
 
