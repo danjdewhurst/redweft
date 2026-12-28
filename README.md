@@ -73,7 +73,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Local requests](examples/tracker/src/main.blood) | Runs requests against two sample issues. Each example starts with fresh in-memory data. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
-| [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. |
+| [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. See how to [edit a record by ID](docs/actions.md#edit-a-record-by-id) through HTTP and MCP. |
 | [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
 
 Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the list path to `/tickets` and rebuild. The ID stays `issues.list`. The old `GET /issues` now returns 405 because `POST /issues` still exists.
