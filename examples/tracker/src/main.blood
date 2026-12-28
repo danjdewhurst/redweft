@@ -22,21 +22,6 @@ priv fn example_draft() -> CreateIssue {
     CreateIssue { request_id: "demo-1", title: "Add filters" }
 }
 
-priv fn create_example(method: http.Method, target: str) -> http.Response {
-    let input = example_draft()
-    fixture(method, target, "Content-Type: application/json", std.json.encode(input))
-}
-
-priv fn edit_example(method: http.Method, target: str) -> http.Response {
-    let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
-    fixture(method, target, "Content-Type: application/json", std.json.encode(input))
-}
-
-priv fn submit_example(method: http.Method, target: str) -> http.Response {
-    let input = example_draft()
-    fixture(method, target, "Content-Type: application/x-www-form-urlencoded", http.format_query(input))
-}
-
 priv fn closed_first(reply: http.Response) -> bool {
     let result = std.json.decode_bytes<Closed>(reply.body.as_bytes()) ?? return false
     result.id == 1 && result.changed
@@ -75,37 +60,39 @@ priv fn invalid_state(reply: http.Response) -> bool {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
+        let draft = example_draft()
+        let edit = EditIssue { expected_title: fixtures()[0].title.clone(), title: "Fix tab order" }
         let cli = redweft.Cli {
             api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
             scenarios: [close_retry(), create_retry()],
-            examples: [
-                redweft.Example {
+            request_examples: [
+                redweft.ScenarioStep {
                     name: "close-first", operation: "issues.close",
-                    target: Issues.Http.Url {}.close("1"), fixture: request, check: .Some(closed_first),
+                    target: Issues.Http.Url {}.close("1"), check: .Some(closed_first),
                 },
-                redweft.Example {
+                redweft.ScenarioStep {
                     name: "create-issue", operation: "issues.create",
-                    target: Issues.Http.Url {}.create(), fixture: create_example, check: .Some(created_issue),
-                },
-                redweft.Example {
+                    target: Issues.Http.Url {}.create(), check: .Some(created_issue),
+                }.with_json(draft),
+                redweft.ScenarioStep {
                     name: "submit-issue", operation: "issues.submit",
-                    target: Issues.Http.Url {}.submit(), fixture: submit_example, check: .Some(redirected_to_issue),
-                },
-                redweft.Example {
+                    target: Issues.Http.Url {}.submit(), check: .Some(redirected_to_issue),
+                }.with_form(draft),
+                redweft.ScenarioStep {
                     name: "edit-title", operation: "issues.edit",
-                    target: Issues.Http.Url {}.edit("1"), fixture: edit_example, check: .Some(edited_first),
-                },
-                redweft.Example {
+                    target: Issues.Http.Url {}.edit("1"), check: .Some(edited_first),
+                }.with_json(edit),
+                redweft.ScenarioStep {
                     name: "closed-only", operation: "issues.list",
-                    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request,
+                    target: Issues.Http.Url {}.list(.Some("closed")),
                     expectations: [
                         redweft.Expectation { name: "only-closed-issues", check: only_closed_issues },
                         redweft.Expectation { name: "issue-2-only", check: issue_two_only },
                     ],
                 },
-                redweft.Example {
+                redweft.ScenarioStep {
                     name: "invalid-state", operation: "issues.list",
-                    target: Issues.Http.Url {}.list(.Some("pending")), fixture: request,
+                    target: Issues.Http.Url {}.list(.Some("pending")),
                     expected_status: .Some(400), check: .Some(invalid_state),
                 },
             ],

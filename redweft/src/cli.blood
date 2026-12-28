@@ -41,6 +41,8 @@ pub struct Cli {
     pub body_fixture: Option<fn(http.Method, str, str, str) -> http.Response> = .None,
     /// Supply a fresh provider scope for each complete sequence.
     pub scenarios: Vec<Scenario> = [],
+    /// Each entry runs on its own through body_fixture, after the callback examples.
+    pub request_examples: Vec<ScenarioStep> = [],
 }
 
 pub struct Output {
@@ -194,11 +196,44 @@ priv enum CheckSelection { All, ByOperation(str), Named(str) }
 @derive(Copy)
 priv enum ExampleCommand { List, Run, Verify, VerifyAll }
 
+priv enum ExampleFixture {
+    Callback,
+    Request(fn(http.Method, str, str, str) -> http.Response),
+}
+
+priv struct CheckedExample {
+    call: CheckedCall,
+    fixture: ExampleFixture,
+}
+
+priv fn dispatch_example<T>(cli: Cli, example: CheckedExample, use: http.Response -> T from { use }) -> T {
+    let call = example.call
+    match example.fixture {
+        .Callback => {
+            let item = cli.examples[call.index]
+            let send = item.fixture
+            use(send(call.method, item.target))
+        },
+        .Request(send) => {
+            let item = cli.request_examples[call.index]
+            use(send(call.method, item.target, item.headers, item.body))
+        },
+    }
+}
+
+priv fn selected_example(selection: CheckSelection, name: str, operation: str) -> bool {
+    match selection {
+        .All => true,
+        .Named(wanted) => name == wanted,
+        .ByOperation(id) => operation == id,
+    }
+}
+
 priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection: CheckSelection, json: bool) -> Output {
     let names = Set.new<str>()
     let verifying = command is .Verify || command is .VerifyAll
     let entries: Vec<ExampleInfo> = []
-    let selected: Vec<CheckedCall> = []
+    let selected: Vec<CheckedExample> = []
     for i in 0..cli.examples.len() {
         let item = cli.examples[i]
         let location = "example ${i + 1}"
@@ -208,15 +243,34 @@ priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection
         } catch {
             error => return failure(json, 1, "invalid_example", error.message),
         }
-        if selection is .ByOperation(id) && item.operation != id { continue }
-        if selection is .Named(name) && item.name != name { continue }
+        if !selected_example(selection, item.name, item.operation) { continue }
         if command is .List {
             entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
         } else {
-            selected.push(call)
+            selected.push(CheckedExample { call, fixture: .Callback })
+        }
+    }
+    let missing = false
+    for i in 0..cli.request_examples.len() {
+        let item = cli.request_examples[i]
+        let location = "example ${cli.examples.len() + i + 1}"
+        let call = try {
+            check_names(mut names, item.name, item.check is .Some, item.expectations, location)?
+            checked_call(cli.api, table, i, item.operation, item.target, item.expected_status, location, verifying)?
+        } catch {
+            error => return failure(json, 1, "invalid_example", error.message),
+        }
+        if !selected_example(selection, item.name, item.operation) { continue }
+        if command is .List {
+            entries.push(ExampleInfo { name: item.name.clone(), operation: item.operation.clone() })
+        } else if cli.body_fixture is .Some(send) {
+            selected.push(CheckedExample { call, fixture: .Request(send) })
+        } else {
+            missing = true
         }
     }
     // Delay dispatch until every declaration has passed validation.
+    if missing { return failure(json, 1, "missing_fixture", "Provide Cli.body_fixture to run request examples.") }
     if command is .VerifyAll { return verify_all(cli, table, selected, selection, json) }
     if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
     if command is .List {
@@ -233,10 +287,7 @@ priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection
         return failure(json, 2, "unknown_example", "Use the same executable with `examples` to find an example name.")
     }
     if command is .Verify { return verify(cli, selected, json) }
-    let verb = selected[0].method
-    let item = cli.examples[selected[0].index]
-    let call = item.fixture
-    reply(verb, call(verb, item.target), json)
+    dispatch_example(cli, selected[0]) { response => reply(selected[0].call.method, response, json) }
 }
 
 priv fn prepare(cli: Cli, args: Vec<str>) -> Command {

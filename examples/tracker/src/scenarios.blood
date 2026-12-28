@@ -48,25 +48,21 @@ priv fn created_once(reply: http.Response) -> bool {
 priv fn create_retry() -> redweft.Scenario {
     let url = Issues.Http.Url {}
     let input = example_draft()
-    let form = "Content-Type: application/x-www-form-urlencoded"
     redweft.Scenario {
         name: "create-retry", fixture: run_scenario,
         steps: [
             redweft.ScenarioStep {
                 name: "create-json", operation: "issues.create", target: url.create(),
-                headers: "Content-Type: application/json", body: std.json.encode(input),
                 expectations: [redweft.Expectation { name: "created-issue-3", check: created_issue }],
-            },
+            }.with_json(input),
             redweft.ScenarioStep {
                 name: "retry-form", operation: "issues.submit", target: url.submit(),
-                headers: form.clone(), body: http.format_query(input),
                 expectations: [redweft.Expectation { name: "redirect-to-issue-3", check: redirected_to_issue }],
-            },
+            }.with_form(input),
             redweft.ScenarioStep {
                 name: "conflicting-title", operation: "issues.submit", target: url.submit(),
-                headers: form, body: http.format_query(CreateIssue { title: "Add sorting", ..input }),
                 expected_status: .Some(409),
-            },
+            }.with_form(CreateIssue { title: "Add sorting", ..input }),
             redweft.ScenarioStep {
                 name: "read", operation: "issues.list", target: url.list(.None),
                 expectations: [redweft.Expectation { name: "created-once", check: created_once }],

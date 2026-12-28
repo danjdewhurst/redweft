@@ -1,5 +1,8 @@
 namespace redweft
 
+priv const JSON_HEADER: str = "Content-Type: application/json"
+priv const FORM_HEADER: str = "Content-Type: application/x-www-form-urlencoded"
+
 // This limit bounds local CLI input. The application can enforce smaller route limits.
 priv const MAX_STDIN_BODY: u64 = 65536
 
@@ -20,8 +23,8 @@ priv enum Command {
 // Keep 404 and 405 responses observable through the fixture, just like request.
 priv fn prepare_body(cli: Cli, method: http.Method, target: str, mode: str, json: bool) -> Command {
     let headers = match mode {
-        "json" => "Content-Type: application/json",
-        "form" => "Content-Type: application/x-www-form-urlencoded",
+        "json" => JSON_HEADER,
+        "form" => FORM_HEADER,
         _ => return .Done(failure(json, 2, "usage", HELP)),
     }
     if !valid_target(method, target) {
