@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
@@ -37,12 +37,37 @@ function write(path, data) {
   writeFileSync(target, data)
 }
 
+const origin = 'https://redweft.ddewhurst.com'
 function page(path, title, main) {
+  const url = escape(origin + path)
+  const label = escape(title) + ' · Redweft'
+  const description = 'Inspect routes and run requests offline with Redweft, a web framework for Blood. Browse guides, examples and release downloads.'
   write(path.endsWith('.html') ? path : path + 'index.html', `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)} · Redweft</title>
-<link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
+<title>${label}</title>
+<meta name="description" content="${description}">
+${path === '/404.html' ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${url}">`}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Redweft">
+<meta property="og:title" content="${label}">
+<meta property="og:description" content="${description}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="${origin}/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Redweft, web framework for Blood">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${label}">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:image" content="${origin}/social.png">
+<meta name="twitter:image:alt" content="Redweft, web framework for Blood">
+<meta name="theme-color" content="#0e1220">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32">
+<link rel="icon" href="/mark.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="stylesheet" href="/style.css">
 </head><body>
 <header><a class="brand" href="/"><img src="/mark.svg" alt="">Redweft</a>
 <nav>${latest ? `<a href="/docs/${latest}/">Documentation</a><a href="/#examples">Examples</a>` : ''}
@@ -53,6 +78,7 @@ function page(path, title, main) {
 }
 
 rmSync('dist', { recursive: true, force: true })
+cpSync(join(import.meta.dirname, 'public'), 'dist', { recursive: true })
 for (const file of ['style.css', 'mark.svg', 'weave.svg', '_headers']) write(file, readFileSync(join(import.meta.dirname, file)))
 const font = import.meta.dirname + '/node_modules/@fontsource-variable/inter/'
 write('inter.woff2', readFileSync(font + 'files/inter-latin-wght-normal.woff2'))

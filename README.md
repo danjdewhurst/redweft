@@ -4,7 +4,7 @@
 
 Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A developer or coding agent can inspect a route and send it a request from the terminal. Blood generates the router and its description from the same declaration.
 
-[Website](https://redweft.ddewhurst.com/) · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
+<https://redweft.ddewhurst.com/> · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
 > **Early development.** The quick start needs no account, model or running database. An optional local tracker keeps changes in SQLite. The API is experimental.
 

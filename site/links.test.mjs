@@ -43,3 +43,28 @@ test('publication time selects the default, including alphas and excluding draft
   ]), [next, release])
   assert.deepEqual(published([]), [])
 })
+
+test('canonical URLs and social cards use the public domain', () => {
+  const origin = 'https://redweft.ddewhurst.com'
+  for (const file of pages) {
+    const html = readFileSync('dist/' + file, 'utf8')
+    const url = origin + '/' + file.replace(/index\.html$/, '')
+    if (file !== '404.html') assert.ok(html.includes(`rel="canonical" href="${url}"`))
+    assert.ok(html.includes(`property="og:url" content="${url}"`))
+    assert.ok(html.includes('name="twitter:card" content="summary_large_image"'))
+    for (const key of ['og:image', 'twitter:image'])
+      assert.ok(html.includes(`"${key}" content="${origin}/social.png"`))
+  }
+})
+
+test('preview and app icons have the declared dimensions', () => {
+  function size(path) {
+    const png = readFileSync('dist' + path)
+    return png.readUInt32BE(16) + 'x' + png.readUInt32BE(20)
+  }
+  assert.equal(size('/social.png'), '1200x630')
+  assert.equal(size('/apple-touch-icon.png'), '180x180')
+  const { icons } = JSON.parse(readFileSync('dist/site.webmanifest'))
+  assert.ok(icons.some(icon => icon.purpose === 'maskable'))
+  for (const icon of icons) assert.equal(size(icon.src), icon.sizes)
+})

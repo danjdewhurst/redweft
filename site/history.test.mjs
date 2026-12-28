@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 test('withdrawing releases leaves only examples the remaining tag supports', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'redweft-'))
   t.after(() => rmSync(cwd, { force: true, recursive: true }))
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { cwd })
+  const env = { PATH: process.env.PATH, HOME: cwd, GIT_DIR: join(cwd, '.git'), GIT_WORK_TREE: cwd }
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { cwd, env })
   git('init', '-q')
   writeFileSync(join(cwd, 'README.md'), '## Quick start')
   git('add', 'README.md')
@@ -19,7 +20,6 @@ test('withdrawing releases leaves only examples the remaining tag supports', t =
   git('add', 'docs/actions.md')
   git('commit', '-qm', 'Add actions')
   git('tag', 'v0.1.0-alpha.7')
-  const env = { ...process.env, GIT_DIR: join(cwd, '.git') }
   for (const alpha of [7, 1, 0]) {
     const tag = 'v0.1.0-alpha.' + alpha
     const releases = alpha ? [{ tag_name: tag, published_at: '2026-12-27', assets: [] }] : []
