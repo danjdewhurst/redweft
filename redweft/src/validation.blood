@@ -12,13 +12,26 @@ pub fn invalid(field: str, message: str) -> http.Answered {
     http.Answered { answer: http.Response.json(400, problem) }
 }
 
+priv fn input_row(api: Api, id: str) -> Option<u64> {
+    // A single service can look up a field without compiling a router for each bad input.
+    if api.mounts.is_empty() {
+        for row in 0..api.contract.endpoints.len() {
+            if operation_id(api.contract.name, api.contract.endpoints[row]) == id { return .Some(row) }
+        }
+        return .None
+    }
+    let .Ok(routes) = try api.routes() else { return .None }
+    for row in 0..routes.len() {
+        if routes[row].id == id { return .Some(row) }
+    }
+    .None
+}
+
 /// Resolve a declared parameter to its wire name before returning a public error.
 pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> http.Answered {
-    for endpoint in api.contract.endpoints {
-        if operation_id(api, endpoint) == id {
-            for param in endpoint.params {
-                if param.name == parameter { return invalid(param.wire_name, message) }
-            }
+    if input_row(api, id) is .Some(row) {
+        for param in api.contract.endpoints[row].params {
+            if param.name == parameter { return invalid(param.wire_name, message) }
         }
     }
     http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the operation's input declaration.") }
