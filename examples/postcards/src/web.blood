@@ -1,0 +1,8 @@
+namespace postcards.web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, redweft.Diagnostic } {
+    let checks = postcards.api().body_checks()?
+    provide { std.sys.Host, postcards.Handlers, postcards.Postcards.Http.App, redweft.CheckedBodies(checks) } {
+        redweft.serve_local()?
+    }
+}

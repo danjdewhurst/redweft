@@ -42,7 +42,8 @@ class Page(HTMLParser):
             key, start = self.starts[tag].pop()
             self.contents[key] = self.text[start:]
             if tag == "textarea":
-                self.message = self.text[start:]
+                # Match the browser's handling of the first newline.
+                self.message = self.text[start:].removeprefix("\n")
 
 
 class PostcardsTest(ApplicationTest):
@@ -66,7 +67,7 @@ class PostcardsTest(ApplicationTest):
         recipient, message = self.form("to")
         problems = [{"code": "invalid_field", "field": field, "message": error}
                     for field, error in zip(("recipient", "message"), ERRORS)]
-        for name, note, invalid in [("  ", "  ", [0, 1]), (NAME, "  ", [1]), ("  ", MESSAGE, [0])]:
+        for name, note, invalid in [("  ", "  ", [0, 1]), (NAME, "  ", [1]), ("  ", "\n" + MESSAGE, [0])]:
             with self.subTest(invalid=invalid):
                 result = self.post("/api/preview", "json", {"recipient": name, "message": note}, 400)
                 self.assertEqual(result, {"problems": [problems[i] for i in invalid]})

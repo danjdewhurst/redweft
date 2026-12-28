@@ -1,0 +1,63 @@
+namespace postcards
+
+priv fn send(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    let checks = api().body_checks() ?? return http.Response.status(500)
+    provide { Handlers, Postcards.Http.App, redweft.CheckedBodies(checks) } {
+        http.call(method, target, headers, body)
+    }
+}
+
+priv fn request(method: http.Method, target: str) -> http.Response {
+    send(method, target, "", "")
+}
+
+priv fn compose_form(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let name = api().form_name("postcards.preview", "recipient_name") ?? return false
+    let target = Postcards.Http.Url {}.preview()
+    page.contains("action=\"$target\"") && page.contains("name=\"$name\"")
+}
+
+priv fn both_messages(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    page.contains("Enter a recipient.") && page.contains("Write a message.")
+}
+
+priv fn trimmed(reply: http.Response) -> bool {
+    let draft = std.json.decode_bytes<Draft>(reply.body.as_bytes()) ?? return false
+    draft.recipient_name == "Ada & Lin" && draft.message == "Wish you were here."
+}
+
+priv fn app() -> redweft.Cli {
+    let url = Postcards.Http.Url {}
+    let blank = Draft { recipient_name: " ", message: " " }
+    let draft = Draft { recipient_name: " Ada & Lin ", message: " Wish you were here. " }
+    redweft.Cli {
+        api: api(), fixture: .Some(request), body_fixture: .Some(send),
+        request_examples: [
+            redweft.ScenarioStep {
+                name: "compose", operation: "postcards.compose", target: url.compose(),
+                expectations: [redweft.Expectation { name: "form-target-and-key", check: compose_form }],
+            },
+            redweft.ScenarioStep {
+                name: "empty-form", operation: "postcards.preview", target: url.preview(),
+                expected_status: .Some(400),
+                expectations: [redweft.Expectation { name: "both-messages", check: both_messages }],
+            }.with_form(blank),
+            redweft.ScenarioStep {
+                name: "trimmed-json", operation: "postcards.check", target: url.check(),
+                expectations: [redweft.Expectation { name: "trimmed-fields", check: trimmed }],
+            }.with_json(draft),
+        ],
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } { app().run_in_project()? }
+}
+
+test "the postcard checks exercise every route with a response expectation" {
+    let cli = app()
+    assert cli.execute(["verify", "--all"]).exit == 0
+    assert cli.execute(["routes", "--unchecked"]).stdout == ""
+}
