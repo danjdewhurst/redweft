@@ -24,9 +24,9 @@ priv fn skip_space(s: str, mut i: u64) {
     while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
 }
 
-priv fn word(s: str, mut i: u64) -> str {
+priv fn word(s: str, mut i: u64, attribute: bool = false) -> str {
     let start = i
-    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 61 { i += 1 }
+    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 61 && (!attribute || s.byte(i) != 47) { i += 1 }
     s[start..i].clone()
 }
 
@@ -36,8 +36,8 @@ priv fn attributes(s: str, mut i: u64) -> Map<str, str> fails { Problem } {
     let attrs = Map.new<str, str>()
     skip_space(s, mut i)
     while i < s.len() {
-        let key = std.text.ascii_lower_str(word(s, mut i))
-        if key == "/" { break }
+        if s.byte(i) == 47 && i + 1 == s.len() { break }
+        let key = std.text.ascii_lower_str(word(s, mut i, true))
         if key.is_empty() || attrs.contains(key) {
             fail Problem { message: "Check for malformed or duplicate attributes." }
         }

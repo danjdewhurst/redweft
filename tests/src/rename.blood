@@ -1,16 +1,14 @@
 namespace integration.rename
 
 // This grader covers the single form in the pinned greeting template.
-priv fn element(page: str, tag: str) -> str fails { integration.Failure } {
+priv fn element(page: str, tag: str) -> Map<str, str> fails { integration.Failure } {
     let parts = page.split("<$tag ")
     integration.require(parts.len() == 2, "Expected one $tag element")?
-    parts[1].split(">")[0].clone()
+    integration.attributes(parts[1].split(">")[0])?
 }
 
-priv fn attr(tag: str, name: str) -> str fails { integration.Failure } {
-    let parts = " $tag".split(" $name=\"")
-    integration.require(parts.len() == 2, "Expected $name in the greeting template")?
-    html.decode_entities(parts[1].split("\"")[0])
+priv fn attr(tag: Map<str, str>, name: str) -> str fails { integration.Failure } {
+    tag.get(name) ?? fail integration.Failure { message: "Expected $name in the greeting template" }
 }
 
 priv fn heading(page: str) -> str fails { integration.Failure } {
@@ -51,13 +49,13 @@ priv fn grade(root: str, key: str)
     let card = page(root, "/")?
     let form = element(card, "form")?
     let action = attr(form, "action")?
-    assert action == "/" && std.text.ascii_lower_str(attr(form, "method") ?? "get") == "get"
+    assert action == "/" && std.text.ascii_lower_str(form.get("method") ?? "get") == "get"
     let input = element(card, "input")?
     assert card.split("<form ")[1].split("</form>")[0].contains("<input ")
-    let kind = std.text.ascii_lower_str(attr(input, "type") ?? "")
+    let kind = std.text.ascii_lower_str(input.get("type") ?? "")
     assert kind == "" || kind == "text"
     for name in ["readonly", "disabled", "hidden", "form"] {
-        assert !std.text.ascii_lower_str(" $input").contains(" $name")
+        assert !input.contains(name)
     }
     let id = attr(input, "id")?
     assert !id.is_empty() && attr(element(card, "label")?, "for")? == id

@@ -171,22 +171,24 @@ priv fn form_key(page: str, title: str = "", path: str = CREATE) -> str fails { 
     for part in page.split("<form ") {
         let form = part.split_once("</form>") ?? continue
         let attrs = form.before.split_once(">") ?? fail bad
-        if !attrs.before.contains("action=\"$path\"") { continue }
-        integration.require(attrs.before.contains("method=\"post\""), "Form method")?
+        let fields = integration.attributes(attrs.before)?
+        if (fields.get("action") ?? "") != path { continue }
+        integration.require((fields.get("method") ?? "") == "post", "Form method")?
         let inputs = attrs.after.split("<input ")
         integration.require(inputs.len() == 3, "Form control count")?
         let values = Map.new<str, str>()
         for i in 1..inputs.len() {
             let tag = (inputs[i].split_once(">") ?? fail bad).before
-            integration.require(!tag.contains(" disabled"), "Disabled input")?
-            let name = (tag.split_once("name=\"") ?? fail bad).after.split("\"")[0].clone()
-            let value = (tag.split_once("value=\"") ?? fail bad).after.split("\"")[0].clone()
+            let input = integration.attributes(tag)?
+            integration.require(!input.contains("disabled"), "Disabled input")?
+            let name = input.get("name") ?? fail bad
+            let value = input.get("value") ?? fail bad
             if name == "title" {
-                integration.require(tag.contains("type=\"text\"") && !tag.contains(" readonly"), "Editable title")?
+                integration.require((input.get("type") ?? "") == "text" && !input.contains("readonly"), "Editable title")?
             } else {
-                integration.require(name == key && tag.contains("type=\"hidden\""), "Hidden field")?
+                integration.require(name == key && (input.get("type") ?? "") == "hidden", "Hidden field")?
             }
-            values.insert(name, html.decode_entities(value))
+            values.insert(name, value)
         }
         integration.require((values.get("title") ?? fail bad) == title, "Title value")?
         found.push(values.get(key) ?? fail bad)

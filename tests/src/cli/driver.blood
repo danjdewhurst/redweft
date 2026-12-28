@@ -1,25 +1,22 @@
 namespace integration.cli
 
-// Keep stdin open until the application responds. A command that waits for
-// EOF instead of refusing input must fail within the read deadline.
-priv fn open_pipe(cmd: std.sys.Command, bytes: Vec<u8>, error: bool) -> std.sys.Output
-    needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+// Keep stdin open until the application exits. A command that waits for
+// EOF instead of refusing input must fail within the deadline.
+priv fn open_pipe(cmd: std.sys.Command, bytes: Vec<u8>) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError } {
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-    let data = std.bytes.Bytes.new()
     try {
         if !bytes.is_empty() { child.write_all(bytes)? }
-        if error { let _ = child.read_stderr_within(mut data, 3000000000)? }
-        else { let _ = child.read_stdout_within(mut data, 3000000000)? }
+        if child.wait_within(3000000000)?.is_none() {
+            fail std.sys.IoError { kind: .TimedOut, path: cmd.program.clone() }
+        }
     } catch {
         std.sys.IoError { kind, path } => {
             child.abort()
             fail std.sys.IoError { kind, path }
         },
     }
-    let result = child.close()?
-    if error { result.stderr = "${data.to_str()?}${result.stderr}" }
-    else { result.stdout = "${data.to_str()?}${result.stdout}" }
-    result
+    child.close()?
 }
 
 priv fn environment(root: str, locate: bool) -> Vec<str> needs { std.sys.Env } {
@@ -61,7 +58,7 @@ priv fn check(root: str, binary: str, args: Vec<str>, code: u8, expected: str,
     if mode == "directory" { cmd = process_test.wrap(cmd, .DirectoryInput)? }
     if mode == "terminal" { cmd = process_test.wrap(cmd, .TerminalInput)? }
     if mode == "compiler" { cmd.env = .Some(["HOME=$root", "PATH=$root", "APP_SETTING=private-setting"]) }
-    let reply = if mode == "pipe" { open_pipe(cmd, bytes, error)? } else { integration.input(cmd, bytes)? }
+    let reply = if mode == "pipe" { open_pipe(cmd, bytes)? } else { integration.input(cmd, bytes)? }
     let label = "$binary ${std.text.join(args, " ")}"
     integration.require(reply.status == (.Code { code }), "Unexpected exit for $label (expected $code)")?
     let actual = if error { reply.stderr.clone() } else { reply.stdout.clone() }

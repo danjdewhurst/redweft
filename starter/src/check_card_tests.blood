@@ -36,3 +36,11 @@ test "the original and recovery forms submit the current query key" {
         assert form.target("Ada & Lin") == "/?$key=Ada+%26+Lin"
     }
 }
+
+test "a self-closing slash does not hide boolean input attributes" {
+    let field = r#"<input id="name" name="guest""#
+    assert read_card(page("$field/>"))?.target("Ada") == "/?guest=Ada"
+    for flag in ["disabled", "readonly"] {
+        assert (try read_card(page("$field $flag/>"))).is_err()
+    }
+}
