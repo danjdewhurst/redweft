@@ -79,18 +79,52 @@ priv fn verified_lines(results: Vec<Verified>) -> str {
     std.text.join(lines, "\n")
 }
 
-priv fn verify(cli: Cli, selected: Vec<CheckedCall>, json: bool) -> Output {
+priv fn run_examples(cli: Cli, selected: Vec<CheckedCall>) -> Vec<Verified> fails { Mismatch } {
     let results: Vec<Verified> = []
     for step in selected {
         let item = cli.examples[step.index]
         let call = item.fixture
         let response = call(step.method, item.target)
-        let result = try {
-            assess(item.name, item.operation, step.expected, response, item.check, item.expectations)?
-        } catch {
-            error => return failed_check(error, json),
-        }
-        results.push(result)
+        results.push(assess(item.name, item.operation, step.expected, response, item.check, item.expectations)?)
+    }
+    results
+}
+
+priv fn verify(cli: Cli, selected: Vec<CheckedCall>, json: bool) -> Output {
+    let results = try { run_examples(cli, selected)? } catch {
+        error => return failed_check(error, json),
     }
     success(json, results, if json { "" } else { verified_lines(results) })
+}
+
+@derive(std.Json)
+priv struct Verification {
+    examples: Vec<Verified>,
+    scenarios: Vec<Sequence<Verified>>,
+}
+
+priv fn verify_all(cli: Cli, router: http.Router, rows: Map<str, CheckRoute>, selected: Vec<CheckedCall>, json: bool) -> Output {
+    // An invalid scenario must prevent even the first example from running.
+    let plans = try { checked_scenarios(cli, router, rows, .All)? } catch {
+        error => return failure(json, 1, "invalid_scenario", error.message),
+    }
+    if selected.is_empty() && plans.is_empty() {
+        return failure(json, 1, "no_checks", "Add an example or a scenario to Cli before running verify --all.")
+    }
+    let report = try {
+        let examples = run_examples(cli, selected)?
+        let scenarios: Vec<Sequence<Verified>> = []
+        for plan in plans { scenarios.push(run_scenario(cli, plan)?) }
+        Verification { examples, scenarios }
+    } catch {
+        error => return failed_check(error, json),
+    }
+    let sections: Vec<str> = []
+    if !json {
+        if !report.examples.is_empty() { sections.push("Examples\n${verified_lines(report.examples)}") }
+        for group in report.scenarios {
+            sections.push("Scenario ${group.name}\n${verified_lines(group.steps)}")
+        }
+    }
+    success(json, report, std.text.join(sections, "\n\n"))
 }
