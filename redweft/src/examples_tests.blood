@@ -172,6 +172,7 @@ test "verify stops at the first wrong status without checking a body or running 
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
     assert message.contains("same executable with `example read`") && human.stderr.contains(message)
     assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
+    assert !result.stdout.contains("expectation")
     assert !result.stdout.contains("offline") && !result.stdout.contains("/text")
 }
 
@@ -215,6 +216,7 @@ test "verify response hint uses the failing declaration without running later fi
     assert report.exit == 1 && report.stderr.is_empty()
     let error = std.json.Value.parse(report.stdout)?.get("error")?
     assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert !report.stdout.contains("expectation")
     assert error.get("next_args")? == std.json.Value.parse(r#"["example","read-2","--json"]"#)?
     let message = error.get("message")?.as_str() ?? fail std.NotFound {}
     assert message.contains("same executable with `example read-2`") && cli.execute(["verify"]).stderr.contains(message)
@@ -225,5 +227,95 @@ test "formatting a verify mismatch never reruns the suggested fixture" {
     for json in [true, false] {
         let output = mismatch(item, 200, 500, json)
         assert output.exit == 1 && !output.stdout.contains("private") && !output.stderr.contains("private")
+    }
+}
+
+priv fn private_reply(_method: http.Method, _target: str) -> http.Response {
+    http.Response.text(200, "private body").with_header("X-Sample", "private header")
+}
+
+priv fn has_sample(reply: http.Response) -> bool {
+    reply.headers.contains("private header") && reply.body is .Text("private body")
+}
+
+test "verify reports only the first failed expectation and keeps fixture data private" {
+    let cli = Cli {
+        api: sample([get("show", "/text")]),
+        examples: [
+            Example {
+                name: "read", operation: "tasks.show", target: "/text?sample=private", fixture: private_reply,
+                expectations: [
+                    Expectation { name: "sample", check: has_sample },
+                    Expectation { name: "body-2", check: reject_response },
+                    Expectation { name: "after", check: forbidden_check },
+                ],
+            },
+            unused_example("later", "tasks.show", "/text"),
+        ],
+    }
+    let human = cli.execute(["verify"])
+    assert human.exit == 1 && human.stdout.is_empty()
+    let report = cli.execute(["verify", "--json"])
+    assert report.exit == 1 && report.stderr.is_empty()
+    assert !report.stdout.contains("private") && !report.stdout.contains("/text")
+    let error = std.json.Value.parse(report.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert error.get("expectation")?.as_str() == .Some("body-2")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","read","--json"]"#)?
+    let message = error.get("message")?.as_str() ?? fail std.NotFound {}
+    assert message.contains("body-2")
+    assert human.stderr == "unexpected_response  $message"
+}
+
+test "expectation names are local to each example and both check styles report coverage" {
+    let item = Example {
+        name: "read", operation: "tasks.show", target: "/text", fixture: private_reply,
+        expectations: [Expectation { name: "read", check: has_sample }],
+    }
+    let cli = Cli {
+        api: sample([get("show", "/text")]),
+        examples: [
+            item.clone(),
+            Example { name: "again", ..item.clone() },
+            Example { name: "legacy", expectations: [], check: .Some(has_sample), ..item },
+        ],
+    }
+    let report = cli.execute(["verify", "--json"])
+    assert report.exit == 0 && report.stderr.is_empty()
+    let results = std.json.Value.parse(report.stdout)?.get("result")?
+    for i in 0..3 { assert results.at(i)?.get("response_checked")?.as_bool() == .Some(true) }
+}
+
+test "listing, example and a status mismatch skip named checks" {
+    let item = Example {
+        name: "read", operation: "tasks.show", target: "/text", fixture: response_fixture,
+        expectations: [Expectation { name: "body", check: forbidden_check }],
+    }
+    let cli = Cli { api: sample([get("show", "/text")]), examples: [item.clone()] }
+    assert cli.execute(["examples"]).stdout == "read  tasks.show\n"
+    assert cli.execute(["example", "read"]).stdout == "HTTP 500\noffline\n"
+    let plain = Cli { api: sample([get("show", "/text")]), examples: [Example { expectations: [], ..item }] }
+    let report = cli.execute(["verify", "--json"])
+    assert report.exit == 1 && report.stdout == plain.execute(["verify", "--json"]).stdout
+}
+
+test "invalid expectations in an unselected example block dispatch without echoing labels" {
+    let label = Expectation { name: "private", check: forbidden_check }
+    let item = unused_example("other", "notes.edit", "/notes/2")
+    let invalid: Vec<Example> = [
+        Example { expectations: [label.clone()], check: .Some(forbidden_check), ..item.clone() },
+        Example { expectations: [label.clone(), label.clone()], ..item.clone() },
+    ]
+    for name in ["", "-private", "private value", "privaté"] {
+        invalid.push(Example { expectations: [Expectation { name: name.clone(), check: forbidden_check }], ..item.clone() })
+    }
+    for bad in invalid {
+        let cli = Cli { api: notes(), examples: [unused_example("run", "notes.add", "/notes"), bad.clone()] }
+        let report = cli.execute(["verify", "--operation", "notes.add", "--json"])
+        assert report.exit == 1 && report.stderr.is_empty() && !report.stdout.contains("priv")
+        assert std.json.Value.parse(report.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+        assert report.stdout.contains("example 2")
+        assert cli.execute(["example", "run", "--json"]).stdout == report.stdout
+        assert cli.execute(["examples", "--operation", "notes.add", "--json"]).stdout == report.stdout
     }
 }

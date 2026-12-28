@@ -1,5 +1,10 @@
 namespace redweft
 
+pub struct Expectation {
+    pub name: str,
+    pub check: fn(http.Response) -> bool,
+}
+
 /// A local request with synthetic inputs supplied by its own fixture.
 pub struct Example {
     pub name: str,
@@ -10,6 +15,8 @@ pub struct Example {
     pub expected_status: Option<u16> = .None,
     /// Optional application check, called by verify only after the status matches.
     pub check: Option<fn(http.Response) -> bool> = .None,
+    /// Alternative to check. Verify stops at the first failed expectation.
+    pub expectations: Vec<Expectation> = [],
 }
 
 @derive(std.Json)
@@ -141,6 +148,10 @@ priv fn reply(verb: http.Method, response: http.Response, json: bool) -> Output 
     success(json, reply, "HTTP ${response.status}\n$text")
 }
 
+priv fn register_name(mut names: Set<str>, name: str) -> bool {
+    valid_name(name) && !name.starts_with("-") && names.insert(name.clone())
+}
+
 priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let rows = Map.new<str, u64>()
     for row in 0..routes.len() { rows.insert(routes[row].id.clone(), row) }
@@ -151,8 +162,17 @@ priv fn examples(cli: Cli, router: http.Router, routes: Vec<Operation>, words: V
     for i in 0..cli.examples.len() {
         let item = cli.examples[i]
         let position = i + 1
-        if !valid_name(item.name) || item.name.starts_with("-") || !names.insert(item.name.clone()) {
+        if !register_name(mut names, item.name) {
             return failure(json, 1, "invalid_example", "Check the name and uniqueness of example $position.")
+        }
+        if item.check is .Some && !item.expectations.is_empty() {
+            return failure(json, 1, "invalid_example", "Use either check or expectations for example $position.")
+        }
+        let labels = Set.new<str>()
+        for expectation in item.expectations {
+            if !register_name(mut labels, expectation.name) {
+                return failure(json, 1, "invalid_example", "Check the names and uniqueness of expectations for example $position.")
+            }
         }
         let row = rows.get_cloned(item.operation) ??
             return failure(json, 1, "invalid_example", "Use the same executable with `routes` to check the operation ID of example $position.")

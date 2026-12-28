@@ -225,7 +225,7 @@ The first command emits one document.
 {"version":1,"result":[{"name":"closed-only","operation":"issues.list","status":200,"response_checked":true}]}
 ```
 
-By default, `verify` checks the operation's declared success status. Without a `check` callback it reports `status only` and sets `response_checked` to false. It does not parse the body. The [tracker](../examples/tracker/src/main.blood) supplies a callback to check the filtered list.
+By default, `verify` checks the operation's declared success status. With no response checks it reports `status only` and sets `response_checked` to false. To check a value, supply a callback. For example, this one checks the filtered list in a single pass.
 
 ```blood
 priv fn closed_only(reply: http.Response) -> bool {
@@ -247,7 +247,52 @@ For a negative example, set `expected_status: .Some(400)`. Use a status from 100
 
 A check sees the response. For a write, test the resulting state separately. The [tracker storage tests](../examples/tracker/src/sqlite_tests.blood) check saved rows after an interruption and retry.
 
-By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Suppose the filter starts returning both issues. The error identifies `closed-only`, gives code `unexpected_response` and reports HTTP 200. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
+By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies.
+
+### Name the check that failed
+
+The [tracker](../examples/tracker/src/main.blood) distinguishes two failures that both return HTTP 200. If the filter includes an open issue, `only-closed-issues` fails. If it returns an empty list, `issue-2-only` fails.
+
+Use this checkout for named expectations. With alpha.11 through alpha.15, use the single `check` above. To report separate failures, split the check into two functions.
+
+```blood
+priv fn only_closed_issues(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.all { issue => issue.state == "closed" }
+}
+
+priv fn issue_two_only(reply: http.Response) -> bool {
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    rows.len() == 1 && rows[0].id == 2
+}
+```
+
+Replace the previous entry in `Cli.examples` with this one.
+
+```blood
+redweft.Example {
+    name: "closed-only", operation: "issues.list",
+    target: Issues.Http.Url {}.list(.Some("closed")), fixture: request,
+    expectations: [
+        redweft.Expectation { name: "only-closed-issues", check: only_closed_issues },
+        redweft.Expectation { name: "issue-2-only", check: issue_two_only },
+    ],
+}
+```
+
+`verify` calls the fixture once. If the status matches, it runs the checks in order on that response. Each callback here decodes the list. Use one `check` when you only need a pass or fail result and want to decode once.
+
+Give each check a stable name using the [example name rules](#run-a-named-example). Names must be unique within an example. They can appear in logs, so keep submitted values out of them. Supplying both `check` and a nonempty `expectations` list gives `invalid_example` before any fixture runs.
+
+For the broken filter that returns both issues, `./build/redweft verify closed-only --json` exits 1. Read these fields from the first failure. No later checks run.
+
+| Field | Value |
+| --- | --- |
+| `error.code` | `unexpected_response` |
+| `error.name` | `closed-only` |
+| `error.expectation` | `only-closed-issues` |
+| `error.status` | `200` |
+| `error.next_args` | `["example","closed-only","--json"]` |
 
 ### Check one operation
 
@@ -295,7 +340,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
-For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Successful entries before a failure are omitted.
+For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. Successful entries before a failure are omitted.
 
 The raw request `./build/redweft request GET '/issues?state=pending' --json` exits 0.
 
