@@ -14,7 +14,7 @@ dir=$(mktemp -d)
 ./build/tracker serve "$dir/issues.sqlite" editor
 ```
 
-The last command prints a loopback URL with a free port. Leave the terminal open. Press Ctrl+C to stop the process. To restart, repeat only the last command. Use `reader` in place of `editor` to deny writes.
+The last command starts the [local server](cli.md#serve-the-same-routes-locally) and prints a loopback URL with a free port. Leave the terminal open. Press Ctrl+C to stop the process. To restart, repeat only the last command. Use `reader` in place of `editor` to deny writes.
 
 **Use a trusted machine and private test data.** The role applies to every client of the process. Any local program can send requests with that role. The tracker has no login, per-user identity or TLS. Keep it on loopback and do not forward its port.
 
@@ -37,7 +37,7 @@ curl "$origin/issues?state=closed"
 
 If you closed issue 1 in the browser, the first request returns `[]` and the close returns `{"id":1,"changed":false}`. With a freshly seeded database, the first request lists issue 1 and the close returns `{"id":1,"changed":true}`. In both cases the final request lists both closed issues. Use a positive decimal ID without leading zeroes.
 
-The [local HTTP layer](../examples/tracker/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
+The [local HTTP layer](../redweft/src/local.blood) checks the exact host and port. Writes also require a matching `Origin`. Both [operations](../examples/tracker/src/issues.blood) check the role, including when called directly.
 
 | Status | Meaning |
 | --- | --- |

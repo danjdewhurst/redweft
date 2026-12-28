@@ -1,0 +1,50 @@
+namespace redweft
+
+@derive(http.Api)
+priv service LocalSample {
+    @http.get(path: "/message")
+    fn read() -> http.Response
+
+    @http.post(path: "/message")
+    fn change() -> str
+}
+
+priv layer LocalHandlers: LocalSample {
+    fn read() -> http.Response {
+        http.Response.text(200, "Hello").with_header("Cache-Control", "max-age=3600")
+    }
+    fn change() -> str { "Changed" }
+}
+
+test "local serving uses the supplied app and disables caching" {
+    provide { LocalHandlers, LocalSample.Http.App, LocalOnly("127.0.0.1:8000") } {
+        let headers = "Host: 127.0.0.1:8000"
+        let reply = http.call(.Get, "/message", headers)
+        assert reply.status == 200
+        assert reply.header("Cache-Control") == .Some("no-store")
+        assert std.text.from_utf8_slice(reply.body.as_bytes())? == "Hello"
+        assert http.call(.Head, "/message", headers).status == 200
+        assert http.call(.Get, "/missing", headers).status == 404
+        assert http.call(.Get, "/message", "Host: 127.0.0.1:9000").status == 403
+        assert http.call(.Get, "/message").status == 403
+    }
+}
+
+test "local writes require the origin of this listener" {
+    provide { LocalHandlers, LocalSample.Http.App, LocalOnly("127.0.0.1:8000") } {
+        let host = "Host: 127.0.0.1:8000"
+        let allowed = "$host\r\nOrigin: http://127.0.0.1:8000"
+        let wrong = "$host\r\nOrigin: http://127.0.0.1:9000"
+        let writes: Vec<http.Method> = [.Post, .Put, .Patch, .Delete]
+        for method in writes {
+            let refused = http.call(method, "/message", host)
+            assert refused.status == 403
+            assert refused.header("Cache-Control") == .Some("no-store")
+            assert http.call(method, "/message", wrong).status == 403
+        }
+        let reply = http.call(.Post, "/message", allowed)
+        assert reply.status == 200
+        assert std.text.from_utf8_slice(reply.body.as_bytes())? == "Changed"
+        assert http.call(.Delete, "/message", allowed).status == 405
+    }
+}
