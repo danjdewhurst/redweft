@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 -24 48 48">
+  <g transform="rotate(45)" fill="none" stroke-width="7">
+    <path d="M-6 -18V18M6 -18V18" stroke="#fc4664"/>
+    <path d="M-18 -6H18M-18 6H18" stroke="#ffa487"/>
+    <path d="M-6 -10V-2M6 2V10" stroke="#fc4664"/>
+  </g>
+</svg>
