@@ -132,7 +132,7 @@ h3 {
   gap: 4vw;
   color: #bec4d6;
 }
-@media (801px <= width < 1120px) {
+@media (800px < width < 1120px) {
   .examples:has(> a:nth-child(4)) {
     grid-auto-flow: row;
     grid-template-columns: 1fr 1fr;

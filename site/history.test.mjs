@@ -20,12 +20,17 @@ test('withdrawing releases leaves only examples the remaining tag supports', t =
   git('add', 'docs/actions.md')
   git('commit', '-qm', 'Add actions')
   git('tag', 'v0.1.0-alpha.7')
+  mkdirSync(join(cwd, 'starter'))
+  writeFileSync(join(cwd, 'starter/README.md'), '# A greeting card in Blood')
+  git('add', 'starter/README.md')
+  git('commit', '-qm', 'Add the starter')
+  git('tag', 'v0.1.0-alpha.16')
   mkdirSync(join(cwd, 'examples/postcards'), { recursive: true })
   writeFileSync(join(cwd, 'examples/postcards/README.md'), '# Postcards\n\n[Start](../../README.md#quick-start)')
   git('add', 'examples/postcards/README.md')
   git('commit', '-qm', 'Add Postcards')
   git('tag', 'v0.1.0-alpha.26')
-  for (const alpha of [26, 7, 1, 0]) {
+  for (const alpha of [26, 16, 7, 1, 0]) {
     const tag = 'v0.1.0-alpha.' + alpha
     const releases = alpha ? [{ tag_name: tag, published_at: '2026-12-27', assets: [] }] : []
     writeFileSync(join(cwd, 'fixture.json'), JSON.stringify(releases))
@@ -43,7 +48,7 @@ test('withdrawing releases leaves only examples the remaining tag supports', t =
         assert.ok(guide.includes(`href="${prefix}#quick-start"`))
       }
     }
-    assert.ok(!home.includes('Build a greeting card'))
+    assert.equal(home.includes('Build a greeting card'), alpha >= 16)
     assert.equal(home.includes('Filter issues'), alpha !== 0)
     assert.equal(home.includes('Source ZIP'), alpha !== 0)
     if (!alpha) assert.match(home, /No releases/)
