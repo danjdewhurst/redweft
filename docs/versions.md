@@ -35,6 +35,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [POST form fields](cli.md#inspect-a-post-form) | alpha.10 |
 | [Verify an example’s response](cli.md#verify-examples) | alpha.11 |
 | [Check one operation](cli.md#check-one-operation) and [follow a command error](cli.md#follow-a-command-error) | alpha.12 |
+| [Use a path ID with a JSON body and decode the record in MCP](actions.md#edit-a-record-by-id) | alpha.13 |
 
 ## Upgrade a standalone application
 
@@ -77,4 +78,4 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.12 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.13 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

@@ -128,7 +128,7 @@ A missing operation, mismatched parameter or duplicate binding returns `invalid_
 
 ### Edit a record by ID
 
-Add this operation to `Notes` and grant `notes.edit` to an editor. Use both packages from this checkout. Packages through alpha.12 require the JSON record to be the only input.
+Use alpha.13 or later for both `redweft` and `redweft.mcp`. Add this operation to `Notes` and grant `notes.edit` to an editor. Generate `json_bodies()` from the same service so the adapter can check the full signature.
 
 ```blood
 @http.post(path: "/notes/{id}", public: true)
@@ -151,7 +151,9 @@ if invocation.action.id == "notes.edit" {
 }
 ```
 
-`decode_body` uses only the declared JSON fields. Decoding the whole call as `Draft` would fail because `id` is an extra field. A missing body or a record that fails decoding returns `invalid_arguments`. Check permission and validate both the ID and the record inside the operation.
+`decode_body` uses only the declared JSON fields. Decoding the whole call as `Draft` would fail because `id` is an extra field. A missing body or a record that fails decoding returns `invalid_arguments`.
+
+Check permission and validate both the ID and the record inside the operation. The HTTP body limit applies only to HTTP requests. Enforce any length limit that both clients must respect in the shared operation.
 
 ## Supported shape
 
