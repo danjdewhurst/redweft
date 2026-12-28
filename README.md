@@ -39,12 +39,13 @@ Now run `./build/redweft scenario close-retry --step retry`. This [replays both 
 
 Run `./build/redweft verify --all` to [check six examples and three scenarios](docs/cli.md#run-all-checks). You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
-After changing the list handler, rebuild the executable. Then [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios). An old executable can still pass with the previous code.
+After editing the list handler, use `blood run` to build the current source and [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios) in one command.
 
 ```sh
-blood build tracker.main --frozen -o ./build/redweft
-./build/redweft verify --all --operation issues.list
+blood run --dev --frozen tracker.main -- verify --all --operation issues.list
 ```
+
+This leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
 To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter includes a greeting card, an HTML form and a plain-text view. The same routes work from the terminal.
 
