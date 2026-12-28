@@ -557,6 +557,27 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.invoke("verify", "--all").stdout, human)
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_verify_all_selects_whole_scenarios_by_operation(self):
+        for operation, names in (
+            ("issues.submit", ["create-retry"]),
+            ("issues.list", ["close-retry", "create-retry"]),
+            ("issues.edit", []),
+        ):
+            with self.subTest(operation=operation):
+                args = ("verify", "--operation", operation)
+                expected = {
+                    "examples": self.document(*args),
+                    "scenarios": [self.document("verify", "--scenario", name) for name in names],
+                }
+                self.assertEqual(self.document(*args, "--all"), expected)
+                result = self.invoke("verify", "--all", "--operation", "--json", operation)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(json.loads(result.stdout), {"version": 1, "result": expected})
+                human = "Examples\n" + self.invoke(*args).stdout
+                for name in names:
+                    human += "\nScenario " + self.invoke("verify", "--scenario", name).stdout
+                self.assertEqual(self.invoke(*args, "--all").stdout, human)
+
     def test_replay_one_scenario_step(self):
         self.assertIn("scenario NAME --step STEP [--json]", self.invoke("--help").stdout)
         args = ("scenario", "close-retry", "--step")
@@ -587,6 +608,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(self.document("verify", "submit-issue")[0]["status"], 303)
         error = self.document("verify", "--scenario", "create-retry", exit_code=1)
         self.assertEqual(self.document("verify", "--all", exit_code=1), error)
+        self.assertEqual(self.document("verify", "--all", "--operation", "issues.submit", exit_code=1), error)
+        self.document("verify", "--all", "--operation", "issues.close")
         self.assertEqual(error["code"], "unexpected_response")
         self.assertEqual((error["scenario"], error["name"], error["operation"]),
                          ("create-retry", "read", "issues.list"))
@@ -670,6 +693,8 @@ priv struct GenericDraft<Tag> { pub title: str, }
         missing = self.document("verify", "--operation", "issues.board", exit_code=1)
         self.assertEqual(missing["code"], "no_examples")
         self.assertNotIn("next_args", missing)
+        missing = self.document("verify", "--all", "--operation", "issues.board", exit_code=1)
+        self.assertEqual(missing["code"], "no_checks")
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
     def test_verify_rejects_wrong_closed_issues_at_expected_status(self):
@@ -767,6 +792,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             (("scenarios", "--operation", "absent"), "unknown_operation", "routes"),
             (("examples", "--operation", "absent"), "unknown_operation", "routes"),
             (("verify", "--operation", "absent"), "unknown_operation", "routes"),
+            (("verify", "--all", "--operation", "absent"), "unknown_operation", "routes"),
             (("match", "GET", "/absent?state=closed"), "unknown_route", "routes"),
             (("example", "absent"), "unknown_example", "examples"),
             (("verify", "absent"), "unknown_example", "examples"),
@@ -796,6 +822,10 @@ priv struct GenericDraft<Tag> { pub title: str, }
             (("verify", "--operation", "--all"), "usage"),
             (("verify", "--scenario", "--all"), "usage"),
             (("verify", "--all", "--all"), "usage"),
+            (("verify", "--all", "--operation"), "usage"),
+            (("verify", "--all", "--operation", "issues.list", "--all"), "usage"),
+            (("verify", "--all", "--operation", "issues.list", "--json"), "usage"),
+            (("verify", "--operation", "issues.list", "--all", "closed-only"), "usage"),
             (("verify", "--operation"), "usage"),
             (("examples", "--operation"), "usage"),
             (("scenarios", "--operation"), "usage"),
