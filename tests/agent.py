@@ -113,8 +113,15 @@ class AgentTest(TrackerFixture):
         self.assertIs(result.get("isError", False), error)
         item, = result["content"]
         self.assertEqual(item["type"], "text")
-        self.assertEqual(json.loads(item["text"]), result["structuredContent"])
-        return result["structuredContent"]
+        content = result["structuredContent"]
+        self.assertEqual(json.loads(item["text"]), content)
+        if error:
+            self.assertIsInstance(content["code"], str)
+            self.assertIsInstance(content["message"], str)
+            self.assertLessEqual(set(content), {"code", "message", "field"})
+            if "field" in content:
+                self.assertIsInstance(content["field"], str)
+        return content
 
     def test_usage(self):
         for args in [(), ("memory",), ("unknown", "reader"), ("memory", "admin"),
