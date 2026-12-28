@@ -1,0 +1,117 @@
+namespace redweft
+
+/// Describe plain JSON success records on public GET and POST operations.
+/// Pair the generated list with the same service's contract when building a catalog.
+@deriver(
+    derive_replies,
+    attr_owner: std.Json,
+    outputs: ["fn {T}.json_responses"],
+    uses: [http.get, http.post, std.Vec, JsonResponse, std.JsonSchema],
+)
+pub trait JsonResponses {}
+
+/// Local binding from Service.json_responses(). Only the schema is public in OpenAPI.
+pub struct JsonResponse {
+    pub operation: str,
+    pub record: str,
+    pub schema: std.json.Value,
+}
+
+// Keep schema publication conservative. The encoder and the schema must agree on
+// required members. A custom implementation of either trait is the app's responsibility.
+priv fn response_record(s: std.meta.Schema, def: std.meta.Def) -> bool {
+    let model = std.meta.def_info(s, def)
+    let .Struct { fields, .. } = model.shape else { return false }
+    if fields.is_empty() || model.path == "http.Response" || !model.type_args.is_empty() ||
+        (std.meta.def_attrs(s, def).any { a => a.key != "deny_unknown_fields" }) { return false }
+    for f in fields {
+        if f.private || !(f.default is .Required) || f.refined is .Some ||
+            (f.attrs.any { a => a.key != "rename" }) { return false }
+        match std.meta.ty_node(s, f.ty) {
+            .Str => {},
+            .Bool => {},
+            .Scalar { kind: .I64 } => {},
+            _ => return false,
+        }
+    }
+    true
+}
+
+priv fn success_body(status: i64) -> bool {
+    status >= 200 && status < 300 && status != 204 && status != 205
+}
+
+priv fn replies_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let .Service { ops, .. } = info.shape else {
+        fail std.meta.Refused { field: "", reason: "Apply JsonResponses to an HTTP service." }
+    }
+    let read = std.meta.declared_use(s, "http.get")?
+    let write = std.meta.declared_use(s, "http.post")?
+    let reply = std.meta.declared_use(s, "redweft.JsonResponse")?
+    let list = std.meta.declared_use(s, "std.Vec")?
+    let shape = std.meta.declared_use(s, "std.JsonSchema")?
+    let b = std.meta.builder(s)
+    let item = std.meta.named_ty(mut b, reply)
+    let result = std.meta.push_ty(mut b, .Named { def: list, args: [item] })
+    let entries: Vec<std.meta.ListItem> = []
+    for op in ops {
+        for a in op.attrs {
+            if a.by.id != read.id && a.by.id != write.id { continue }
+            if !std.meta.attr_bool(a.args, "public")? { continue }
+            if (std.meta.attr_variant(a.args, "kind")? ?? "Reply") != "Reply" { continue }
+            if !success_body(std.meta.attr_int(a.args, "status", 200)?) { continue }
+            let ty = op.sig.return_type
+            let inner = std.meta.instance_item(s, ty, "std.Vec")
+            let .Named { def, args } = std.meta.ty_node(s, inner ?? ty) else { continue }
+            if !args.is_empty() || !response_record(s, def) { continue }
+            let model = std.meta.def_info(s, def)
+            let key = std.meta.str_lit(mut b, "${std.text.ascii_lower_str(info.name)}.${op.sig.name}")
+            let name = std.meta.str_lit(mut b, if inner is .Some { "Vec<${model.name}>" } else { model.name.clone() })
+            let schema = std.meta.trait_call_typed(mut b, shape, "json_schema", [ty], [])
+            let value = std.meta.push_expr(mut b, .StructInit { ty: reply, type_args: [], fields: [
+                std.meta.FieldInit { name: "operation", value: key },
+                std.meta.FieldInit { name: "record", value: name },
+                std.meta.FieldInit { name: "schema", value: schema },
+            ] })
+            entries.push(.Value { expr: value })
+        }
+    }
+    let values = std.meta.push_expr(mut b, .List { items: entries, clause: .None })
+    let items: Vec<std.meta.Item> = [
+        .Fn {
+            name: "${info.name}.json_responses", params: [], return_type: result,
+            needs: [], overflow: .Default, body: values,
+        },
+    ]
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
+}
+
+pub fn derive_replies(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { replies_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
+
+priv fn invalid_response(id: str) -> Diagnostic {
+    Diagnostic {
+        code: "invalid_json_response",
+        message: "Check the JSON response binding for $id against the public operation and its return type.",
+    }
+}
+
+priv fn response_rows(api: Api, table: RouteTable, replies: Vec<JsonResponse>) -> Map<u64, u64> fails { Diagnostic } {
+    let rows = Map.new<u64, u64>()
+    for i in 0..replies.len() {
+        let reply = replies[i]
+        let row = table.rows.get_cloned(reply.operation) ?? fail invalid_response(reply.operation)
+        let endpoint = api.contract.endpoints[row]
+        if rows.contains(row) || table.owners.contains(row) || !endpoint.is_public ||
+            (endpoint.method != .Get && endpoint.method != .Post) || endpoint.route_kind != .Reply ||
+            !success_body(endpoint.status.to_i64()) || reply.record != endpoint.response_type {
+            fail invalid_response(reply.operation)
+        }
+        rows.insert(row, i)
+    }
+    rows
+}

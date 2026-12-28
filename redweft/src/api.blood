@@ -104,11 +104,12 @@ priv fn conflict(api: Api, error: http.RouteConflict) -> Diagnostic {
     Diagnostic { code: "invalid_route", message: "Check the route declarations in ${api.handler}. $error" }
 }
 
-// Both indexes use the same contract rows as the operation descriptions.
+// The indexes use the same contract rows as the operation descriptions.
 priv struct RouteTable {
     router: http.Router,
     operations: Vec<Operation>,
     rows: Map<str, u64>,
+    owners: Map<u64, u64>,
 }
 
 priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
@@ -160,7 +161,7 @@ priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
         if owners.contains(row) { fail invalid_body(body.operation, body.parameter, "form") }
         bind_body(api.contract.endpoints[row], mut routes[row], .Form, body.parameter, body.record, body.fields)?
     }
-    RouteTable { router, operations: routes, rows: ids }
+    RouteTable { router, operations: routes, rows: ids, owners }
 }
 
 /// Validates route patterns and produces operations in Blood declaration order.

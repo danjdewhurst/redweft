@@ -8,6 +8,8 @@ pub struct Action {
     pub path: str,
     pub status: u16,
     pub arguments: Vec<Argument>,
+    /// Optional JSON success schema for OpenAPI. It never changes tool inputs.
+    pub response_schema: Option<std.json.Value> = .None,
 }
 
 /// Unsigned IDs use decimal strings to preserve all 64 bits. Boolean inputs use JSON booleans.
@@ -146,8 +148,10 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
 
 /// Each grant must match one explicitly public route. Ordering follows the service declaration.
 /// A catalog describes what a client may discover. Operations must still authorize every call.
-pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
+/// Pass Service.json_responses() to include opt-in response schemas in OpenAPI.
+pub fn Api.catalog(api: Api, grants: Vec<str>, json_responses: Vec<JsonResponse> = []) -> Catalog fails { Diagnostic } {
     let table = validated_routes(api)?
+    let replies = response_rows(api, table, json_responses)?
     let remaining = Set.new<str>()
     for id in grants { let _ = remaining.insert(id.clone()) }
     let bodies = Map.new<str, u64>()
@@ -171,7 +175,11 @@ pub fn Api.catalog(api: Api, grants: Vec<str>) -> Catalog fails { Diagnostic } {
                     fail Diagnostic { code: "unsupported_input", message: "Use a JSON body alone or with one path parameter for ${op.id}." }
                 }
             }
-            actions.push(action(op, endpoint, table.router, index)?)
+            let published = action(op, endpoint, table.router, index)?
+            if replies.get_cloned(index) is .Some(i) {
+                published.response_schema = .Some(json_responses[i].schema.clone())
+            }
+            actions.push(move published)
         }
     }
     for id in grants {

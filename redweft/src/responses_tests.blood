@@ -1,0 +1,141 @@
+namespace redweft
+
+@derive(std.Json, std.JsonSchema)
+priv struct Parcel {
+    @std.Json(rename: "tracking-code")
+    pub code: str,
+    pub pieces: i64,
+    pub sent: bool,
+}
+
+@derive(std.Json, std.JsonSchema)
+priv struct Dispatch { pub reference: str }
+
+@derive(Copy, std.Json)
+priv struct Estimate { pub days: Option<i64> }
+
+@derive(http.Api, JsonResponses)
+priv service Parcels {
+    @http.get(path: "/parcels", public: true)
+    fn list() -> Vec<Parcel>
+
+    @http.post(path: "/send", status: 201, public: true)
+    fn send() -> Dispatch
+
+    @http.get(path: "/private")
+    fn internal() -> Parcel
+
+    @http.get(path: "/label", public: true)
+    fn label() -> str
+
+    @http.get(path: "/page", public: true)
+    fn page() -> http.Response
+
+    @http.get(path: "/eta", public: true)
+    fn eta() -> Estimate
+
+    @http.get(path: "/missing", status: 404, public: true)
+    fn missing() -> Parcel
+}
+
+priv layer Depot: Parcels {
+    fn list() -> Vec<Parcel> { [Parcel { code: "AB", pieces: 2, sent: true }] }
+    fn send() -> Dispatch { Dispatch { reference: "R" } }
+    fn internal() -> Parcel { Parcel { code: "CD", pieces: 1, sent: false } }
+    fn label() -> str { "label" }
+    fn page() -> http.Response { http.Response.status(204) }
+    fn eta() -> Estimate { Estimate { days: .None } }
+    fn missing() -> Parcel { Parcel { code: "", pieces: 0, sent: false } }
+}
+
+priv fn parcel_api() -> Api {
+    Api { contract: Parcels.Http.contract(), handler: "test.Depot" }
+}
+
+test "JSON responses use the wire names and match the actual status and body" {
+    let replies = Parcels.json_responses()
+    assert replies.len() == 2
+    assert replies[0].operation == "parcels.list" && replies[0].record == "Vec<Parcel>"
+    assert replies[1].operation == "parcels.send" && replies[1].record == "Dispatch"
+    let visible = parcel_api().catalog(["parcels.list", "parcels.send"], replies)?
+    let paths = visible.openapi("Delivery", "1").get("paths")?
+    let get = paths.get("/parcels")?.get("get")?.get("responses")?.get("200")?
+    let schema = get.get("content")?.get("application/json")?.get("schema")?
+    assert schema == std.JsonSchema.json_schema<Vec<Parcel>>()
+    let item = schema.get("items")?
+    assert std.json.encode(item.get("required")?) == r#"["tracking-code","pieces","sent"]"#
+    assert (try item.get("properties")?.get("code")) is .Err
+    let post = paths.get("/send")?.get("post")?.get("responses")?.get("201")?
+    assert post.get("content")?.get("application/json")?.get("schema")? == std.JsonSchema.json_schema<Dispatch>()
+    provide { Depot, Parcels.Http.App } {
+        let read = http.call(.Get, "/parcels")
+        assert read.status == 200
+        assert std.json.Value.parse_bytes(read.body.as_bytes())? ==
+            std.json.Value.parse(r#"[{"tracking-code":"AB","pieces":2,"sent":true}]"#)?
+        let sent = http.call(.Post, "/send")
+        assert sent.status == 201
+        assert std.json.Value.parse_bytes(sent.body.as_bytes())? == std.json.Value.parse(r#"{"reference":"R"}"#)?
+    }
+}
+
+test "JSON responses require a grant and opt in and leave other replies alone" {
+    let api = parcel_api()
+    let before = api.catalog(["parcels.list"])?
+    assert !std.json.encode(before.openapi("Delivery", "1")).contains("content")
+    let replies = Parcels.json_responses()
+    let read = api.catalog(["parcels.list"], replies)?
+    assert read.actions[0].input_schema() == before.actions[0].input_schema()
+    let body = std.json.encode(read.openapi("Delivery", "1"))
+    assert body.contains("tracking-code")
+    for hidden in ["reference", "Dispatch", "Parcel", "Depot", "/send", "/private"] {
+        assert !body.contains(hidden)
+    }
+    assert api.catalog([], replies)?.actions.is_empty()
+    assert (try api.catalog(["parcels.internal"], replies)) is .Err
+    let other = api.catalog(["parcels.page", "parcels.label", "parcels.eta", "parcels.missing"], replies)?
+    assert other.actions.len() == 4
+    assert !std.json.encode(other.openapi("Delivery", "1")).contains("content")
+}
+
+test "JSON responses reject stale duplicate and mismatched bindings even without grants" {
+    let api = parcel_api()
+    let first = Parcels.json_responses()[0]
+    for id in ["parcels.gone", "parcels.internal", "parcels.send", "parcels.missing"] {
+        let bad = JsonResponse { operation: id.clone(), ..first.clone() }
+        let .Err(err) = try api.catalog([], [bad]) else { fail std.NotFound {} }
+        assert err.code == "invalid_json_response" && err.message.contains(id)
+    }
+    let .Err(dupe) = try api.catalog([], [first.clone(), first.clone()]) else { fail std.NotFound {} }
+    assert dupe.code == "invalid_json_response"
+    let mounted = library([books(), music("q")])
+    let bad = JsonResponse { operation: "books.list", record: "", ..first.clone() }
+    assert (try mounted.catalog(["books.list"], [bad])) is .Err
+}
+
+@derive(http.Api, JsonResponses)
+priv service Consignments {
+    @http.get(path: "/all", kind: .Reply, public: true)
+    fn all() -> Parcel
+
+    @http.get(path: "/changes", kind: .Sse, public: true)
+    fn changes() -> Parcel
+
+    @http.get(path: "/connect", kind: .Upgrade, public: true)
+    fn connect() -> Parcel
+}
+
+test "JSON responses leave ungranted streams and upgrades out of a mixed catalog" {
+    let api = Api { contract: Consignments.Http.contract(), handler: "test.Mixed" }
+    let replies = Consignments.json_responses()
+    assert api.catalog([], replies)?.actions.is_empty()
+    assert replies.len() == 1
+    let grants = api.catalog(["consignments.all"], replies)?
+    assert grants.actions[0].response_schema == .Some(std.JsonSchema.json_schema<Parcel>())
+    for id in ["consignments.changes", "consignments.connect"] {
+        let .Err(unsupported) = try api.catalog([id.clone()], replies) else { fail std.NotFound {} }
+        assert unsupported.code == "unsupported_action"
+        let invalid = JsonResponse { operation: id.clone(), ..replies[0].clone() }
+        let .Err(binding) = try api.catalog([], [invalid]) else { fail std.NotFound {} }
+        assert binding.code == "invalid_json_response"
+    }
+}

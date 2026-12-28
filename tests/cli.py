@@ -465,13 +465,28 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(op["parameters"], [
             {"in": "query", "name": "state", "required": False, "schema": {"type": "string"}},
         ])
-        self.assertIn("200", op["responses"])
+
+        def response_schema(operation, status=200):
+            response = operation["responses"][str(status)]
+            self.assertEqual(response["description"], f"HTTP {status}")
+            return response["content"]["application/json"]["schema"]
+
+        integer = {"type": "integer"}
+        text = {"type": "string"}
+        self.assertEqual(response_schema(op), {
+            "type": "array", "items": {
+                "type": "object", "required": ["id", "title", "state"],
+                "properties": {"id": integer, "title": text, "state": text},
+            },
+        })
         create = spec["paths"]["/issues"]["post"]
         self.assertEqual(create["operationId"], "issues.create")
         self.assertEqual(create["parameters"], [
             {"in": "header", "name": "Origin", "required": True, "schema": {"type": "string"}},
         ])
-        self.assertIn("201", create["responses"])
+        self.assertEqual(response_schema(create, 201), {
+            "type": "object", "required": ["id"], "properties": {"id": integer},
+        })
         body = create["requestBody"]
         self.assertIs(body["required"], True)
         self.assertEqual(body["content"]["application/json"]["schema"], {
@@ -487,6 +502,11 @@ priv struct GenericDraft<Tag> { pub title: str, }
         edit = spec["paths"]["/issues/{id}/title"]["post"]
         self.assertEqual(edit["operationId"], "issues.edit")
         self.assertEqual(edit["parameters"], write["parameters"])
+        for change in (write, edit):
+            self.assertEqual(response_schema(change), {
+                "type": "object", "required": ["id", "changed"],
+                "properties": {"id": integer, "changed": {"type": "boolean"}},
+            })
         self.assertIs(edit["requestBody"]["required"], True)
         self.assertEqual(edit["requestBody"]["content"]["application/json"]["schema"], {
             "type": "object", "additionalProperties": False, "required": ["expected_title", "title"],
@@ -1215,6 +1235,18 @@ priv struct GenericDraft<Tag> { pub title: str, }
             spec = self.document("request", "GET", "/openapi.json")["body"]
             self.assertEqual(list(spec["paths"]["/issues"]), ["post"])
             self.assertEqual(spec["paths"]["/tickets"]["get"]["operationId"], "issues.list")
+            member = "    pub state: str,"
+            self.assertEqual(original.count(member), 1)
+            source.write_text(source.read_text().replace(member, '    @std.Json(rename: "progress")\n' + member))
+            self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
+            spec = self.document("request", "GET", "/openapi.json")["body"]
+            reply = spec["paths"]["/tickets"]["get"]["responses"]["200"]
+            item = reply["content"]["application/json"]["schema"]["items"]
+            self.assertEqual(item["required"], ["id", "title", "progress"])
+            self.assertEqual(set(item["properties"]), set(item["required"]))
+            self.assertEqual(item["properties"]["progress"], {"type": "string"})
+            rows = self.document("request", "GET", "/tickets?state=closed")["body"]
+            self.assertEqual(rows, [{"id": 2, "title": "Update the handbook", "progress": "closed"}])
             source.write_text(original.replace(declaration, '@http.get(path: "/issues")'))
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             stale = self.document("request", "GET", "/openapi.json")
