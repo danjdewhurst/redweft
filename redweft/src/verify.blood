@@ -117,6 +117,12 @@ priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedExample>, s
     }
     if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
     if selected.is_empty() && plans.is_empty() {
+        if selection is .ByHandler(ids) {
+            if ids.is_empty() {
+                return failure(json, 2, "unknown_handler", "Use `routes --json` to find the exact handler symbol.")
+            }
+            return failure(json, 1, "no_checks", "Add an example or a scenario step for an operation on this handler.")
+        }
         if selection is .ByOperation {
             return failure(json, 1, "no_checks", "Add an example or a scenario step for this operation before running verify --all.")
         }

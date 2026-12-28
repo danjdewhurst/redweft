@@ -563,7 +563,7 @@ The command keeps route declaration order. When every operation has a check, it 
 
 ### Check an operation and its scenarios
 
-With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls the handler. Use `verify --operation ID` for examples alone on alpha.12 or later.
+With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls that operation. Use `verify --operation ID` for examples alone on alpha.12 or later.
 
 After an edit, use `blood run` from the workspace root. Pass the [lookup result’s `verify_args`](#locate-a-layer-in-the-current-checkout) after `--`. Try it on the tracker’s issue list.
 
@@ -584,6 +584,19 @@ blood build tracker.main --dev --frozen -o ./build/redweft
 This runs the `submit-issue` example and all four steps of `create-retry`. The scenario runs once even though two steps submit the form. The first step creates an issue over JSON. The last step reads the list and checks for a duplicate. If that check fails, the error names `issues.list` and step `read`. [Replay that step](#replay-one-step) to see the rows.
 
 Both `--all --operation ID` and `--operation ID --all` work. All declarations must be valid. Only selected fixtures run. A known ID with no matching example or scenario gives `no_checks` and exit 1. An unknown ID gives `unknown_operation` and exit 2.
+
+### Check a handler across routes
+
+Use the workspace package. If you edited a layer shared by several routes, take the exact `handler` from `match`. For example, the tracker handles form and JSON submissions in `tracker.Handlers`.
+
+```sh
+./build/redweft match POST /board/issues --json
+./build/redweft verify --all --handler tracker.Handlers --json
+```
+
+All tracker operations use this layer. The result contains all six examples and four scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+
+The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 
 ## Output contract
 
@@ -607,6 +620,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |
 | `verify --all --operation ID` | The same object with matching examples and complete scenarios that use this operation. Each scenario appears once. |
+| [`verify --all --handler SYMBOL`](#check-a-handler-across-routes) | The same object for all operations that declare this handler. Each matching scenario appears once. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
@@ -624,7 +638,7 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 1 | The CLI could not resolve a unique handler layer in this checkout. | `source_unavailable` |
-| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
+| 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_handler`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. Only a failed [named check](#name-the-check-that-failed) adds `error.expectation` to `unexpected_response`. It can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
@@ -643,7 +657,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 
 | Error code | `error.next_args` |
 | --- | --- |
-| `unknown_route`, `unknown_operation` | `["routes","--json"]` |
+| `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |

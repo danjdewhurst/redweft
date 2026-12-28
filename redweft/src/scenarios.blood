@@ -102,6 +102,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
             .All => true,
             .Named(name) => name == item.name,
             .ByOperation(id) => item.steps.any({ step => step.operation == id }),
+            .ByHandler(ids) => item.steps.any({ step => ids.contains(step.operation) }),
         }
         let steps = Set.new<str>()
         let calls: Vec<CheckedCall> = []
