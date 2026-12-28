@@ -84,7 +84,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples`. With `--operation ID`, the selected operation needs an example of its own. |
 | `verify --scenario NAME` returns `usage` or `unknown_scenario` and exits 2 | For `usage`, check for alpha.17 or later and supply one name. For `unknown_scenario`, run `scenarios` with the same executable. Each application [registers its own scenarios](cli.md#share-a-fixture-across-steps). |
 | `scenarios --operation ID` returns `usage` and exits 2 | Check for alpha.18 or later and supply one operation ID from `routes`. A known ID without a scenario gives an empty list. |
-| `verify --all` returns `usage` or `no_checks` | For `usage` (exit 2), check for alpha.19 or later and remove any other selector. For `no_checks` (exit 1), register at least one example or scenario. |
+| `verify --all` returns `unknown_example` or `usage` and exits 2 | Alpha.18 treats `--all` as an example name. Rebuild with alpha.19 or later. Use `--all` alone or with `--json`. |
+| `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
 | A body request returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
