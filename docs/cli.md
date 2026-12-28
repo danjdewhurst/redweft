@@ -630,7 +630,7 @@ assert json.json_name("request_id")? == "request-id"
 
 Pass each form key to the HTML input’s `name` attribute, as in the [tracker form](../examples/tracker/src/forms.blood). The operation holds a copy of the metadata. Select it again after changing the service.
 
-For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.json_name("submissions.create", "request_id")?` also work. A missing member or the wrong decoder gives `unknown_input`.
+For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.json_name("submissions.create", "request_id")?` also work. A missing member or the wrong decoder gives `unknown_input`. Use the same bindings to [report a field error](#report-a-field-error).
 
 Use a direct, non-generic record with public fields and no defaults. A field can have an `@http.Query(name: ...)` alias. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
 
@@ -641,6 +641,23 @@ Redweft checks the operation ID, parameter and short record name. A mismatch, du
 Blood flattens other children into the parent and omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 
 These names describe decoding. Blood 0.0.25 rejects missing required fields and repeated declared keys. It accepts extra keys and does not check the media type. Use [`api.body_checks()`](request-checks.md) to check both.
+
+### Report a field error
+
+Build from this checkout. The record above has one `request_id` member. A browser submits `ticket`. A JSON client sends `request-id`. Have the shared validation rule return the Blood member and a message that is safe to show either caller.
+
+```blood
+let issue = redweft.InvalidMember { member: "request_id", message: "Enter an ID." }
+let problem = form.field_problem(issue)?
+assert problem.field == "ticket"
+assert json.field_problem(issue)?.field == "request-id"
+let reply = api.invalid_member("submissions.create", issue)
+assert reply.answer.status == 400
+```
+
+Use `field_problem` with a selected operation to get the field name and message for your own view. Use `fail api.invalid_member(id, issue)` in a handler that fails with `http.Answered` to send HTTP 400 and a JSON `invalid_field` error. A missing binding or unknown member gives a local `unknown_input` diagnostic. The HTTP helper returns 500 and keeps the details local.
+
+The [tracker](../examples/tracker/src/create.blood) checks permission before validating the draft. Its [form handler](../examples/tracker/src/issues.blood) keeps the title for correction. If the hidden request ID is invalid, it asks the user to open a fresh form. Neither case writes to the store.
 
 ### Read a checkbox
 

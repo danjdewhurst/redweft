@@ -111,10 +111,14 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
 
     fn submit(input: CreateIssue) -> http.Response {
         try {
-            let created = create_issue(role, input)?
+            let created = save_issue(role, input)?
             let board = Issues.Http.Url {}.board(.None, .None)
             http.Response.status(303).with_header("Location", "$board#issue-${created.id}")
-        } catch { error => submission_error(role, input, error.answer) }
+        } catch {
+            http.Answered { answer } => submission_error(role, input, answer.status),
+            redweft.InvalidMember { member: "title", message } => submission_page(role, input, 400, message),
+            redweft.InvalidMember { .. } => bad_form(role),
+        }
     }
 
     fn editor(id: str, state: Option<str>) -> http.Response {
@@ -132,9 +136,12 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
         if !can_edit(role) { return board_error(role, 403) }
         if (try validate_state(state)) is .Err { return board_error(role, 400) }
         try {
-            let edited = edit_issue(role, id, input)?
+            let edited = save_title(role, id, input)?
             http.Response.status(303).with_header("Location", issue_link("${edited.id}", state))
-        } catch { error => edit_error(role, id, state, input, error.answer) }
+        } catch {
+            http.Answered { answer } => edit_error(role, id, state, input, answer.status),
+            redweft.InvalidMember { message, .. } => edit_page(role, id, state, input, 400, message),
+        }
     }
 
     fn resolve(id: str, state: Option<str>) -> http.Response {

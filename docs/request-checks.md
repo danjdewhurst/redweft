@@ -47,7 +47,7 @@ For custom HTML or JSON errors, use `checks.select(req)` in your own layer as th
 
 You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` to choose an error response. Use `field.name` for the wire name. Keep caller values out of diagnostics.
 
-Check permissions in the operation on every call. `CheckedBodies` has no role information. The tracker also checks the editor role before it examines the input.
+Check permissions in the operation on every call. `CheckedBodies` has no role information. The tracker also checks the editor role before it examines the input. For a rule that applies to the decoded record, such as a title length limit, [report the field in the caller’s format](cli.md#report-a-field-error).
 
 ## Test both encodings offline
 

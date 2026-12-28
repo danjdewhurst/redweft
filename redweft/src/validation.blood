@@ -7,9 +7,18 @@ pub struct Problem {
     message: str,
 }
 
+/// A validation failure before a handler chooses the client-facing field name.
+pub struct InvalidMember {
+    pub member: str,
+    pub message: str,
+}
+
+priv fn field_error(field: str, message: str) -> Problem {
+    Problem { code: "invalid_field", field: field.clone(), message: message.clone() }
+}
+
 pub fn invalid(field: str, message: str) -> http.Answered {
-    let problem = Problem { code: "invalid_field", field: field.clone(), message: message.clone() }
-    http.Answered { answer: http.Response.json(400, problem) }
+    http.Answered { answer: http.Response.json(400, field_error(field, message)) }
 }
 
 priv fn input_row(api: Api, id: str) -> Option<u64> {
@@ -59,7 +68,26 @@ pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> htt
     if wire_name(api, id, parameter) is .Some(name) {
         return invalid(name, message)
     }
+    unknown_input()
+}
+
+priv fn unknown_input() -> http.Answered {
     http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the operation's input declaration.") }
+}
+
+/// Resolve a validated record member using the selected operation's decoder.
+pub fn Operation.field_problem(op: Operation, error: InvalidMember) -> Problem fails { Diagnostic } {
+    let record = op.inputs.find({ input => input.location == "body" || input.location == "form" }) ??
+        fail Diagnostic { code: "unknown_input", message: "Check the body declaration on ${op.id}." }
+    let key = body_name(op, error.member, record.location)?
+    field_error(key, error.message)
+}
+
+/// Return a JSON validation error, keeping configuration diagnostics local.
+pub fn Api.invalid_member(api: Api, id: str, error: InvalidMember) -> http.Answered {
+    let op = api.operation(id) ?? return unknown_input()
+    let problem = op.field_problem(error) ?? return unknown_input()
+    http.Answered { answer: http.Response.json(400, problem) }
 }
 
 /// Resolve a record member on a direct JSON body to the key accepted by the decoder.
