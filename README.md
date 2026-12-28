@@ -18,11 +18,11 @@ cd redweft
 blood pkg fetch
 blood build tracker.main --frozen -o ./build/redweft
 ./build/redweft routes
-./build/redweft inspect issues.list
+./build/redweft match GET /issues
 ./build/redweft request GET '/issues?state=closed'
 ```
 
-The last command runs the [issue tracker](examples/tracker/src/issues.blood) in the current process and prints the closed issue.
+`match` finds `issues.list` and its handler, [tracker.Handlers](examples/tracker/src/issues.blood). If you already know the ID, use `./build/redweft inspect issues.list`. Only `request` runs the handler. It prints the closed issue from the local fixture.
 
 ```text
 HTTP 200
