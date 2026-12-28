@@ -60,8 +60,10 @@ def verify(root):
     tag = installed["source"]["tag"]
     assert tag == "v" + installed["version"]
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in markdown
-    revision = installed["source"]["commit"]
-    assert revision and f'commit: "{revision}"'.encode() in locked
+    package, = (dep for dep in locked.decode().split("LockedDep {") if 'name: "redweft"' in dep)
+    assert f'version: "{installed["version"]}"' in package
+    assert f'ref: "refs/tags/{tag}"' in package
+    assert f'commit: "{installed["source"]["commit"]}"' in package
     routes, matched, inspect, greeting, missing = output
     assert "GET /hello" in routes and "greetings.hello" in routes
     assert "greet.Handlers" in inspect and "query  name  str  required" in inspect.splitlines()
