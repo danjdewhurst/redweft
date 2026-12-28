@@ -20,6 +20,7 @@ const guides = {
   'README.md': 'Overview',
   'docs/start.md': 'Getting started',
   'starter/README.md': 'Starter app',
+  'examples/postcards/README.md': 'Postcards',
   'docs/cli.md': 'Local CLI',
   'docs/tracker.md': 'Issue tracker',
   'docs/form-example.md': 'HTML forms',
@@ -97,6 +98,7 @@ if (!latest) {
 const examples = [
   ['README.md', '#quick-start', 'GET /issues', 'Filter issues', 'Send a request from the terminal and check which issues come back.'],
   ['starter/README.md', 'starter/', 'GET /hello', 'Build a greeting card', 'Take a name from an HTML form and return a personalised greeting.'],
+  ['examples/postcards/README.md', 'examples/postcards/', 'POST /preview', 'Preview a postcard', 'Correct a draft one field at a time. Use the same validator for HTML and JSON.'],
   ['docs/actions.md', 'actions/', 'MCP', 'Connect an agent', 'Give a reader access to one tool and try it with two sample issues.'],
 ]
 page('/releases/', 'Releases', `<article class="release"><h1>Releases</h1>
