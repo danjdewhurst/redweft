@@ -101,13 +101,19 @@ priv fn json_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
             for arg in a.args {
                 let param = op.sig.params.find({ p => p.name == arg.key }) ??
                     fail std.meta.Refused { field: op.sig.name.clone(), reason: "Check the JSON body parameter name." }
-                let .Named { def, .. } = std.meta.ty_node(s, param.ty) else {
+                let .Named { def, args } = std.meta.ty_node(s, param.ty) else {
                     fail std.meta.Refused { field: param.name.clone(), reason: "Use a record for this JSON body." }
+                }
+                // Blood includes type arguments in the HTTP contract, even if
+                // the record's fields never refer to the type parameter.
+                let model = std.meta.def_info(s, def)
+                if !args.is_empty() || !model.type_args.is_empty() {
+                    fail std.meta.Refused { field: param.name.clone(), reason: "Use a non-generic JSON body record." }
                 }
                 let fields = body_fields(s, mut b, def)?
                 let id = std.meta.str_lit(mut b, "${std.text.ascii_lower_str(info.name)}.${op.sig.name}")
                 let parameter = std.meta.str_lit(mut b, param.name)
-                let record = std.meta.str_lit(mut b, std.meta.def_info(s, def).name)
+                let record = std.meta.str_lit(mut b, model.name)
                 let value = std.meta.push_expr(mut b, .StructInit { ty: body, type_args: [], fields: [
                     std.meta.FieldInit { name: "operation", value: id },
                     std.meta.FieldInit { name: "parameter", value: parameter },

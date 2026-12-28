@@ -150,13 +150,15 @@ class CliTest(ApplicationTest):
         source = self.root / "redweft/src/bodies_tests.blood"
         original = source.read_text()
         self.addCleanup(source.write_text, original)
-        for old, new, reason in [
-            ("@std.Json(deny_unknown_fields)", "", "Draft: Use a nonempty record"),
-            ("pub title: str,", "pub title: Option<str>,", "title: Use a public required str"),
-            ("pub title: str,", "@std.Json(raw) pub title: str,", "title: Use a public required str"),
+        generic = original.replace("Draft", "Draft<str>").replace("struct Draft<str>", "struct Draft<Tag>")
+        for edited, reason in [
+            (original.replace("@std.Json(deny_unknown_fields)", ""), "Draft: Use a nonempty record"),
+            (original.replace("pub title: str,", "pub title: Option<str>,"), "title: Use a public required str"),
+            (original.replace("pub title: str,", "@std.Json(raw) pub title: str,"), "title: Use a public required str"),
+            (generic, "input: Use a non-generic JSON body record"),
         ]:
-            with self.subTest(edit=new):
-                source.write_text(original.replace(old, new))
+            with self.subTest(reason=reason):
+                source.write_text(edited)
                 failed = self.blood("check", "--json", check=False)
                 self.assertEqual(failed.returncode, 1)
                 self.assertIn(reason, " ".join(json.loads(failed.stdout)["diagnostics"]))
