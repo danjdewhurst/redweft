@@ -2,11 +2,9 @@
 
 Redweft keeps [developer inspection](cli.md) local. The tracker publishes the operations each role can use. Its OpenAPI document describes the HTTP requests. Its Model Context Protocol (MCP) process lets a client call the same operations through standard input and output. The board, both form handlers, tab icon and discovery endpoint stay out of both catalogs.
 
-| Process role | Published actions | Write attempt |
-| --- | --- | --- |
-| `anonymous` | None | No tools capability. The tracker also rejects direct calls. |
-| `reader` | `issues.list` | MCP reports an unknown tool. HTTP returns 403. |
-| `editor` | `issues.list`, `issues.create`, `issues.close`, `issues.edit` | A create retry recovers the original ID. Repeating a close or setting the current title returns `changed: false`. |
+- `anonymous` has no tools capability. The tracker rejects direct calls.
+- `reader` can call `issues.list`. A write returns HTTP 403 or an unknown tool error in MCP.
+- `editor` can also call `issues.create`, `issues.close` and `issues.edit`. A create retry recovers the original ID. Repeating a close or setting the current title returns `changed: false`.
 
 The role applies to the **whole process**. Use private test data on a trusted machine. Anyone who controls the process arguments can select the role. The example has no login or per-user identity.
 
