@@ -1,4 +1,4 @@
-"""Build the CLI and optional MCP tool from the published installation guides."""
+"""Build the CLI, card preview and optional MCP tool from the published guides."""
 
 import json
 import os
@@ -12,6 +12,33 @@ import tempfile
 
 def blocks(markdown, language):
     return re.findall(rf"^```{language}\n(.*?)^```$", markdown, re.M | re.S)
+
+
+def check_cards(run, project, guide):
+    source, old_client = blocks(guide, "blood")
+    commands, = blocks(guide, "sh")
+    path = project / "src/cards.blood"
+    offline, *steps = commands.splitlines()
+    assert offline == "export BLOOD_OFFLINE=1"
+    renamed = source.replace('rename: "display-name"', 'rename: "recipient"')
+    for key, contents in [("display-name", source), ("recipient", renamed + "\n" + old_client)]:
+        path.write_text(contents)
+        output = []
+        for line in steps:
+            args = shlex.split(line)
+            if args[0] not in ("blood", "./cards"):
+                raise ValueError("Unexpected card guide command")
+            result = run(args)
+            if args[0] == "./cards":
+                output.append(result)
+        inspection, listing, reply = output
+        assert f"field  {key}  str  required" in inspection and "member display_name" in inspection
+        assert listing == "welcome  cards.preview\n"
+        result = json.loads(reply)["result"]
+        assert result["status"] == 200 and result["body"] == "Welcome, Ada!"
+        error = json.loads(run(["./cards", "example", "absent", "--json"], exit_code=2))
+        assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
+    path.unlink()
 
 
 def check_session(run, sample, key, rejected):
@@ -45,7 +72,7 @@ def verify(root):
             args, cwd=project, env=env, input=stdin, text=True, capture_output=True, timeout=180,
         )
         assert proc.returncode == exit_code, (args, proc.stdout, proc.stderr)
-        if args[0] in ("./greet", "./greet-agent"):
+        if args[0] in ("./greet", "./cards", "./greet-agent"):
             assert not proc.stderr, proc.stderr
         return proc.stdout
 
@@ -107,6 +134,9 @@ def verify(root):
     field, = route["inputs"]
     assert field["location"] == "query" and field["name"] == "name" and field["required"] is True
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
+
+    check_cards(run, project, (docs / "json-example.md").read_text())
+    assert (project / "package.lock").read_bytes() == locked
 
     def rebuild(contents):
         (project / "src/main.blood").write_text(contents)

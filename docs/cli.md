@@ -142,7 +142,7 @@ redweft.Example {
 }
 ```
 
-Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Method` and a target string and returns an `http.Response`. The ordinary `request` callback is optional. Give an example its own callback to supply a JSON body, as in the [notes tests](../redweft/src/examples_tests.blood).
+Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Method` and a target string and returns an `http.Response`. The ordinary `request` callback is optional. The [card preview tutorial](json-example.md) shows how to give an example its own callback to supply a JSON body.
 
 Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. Both commands validate every declaration before running any fixture. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
 

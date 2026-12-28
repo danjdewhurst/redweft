@@ -116,7 +116,7 @@ The first request returns HTTP 200 and `Hello, Ada!`. The last request omits `na
 
 To try the service over HTTP, save the starter’s [web entry point](../starter/src/web.blood) as `src/web.blood`. Run `blood build greet.web.main --dev --frozen -o ./build/web` and then `./build/web`. Append `hello?name=Ada` to the printed URL. This example defines only `/hello`. Press Ctrl+C to stop the [local server](cli.md#serve-the-same-routes-locally).
 
-You can also [offer the same greeting as an MCP tool](greeting-tool.md) or continue with a route edit.
+You can now [test a JSON POST offline](json-example.md), [offer the greeting as an MCP tool](greeting-tool.md) or continue with a route edit.
 
 ## 4. Change the route
 
