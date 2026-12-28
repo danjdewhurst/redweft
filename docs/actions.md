@@ -144,7 +144,7 @@ A missing operation, mismatched parameter or duplicate binding returns `invalid_
 
 ### Omit a JSON field
 
-Build from this checkout for `Option<str>` and `Option<bool>` in a JSON record. Packages through alpha.19 require every JSON field. The [profile tests](../redweft/src/optional_json_tests.blood) use a required `label` and two optional fields.
+Use alpha.20 or later for `Option<str>` and `Option<bool>` in a JSON record. The [profile tests](../redweft/src/optional_json_tests.blood) use a required `label` and two optional fields.
 
 | JSON body | Decoded name | Decoded visibility |
 | --- | --- | --- |

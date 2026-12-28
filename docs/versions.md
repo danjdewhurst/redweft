@@ -43,6 +43,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Find scenarios by operation ID](cli.md#find-scenarios-for-a-handler) | alpha.18 |
 | [Publish Boolean parameters](actions.md#supported-shape) and describe required Boolean fields in [JSON](actions.md#describe-a-json-request-body) and [forms](cli.md#inspect-a-post-form) | alpha.18 |
 | [Run all checks](cli.md#run-all-checks) and [replay a scenario up to one step](cli.md#replay-one-step) | alpha.19 |
+| Use optional text and Boolean fields in [forms](cli.md#read-a-checkbox) and [JSON records](actions.md#omit-a-json-field) | alpha.20 |
 
 ## Upgrade a standalone application
 
@@ -91,9 +92,12 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | A body request returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
+| A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |
+| A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. |
+| A JSON tool call omits a field from `Invocation.arguments` | An omitted optional field and an explicit `null` both decode to [`.None`](actions.md#omit-a-json-field). An empty string and `false` keep their entries. |
 
 ## What else has a version?
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.19 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.20 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
