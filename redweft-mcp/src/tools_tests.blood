@@ -62,6 +62,10 @@ priv service Notes {
     @http.post(path: "/notes", status: 201, public: true)
     @http.body(input)
     fn add(input: Note) -> str
+
+    @http.post(path: "/notes/{id}", public: true)
+    @http.body(input)
+    fn edit(id: str, input: Note) -> str
 }
 
 test "granted JSON arguments decode as the same typed record" {
@@ -73,9 +77,54 @@ test "granted JSON arguments decode as the same typed record" {
     let call = call_for(action, r#"{"request-id":"abc","title":"One"}"#)?
     let invocation = decode(visible, call)?
     let note = call.decode<Note>()?
+    assert invocation.decode_body<Note>()?.title == note.title
     assert note.request_id == invocation.arguments.get("request-id")?
     assert note.title == invocation.arguments.get("title")?
     let unknown = call_for(action, r#"{"request_id":"abc","title":"One"}"#)?
     assert (try decode(visible, unknown)) is .Err
     assert (try unknown.decode<Note>()) is .Err
+}
+
+priv layer EditNotes: Notes {
+    fn add(input: Note) -> str { input.title.clone() }
+    fn edit(id: str, input: Note) -> str { "$id/${input.request_id}/${input.title}" }
+}
+
+test "the path ID is separate from the typed record in a granted edit" {
+    let api = redweft.Api {
+        contract: Notes.Http.contract(), handler: "redweft.mcp.EditNotes", json_bodies: Notes.json_bodies(),
+    }
+    let visible = api.catalog(["notes.edit"])?
+    let action = visible.actions[0]
+    let args = r#"{"id":"7","request-id":"abc","title":"A \"quote\" & café"}"#
+    let call = call_for(action, args)?
+    assert (try call.decode<Note>()) is .Err
+    let invocation = decode(visible, call)?
+    let note = invocation.decode_body<Note>()?
+    let id = invocation.arguments.get("id")?
+    assert id == "7" && note.request_id == "abc" && note.title == "A \"quote\" & café"
+    let .Err(wrong) = try invocation.decode_body<str>() else { fail std.NotFound {} }
+    assert wrong.code == "invalid_arguments" && !wrong.message.contains("quote")
+    let result = provide { EditNotes } { Notes.edit(id, note) }
+    let response = provide { EditNotes, Notes.Http.App } {
+        http.call(.Post, Notes.Http.Url {}.edit("7"), "Content-Type: application/json", std.json.encode(note))
+    }
+    assert response.status == 200 && std.text.from_utf8_slice(response.body.as_bytes())? == result
+    assert (try decode(api.catalog(["notes.add"])?, call)) is .Err
+    for bad in [
+        r#"{"request-id":"abc","title":"One"}"#,
+        r#"{"id":"7","title":"One"}"#,
+        r#"{"id":"7","request-id":"abc","title":"One","extra":"private"}"#,
+    ] {
+        let .Err(error) = try decode(visible, call_for(action, bad)?) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("private")
+    }
+}
+
+test "a non-body action cannot decode as an empty object" {
+    let action = search()
+    let call = call_for(action, r#"{"shelf":"7"}"#)?
+    let invocation = decode(redweft.Catalog { actions: [action] }, call)?
+    let .Err(problem) = try invocation.decode_body<std.json.Value>() else { fail std.NotFound {} }
+    assert problem.code == "invalid_arguments"
 }

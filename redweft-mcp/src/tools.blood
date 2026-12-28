@@ -20,3 +20,20 @@ pub fn decode(visible: redweft.Catalog, call: mcp.Tool.Call) -> Invocation fails
     let arguments = selected.decode_arguments(value)?
     Invocation { action: selected, arguments }
 }
+
+/// Decode only the JSON fields of a granted invocation. Read path values from arguments.
+pub fn Invocation.decode_body<T: std.Json>(invocation: Invocation) -> T fails { redweft.Diagnostic } {
+    let body = std.json.object()
+    let invalid = redweft.Diagnostic {
+        code: "invalid_arguments", message: "Check the JSON record for ${invocation.action.id}.",
+    }
+    let found = false
+    for arg in invocation.action.arguments {
+        if arg.location != "body" { continue }
+        let text = invocation.arguments.get_cloned(arg.name) ?? fail invalid
+        body.push(arg.name, .Str(move text))
+        found = true
+    }
+    if !found { fail invalid }
+    std.json.decode<T>(std.json.encode(std.json.ObjectBuilder.finish(move body))) ?? fail invalid
+}
