@@ -1,0 +1,70 @@
+namespace redweft.mcp
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Settings {
+    @std.Json(rename: "display-name")
+    pub name: Option<str>,
+    pub active: Option<bool>,
+}
+
+@derive(http.Api, redweft.JsonBodies)
+priv service Accounts {
+    @http.post(path: "/accounts/{id}", public: true)
+    @http.body(input)
+    fn edit(id: str, input: Settings) -> str
+}
+
+priv fn accounts_catalog() -> redweft.Catalog fails { redweft.Diagnostic } {
+    let api = redweft.Api {
+        contract: Accounts.Http.contract(), handler: "accounts.Live", json_bodies: Accounts.json_bodies(),
+    }
+    api.catalog(["accounts.edit"])?
+}
+
+test "omitted and null optional fields leave an empty JSON body" {
+    let visible = accounts_catalog()?
+    for args in [r#"{"id":"7"}"#, r#"{"id":"7","display-name":null,"active":null}"#] {
+        let invocation = decode(visible, call_for(visible.actions[0], args)?)?
+        assert invocation.arguments.get("id")? == "7"
+        assert !invocation.arguments.contains("display-name") && !invocation.arguments.contains("active")
+        assert std.json.encode(invocation.decode_body<std.json.Value>()?) == "{}"
+        let value = invocation.decode_body<Settings>()?
+        assert value.name is .None && value.active is .None
+    }
+}
+
+test "optional body fields preserve empty strings and both Boolean values" {
+    let visible = accounts_catalog()?
+    for flag in [false, true] {
+        let args = "{\"id\":\"7\",\"display-name\":\"\",\"active\":$flag}"
+        let invocation = decode(visible, call_for(visible.actions[0], args)?)?
+        assert invocation.arguments.get("display-name")? == ""
+        assert invocation.arguments.get("active")? == "$flag"
+        let value = invocation.decode_body<Settings>()?
+        assert value.name == .Some("") && value.active == .Some(flag)
+    }
+}
+
+test "optional bodies reject duplicates, wrong types, unknown keys and absent or null path IDs" {
+    let visible = accounts_catalog()?
+    for args in [
+        r#"{"id":"7","active":null,"active":false}"#,
+        r#"{"id":"7","active":true,"active":null}"#,
+        r#"{"id":"7","active":"false"}"#,
+        r#"{"id":"7","display-name":false}"#,
+        r#"{"id":"7","extra":null}"#,
+        r#"{"active":true}"#, r#"{"id":null}"#,
+    ] {
+        let call = call_for(visible.actions[0], args)?
+        let .Err(error) = try decode(visible, call) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments"
+    }
+}
+
+test "optional query arguments still reject null" {
+    let action = search()
+    let call = call_for(action, r#"{"shelf":"7","written-by":null}"#)?
+    let .Err(error) = try decode(redweft.Catalog { actions: [action] }, call) else { fail std.NotFound {} }
+    assert error.code == "invalid_arguments"
+}
