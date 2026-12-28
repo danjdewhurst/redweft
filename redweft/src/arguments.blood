@@ -55,15 +55,18 @@ priv fn bad_arguments(message: str) -> Diagnostic {
 pub fn Action.decode_arguments(action: Action, value: std.json.Value) -> Map<str, str> fails { Diagnostic } {
     let .Object { keys, values } = value else { fail bad_arguments("Expected an argument object.") }
     let args = Map.new<str, str>()
-    // A null still counts as a supplied key when checking for duplicates.
-    let seen = Set.new<u64>()
+    // Only null fields need separate tracking. The result already holds the other keys.
+    let nulls: Vec<u64> = []
     for index in 0..keys.len() {
         let key = keys[index]
         let position = action.arguments.find_index({ arg => arg.name == key }) ??
             fail bad_arguments("Use only declared arguments.")
-        if !seen.insert(position) { fail bad_arguments("Supply $key only once.") }
+        if args.contains(key) || nulls.any({ seen => seen == position }) { fail bad_arguments("Supply $key only once.") }
         let argument = action.arguments[position]
-        if values[index] is .Null && accepts_null(argument) { continue }
+        if values[index] is .Null && accepts_null(argument) {
+            nulls.push(position)
+            continue
+        }
         let kind = argument.kind
         let text = if kind is .Boolean {
             let flag = values[index].as_bool() ?? fail bad_arguments("Expected a boolean for $key.")

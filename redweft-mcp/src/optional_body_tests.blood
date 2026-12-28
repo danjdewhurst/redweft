@@ -66,6 +66,7 @@ test "optional bodies reject duplicates, wrong types, unknown keys and absent or
     for args in [
         r#"{"id":"7","active":null,"active":false}"#,
         r#"{"id":"7","active":true,"active":null}"#,
+        r#"{"display-name":null,"id":"7","active":null,"display-name":""}"#,
         r#"{"id":"7","active":"false"}"#,
         r#"{"id":"7","display-name":false}"#,
         r#"{"id":"7","extra":null}"#,
