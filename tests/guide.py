@@ -257,10 +257,12 @@ def verify(root):
     assert json.loads(run(["./greet", "inspect", route["id"], "--json"]))["result"] == route
 
     def check_location(output, operation):
+        assert json.loads(run(["./greet", "routes", "--unchecked", "--json"])) == {"version": 1, "result": []}
         location = json.loads(output)
         expected = {
             "operation": operation,
             "file": "src/main.blood",
+            "checks": {"examples": ["hello"], "scenarios": []},
             "verify_args": ["verify", "--all", "--operation", operation["id"], "--json"],
         }
         assert location == {"version": 1, "result": expected}

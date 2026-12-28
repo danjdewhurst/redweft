@@ -1,8 +1,8 @@
 # A greeting card in Blood
 
-Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect both routes from the terminal and test them without a server.
+Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.23](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.23). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.25](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.25). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.23 tag still pins alpha.21. If you copied that version, unset `BLOOD_OFFLINE` and [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.23/docs/versions.md#upgrade-a-standalone-application) to alpha.23. To enable `locate`, change `.run()?` to `.run_in_project()?` in [src/main.blood](src/main.blood). Rebuild both executables.
+The starter inside the alpha.25 tag still pins alpha.23. If you copied that version, unset `BLOOD_OFFLINE` and [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.25/docs/versions.md#upgrade-a-standalone-application) to alpha.25. Rebuild both executables.
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -44,6 +44,7 @@ Use a sample name. It appears in the URL. The server listens on a free loopback 
 ```sh
 blood build greet.main --dev --frozen -o ./build/greet
 ./build/greet routes
+./build/greet routes --unchecked
 ./build/greet match GET /hello
 ./build/greet locate GET /hello
 blood show greet.Handlers
@@ -54,7 +55,9 @@ blood show greet.Handlers
 ./build/greet verify --all --operation greetings.card --json
 ```
 
-The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from the project root to find the layer in [src/main.blood](src/main.blood) and see how to check it. Add `--json` for the file and an argument list in `result.verify_args`. After an edit, rebuild and pass those arguments to `./build/greet`.
+The first list shows three routes. `routes --unchecked` shows only `greetings.icon`. It has no registered example or scenario step. The command lists the gaps without running the examples.
+
+The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from the project root to find the layer in [src/main.blood](src/main.blood). Add `--json` to see the `hello` example in `result.checks.examples` and an empty `result.checks.scenarios` list. After an edit, rebuild and pass the arguments in `result.verify_args` to `./build/greet`.
 
 The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
