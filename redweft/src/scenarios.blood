@@ -57,6 +57,7 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
 priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let rows = check_routes(cli.api, routes)
     let listing = words[0] == "scenarios"
+    let scoped = listing && words.len() == 3
     let names = Set.new<str>()
     let entries: Vec<Sequence<ExampleInfo>> = []
     let selected: Option<u64> = .None
@@ -73,7 +74,7 @@ priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: 
         let chosen = !listing && item.name == words[2]
         if chosen { selected = .Some(i) }
         let steps = Set.new<str>()
-        let descriptions: Vec<ExampleInfo> = []
+        let include = listing && !scoped
         for j in 0..item.steps.len() {
             let step = item.steps[j]
             let location = "scenario $position step ${j + 1}"
@@ -84,11 +85,15 @@ priv fn scenarios(cli: Cli, router: http.Router, routes: Vec<Operation>, words: 
                 error => return failure(json, 1, "invalid_scenario", error.message),
             }
             if chosen { calls.push(call) }
-            if listing { descriptions.push(ExampleInfo { name: step.name.clone(), operation: step.operation.clone() }) }
+            if scoped && step.operation == words[2] { include = true }
         }
-        if listing { entries.push(Sequence { name: item.name.clone(), steps: descriptions }) }
+        if include {
+            let descriptions = [ExampleInfo { name: s.name.clone(), operation: s.operation.clone() } for s in item.steps]
+            entries.push(Sequence { name: item.name.clone(), steps: descriptions })
+        }
     }
     if listing {
+        if scoped && rows.get_cloned(words[2]) is .None { return unknown_operation(json) }
         let lines: Vec<str> = []
         if !json {
             for entry in entries {

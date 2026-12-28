@@ -28,6 +28,48 @@ test "scenarios lists only names and operation IDs with step names scoped to eac
         r#"{"version":1,"result":[{"name":"write","steps":[{"name":"save","operation":"notes.add"},{"name":"edit","operation":"notes.edit"}]},{"name":"again","steps":[{"name":"save","operation":"notes.add"}]}]}"#)?
 }
 
+test "scenario operation selection keeps whole scenarios once in declaration order" {
+    let edit = ScenarioStep { name: "edit", operation: "notes.edit", target: "/notes/2" }
+    let retry = ScenarioStep { name: "retry", ..save_step() }
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        scenarios: [
+            unused_scenario("write", [save_step(), retry, edit.clone()]),
+            unused_scenario("skip", [edit.clone()]),
+            unused_scenario("again", [edit, save_step()]),
+        ],
+    }
+    let human = cli.execute(["scenarios", "--operation", "notes.add"])
+    assert human.exit == 0 && human.stderr.is_empty()
+    assert human.stdout == "write\n  save  notes.add\n  retry  notes.add\n  edit  notes.edit\nagain\n  edit  notes.edit\n  save  notes.add\n"
+    let list = cli.execute(["scenarios", "--operation", "--json", "notes.add"])
+    assert list.exit == 0 && list.stderr.is_empty()
+    assert std.json.Value.parse(list.stdout)? == std.json.Value.parse(
+        r#"{"version":1,"result":[{"name":"write","steps":[{"name":"save","operation":"notes.add"},{"name":"retry","operation":"notes.add"},{"name":"edit","operation":"notes.edit"}]},{"name":"again","steps":[{"name":"edit","operation":"notes.edit"},{"name":"save","operation":"notes.add"}]}]}"#)?
+}
+
+test "scenario operation selection validates unrelated steps before listing" {
+    let bad = ScenarioStep { name: "edit", operation: "notes.edit", target: "/notes?source=private" }
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        scenarios: [unused_scenario("write", [save_step()]), unused_scenario("other", [bad])],
+    }
+    let list = cli.execute(["--json", "scenarios", "--operation", "notes.add"])
+    assert list.exit == 1 && list.stderr.is_empty() && !list.stdout.contains("private")
+    assert std.json.Value.parse(list.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_scenario")
+}
+
+test "scenario operation selection without matches lists the same as an empty registry" {
+    let empty = Cli { api: notes() }
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("write", [save_step()])] }
+    let list = cli.execute(["scenarios", "--operation", "notes.edit", "--json"])
+    assert list.exit == 0 && list.stderr.is_empty()
+    assert list.stdout == empty.execute(["scenarios", "--json"]).stdout
+    let human = cli.execute(["scenarios", "--operation", "notes.edit"])
+    assert human.exit == 0 && human.stderr.is_empty()
+    assert human.stdout == empty.execute(["scenarios"]).stdout
+}
+
 test "an empty scenario list gives unknown selectors a safe discovery command" {
     let cli = Cli { api: notes(), fixture: .Some(forbidden_fixture) }
     let list = cli.execute(["scenarios", "--json"])

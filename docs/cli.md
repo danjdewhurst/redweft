@@ -314,6 +314,27 @@ The tracker lists `closed-only` and `invalid-state` without calling a fixture. T
 
 Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1.
 
+### Find scenarios for a handler
+
+Build the tracker from this checkout. Alpha.17 supports `scenarios` without a filter. To find every scenario that uses the issue form, run these commands.
+
+```sh
+./build/redweft match POST /board/issues --json
+./build/redweft scenarios --operation issues.submit
+```
+
+```text
+create-retry
+  create-json  issues.create
+  retry-form  issues.submit
+  conflicting-title  issues.submit
+  read  issues.list
+```
+
+Both form submissions belong to the same scenario. The list shows it once, including the JSON setup and final read. Listing runs no fixtures. Use `./build/redweft verify --scenario create-retry` to [run the full sequence](#retry-a-json-create-through-a-form). The command `verify --operation issues.submit` still checks individual examples only.
+
+Use `scenarios --operation issues.list --json` to find both retry scenarios by their last step. A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
+
 ## Verify a retry
 
 Use alpha.17 or later. Build the tracker from this checkout. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
@@ -384,7 +405,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `example NAME` | Same HTTP result as `request`. |
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
 | `verify --operation ID` | Same array for the selected operation. |
-| `scenarios` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. |
+| `scenarios`, `scenarios --operation ID` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `--help` | Usage text. |
 
