@@ -1,0 +1,65 @@
+namespace redweft
+
+test "routes unchecked filters by full mounted ID and keeps remaining operations in declaration order" {
+    let api = library([music(), books()])
+    api.contract.endpoints.push(get("archive", "/archive"))
+    let archive = ScenarioStep { name: "visit", operation: "tasks.archive", target: "/archive" }
+    let cli = Cli {
+        api, fixture: .Some(forbidden_fixture),
+        examples: [unused_example("browse", "books.list", "/books/all")],
+        scenarios: [unused_scenario("tour", [
+            ScenarioStep { name: "books", operation: "books.list", target: "/books/all" },
+            archive.clone(), ScenarioStep { name: "again", ..archive },
+        ])],
+    }
+    let all = cli.execute(["routes", "--json"])
+    assert all.exit == 0 && all.stderr.is_empty()
+    let rows = std.json.Value.parse(all.stdout)?.get("result")?
+    let text = cli.execute(["routes", "--unchecked"])
+    assert text.exit == 0 && text.stderr.is_empty()
+    assert text.stdout == "GET /  tasks.about\nGET /music/all  music.list\n"
+    let json = cli.execute(["routes", "--unchecked", "--json"])
+    assert json.exit == 0 && json.stderr.is_empty()
+    let doc = std.json.Value.parse(json.stdout)?
+    assert doc.get("version")? == std.json.Value.parse("1")?
+    let .List(gaps) = doc.get("result")? else { fail std.NotFound {} }
+    assert gaps.len() == 2 && gaps[0] == rows.at(1)? && gaps[1] == rows.at(2)?
+}
+
+test "routes unchecked counts request examples without a body fixture and succeeds with no gaps" {
+    let cli = Cli {
+        api: submissions(), fixture: .Some(forbidden_fixture),
+        examples: [unused_example("create", "submissions.create", "/api")],
+        request_examples: [form_example()],
+        scenarios: [unused_scenario("post", [
+            ScenarioStep { name: "publish", operation: "submissions.publish", target: "/public-form" },
+        ])],
+    }
+    assert cli.execute(["examples"]).exit == 0 && cli.execute(["scenarios"]).exit == 0
+    let text = cli.execute(["routes", "--unchecked"])
+    assert text.exit == 0 && text.stdout.is_empty() && text.stderr.is_empty()
+    let json = cli.execute(["routes", "--unchecked", "--json"])
+    assert json.exit == 0 && json.stderr.is_empty()
+    assert std.json.Value.parse(json.stdout)? == std.json.Value.parse(r#"{"version":1,"result":[]}"#)?
+}
+
+test "routes unchecked validates examples before scenarios and preserves recovery suggestions" {
+    let cli = Cli {
+        api: notes(), fixture: .Some(forbidden_fixture),
+        examples: [unused_example("create", "notes.add", "/notes")],
+        request_examples: [ScenarioStep { operation: "notes.removed", ..save_step() }],
+        scenarios: [unused_scenario("edit", [ScenarioStep { operation: "notes.old", ..save_step() }])],
+    }
+    let plain = cli.execute(["routes", "--json"])
+    assert plain.exit == 0 && plain.stderr.is_empty()
+    let args: Vec<str> = ["routes", "--unchecked", "--json"]
+    let example = cli.execute(args)
+    let expected = cli.execute(["examples", "--json"])
+    assert expected.exit == 1 && expected.stdout.contains("invalid_example")
+    cli.request_examples[0].operation = "notes.add"
+    assert cli.execute(["examples"]).exit == 0
+    let scenario = cli.execute(args)
+    assert example.exit == 1 && example.stderr.is_empty() && example.stdout == expected.stdout
+    assert scenario.exit == 1 && scenario.stderr.is_empty()
+    assert scenario.stdout == cli.execute(["scenarios", "--json"]).stdout
+}

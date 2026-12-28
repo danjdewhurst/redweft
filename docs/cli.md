@@ -528,6 +528,19 @@ Redweft checks every declaration before starting a fixture. It runs examples fir
 
 Either list can be empty. If both are empty, the command exits 1 with `no_checks`. Register at least one example or scenario.
 
+### Find routes without checks
+
+A successful `verify --all` can leave a new handler untested. Build the tracker from this checkout and list the operations that have no registered example or scenario step.
+
+```sh
+./build/redweft routes --unchecked
+./build/redweft routes --unchecked --json
+```
+
+For example, the tracker lists `issues.board`. It leaves out `issues.rename` because the [competing edit scenario](#check-a-competing-title-edit) uses that operation. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
+
+The command keeps route declaration order. When every operation has a check, it prints no text or an empty JSON array in `result` and exits 0. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
+
 ### Check an operation and its scenarios
 
 With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls the handler. Use `verify --operation ID` for examples alone on alpha.12 or later.
@@ -559,6 +572,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | Command | Version 1 result |
 | --- | --- |
 | `routes` | Array of operations in declaration order. |
+| [`routes --unchecked`](#find-routes-without-checks) | The same operation objects for routes with no registered example or scenario step. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | `match METHOD /path` | The operation selected by Blood's router. |
 | [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file` and `verify_args`. Alpha.24 and later also return `checks`. |
