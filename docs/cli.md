@@ -768,7 +768,7 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 
 An old bookmark can still return HTTP 200 after you rename an optional parameter. For example, if the card expects `name`, a request for `/?recipient=Ada` can produce “Hello, world!”.
 
-Use `query_checks` to reject unknown keys on selected operations. This test uses the [starter service](../starter/src/main.blood) with the current workspace package. The starter’s alpha.25 pin predates this feature.
+Use `query_checks` to reject unknown keys on selected operations. Use alpha.27 or later. Add this test to the [starter service](../starter/src/main.blood) to check the card while leaving the text route unchanged.
 
 ```blood
 test "the card rejects stale bookmarks" {
