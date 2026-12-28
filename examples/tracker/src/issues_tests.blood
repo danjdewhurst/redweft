@@ -8,7 +8,7 @@ priv fn issue_list(target: str) -> Vec<Issue> fails { std.json.Bad } {
 
 test "the application declares a navigable list operation" {
     let routes = api().routes()?
-    assert routes.len() == 8
+    assert routes.len() == 9
     let op = routes[0]
     assert op.id == "issues.list" && op.handler == "tracker.Handlers"
     assert op.method == "GET" && op.path == "/issues"

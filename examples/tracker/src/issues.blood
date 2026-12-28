@@ -38,6 +38,11 @@ pub service Issues {
     @http.post(path: "/issues/{id}/close", public: true)
     fn close(id: str) -> Closed fails { http.Answered }
 
+    /// Replace the title if it still matches the one you read. Retry with the same inputs.
+    @http.post(path: "/issues/{id}/title", public: true, max_body: 8192)
+    @http.body(input)
+    fn edit(id: str, input: EditIssue) -> Edited fails { http.Answered }
+
     /// Show the issue tracker in a browser.
     @http.get(path: "/")
     fn board(state: Option<str>) -> http.Response
@@ -72,6 +77,10 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
 
     fn close(id: str) -> Closed fails { http.Answered } {
         close_issue(role, id)?
+    }
+
+    fn edit(id: str, input: EditIssue) -> Edited fails { http.Answered } {
+        edit_issue(role, id, input)?
     }
 
     fn board(state: Option<str>) -> http.Response {
@@ -112,6 +121,7 @@ pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
     if can_edit(role) {
         grants.push("issues.create")
         grants.push("issues.close")
+        grants.push("issues.edit")
     }
     api().catalog(grants)?
 }
@@ -157,12 +167,17 @@ pub fn list_issues(role: Role, state: Option<str>) -> Vec<Issue> needs { Store }
     issues.filter { issue => matches(issue, state) }
 }
 
-pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {
-    if !can_edit(role) { fail denied() }
+priv fn issue_id(operation: str, id: str) -> i64 fails { http.Answered } {
     let number = std.num.parse_i64(id) ?? 0
     if number <= 0 || "$number" != id {
-        fail api().invalid_field("issues.close", "id", "Expected a positive decimal issue ID.")
+        fail api().invalid_field(operation, "id", "Expected a positive decimal issue ID.")
     }
+    number
+}
+
+pub fn close_issue(role: Role, id: str) -> Closed needs { Store } fails { http.Answered } {
+    if !can_edit(role) { fail denied() }
+    let number = issue_id("issues.close", id)?
     let changed = try { Store.close(number)? } catch { error => fail store_failure(error) }
     Closed { id: number, changed }
 }

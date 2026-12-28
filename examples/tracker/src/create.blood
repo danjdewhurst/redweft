@@ -11,8 +11,8 @@ pub struct CreateIssue {
 @derive(Copy, std.Json, Eq, Show)
 pub struct Created { pub id: i64 }
 
-priv fn invalid_create(member: str, message: str) -> http.Answered {
-    let key = api().json_name("issues.create", member) ??
+priv fn invalid_issue_field(operation: str, member: str, message: str) -> http.Answered {
+    let key = api().json_name(operation, member) ??
         return http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the issue fields.") }
     redweft.invalid(key, message)
 }
@@ -26,27 +26,27 @@ priv fn valid_request_id(id: str) -> bool {
     true
 }
 
-priv fn normalized_title(value: str) -> str fails { http.Answered } {
+priv fn normalized_title(operation: str, value: str) -> str fails { http.Answered } {
     for index in 0..value.len() {
         let byte = value.byte(index)
         if byte < 32 || byte == 127 {
-            fail invalid_create("title", "Use one line without control characters.")
+            fail invalid_issue_field(operation, "title", "Use one line without control characters.")
         }
     }
     let title = value.trim()
     if title.is_empty() || title.len() > 160 {
-        fail invalid_create("title", "Use 1 to 160 UTF-8 bytes after trimming spaces.")
+        fail invalid_issue_field(operation, "title", "Use 1 to 160 UTF-8 bytes after trimming spaces.")
     }
     title
 }
 
-/// The same request ID and normalized title recover the first issue ID, even after a close.
+/// The same request ID and original normalized title recover the ID even after an edit or close.
 pub fn create_issue(role: Role, input: CreateIssue) -> Created needs { Store } fails { http.Answered } {
     if !can_edit(role) { fail denied() }
     if !valid_request_id(input.request_id) {
-        fail invalid_create("request_id", "Use 1 to 64 ASCII letters, digits, hyphens or underscores.")
+        fail invalid_issue_field("issues.create", "request_id", "Use 1 to 64 ASCII letters, digits, hyphens or underscores.")
     }
-    let title = normalized_title(input.title)?
+    let title = normalized_title("issues.create", input.title)?
     let id = try { Store.create(input.request_id, title)? } catch { error => fail store_failure(error) }
     Created { id }
 }
