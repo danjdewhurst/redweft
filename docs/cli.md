@@ -185,7 +185,9 @@ The JSON request returns HTTP 201 with `{"id":3}` in `result.body`. The form ret
 
 `--body-stdin` sets the request media type. `--json` selects the output format. The CLI passes UTF-8 text to the fixture unchanged, including a final newline. Use `printf '%s'` to avoid adding one to a form. The application decodes the body.
 
-Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. The tracker’s JSON and form inputs have a smaller limit of 8,192 bytes and can return HTTP 413. Bad paths and methods that reach the application can return HTTP 404 or 405.
+Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. Bad paths and methods that reach the application can return HTTP 404 or 405.
+
+Check the route before sending a large request. In this checkout, `./build/redweft inspect issues.create` shows `max 8192 bytes` on the body input. That limit covers the entire encoded request body, including a final newline. A request with 8,193 bytes fits through the CLI but gets HTTP 413 from the tracker.
 
 Use synthetic inputs. Commands and URLs can appear in shell history. Responses can echo submitted values. Command diagnostics omit the body.
 
@@ -328,6 +330,8 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
 
 Inputs carry `name`, `location`, `type_name` and `required`. Use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
+
+For `body`, `form` and `raw_body` inputs, `max_bytes` gives the smaller of the explicit limits on the route and its body plan. If only one sets a limit, that value applies. Zero allows only an empty body. If the field is absent, inspection has no explicit limit to report. A server or fixture can still impose one. See [request checks](request-checks.md) for enforcing a limit in memory.
 
 A [described JSON body](actions.md#describe-a-json-request-body) or [form](#inspect-a-post-form) also has a `fields` array. Each entry gives the wire key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
 

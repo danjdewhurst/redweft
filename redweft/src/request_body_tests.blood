@@ -79,6 +79,7 @@ test "both declared byte limits apply before media checks in memory" {
         let api = submissions()
         api.contract.endpoints[0].max_body = .Some(limit)
         api.contract.endpoints[0].body_plan = .Buffer { max_bytes: .Some(plan) }
+        assert api.lookup(.Post, "/submit")?.inputs[0].max_bytes == .Some(size)
         let checks = api.body_checks()?
         assert checked_post(checks, "/submit", header, value).status == 200
         assert checked_post(checks, "/submit", header, "$value+").status == 413

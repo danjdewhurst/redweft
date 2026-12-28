@@ -90,7 +90,7 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                     message: "Use a buffered JSON POST for ${op.id}.",
                 }
             }
-            if endpoint.body_plan.effective_max_body(endpoint.max_body) is .Some(limit) {
+            if value.max_bytes is .Some(limit) {
                 let smallest = std.json.object()
                 for key in value.fields { smallest.push(key.name, .Str("")) }
                 let size = std.json.encode(std.json.ObjectBuilder.finish(move smallest)).len()

@@ -195,6 +195,31 @@ test "stale or ambiguous JSON body bindings fail before inspection and publicati
     assert (try api.routes()) is .Err
 }
 
+@derive(http.Api)
+priv service Attachments {
+    @http.post(path: "/upload", max_body: 128)
+    @http.raw_body(data)
+    fn upload(data: Vec<u8>) -> str
+}
+
+test "body limits survive inspection without record bindings" {
+    let cli = Cli { api: Api { json_bodies: [], ..notes() } }
+    let inherited = cli.execute(["inspect", "notes.add", "--json"])
+    assert inherited.exit == 0 && !inherited.stdout.contains("max_bytes")
+    assert cli.api.operation("notes.preview")?.inputs[0].max_bytes == .Some(4096)
+
+    cli.api.contract.endpoints[0].max_body = .Some(0)
+    let zero = cli.execute(["inspect", "notes.add", "--json"])
+    let result = std.json.Value.parse(zero.stdout)?.get("result")?
+    assert result.get("inputs")?.at(0)?.get("max_bytes")?.as_u64() == .Some(0)
+
+    let uploads = Cli { api: Api { contract: Attachments.Http.contract(), handler: "app.Attachments" } }
+    let raw = uploads.execute(["match", "POST", "/upload", "--json"])
+    let input = std.json.Value.parse(raw.stdout)?.get("result")?.get("inputs")?.at(0)?
+    assert input.get("location")?.as_str() == .Some("raw_body")
+    assert input.get("max_bytes")?.as_u64() == .Some(128)
+}
+
 test "publishing a JSON body checks the effective route limit" {
     let minimum = std.json.encode(Draft { request_id: "", title: "" }).len()
     let api = notes()
