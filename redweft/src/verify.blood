@@ -156,7 +156,9 @@ pub struct Verification {
 /// Select complete checks. A matching scenario includes its setup and remaining steps.
 pub enum VerifyScope { All, Operation(str), Handler(str) }
 
-/// Invalid declarations and selectors are distinct from a failed response check.
+/// Invalid covers declarations, selectors and targets. With unresolved_target or
+/// unexpected_target, preceding steps have already run and may have changed fixture state.
+/// Failed reports a response that did not match the expected status or checks.
 pub enum VerificationError {
     Invalid(CliError),
     Failed(Mismatch),

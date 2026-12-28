@@ -1077,7 +1077,11 @@ This runs all registered list examples and each complete scenario that uses the 
 
 Use `assert_verified()` for every check. To cover a handler, replace `.Operation("issues.list")` with `.Handler("tracker.Handlers")`. All three forms use the registered fixture providers. An invalid declaration stops the whole run before the first fixture.
 
-For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Invalid` for a setup or selection error and `VerificationError.Failed` for a response mismatch. Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
+For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Failed` for a response mismatch.
+
+Match `VerificationError.Invalid` for a setup, selection or [target error](#use-the-preceding-response). Check the error code before retrying. With `unresolved_target` or `unexpected_target`, earlier steps have already run and may have changed the fixture. For example, the create request can succeed before the edit step fails to build its URL. Use a fresh fixture for each run.
+
+Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
 
 ### Try a different input
 
