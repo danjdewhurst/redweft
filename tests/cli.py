@@ -486,6 +486,28 @@ class CliTest(ApplicationTest):
         self.assertEqual(self.document("example", "close-first")["body"], {"id": 1, "changed": True})
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+    def test_create_retry_detects_a_duplicate_even_when_receipts_match(self):
+        source = self.root / "examples/tracker/src/store.blood"
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        replay = "return Option.Some(receipt.id)"
+        self.assertEqual(original.count(replay), 1)
+        source.write_text(original.replace(replay, """let original_id = receipt.id
+                data.issues.push(Issue { id: data.next_id, title: title.clone(), state: "open" })
+                return Option.Some(original_id)"""))
+        self.binary = self.root / "duplicate-create"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("verify", "create-issue")[0]["status"], 201)
+        self.assertEqual(self.document("verify", "submit-issue")[0]["status"], 303)
+        error = self.document("verify", "--scenario", "create-retry", exit_code=1)
+        self.assertEqual(error["code"], "unexpected_response")
+        self.assertEqual((error["scenario"], error["name"], error["operation"]),
+                         ("create-retry", "read", "issues.list"))
+        self.assertEqual((error["status"], error["expectation"]), (200, "created-once"))
+        self.assertEqual(error["next_args"], ["inspect", "issues.list", "--json"])
+        for private in ("demo-1", "Add filters", "Add sorting", "Content-Type", "/issues"):
+            self.assertNotIn(private, str(error))
+
     def test_close_retry_rejects_an_incorrect_receipt_at_http_200(self):
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()

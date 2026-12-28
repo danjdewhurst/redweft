@@ -332,6 +332,23 @@ The first command lists the scenario names, step names and operation IDs without
 
 All three steps expect HTTP 200. If the retry reports another change, the command stops before the read. It exits 1 with `unexpected_response`, `scenario: "close-retry"`, `name: "retry"` and `expectation: "unchanged"`. Use `./build/redweft inspect issues.close` to check the route. Rebuild and rerun the whole scenario to test a fix.
 
+### Retry a JSON create through a form
+
+Run this check to see whether a lost response could cause a duplicate issue.
+
+```sh
+./build/redweft verify --scenario create-retry --json
+```
+
+| Step | HTTP | What the tracker checks |
+| --- | --- | --- |
+| `create-json` | 201 | The JSON request creates issue 3. |
+| `retry-form` | 303 | Submitting the same request ID and title redirects to issue 3. |
+| `conflicting-title` | 409 | Reusing that ID with a different title fails. This step checks status only. |
+| `read` | 200 | The two original issues are unchanged. The list contains exactly one new open issue with the original title. |
+
+The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood record as JSON and as a form. A correct receipt and redirect can hide a second write. The final `created-once` check catches that case. For persistence after a restart, run the [SQLite tests](tracker.md#what-persists).
+
 ### Share a fixture across steps
 
 The [tracker](../examples/tracker/src/scenarios.blood) opens one provider scope and runs the plan once inside it.
