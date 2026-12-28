@@ -40,7 +40,8 @@ jobs:
         env:
           BLOOD_OFFLINE: "1"
         run: |
-          blood test --frozen sitegen
+          GIT_INDEX_FILE="$RUNNER_TEMP/caller.index" blood test --frozen sitegen
+          test ! -e "$RUNNER_TEMP/caller.index"
           blood build sitegen.main --dev --frozen -o ./build/sitegen
           blood build sitegen.publish.main --dev --frozen -o ./build/publish
       - name: Build and validate the release site
