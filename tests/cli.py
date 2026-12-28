@@ -464,10 +464,15 @@ class CliTest(ApplicationTest):
         help_text = self.invoke("--help").stdout
         self.assertIn("verify --scenario NAME", help_text)
         self.assertIn("scenarios [--operation ID] [--json]", help_text)
-        self.assertEqual(self.document("scenarios"), [
+        catalog = [
             {"name": name, "steps": [{"name": step, "operation": op} for step, op, *_ in steps]}
             for name, steps in scenarios.items()
-        ])
+        ]
+        self.assertEqual(self.document("scenarios"), catalog)
+        form_id = self.document("match", "POST", "/board/issues")["id"]
+        self.assertEqual(self.document("scenarios", "--operation", form_id), [catalog[1]])
+        self.assertEqual(self.document("scenarios", "--operation", "issues.list"), catalog)
+        self.assertEqual(self.document("scenarios", "--operation", "issues.board"), [])
         self.assertEqual(self.invoke("scenarios").stdout, "".join(
             name + "\n" + "".join(f"  {step}  {op}\n" for step, op, *_ in steps)
             for name, steps in scenarios.items()

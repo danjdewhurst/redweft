@@ -75,7 +75,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--json]\n  verify --scenario NAME [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--json]\n  inspect ID [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  verify --scenario NAME [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -274,11 +274,11 @@ priv fn prepare(cli: Cli, args: Vec<str>) -> Command {
 
 priv fn inspect_or_example(cli: Cli, router: http.Router, routes: Vec<Operation>, words: Vec<str>, json: bool) -> Output {
     let selector = words.len() == 3 && words[2] != "--operation" && words[2] != "--scenario"
-    if (words.len() == 1 && words[0] == "scenarios") ||
+    let scoped = selector && words[1] == "--operation"
+    if ((words.len() == 1 || scoped) && words[0] == "scenarios") ||
         (selector && words[0] == "verify" && words[1] == "--scenario") {
         return scenarios(cli, router, routes, words, json)
     }
-    let scoped = selector && words[1] == "--operation"
     if (words.len() == 2 && words[0] == "example") ||
         (words.len() == 2 && words[0] == "verify" && words[1] != "--operation" && words[1] != "--scenario") ||
         ((words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify")) {
