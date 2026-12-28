@@ -22,6 +22,19 @@ def check_verification(output, name, operation):
     ]
 
 
+def check_wrong_greeting(run, path, entry, binary, example, template):
+    # The edited handler still returns HTTP 200. Only the response check should fail.
+    original = path.read_text()
+    assert original.count(template) == 1
+    path.write_text(original.replace(template, "Wrong greeting"))
+    run(["blood", "build", entry, "--dev", "--frozen", "-o", binary])
+    reply = json.loads(run([binary, "example", example, "--json"]))["result"]
+    assert reply["status"] == 200 and reply["body"] == "Wrong greeting"
+    error = json.loads(run([binary, "verify", example, "--json"], exit_code=1))["error"]
+    assert error["code"] == "unexpected_response" and error["name"] == example
+    assert error["status"] == 200 and "body" not in error
+
+
 def check_preview(run, project, guide, name):
     source, old_client = blocks(guide, "blood")
     commands, = blocks(guide, "sh")
@@ -59,6 +72,10 @@ def check_preview(run, project, guide, name):
         assert result["status"] == 200 and result["body"] == greeting
         error = json.loads(run([binary, "example", "absent", "--json"], exit_code=2))
         assert error["version"] == 1 and error["error"]["code"] == "unknown_example"
+    if name == "cards":
+        check_wrong_greeting(run, path, "greet.cards.main", binary, "welcome", "${input.greeting}, ${input.display_name}!")
+    else:
+        check_wrong_greeting(run, path, "greet.forms.main", binary, "guests", "Welcome, ${input.display_name}!")
     path.unlink()
 
 
@@ -186,6 +203,7 @@ def verify(root):
     assert run(["./greet", "request", "GET", "/welcome?display-name=Ada"]) == greeting
     assert run(["./greet", "verify", "hello", "--json"]) == report
     assert json.loads(run(["./greet", "request", "GET", "/welcome?name=Ada", "--json"]))["result"]["status"] == 400
+    check_wrong_greeting(run, project / "src/main.blood", "greet.main", "./greet", "hello", "Hello, $name!")
     assert (project / "package.lock").read_bytes() == locked
 
     # Start the optional guide from the original route, then repeat the edit.
