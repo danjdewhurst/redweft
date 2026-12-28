@@ -1,0 +1,50 @@
+namespace redweft.mcp
+
+priv fn search() -> redweft.Action {
+    redweft.Action {
+        id: "books.search", method: "GET", path: "/books/{shelf}", summary: "Find books.", status: 200,
+        arguments: [
+            redweft.Argument { name: "shelf", location: "path", kind: .Unsigned64, required: true },
+            redweft.Argument { name: "written-by", location: "query", required: false },
+        ],
+    }
+}
+
+priv fn call_for(action: redweft.Action, arguments: str) -> mcp.Tool.Call fails { mcp.Error, std.NotFound } {
+    let entry = tool(action)?
+    let tools = mcp.Catalog.new(tools: [entry])?
+    let session = mcp.Session.new(mcp.Session.Config.new("library", "1"), move tools)?
+    let meta = r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+    let params = "{\"name\":\"books.search\",\"arguments\":$arguments,\"_meta\":$meta}"
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":$params}"
+    let .Some(.CallTool(call)) = session.feed(line) else { fail std.NotFound {} }
+    call
+}
+
+test "decode only within the current catalog and preserve the supplied arguments" {
+    let action = search()
+    let call = call_for(action, r#"{"shelf":"18446744073709551615","written-by":""}"#)?
+    let hidden = redweft.Catalog { actions: [] }
+    let .Err(error) = try decode(hidden, call) else { fail std.NotFound {} }
+    assert error.code == "unknown_operation" && !error.message.contains("books")
+    let visible = redweft.Catalog { actions: [action.clone()] }
+    let selected = decode(visible, call)?
+    assert selected.action.id == action.id
+    assert selected.arguments.get("shelf")? == "18446744073709551615"
+    assert selected.arguments.get("written-by")? == ""
+    let minimal = decode(visible, call_for(action, r#"{"shelf":"9"}"#)?)?
+    assert !minimal.arguments.contains("written-by")
+}
+
+test "tool decoding rejects missing, repeated, invalid and unknown inputs" {
+    let action = search()
+    let visible = redweft.Catalog { actions: [action.clone()] }
+    for arguments in [
+        "{}", r#"{"shelf":2}"#, r#"{"shelf":"2","shelf":"5"}"#,
+        r#"{"shelf":"18446744073709551616"}"#, r#"{"shelf":"2","other":"draft"}"#,
+    ] {
+        let call = call_for(action, arguments)?
+        let .Err(error) = try decode(visible, call) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("draft")
+    }
+}
