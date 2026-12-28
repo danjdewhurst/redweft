@@ -4,7 +4,7 @@
 
 Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A developer or coding agent can inspect a route and send it a request from the terminal. Blood generates the router and its description from the same declaration.
 
-[Quick start](#quick-start) · [Build an app](docs/start.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
 > **Early development.** The quick start needs no account, model or running database. An optional local tracker keeps changes in SQLite. The API is experimental.
 
@@ -30,6 +30,8 @@ HTTP 200
 ```
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
+
+To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter includes a greeting card, an HTML form and a plain-text view. The same routes work from the terminal.
 
 ## Issue tracker
 
@@ -68,7 +70,7 @@ The process lists one tool, `issues.list`. The last reply contains the same clos
 
 Run `blood show tracker.Issues.list` to read the declaration. Run `blood show tracker.Handlers` to see its implementation. Change the path in the annotation and rebuild. The operation stays `issues.list`, and the old URL returns 404.
 
-To use Redweft in another application, [build a greeting service from the published package](docs/start.md). Each application builds its own executable. Inspection needs no fixture provider and cannot start the application.
+Each application builds its own executable. Inspection needs no fixture provider. To test a page in a browser, supply the same handlers to the [local HTTP server](docs/cli.md#serve-the-same-routes-locally).
 
 ## Tests
 
@@ -80,6 +82,7 @@ blood check --frozen
 blood lint --frozen
 blood test --frozen
 python3 tests/cli.py
+python3 -B tests/desk.py
 blood build tracker.local.main --dev --frozen -o ./build/tracker
 python3 tests/tracker.py ./build/tracker
 blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent

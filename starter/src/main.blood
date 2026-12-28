@@ -1,0 +1,51 @@
+namespace greet
+
+@derive(http.Api)
+pub service Greetings {
+    /// Make a greeting card in the browser.
+    @http.get(path: "/")
+    fn card(name: Option<str>) -> http.Response
+
+    /// Return a plain text greeting.
+    @http.get(path: "/hello", public: true)
+    fn hello(name: str) -> str
+
+    /// Serve the card’s logo and browser icon.
+    @http.get(path: "/favicon.ico")
+    fn icon() -> http.Response
+}
+
+priv const HELLO: str = "Hello,"
+
+priv fn recipient(name: str) -> str {
+    let trimmed = name.trim()
+    if trimmed.is_empty() { return "world" }
+    trimmed.clone()
+}
+
+pub layer Handlers: Greetings {
+    fn card(name: Option<str>) -> http.Response {
+        let value = name ?? ""
+        page(recipient(value), value)
+    }
+
+    fn hello(name: str) -> str { "$HELLO ${recipient(name)}!" }
+
+    fn icon() -> http.Response { logo() }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Handlers, Greetings.Http.App } {
+        http.call(method, target)
+    }
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api { contract: Greetings.Http.contract(), handler: "greet.Handlers", effects: .Some([]) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        redweft.Cli { api: api(), fixture: .Some(request) }.run()?
+    }
+}

@@ -1,0 +1,45 @@
+namespace greet
+
+priv fn page(display: str, name: str) -> http.Response {
+    let url = Greetings.Http.Url {}
+    let home = url.card(.None)
+    let icon = url.icon()
+    let document = html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$HELLO $display! · Redweft</title>
+      <link rel="icon" type="image/svg+xml" href="$icon">
+      ${styles()}
+    </head>
+    <body>
+      <main>
+        <header>
+          <a href="$home" aria-label="Redweft home">
+            <img src="$icon" width="32" height="32" alt="">
+            Redweft
+          </a>
+          <a href="${url.hello(display)}">Plain text
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="2" fill="none"/>
+            </svg>
+          </a>
+        </header>
+        <section aria-label="Greeting card">
+          <h1><span>$HELLO</span> $display!</h1>
+          ${landscape()}
+        </section>
+        <form method="get" action="$home">
+          <label for="name">Your name</label>
+          <input id="name" name="name" value="$name" placeholder="Ada" autocomplete="off" required>
+          <button type="submit">Say hello <span aria-hidden="true">→</span></button>
+        </form>
+      </main>
+    </body>
+    </html>
+    """
+    http.Response.html(200, move document)
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
