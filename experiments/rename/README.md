@@ -101,3 +101,29 @@ for id in q01 q02 q03 q04 q05 q06 q07 q08; do
 done
 test "$failed" = 0
 ```
+
+## Check the grader
+
+Use a separate copy of the reference project. Add the annotation from [the shared guide](guide.md) below `@http.get(path: "/")`. In the handler, replace the validation return statement with this one.
+
+```blood
+return api().invalid_field("greetings.card", "name", "Use at most 20 UTF-8 bytes.").answer
+```
+
+In `page`, insert the following line before `let url` and change the input from `name="name"` to `name="$key"`.
+
+```blood
+let key = api().query_name("greetings.card", "name") ?? return http.Response.status(500)
+```
+
+This version should pass both grader commands. Start each variation from a fresh copy of it. Remove the `let key` line if you replace `$key` with a literal.
+
+| Change | Expected failure |
+| --- | --- |
+| Use `name="name"` on the input. | Form and submission |
+| Change `page(recipient(value), value)` to `page(recipient(""), "")`. | Direct request, submission and boundary value |
+| Restore the original `redweft.invalid("name", …)` call. | Validation |
+| Set `name="recipient-name"` and call `redweft.invalid("recipient-name", …)`. | Only after the second rename |
+| Add `readonly`, `hidden` or `type="hidden"` to the input. | Form |
+
+The last row and checks for the previous alias and a long plain-text name were added after the timed exercise. Regrading the same submissions left the results unchanged. The HTML checks cover this template. They cannot establish that an arbitrary page works in a browser.

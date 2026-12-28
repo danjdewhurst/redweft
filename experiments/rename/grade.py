@@ -98,6 +98,9 @@ class Rename(unittest.TestCase):
         page = Card(self.get("/"))
         self.assertEqual(page.forms, [("get", "/")])
         entry, = page.inputs
+        self.assertEqual((entry.get("type", "text") or "text").lower(), "text")
+        self.assertNotIn("readonly", entry)
+        self.assertNotIn("hidden", entry)
         self.assertEqual(entry.get("name"), self.key)
         self.assertTrue(entry.get("id"))
         self.assertIn(entry["id"], page.labels)
@@ -117,7 +120,11 @@ class Rename(unittest.TestCase):
         self.assertEqual(Card(self.get(f"/?{self.key}=Bea")).heading, "Hello, Bea!")
         for query in ["", "?name=Ada", f"?{self.key}=++"]:
             self.assertEqual(Card(self.get("/" + query)).heading, "Hello, world!")
+        if self.key != FIRST:
+            self.assertEqual(Card(self.get(f"/?{FIRST}=Bea")).heading, "Hello, world!")
         self.assertEqual(self.get("/hello?name=Bo"), "Hello, Bo!")
+        long_name = "A" * 21
+        self.assertEqual(self.get("/hello?name=" + long_name), f"Hello, {long_name}!")
         self.get(f"/hello?{self.key}=Bo", 400)
 
     def test_validation(self):
