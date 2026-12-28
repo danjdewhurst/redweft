@@ -259,7 +259,7 @@ After changing a handler, use the `id` from `match` to find and run its checks. 
 ./build/redweft verify --operation issues.list
 ```
 
-The tracker lists `closed-only` and `invalid-state` without calling a fixture. The last command checks both responses in that order. It expects HTTP 200 and 400. It skips the create, submit and close fixtures. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
+The tracker lists `closed-only` and `invalid-state` without calling a fixture. The last command checks both responses in that order. It expects HTTP 200 and 400. It skips the create, submit, edit and close fixtures. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
 
 Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1.
 
@@ -303,7 +303,7 @@ The raw request `./build/redweft request GET '/issues?state=pending' --json` exi
 {"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_field","field":"state","message":"Expected open or closed."}}}
 ```
 
-Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It does not accept arbitrary request headers, credentials or private bodies. The CLI is a development interface. Keep it off the network.
+Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It sets the request media type and accepts no custom headers. Keep credentials and private data out of requests. The CLI is a development interface. Keep it off the network.
 
 ### Follow a command error
 
