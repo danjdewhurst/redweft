@@ -1,0 +1,20 @@
+namespace desk
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let api = redweft.Api {
+            contract: Desk.Http.contract(), handler: "desk.App",
+            mounts: [
+                redweft.Mount {
+                    contract: Archive.Http.contract(), handler: "desk.Historical",
+                    at: { path => Desk.Http.Url {}.archive(path) }, effects: .Some([]),
+                },
+                redweft.Mount {
+                    contract: Inbox.Http.contract(), handler: "desk.Current",
+                    at: { path => Desk.Http.Url {}.inbox(path) }, effects: .Some([]),
+                },
+            ],
+        }
+        redweft.Cli { api, fixture: .Some(request) }.run()?
+    }
+}

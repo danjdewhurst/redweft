@@ -1,0 +1,31 @@
+namespace desk
+
+@derive(std.Json, Eq, Show)
+pub struct Issue {
+    id: u64,
+    project: u64,
+    state: str,
+    assignee: str,
+}
+
+pub fn fixtures() -> Vec<Issue> {
+    [
+        Issue { id: 4, project: 7, state: "open", assignee: "lena" },
+        Issue { id: 1, project: 7, state: "closed", assignee: "kim" },
+        Issue { id: 5, project: 8, state: "open", assignee: "lena" },
+        Issue { id: 3, project: 7, state: "closed", assignee: "lena" },
+        Issue { id: 8, project: 7, state: "open", assignee: "" },
+        Issue { id: 6, project: 8, state: "closed", assignee: "" },
+    ]
+}
+
+priv fn select_issues(rows: Vec<Issue>, project: u64, state: Option<str>) -> Vec<Issue> fails { http.Answered } {
+    let matching = rows.filter { row => row.project == project }
+    if state is .Some(value) {
+        if value != "open" && value != "closed" {
+            fail http.Answered { answer: http.Response.error_json(400, "invalid_state", "Use open or closed.") }
+        }
+        return matching.filter { row => row.state == value }
+    }
+    matching
+}

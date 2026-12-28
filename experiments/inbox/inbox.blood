@@ -1,0 +1,14 @@
+namespace desk
+
+@derive(http.Api)
+pub service Inbox {
+    /// List current issues for a project, optionally filtered by state.
+    @http.get(path: "/projects/{project}/issues")
+    fn list(project: u64, state: Option<str>) -> Vec<Issue> fails { http.Answered }
+}
+
+priv layer Current(rows: Vec<Issue>): Inbox {
+    fn list(project: u64, state: Option<str>) -> Vec<Issue> fails { http.Answered } {
+        select_issues(rows, project, state)?
+    }
+}

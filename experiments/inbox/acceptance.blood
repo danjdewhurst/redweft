@@ -1,0 +1,70 @@
+namespace desk
+
+priv fn graded_inbox(project: u64, query: str, ids: Vec<u64>) -> bool {
+    let reply = request(.Get, "/api/inbox/projects/$project/issues$query")
+    if reply.status != 200 { return false }
+    let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return false
+    let expected = fixtures().filter { row => ids.contains(row.id) }
+    rows == expected && [row.id for row in rows] == ids
+}
+
+test "acceptance: only the inbox route declares assigned-to" {
+    let routes = Desk.Http.contract().endpoints
+    assert routes.len() == 2
+    for op in routes {
+        assert op.method == .Get && op.operation == "list"
+        assert op.params.any { field => field.location == .Path && field.wire_name == "project" && field.required }
+        assert op.params.any { field => field.location == .Query && field.wire_name == "state" && !field.required }
+        if op.path == "/api/archive/projects/{project}/issues" {
+            assert op.params.len() == 2
+        } else {
+            assert op.path == "/api/inbox/projects/{project}/issues"
+            assert op.params.len() == 3
+            assert op.params.any { field => field.location == .Query && field.wire_name == "assigned-to" && !field.required }
+            assert op.summary.contains("assigned-to")
+        }
+    }
+}
+
+test "acceptance: match names exactly and combine all filters in fixture order" {
+    assert graded_inbox(7, "?assigned-to=lena", [4, 3])
+    assert graded_inbox(7, "?assigned-to=kim", [1])
+    assert graded_inbox(7, "?assigned-to=Lena", [])
+    assert graded_inbox(7, "?assigned-to=nobody", [])
+    assert graded_inbox(7, "?assigned-to=lena&state=open", [4])
+    assert graded_inbox(7, "?state=closed&assigned-to=l%65na", [3])
+    assert graded_inbox(7, "?state=open&assigned-to=kim", [])
+    assert graded_inbox(8, "?assigned-to=lena", [5])
+    assert graded_inbox(11, "?assigned-to=lena", [])
+}
+
+test "acceptance: a present empty value selects unassigned issues" {
+    assert graded_inbox(7, "?assigned-to=", [8])
+    assert graded_inbox(8, "?assigned-to=&state=closed", [6])
+    assert graded_inbox(8, "?state=open&assigned-to=", [])
+}
+
+test "acceptance: previous inbox behavior and query validation" {
+    assert graded_inbox(7, "", [4, 1, 3, 8])
+    assert graded_inbox(8, "?state=closed", [6])
+    assert graded_inbox(7, "?state=open", [4, 8])
+    assert graded_inbox(7, "?assigned_to=kim", [4, 1, 3, 8])
+    let path = "/api/inbox/projects/7/issues"
+    for query in ["state=bad", "state=bad&assigned-to=kim", "assigned-to=lena&assigned-to=kim",
+        "state=open&state=closed"] {
+        assert request(.Get, "$path?$query").status == 400
+    }
+    assert request(.Post, path).status == 405
+}
+
+test "acceptance: the archive keeps its own data and ignores the new key" {
+    for suffix in ["", "?assigned-to=lena", "?assigned-to="] {
+        let reply = request(.Get, "/api/archive/projects/7/issues$suffix")
+        assert reply.status == 200
+        let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes())?
+        assert [row.id for row in rows] == [2u64, 7u64]
+    }
+    let closed = request(.Get, "/api/archive/projects/7/issues?state=closed&assigned-to=lena")
+    let past = std.json.decode_bytes<Vec<Issue>>(closed.body.as_bytes())?
+    assert closed.status == 200 && past.len() == 1 && past[0].id == 2
+}

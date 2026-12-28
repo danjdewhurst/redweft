@@ -1,0 +1,41 @@
+namespace desk
+
+@derive(http.Api)
+@http.Api(prefix: "/api")
+pub service Desk {
+    @http.mount(path: "/archive")
+    fn archive(mut r: http.At<Archive.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/inbox")
+    fn inbox(mut r: http.At<Inbox.Http.Routes>) -> http.Response
+}
+
+priv layer App: Desk {
+    fn archive(mut r: http.At<Archive.Http.Routes>) -> http.Response {
+        let rows: Vec<Issue> = [
+            Issue { id: 2, project: 7, state: "closed", assignee: "kim" },
+            Issue { id: 7, project: 7, state: "open", assignee: "" },
+        ]
+        provide { Historical(rows) } { Archive.Http.handle(mut r) }
+    }
+
+    fn inbox(mut r: http.At<Inbox.Http.Routes>) -> http.Response {
+        provide { Current(fixtures()) } { Inbox.Http.handle(mut r) }
+    }
+}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { App, Desk.Http.App } { http.call(method, target) }
+}
+
+test "each list uses its own data and applies state" {
+    let current = request(.Get, "/api/inbox/projects/7/issues?state=open")
+    assert current.status == 200
+    let rows = std.json.decode_bytes<Vec<Issue>>(current.body.as_bytes())?
+    assert [row.id for row in rows] == [4u64, 8u64]
+    let archive = request(.Get, "/api/archive/projects/7/issues?state=closed")
+    assert archive.status == 200
+    let past = std.json.decode_bytes<Vec<Issue>>(archive.body.as_bytes())?
+    assert past.len() == 1 && past[0].id == 2
+    assert request(.Get, "/api/inbox/projects/7/issues?state=hidden").status == 400
+}

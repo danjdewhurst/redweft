@@ -1,0 +1,1 @@
+A local Redweft CLI is ready at `./build/desk`. Use `./build/desk match GET '/path'` to locate a handler from a URL, `./build/desk routes` to list operations and `./build/desk request GET '/path'` to run a fixture request. After a change, rebuild with `blood build desk.main --dev --frozen -o ./build/desk`.

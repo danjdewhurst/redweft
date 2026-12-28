@@ -1,0 +1,8 @@
+namespace desk
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let api = redweft.Api { contract: Issues.Http.contract(), handler: "desk.Handlers", effects: .Some([]) }
+        redweft.Cli { api, fixture: .Some(request) }.run()?
+    }
+}
