@@ -44,6 +44,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Publish Boolean parameters](actions.md#supported-shape) and describe required Boolean fields in [JSON](actions.md#describe-a-json-request-body) and [forms](cli.md#inspect-a-post-form) | alpha.18 |
 | [Run all checks](cli.md#run-all-checks) and [replay a scenario up to one step](cli.md#replay-one-step) | alpha.19 |
 | Use optional text and Boolean fields in [forms](cli.md#read-a-checkbox) and [JSON records](actions.md#omit-a-json-field) | alpha.20 |
+| [Check an operation and its scenarios](cli.md#check-an-operation-and-its-scenarios) and [reuse typed requests in examples](cli.md#reuse-a-request-in-an-example) | alpha.21 |
 
 ## Upgrade a standalone application
 
@@ -82,11 +83,11 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
 | `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Plain `verify` needs alpha.11 or later. |
 | `verify --operation ID` returns `usage` and exits 2 | Packages through alpha.11 lack `--operation`. Check that `--help` lists the option. Supply one ID and omit the example name. |
-| `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, in this checkout, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
+| `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, with alpha.21 or later, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
 | `verify --scenario NAME` returns `usage` or `unknown_scenario` and exits 2 | For `usage`, check for alpha.17 or later and supply one name. For `unknown_scenario`, run `scenarios` with the same executable. Each application [registers its own scenarios](cli.md#share-a-fixture-across-steps). |
 | `scenarios --operation ID` returns `usage` and exits 2 | Check for alpha.18 or later and supply one operation ID from `routes`. A known ID without a scenario gives an empty list. |
 | `verify --all` returns `unknown_example` or `usage` and exits 2 | Alpha.18 treats `--all` as an example name. Rebuild with alpha.19 or later. |
-| `verify --all --operation ID` returns `usage` and exits 2 | Build from this checkout to [check examples and scenarios by ID](cli.md#check-an-operation-and-its-scenarios). With alpha.19 or alpha.20, use `verify --all` for every operation. |
+| `verify --all --operation ID` returns `usage` and exits 2 | Use alpha.21 or later to [check examples and scenarios by ID](cli.md#check-an-operation-and-its-scenarios). With alpha.19 or alpha.20, use `verify --all` for every operation. |
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
@@ -101,4 +102,4 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 **CLI JSON.** Package versions can change while the [output contract](cli.md#output-contract) stays at version 1. Read `version` before using a result. Branch on `error.code` and the exit status. Ignore additional fields. A change to an existing field’s meaning or an exit code requires a new contract version.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.20 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.21 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

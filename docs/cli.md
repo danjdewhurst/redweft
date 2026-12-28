@@ -171,7 +171,7 @@ Listing never calls a fixture. The `example` command calls only the selected fix
 
 ### Reuse a request in an example
 
-Build from this checkout. The [tracker](../examples/tracker/src/main.blood) sends the same draft as JSON and as a form. It gives both examples one [body fixture](#connect-a-body-fixture). Each call starts with a fresh store.
+Use alpha.21 or later. The [tracker](../examples/tracker/src/main.blood) sends the same draft as JSON and as a form. It gives both examples one [body fixture](#connect-a-body-fixture). Each call starts with a fresh store.
 
 ```blood
 let draft = CreateIssue { request_id: "demo-1", title: "Add filters" }
@@ -436,7 +436,7 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 
 Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
-Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. In this checkout you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
+Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
 Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Listing, verification and replay validate all scenario declarations before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
 
@@ -458,7 +458,7 @@ Either list can be empty. If both are empty, the command exits 1 with `no_checks
 
 ### Check an operation and its scenarios
 
-Build the tracker from this checkout. Alpha.12 through alpha.20 support `verify --operation ID` for examples alone. To include every scenario that calls the handler, combine `--all` with the operation ID from `match`.
+With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls the handler. Use `verify --operation ID` for examples alone on alpha.12 or later.
 
 ```sh
 ./build/redweft match POST /board/issues --json
