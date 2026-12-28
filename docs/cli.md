@@ -662,9 +662,9 @@ When a create request assigns an ID, use that ID to edit the new record. Build t
 | `create` | The receipt gives a new ID for `Add filters`. |
 | `edit` | The JSON request uses that ID. The edit reports a change. |
 | `reopen` | The ID from the edit response opens the editor. The text field and hidden comparison field both contain `Add state filters`. |
-| `read` | The two original issues are unchanged. The only new issue is open and has the saved title. |
+| `read` | The original issues are unchanged. The only new issue is open and has the saved title and the ID from both receipts. |
 
-Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/cli.py) makes the store assign ID 41 and checks that both requests follow it.
+Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/cli.py) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
 
 In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
@@ -691,6 +691,8 @@ Listing checks the declarations without calling the fixture or callback. Replayi
 ### Compare a value across steps
 
 A create receipt can say issue 41 while a later read returns the right title under issue 42. To catch this in a single run, put a `redweft.ScenarioKey` with the same name on each step that must agree. Packages through alpha.30 lack `same_key`.
+
+The tracker [compares three replies](../examples/tracker/src/create_edit.blood). The create receipt establishes `issue-id`. The edit receipt and the new row in the list must both match. The intervening HTML form has its own checks and skips the comparison.
 
 For example, use this callback to read the ID from a create receipt.
 

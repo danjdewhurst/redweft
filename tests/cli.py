@@ -897,6 +897,26 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertEqual(report, {"examples": [], "scenarios": [self.document("verify", "--scenario", "create-edit")]})
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
+        # The write receipts still agree. Change only the ID that the last read reports.
+        listing = "std.sync.Shared.with_mutex(state, { data => data.issues.clone() })"
+        allocated = source.read_text()
+        self.assertEqual(allocated.count(listing), 1)
+        source.write_text(allocated.replace(listing, f"""let rows = {listing}
+        if rows.len() == 3 {{ rows[2].id = 42 }}
+        rows"""))
+        self.binary = self.root / "different-id"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document(*args, "create")["body"], created)
+        self.assertEqual(self.document(*args, "edit")["body"], {"id": 41, "changed": True})
+        error = self.document("verify", "--scenario", "create-edit", exit_code=1)
+        self.assertEqual((error["code"], error["name"], error["expectation"], error["status"]),
+                         ("unexpected_response", "read", "issue-id", 200))
+        self.assertNotIn("41", str(error))
+        self.assertNotIn("42", str(error))
+        self.assertEqual(self.replay_failure(error), before + [
+            {"id": 42, "title": "Add state filters", "state": "open"},
+        ])
+
     def test_create_edit_detects_an_unrelated_write_after_a_successful_edit(self):
         source = self.root / "examples/tracker/src/store.blood"
         original = source.read_text()
