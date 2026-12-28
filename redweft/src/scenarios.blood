@@ -65,14 +65,12 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
     ScenarioReport { outcome: .Verified(group) }
 }
 
-priv enum ScenarioSelection { List, ByOperation(str), Named(str), All }
-
 priv struct CheckedScenario {
     index: u64,
     calls: Vec<CheckedCall>,
 }
 
-priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: ScenarioSelection)
+priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, listing: bool = false)
     -> Vec<CheckedScenario> fails { InvalidCall } {
     let names = Set.new<str>()
     let selected: Vec<CheckedScenario> = []
@@ -85,12 +83,12 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: ScenarioSelect
         if item.steps.is_empty() {
             fail InvalidCall { message: "Add at least one step to scenario $position." }
         }
-        let run = match selection {
+        // A match selects the entire fixture, including setup before the first matching step.
+        let include = match selection {
             .All => true,
             .Named(name) => name == item.name,
-            _ => false,
+            .ByOperation(id) => item.steps.any({ step => step.operation == id }),
         }
-        let include = run || selection is .List
         let steps = Set.new<str>()
         let calls: Vec<CheckedCall> = []
         for j in 0..item.steps.len() {
@@ -98,8 +96,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: ScenarioSelect
             let location = "scenario $position step ${j + 1}"
             check_names(mut steps, step.name, step.check is .Some, step.expectations, location)?
             let call = checked_call(cli.api, table, j, step.operation, step.target, step.expected_status, location)?
-            if run { calls.push(call) }
-            if selection is .ByOperation(id) && step.operation == id { include = true }
+            if include && !listing { calls.push(call) }
         }
         if include { selected.push(CheckedScenario { index: i, calls }) }
     }
@@ -118,11 +115,11 @@ priv fn run_scenario(cli: Cli, selected: CheckedScenario, json: bool, replay: Op
 priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> Output {
     let listing = words[0] == "scenarios"
     let replay = words[0] == "scenario"
-    let selection: ScenarioSelection = if replay { .Named(words[1].clone()) }
+    let selection: CheckSelection = if replay { .Named(words[1].clone()) }
         else if !listing { .Named(words[2].clone()) }
         else if words.len() == 3 { .ByOperation(words[2].clone()) }
-        else { .List }
-    let selected = try { checked_scenarios(cli, table, selection)? } catch {
+        else { .All }
+    let selected = try { checked_scenarios(cli, table, selection, listing)? } catch {
         error => return failure(json, 1, "invalid_scenario", error.message),
     }
     if listing {

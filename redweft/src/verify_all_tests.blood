@@ -164,3 +164,16 @@ test "verify all by operation validates unrelated declarations before starting a
     assert a.stdout == examples.execute(["examples", "--json"]).stdout
     assert b.stdout == scenarios.execute(["scenarios", "--json"]).stdout
 }
+
+test "verify all by operation distinguishes an exact ID from a selector flag" {
+    let api = sample([get("show", "/valid")])
+    api.contract.name = "--Tasks"
+    let item = Example { name: "show", operation: "--tasks.show", target: "/valid", fixture: response_fixture }
+    let cli = Cli { api, examples: [item] }
+    let report = cli.execute(["verify", "--all", "--operation", "--tasks.show"])
+    assert report.exit == 0 && report.stdout == cli.execute(["verify", "--all"]).stdout
+    for flag in ["--all", "--operation", "--scenario"] {
+        let bad = cli.execute(["verify", "--all", "--operation", flag.clone()])
+        assert bad.exit == 2 && bad.stderr.contains("usage")
+    }
+}

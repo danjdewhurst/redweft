@@ -558,6 +558,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
         self.assertFalse(list(self.root.rglob("*.sqlite*")))
 
     def test_verify_all_selects_whole_scenarios_by_operation(self):
+        self.assertIn("verify --all --operation ID", self.invoke("--help").stdout)
         for operation, names in (
             ("issues.submit", ["create-retry"]),
             ("issues.list", ["close-retry", "create-retry"]),
@@ -854,6 +855,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
 
     def test_route_edit(self):
         checks = self.document("verify", "--operation", "issues.list")
+        all_checks = self.document("verify", "--all", "--operation", "issues.list")
         source = self.root / "examples/tracker/src/issues.blood"
         original = source.read_text()
         declaration = '@http.get(path: "/issues", public: true)'
@@ -863,6 +865,7 @@ priv struct GenericDraft<Tag> { pub title: str, }
             self.blood("build", "tracker.main", "--dev", "-o", str(self.binary))
             self.assertEqual(self.document("inspect", "issues.list")["path"], "/tickets")
             self.assertEqual(self.document("verify", "--operation", "issues.list"), checks)
+            self.assertEqual(self.document("verify", "--all", "--operation", "issues.list"), all_checks)
             self.document("verify", "--scenario", "create-retry")
             self.assertEqual([op["method"] for op in self.document("routes") if op["path"] == "/issues"], ["POST"])
             self.assertEqual(self.document("request", "GET", "/issues")["status"], 405)

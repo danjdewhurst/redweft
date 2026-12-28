@@ -312,7 +312,7 @@ After changing a handler, use the `id` from `match` to find and run its checks. 
 
 The tracker lists `closed-only` and `invalid-state` without calling a fixture. The last command checks both responses in that order. It expects HTTP 200 and 400. It skips the create, submit, edit and close fixtures. Both commands validate every declaration first, so even an unrelated stale target needs a fix.
 
-Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1.
+Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1. To include multi-step checks, [add `--all`](#check-an-operation-and-its-scenarios).
 
 ### Find scenarios for a handler
 
@@ -331,7 +331,7 @@ create-retry
   read  issues.list
 ```
 
-Both form submissions belong to the same scenario. The list shows it once, including the JSON setup and final read. Listing runs no fixtures. Use `./build/redweft verify --scenario create-retry` to [run the full sequence](#retry-a-json-create-through-a-form). The command `verify --operation issues.submit` still checks individual examples only.
+Both form submissions belong to the same scenario. The list shows it once, including the JSON setup and final read. Listing runs no fixtures. Use `./build/redweft verify --scenario create-retry` to [run the full sequence](#retry-a-json-create-through-a-form). Use [`verify --all --operation issues.submit`](#check-an-operation-and-its-scenarios) to include the individual example too.
 
 Use `scenarios --operation issues.list --json` to find both retry scenarios by their last step. A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
 
@@ -424,7 +424,20 @@ The tracker runs six examples and two retry scenarios. A duplicate write can pas
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
-Either list can be empty. If both are empty, the command exits 1 with `no_checks`. Register at least one example or scenario. Use `--all` on its own or with `--json`.
+Either list can be empty. If both are empty, the command exits 1 with `no_checks`. Register at least one example or scenario.
+
+### Check an operation and its scenarios
+
+Build the tracker from this checkout. Alpha.12 through alpha.20 support `verify --operation ID` for examples alone. To include every scenario that calls the handler, combine `--all` with the operation ID from `match`.
+
+```sh
+./build/redweft match POST /board/issues --json
+./build/redweft verify --all --operation issues.submit
+```
+
+This runs the `submit-issue` example and all four steps of `create-retry`. The scenario runs once even though two steps submit the form. The first step creates an issue over JSON. The last step reads the list and checks for a duplicate. If that check fails, the error names `issues.list` and step `read`. [Replay that step](#replay-one-step) to see the rows.
+
+Both `--all --operation ID` and `--operation ID --all` work. All declarations must be valid. Only selected fixtures run. A known ID with no matching example or scenario gives `no_checks` and exit 1. An unknown ID gives `unknown_operation` and exit 2.
 
 ## Output contract
 
@@ -445,6 +458,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `scenario NAME --step STEP` | Same HTTP result as `request` for the selected step. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |
+| `verify --all --operation ID` | The same object with matching examples and complete scenarios that use this operation. Each scenario appears once. |
 | `--help` | Usage text. |
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
