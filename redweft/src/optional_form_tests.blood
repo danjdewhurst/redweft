@@ -54,16 +54,20 @@ test "optional form fields round trip omitted, empty and false values" {
     }
 }
 
-test "optional form fields still reject missing required keys and invalid submissions" {
+test "optional form fields check keys before Blood decodes the values" {
     let checks = issue_forms().body_checks()?
     let form = "Content-Type: application/x-www-form-urlencoded"
-    provide { IssueFormHandlers, IssueForms.Http.App, CheckedBodies(checks) } {
+    provide { IssueFormHandlers, IssueForms.Http.App, CheckedSubmissions(checks) } {
         for body in [
             "done=true", "title=A&note=x&note=y", "title=A&extra=x",
-            "title=A&done=false&d%6Fne=true", "title=A&is_closed=false", "title=A&done=on",
-            "title=A&done=", "title=A&note=%ZZ",
+            "title=A&done=false&d%6Fne=true", "title=A&is_closed=false", "title=A&note=%ZZ",
         ] {
-            assert http.call(.Post, "/change", form, body).status == 400
+            let reply = http.call(.Post, "/change", form, body)
+            assert reply.status == 400 && std.text.from_utf8_slice(reply.body.as_bytes())? == "form"
+        }
+        for body in ["title=A&done=on", "title=A&done="] {
+            let reply = http.call(.Post, "/change", form, body)
+            assert reply.status == 400 && std.text.from_utf8_slice(reply.body.as_bytes())? != "form"
         }
     }
 }
