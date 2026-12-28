@@ -1,8 +1,8 @@
 # A greeting card in Blood
 
-Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
+Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can also request the greeting as JSON. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.28](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.28). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.29](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.29). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter inside the alpha.28 tag pins alpha.27. For that copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.28/docs/versions.md#upgrade-a-standalone-application) to alpha.28 before using `assert_verified`. The current starter already includes the test below.
+The starter in the alpha.29 tag pins alpha.28. For an older copy, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.29/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -55,15 +55,15 @@ blood show greet.Handlers
 ./build/greet verify --all --operation greetings.card --json
 ```
 
-The first list shows three routes. `routes --unchecked` shows only `greetings.icon`. It has no registered example or scenario step. The command lists the gaps without running the examples.
+The first list shows four routes. `routes --unchecked` shows only `greetings.icon`. It has no registered example or scenario step. The command lists the gaps without running the examples.
 
 The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from the project root to find the layer in [src/main.blood](src/main.blood). Add `--json` to see the `hello` example in `result.checks.examples` and an empty `result.checks.scenarios` list. After an edit, rebuild and pass the arguments in `result.verify_args` to `./build/greet`.
 
 The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs two examples with `Ada & Lin`. The `hello` example checks the exact greeting. Use `verify --all --json` to run both examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
+`verify` runs three examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `message` example checks the same greeting in JSON. Use `verify --all --json` to run all examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
 
-The [Blood test](src/main_tests.blood) runs the same two examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
+The [Blood test](src/main_tests.blood) runs the same three examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
 
 `./build/greet verify --all --operation greetings.card --json` runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
 
@@ -76,6 +76,22 @@ The [Blood test](src/main_tests.blood) runs the same two examples with `checks()
 A failed check exits 1 even when the response is HTTP 200. Try changing `HELLO` to `"Welcome,"`. The Blood test stops at `hello`, which has no named expectation. Rebuild the CLI and run `./build/greet verify card --json` to see `escaped-greeting` in `error.expectation`. Use `./build/greet example card` to read the HTML. Restore `HELLO` and rebuild when finished.
 
 The [service and handlers](src/main.blood) supply the same application to the CLI and the [web entry point](src/web.blood). The [HTML template](src/page.blood) uses Blood’s generated URL helpers. The [illustration and styles](src/design.blood) need no scripts or external assets.
+
+## Inspect a JSON greeting
+
+Read the expected response before you make a request.
+
+```sh
+./build/greet inspect greetings.message --response --json
+./build/greet request GET '/message?name=Ada' --json
+./build/greet verify message
+```
+
+The schema in `result.schema` requires one string named `message`. The request returns `{"message":"Hello, Ada!"}` in `result.body`. Both routes use the same greeting function. For `greetings.hello`, the response is plain text and `result.schema` is `null`.
+
+Try adding `@std.Json(rename: "text")` above `pub message: str` in [Greeting](src/main.blood). Rebuild and repeat the commands. Both the schema and the JSON body now use `text`. The example still reads the Blood member `message`. Remove the annotation and rebuild to restore the original key.
+
+The CLI’s catalog includes the two public greeting routes. The browser card has no grant. Running `./build/greet inspect greetings.card --response` reports `unpublished_action` and exits 1. Use `./build/greet inspect greetings.card` to inspect the local route.
 
 ## Move the route
 
@@ -91,7 +107,7 @@ Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card 
 
 Open the old link `/?name=Ada`. The card now returns HTTP 400 and offers a fresh form. Enter a name again to use the new key. The browser and the CLI use the same `CardQueries` layer, which checks the card’s query keys against the service declaration.
 
-Run `./build/greet verify` again. Both examples use generated URLs, so they follow the path and field changes without edits.
+Run `./build/greet verify` again. All three examples use generated URLs, so they follow the path and field changes without edits.
 
 ## Submit the rendered form offline
 

@@ -62,7 +62,16 @@ def verify(root):
     def build_cli():
         run("blood", "build", "greet.main", "--dev", "--frozen", "-o", "./build/greet")
 
-    def exercise(path, missing, key):
+    def check_message(field):
+        description = cli("inspect", "greetings.message", "--response")
+        schema = {"type": "object", "required": [field], "properties": {field: {"type": "string"}}}
+        assert description == {"version": 1, "result": {
+            "operation": "greetings.message", "status": 200, "schema": schema,
+        }}
+        assert cli("example", "message")["result"]["body"] == {field: "Hello, Ada & Lin!"}
+        assert cli("verify", "message")["result"][0]["response_checked"]
+
+    def exercise(path, missing, key, message_field):
         for command in ("check", "lint", "test"):
             run("blood", command, "--frozen")
         build_cli()
@@ -74,6 +83,12 @@ def verify(root):
         icon = cli("inspect", "greetings.icon")["result"]
         assert cli("routes", "--unchecked") == {"version": 1, "result": [icon]}
         assert cli("locate", "--operation", icon["id"])["result"]["checks"] == {"examples": [], "scenarios": []}
+
+        check_message(message_field)
+        assert cli("inspect", "greetings.hello", "--response")["result"]["schema"] is None
+        hidden = cli("inspect", "greetings.card", "--response", code=1)["error"]
+        assert hidden["code"] == "unpublished_action"
+        assert json.loads(run("./build/greet", *hidden["next_args"]))["result"]["id"] == "greetings.card"
 
         field, = cli("match", "GET", "/")["result"]["inputs"]
         assert field["name"] == key and field.get("parameter", key) == "name"
@@ -93,7 +108,7 @@ def verify(root):
         assert cli("locate", "--operation", "greetings.hello") == location
         gone = cli("locate", "GET", missing, code=2)
         assert gone["version"] == 1 and gone["error"]["code"] == "unknown_route"
-        examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card")]
+        examples = [{"name": name, "operation": f"greetings.{name}"} for name in ("hello", "card", "message")]
         assert cli("examples")["result"] == examples
         checks = [dict(item, status=200, response_checked=True) for item in examples]
         replay = json.loads(run("./build/greet", *location["result"]["verify_args"]))
@@ -113,12 +128,14 @@ def verify(root):
         assert "Ada &amp; Lin!" in html and f'href="{target}"' in html
         assert read_card(html).key == key
 
+        message = "/message?name=Ada%20%26%20Lin"
         stale = "/?name=Ada" if key != "name" else "/?display-name=Ada"
         mixed = card + "&old-key=LostValue"
         extra = target + "&extra=ok"
         with running(["./build/web"], app) as (port, _):
             for url, status in [
                 (card, 200), (target, 200), (path, 400), (missing, 404),
+                (message, 200), ("/message", 400),
                 (stale, 400), (mixed, 400), (extra, 200),
             ]:
                 fixture = cli("request", "GET", url)["result"]
@@ -137,8 +154,11 @@ def verify(root):
                         assert recovery.value == "" and recovery.target("Ada & Lin") == card
                     if url in (target, extra):
                         assert body == "Hello, Ada & Lin!"
-                    if url == path:
+                    if url in (path, "/message", message):
                         body = json.loads(body)
+                    if url == message:
+                        assert reply.getheader("Content-Type").startswith("application/json")
+                        assert body == {message_field: "Hello, Ada & Lin!"}
                     assert body == fixture["body"]
         assert (app / "package.lock").read_bytes() == locked
 
@@ -152,15 +172,18 @@ def verify(root):
     tag = installed["source"]["tag"]
     assert tag == "v" + installed["version"]
     assert f"https://github.com/danjdewhurst/redweft/releases/tag/{tag})" in (app / "README.md").read_text()
-    exercise("/hello", "/welcome", "name")
+    exercise("/hello", "/welcome", "name", "message")
     for filename in ("main.blood", "main_tests.blood"):
         file = app / "src" / filename
         file.write_text(file.read_text().replace("/hello", "/welcome"))
     service = app / "src/main.blood"
     declaration = '@http.get(path: "/")'
     alias = '@http.query_params(name: "display-name")'
-    service.write_text(service.read_text().replace(declaration, f"{declaration}\n    {alias}"))
-    exercise("/welcome", "/hello", "display-name")
+    changed = service.read_text().replace(declaration, f"{declaration}\n    {alias}")
+    member = "    pub message: str,"
+    assert changed.count(member) == 1
+    service.write_text(changed.replace(member, '    @std.Json(rename: "text")\n' + member))
+    exercise("/welcome", "/hello", "display-name", "text")
 
     # A second rename must work without changing the template or replay script.
     previous = service.read_text()

@@ -1,6 +1,11 @@
 namespace greet
 
-@derive(http.Api)
+@derive(std.Json, std.JsonSchema)
+pub struct Greeting {
+    pub message: str,
+}
+
+@derive(http.Api, redweft.JsonResponses)
 pub service Greetings {
     /// Make a greeting card in the browser.
     @http.get(path: "/")
@@ -9,6 +14,10 @@ pub service Greetings {
     /// Return a plain text greeting.
     @http.get(path: "/hello", public: true)
     fn hello(name: str) -> str
+
+    /// Return the same greeting as JSON.
+    @http.get(path: "/message", public: true)
+    fn message(name: str) -> Greeting
 
     /// Serve the card’s logo and browser icon.
     @http.get(path: "/favicon.ico")
@@ -23,12 +32,16 @@ priv fn recipient(name: str) -> str {
     trimmed.clone()
 }
 
+priv fn greeting(name: str) -> str { "$HELLO ${recipient(name)}!" }
+
 pub layer Handlers: Greetings {
     fn card(name: Option<str>) -> http.Response {
         page(name ?? "")
     }
 
-    fn hello(name: str) -> str { "$HELLO ${recipient(name)}!" }
+    fn hello(name: str) -> str { greeting(name) }
+
+    fn message(name: str) -> Greeting { Greeting { message: greeting(name) } }
 
     fn icon() -> http.Response { logo() }
 }
@@ -50,6 +63,10 @@ priv fn check_hello(reply: http.Response) -> bool {
     body == "Hello, $EXAMPLE_NAME!"
 }
 
+priv fn check_message(reply: http.Response) -> bool {
+    redweft.check_json<Greeting>(reply) { card => card.message == "Hello, $EXAMPLE_NAME!" }
+}
+
 priv fn escaped_greeting(reply: http.Response) -> bool {
     let .Text(body) = reply.body else { return false }
     body.contains("<span>Hello,</span> Ada &amp; Lin!")
@@ -67,10 +84,16 @@ priv fn plain_text_link(reply: http.Response) -> bool {
     body.contains("<a href=\"$link\"")
 }
 
+priv fn responses() -> redweft.CatalogOptions {
+    redweft.CatalogOptions {
+        grants: ["greetings.hello", "greetings.message"], json_responses: Greetings.json_responses(),
+    }
+}
+
 priv fn checks() -> redweft.Cli {
     let url = Greetings.Http.Url {}
     redweft.Cli {
-        api: api(), fixture: .Some(request),
+        api: api(), fixture: .Some(request), response_catalog: .Some(responses),
         examples: [
             redweft.Example {
                 name: "hello", operation: "greetings.hello",
@@ -84,6 +107,10 @@ priv fn checks() -> redweft.Cli {
                     redweft.Expectation { name: "input-name", check: input_name },
                     redweft.Expectation { name: "plain-text-link", check: plain_text_link },
                 ],
+            },
+            redweft.Example {
+                name: "message", operation: "greetings.message",
+                target: url.message(EXAMPLE_NAME), fixture: request, check: .Some(check_message),
             },
         ],
     }

@@ -10,19 +10,23 @@ test "greet by name" {
     assert response.status == 200
     assert std.text.from_utf8_slice(response.body.as_bytes())? == "Hello, Ada!"
     assert request(.Get, "/hello").status == 400
+    assert request(.Get, "/message").status == 400
 }
 
 test "a client sees only granted operations" {
     assert api().catalog([])?.actions.is_empty()
-    let visible = api().catalog(["greetings.hello"])?
+    let options = responses()
+    let visible = api().catalog(options.grants, options.json_responses)?
+    assert visible.actions.len() == 2
     let hello = visible.actions[0]
-    assert hello.id == "greetings.hello"
+    assert hello.id == "greetings.hello" && hello.response_schema is .None
+    assert visible.actions[1].id == "greetings.message" && visible.actions[1].response_schema is .Some
     assert hello.arguments[0].name == "name" && hello.arguments[0].required
     let schema = hello.input_schema()
     assert schema.get("properties")?.get("name")?.get("type")?.as_str() == .Some("string")
 }
 
-test "the card and its text link agree on the name" {
+test "the card, text and JSON agree on the name" {
     let url = Greetings.Http.Url {}
     let key = api().query_name("greetings.card", "name")?
     for name in ["", "   ", "  Ada  "] {
@@ -32,7 +36,10 @@ test "the card and its text link agree on the name" {
         assert body.contains("$expected!")
         assert body.contains(url.hello(expected))
         let text = request(.Get, url.hello(name))
-        assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $expected!"
+        let plain = std.text.from_utf8_slice(text.body.as_bytes())?
+        assert plain == "Hello, $expected!"
+        let json = request(.Get, url.message(name))
+        assert json.status == 200 && redweft.check_json<Greeting>(json) { card => card.message == plain }
     }
     assert request(.Get, "/?$key=Ada&$key=Tim").status == 400
 }
@@ -47,6 +54,8 @@ test "templates escape names and links encode query values" {
     assert body.contains(url.hello(name))
     let text = request(.Get, url.hello(name))
     assert std.text.from_utf8_slice(text.body.as_bytes())? == "Hello, $name!"
+    let json = request(.Get, url.message(name))
+    assert redweft.check_json<Greeting>(json) { note => note.message == "Hello, $name!" }
 }
 
 test "unexpected card fields offer a fresh form without echoing the request" {
