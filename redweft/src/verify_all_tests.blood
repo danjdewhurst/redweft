@@ -120,3 +120,47 @@ test "verify all fails with no checks when both registries are empty" {
     let human = cli.execute(["verify", "--all"])
     assert human.exit == 1 && human.stdout.is_empty() && human.stderr.contains("no_checks")
 }
+
+test "verify all by operation runs a whole scenario once even without a matching example" {
+    let edit = ScenarioStep {
+        name: "edit", operation: "notes.edit", target: "/notes/1", check: .None, ..note_step()
+    }
+    let cli = Cli {
+        api: notes(),
+        examples: [unused_example("skip", "notes.add", "/notes")],
+        scenarios: [
+            unused_scenario("other", [save_step()]),
+            Scenario {
+                name: "change", fixture: note_session,
+                steps: [
+                    note_step(), edit.clone(), ScenarioStep { name: "retry", ..edit },
+                    ScenarioStep { name: "last", ..note_step() },
+                ],
+            },
+        ],
+    }
+    let output = cli.execute(["verify", "--all", "--operation", "notes.edit", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty() && !output.stdout.contains("private")
+    let result = std.json.Value.parse(output.stdout)?.get("result")?
+    let group = std.json.Value.parse(cli.execute(["verify", "--scenario", "change", "--json"]).stdout)?.get("result")?
+    assert result.get("examples")? == std.json.Value.parse("[]")?
+    let .List(groups) = result.get("scenarios")? else { fail std.NotFound {} }
+    assert groups.len() == 1 && groups[0] == group
+    assert cli.execute(["verify", "--operation", "notes.edit"]).stderr.contains("no_examples")
+}
+
+test "verify all by operation validates unrelated declarations before starting a fixture" {
+    let args: Vec<str> = ["verify", "--operation", "notes.add", "--all", "--json"]
+    let first = unused_example("first", "notes.add", "/notes")
+    let bad = unused_example("stale", "notes.edit", "/notes?source=private")
+    let stale = ScenarioStep { operation: "notes.edit", ..save_step() }
+    let examples = Cli { api: notes(), examples: [first.clone(), bad] }
+    let scenarios = Cli {
+        api: notes(), examples: [first], scenarios: [unused_scenario("stale", [stale])],
+    }
+    let a = examples.execute(args)
+    let b = scenarios.execute(args)
+    assert a.exit == 1 && b.exit == 1 && a.stderr.is_empty() && b.stderr.is_empty()
+    assert a.stdout == examples.execute(["examples", "--json"]).stdout
+    assert b.stdout == scenarios.execute(["scenarios", "--json"]).stdout
+}
