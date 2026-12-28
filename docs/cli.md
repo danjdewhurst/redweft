@@ -244,7 +244,9 @@ pub service Submissions {
 
 Set `contract: Submissions.Http.contract()`, `form_bodies: Submissions.form_bodies()` and `json_bodies: Submissions.json_bodies()` on the same `redweft.Api`. Use `api.form_name("submissions.submit", "request_id")?` as the HTML input’s `name`. It returns `ticket`. The JSON helper `api.json_name("submissions.create", "request_id")?` still returns `request-id`. A missing member or the wrong helper gives `unknown_input`.
 
-The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. A stale, duplicate or mounted binding returns `invalid_form_body`. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+The form derive covers direct, non-generic records of public, required `str` fields with optional `@http.Query(name: ...)` aliases. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
+
+Redweft checks the operation ID, parameter and short record name. A mismatch, duplicate binding or mounted form binding returns `invalid_form_body`. Blood’s HTTP contract omits the decoder’s field list. Redweft cannot detect a stale alias in manually supplied metadata or a swapped binding with the same signature. Generate the contract and bindings from the same service and test a submission after renaming a field.
 
 These names describe decoding. Blood 0.0.25 rejects missing or duplicate required scalar fields, but it accepts extra keys and does not check the media type. Check those separately when the application requires an exact form.
 

@@ -18,11 +18,16 @@ priv service Submissions {
     @http.post(path: "/api", public: true)
     @http.body(input)
     fn create(input: Submission) -> str
+
+    @http.post(path: "/public-form", public: true)
+    @http.form(input)
+    fn publish(input: Submission) -> str
 }
 
 priv layer SubmissionHandlers: Submissions {
     fn submit(input: Submission) -> str { "${input.request_id}/${input.title}" }
     fn create(input: Submission) -> str { "${input.request_id}/${input.title}" }
+    fn publish(input: Submission) -> str { input.title.clone() }
 }
 
 priv fn submissions() -> Api {
@@ -32,9 +37,9 @@ priv fn submissions() -> Api {
     }
 }
 
-priv fn post_form(body: str) -> http.Response {
+priv fn post_form(body: str, media: str = "application/x-www-form-urlencoded") -> http.Response {
     provide { SubmissionHandlers, Submissions.Http.App } {
-        http.call(.Post, "/submit", "Content-Type: application/x-www-form-urlencoded", body)
+        http.call(.Post, "/submit", "Content-Type: $media", body)
     }
 }
 
@@ -52,8 +57,9 @@ test "form and JSON names follow separate decoders on the same record" {
     assert post_form("request_id=k&title=A").status == 400
     assert post_form("request-id=k&title=A").status == 400
     assert post_form("$key=k&title=A&title=B").status == 400
-    // Describing a form does not change Blood's handling of unrecognized keys.
+    // Describing a form does not change Blood's decoder or media type checks.
     assert post_form("$key=k&title=A&extra=B").status == 200
+    assert post_form("$key=k&title=A", "text/plain").status == 200
     let created = provide { SubmissionHandlers, Submissions.Http.App } {
         http.call(.Post, "/api", "Content-Type: application/json", r#"{"request-id":"k","title":"A"}"#)
     }
@@ -83,16 +89,14 @@ test "local form inspection never grants publication or hides other actions" {
     let basic = Api { form_bodies: [], ..api.clone() }
     assert !std.json.encode(basic.lookup(.Post, "/submit")?).contains("\"fields\"")
     assert (try basic.form_name("submissions.submit", "title")) is .Err
-    basic.contract.endpoints[0].is_public = true
-    let .Err(unsupported) = try basic.catalog(["submissions.submit"]) else { fail std.NotFound {} }
+    let .Err(unsupported) = try basic.catalog(["submissions.publish"]) else { fail std.NotFound {} }
     assert unsupported.code == "unsupported_input"
-    let public_api = Api { form_bodies: Submissions.form_bodies(), ..basic }
-    assert public_api.form_name("submissions.submit", "request_id")? == "ticket"
-    assert public_api.catalog([])?.actions.is_empty()
-    let allowed = public_api.catalog(["submissions.create"])?
+    assert api.form_name("submissions.publish", "request_id")? == "ticket"
+    assert api.catalog([])?.actions.is_empty()
+    let allowed = api.catalog(["submissions.create"])?
     assert allowed.actions.len() == 1 && allowed.actions[0].id == "submissions.create"
-    let .Err(blocked) = try public_api.catalog(["submissions.submit"]) else { fail std.NotFound {} }
-    assert blocked.code == "unsupported_input" && blocked.message.contains("submissions.submit accepts a form")
+    let .Err(blocked) = try api.catalog(["submissions.publish"]) else { fail std.NotFound {} }
+    assert blocked.code == "unsupported_input" && blocked.message.contains("submissions.publish accepts a form")
 }
 
 test "a body binding for a mounted form fails explicitly" {
