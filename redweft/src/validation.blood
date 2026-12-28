@@ -13,12 +13,16 @@ pub fn invalid(field: str, message: str) -> http.Answered {
 }
 
 priv fn input_row(api: Api, id: str) -> Option<u64> {
-    // A single service can look up a field without compiling a router for each bad input.
+    // A single service can resolve fields without compiling a router for each one.
     if api.mounts.is_empty() {
+        let found: Option<u64> = .None
         for row in 0..api.contract.endpoints.len() {
-            if operation_id(api.contract.name, api.contract.endpoints[row]) == id { return .Some(row) }
+            if operation_id(api.contract.name, api.contract.endpoints[row]) == id {
+                if found is .Some { return .None }
+                found = .Some(row)
+            }
         }
-        return .None
+        return found
     }
     let .Ok(routes) = try api.routes() else { return .None }
     for row in 0..routes.len() {
@@ -27,12 +31,36 @@ priv fn input_row(api: Api, id: str) -> Option<u64> {
     .None
 }
 
+priv fn direct_query(param: http.ParamContract) -> bool {
+    // Blood 0.0.25 also reports @http.query_struct as a non-required Query.
+    // That parameter names a whole record with its own URL keys.
+    param.location == .Query &&
+        (param.required || param.type_name.starts_with("Option<") || param.type_name.starts_with("Vec<"))
+}
+
+priv fn wire_name(api: Api, id: str, parameter: str, query_only: bool = false) -> Option<str> {
+    if parameter.is_empty() { return .None }
+    let row = input_row(api, id) ?? return .None
+    let found: Option<str> = .None
+    for param in api.contract.endpoints[row].params {
+        if param.name != parameter { continue }
+        if found is .Some || param.wire_name.is_empty() { return .None }
+        if query_only && !direct_query(param) { return .None }
+        found = .Some(param.wire_name.clone())
+    }
+    found
+}
+
+/// Resolve a Blood query parameter to the name a GET form must submit.
+pub fn Api.query_name(api: Api, id: str, parameter: str) -> str fails { Diagnostic } {
+    wire_name(api, id, parameter, true) ??
+        fail Diagnostic { code: "unknown_input", message: "Check the query parameter $parameter on $id." }
+}
+
 /// Resolve a declared parameter to its wire name before returning a public error.
 pub fn Api.invalid_field(api: Api, id: str, parameter: str, message: str) -> http.Answered {
-    if input_row(api, id) is .Some(row) {
-        for param in api.contract.endpoints[row].params {
-            if param.name == parameter { return invalid(param.wire_name, message) }
-        }
+    if wire_name(api, id, parameter) is .Some(name) {
+        return invalid(name, message)
     }
     http.Answered { answer: http.Response.error_json(500, "unknown_input", "Check the operation's input declaration.") }
 }

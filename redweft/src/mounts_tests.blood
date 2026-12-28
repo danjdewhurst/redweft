@@ -38,6 +38,8 @@ test "mounts follow the parent contract and share IDs with validation and public
     assert ops[1].id == "tasks.about" && ops[1].handler == "app.Handlers"
     assert ops[1].effects == .Some([])
     assert ops[2].id == "music.list" && ops[2].effects == .None
+    assert api.query_name("books.list", "term")? == "q"
+    assert api.query_name("music.list", "term")? == "title"
     let err = api.invalid_field("music.list", "term", "Give a title.")
     assert err.answer.status == 400
     assert std.json.Value.parse_bytes(err.answer.body.as_bytes())?.get("field")?.as_str() == .Some("title")
