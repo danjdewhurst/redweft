@@ -1,6 +1,6 @@
 namespace redweft
 
-/// Bind a child service's generated contract to the parent's generated URL helper.
+/// A child service's contract and local metadata. Prefer deriving Bindings on the parent.
 pub struct Mount {
     pub contract: http.ApiContract,
     pub handler: str,

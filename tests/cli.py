@@ -61,6 +61,39 @@ class DeskTest(ApplicationTest):
         self.assertEqual(self.document("match", "GET", target), self.document("inspect", "projects.show"))
         self.assertEqual(self.document("request", "GET", target)["status"], 404)
 
+    def test_renamed_mount_requires_its_new_binding_name(self):
+        source = self.root / "examples/desk/src/main.blood"
+        tests = source.with_name("main_tests.blood")
+        original, original_tests = source.read_text(), tests.read_text()
+        self.addCleanup(source.write_text, original)
+        self.addCleanup(tests.write_text, original_tests)
+        renamed = original.replace("fn issues(", "fn tickets(")
+        tests.write_text(original_tests.replace("root.issues(", "root.tickets("))
+        source.write_text(renamed)
+        failed = self.blood("check", "--json", check=False)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("extra_struct_field: issues", " ".join(json.loads(failed.stdout)["diagnostics"]))
+
+        before = self.document("routes")
+        source.write_text(renamed.replace("issues: redweft.Binding", "tickets: redweft.Binding"))
+        self.binary = self.root / "renamed"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        self.assertEqual(self.document("routes"), before)
+        self.assertEqual(self.document("request", "GET", "/api/issues/7")["body"], "issue-7")
+
+    def test_mount_with_captures_cannot_derive_bindings(self):
+        source = self.root / "examples/desk/src/main.blood"
+        tests = source.with_name("main_tests.blood")
+        original, original_tests = source.read_text(), tests.read_text()
+        self.addCleanup(source.write_text, original)
+        self.addCleanup(tests.write_text, original_tests)
+        source.write_text(original.replace('path: "/issues"', 'path: "/orgs/{org}/issues"')
+                          .replace("fn issues(mut", "fn issues(org: u64, mut"))
+        tests.write_text(original_tests.replace("root.issues(", "root.issues(1u64, "))
+        failed = self.blood("check", "--json", check=False)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("issues: Use a static path", " ".join(json.loads(failed.stdout)["diagnostics"]))
+
     def test_moving_a_mount_preserves_child_ids_and_handlers(self):
         issues = self.document("inspect", "issues.show")
         projects = self.document("inspect", "projects.show")
