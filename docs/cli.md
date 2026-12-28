@@ -150,7 +150,7 @@ The first command shows an array of issue records. The second describes the rece
 
 The [tracker CLI](../examples/tracker/src/main.blood) uses the editor catalog for its local fixture. The server and MCP process select roles separately. A private route or a missing grant returns `unpublished_action`. A published operation without a declared JSON schema returns `"schema":null`. That says nothing about whether the response has a body.
 
-To use this in an application, set `Cli.response_catalog` to `.Some(response_catalog)`. Have that function return `Result<redweft.Catalog, redweft.Diagnostic>` from the same [catalog](actions.md#describe-a-json-response) used for OpenAPI. It takes no arguments and needs no host services. The CLI calls it only for `inspect ID --response`. Ordinary `inspect ID` still shows the local declaration.
+To use this in an application, set `Cli.response_catalog` to `.Some(response_catalog)`. Have that function return a `redweft.CatalogOptions` with the same `grants` and `json_responses` you pass to [Api.catalog](actions.md#describe-a-json-response). It takes no arguments and needs no host services. The CLI checks those bindings against its own service only for `inspect ID --response`. Ordinary `inspect ID` still shows the local declaration.
 
 ### Locate a layer in the current checkout
 

@@ -52,19 +52,13 @@ priv fn parcel_api() -> Api {
     Api { contract: Parcels.Http.contract(), handler: "test.Depot" }
 }
 
-priv fn read_parcels() -> Result<Catalog, Diagnostic> {
-    try parcel_api().catalog(["parcels.list", "parcels.label"], Parcels.json_responses())
+priv fn read_parcels() -> CatalogOptions {
+    CatalogOptions { grants: ["parcels.list", "parcels.label"], json_responses: Parcels.json_responses() }
 }
 
-priv fn broken_catalog() -> Result<Catalog, Diagnostic> {
+priv fn broken_catalog() -> CatalogOptions {
     let stale = JsonResponse { operation: "parcels.gone", ..Parcels.json_responses()[0].clone() }
-    try parcel_api().catalog([], [stale])
-}
-
-priv fn wrong_path() -> Result<Catalog, Diagnostic> {
-    let .Ok(visible) = read_parcels() else { return .Err(invalid_response("parcels.list")) }
-    visible.actions[0].path = "/old"
-    .Ok(visible)
+    CatalogOptions { grants: [], json_responses: [stale] }
 }
 
 test "response inspection needs no fixture and distinguishes absent schemas from missing grants" {
@@ -90,9 +84,12 @@ test "response catalogs are optional and evaluated only for response inspection"
     let args: Vec<str> = ["inspect", "parcels.list", "--response"]
     let missing = plain.execute(args)
     assert missing.exit == 1 && missing.stdout.is_empty() && missing.stderr.starts_with("missing_catalog")
+    // The path, ID, method and status stayed the same. The old schema still describes an array.
+    let changed = parcel_api()
+    changed.contract.endpoints[0].response_type = "str"
     for cli in [
         Cli { api: parcel_api(), response_catalog: .Some(broken_catalog) },
-        Cli { api: parcel_api(), response_catalog: .Some(wrong_path) },
+        Cli { api: changed, response_catalog: .Some(read_parcels) },
     ] {
         assert cli.execute(["inspect", "parcels.list"]).exit == 0
         assert cli.execute(["match", "GET", "/parcels"]).exit == 0

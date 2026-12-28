@@ -64,9 +64,7 @@ priv fn invalid_state(reply: http.Response) -> bool {
     }
 }
 
-priv fn response_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> {
-    try catalog(.Editor)
-}
+priv fn response_catalog() -> redweft.CatalogOptions { catalog_options(.Editor) }
 
 priv fn checks() -> redweft.Cli {
     let draft = example_draft()

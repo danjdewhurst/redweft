@@ -53,8 +53,8 @@ pub struct Cli {
     pub scenarios: Vec<Scenario> = [],
     /// Each entry runs on its own through body_fixture, after the callback examples.
     pub request_examples: Vec<ScenarioStep> = [],
-    /// Build the local role's public catalog only for inspect ID --response.
-    pub response_catalog: Option<fn() -> Result<Catalog, Diagnostic>> = .None,
+    /// Select the local role's public operations only for inspect ID --response.
+    pub response_catalog: Option<fn() -> CatalogOptions> = .None,
 }
 
 pub struct Output {
@@ -444,7 +444,7 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
     if (words.len() == 2 || response) && words[0] == "inspect" && words[1] != "--response" {
         let row = table.rows.get_cloned(words[1]) ?? return unknown_operation(json)
         let op = table.operations[row]
-        if response { return inspect_response(cli, op, cli.api.contract.endpoints[row].is_public, json) }
+        if response { return inspect_response(cli, table, op, json) }
         return success(json, op, describe(op))
     }
     failure(json, 2, "usage", help)

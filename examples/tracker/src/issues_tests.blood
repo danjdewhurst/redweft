@@ -129,8 +129,8 @@ test "anonymous callers discover no actions and readers can discover the list" {
     assert visible.actions.len() == 1 && visible.actions[0].id == "issues.list"
 }
 
-priv fn reader_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> { try catalog(.Reader) }
-priv fn anonymous_catalog() -> Result<redweft.Catalog, redweft.Diagnostic> { try catalog(.Anonymous) }
+priv fn reader_catalog() -> redweft.CatalogOptions { catalog_options(.Reader) }
+priv fn anonymous_catalog() -> redweft.CatalogOptions { catalog_options(.Anonymous) }
 
 test "response inspection follows the selected role without storage or a request fixture" {
     let read: Vec<str> = ["inspect", "issues.list", "--response", "--json"]

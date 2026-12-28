@@ -116,6 +116,12 @@ priv fn response_rows(api: Api, table: RouteTable, replies: Vec<JsonResponse>) -
     rows
 }
 
+/// The same grants and bindings as Api.catalog, checked against the CLI's own contract.
+pub struct CatalogOptions {
+    pub grants: Vec<str>,
+    pub json_responses: Vec<JsonResponse> = [],
+}
+
 @derive(std.Json)
 priv struct ResponseDescription {
     operation: str,
@@ -123,29 +129,24 @@ priv struct ResponseDescription {
     schema: Option<std.json.Value>,
 }
 
-priv fn inspect_response(cli: Cli, op: Operation, public: bool, json: bool) -> Output {
+priv fn inspect_response(cli: Cli, table: RouteTable, op: Operation, json: bool) -> Output {
     let fallback: Vec<str> = ["inspect", op.id.clone(), "--json"]
     let provider = cli.response_catalog ?? return failure(json, 1, "missing_catalog",
         "Set Cli.response_catalog to inspect public JSON responses.", fallback)
-    let catalog = match provider() {
-        .Err(error) => return failure(json, 1, error.code, error.message, fallback),
-        .Ok(value) => value,
+    let options = provider()
+    let catalog = try { build_catalog(cli.api, table, options.grants, options.json_responses)? } catch {
+        error => return failure(json, 1, error.code, error.message, fallback),
     }
-    let found = catalog.actions.filter { action => action.id == op.id }
-    if !public || found.is_empty() {
+    let .Some(action) = catalog.actions.find({ a => a.id == op.id }) else {
         return failure(json, 1, "unpublished_action", "This catalog does not publish ${op.id}.", fallback)
-    }
-    let action = found[0]
-    if found.len() != 1 || action.method != op.method || action.path != op.path || action.status != op.status {
-        let error = invalid_response(op.id)
-        return failure(json, 1, error.code, error.message, fallback)
     }
     let result = ResponseDescription {
         operation: op.id.clone(), status: op.status, schema: action.response_schema.clone(),
     }
+    if json { return success(true, result, "") }
     let summary = match result.schema {
         .Some(schema) => schema.encode(),
         .None => "JSON schema unavailable.",
     }
-    success(json, result, "${op.id}  HTTP ${op.status}\n$summary")
+    success(false, result, "${op.id}  HTTP ${op.status}\n$summary")
 }

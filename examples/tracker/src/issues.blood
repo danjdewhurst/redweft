@@ -166,7 +166,7 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
     fn icon() -> http.Response { tab_icon() }
 }
 
-pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
+priv fn catalog_options(role: Role) -> redweft.CatalogOptions {
     let grants: Vec<str> = []
     if can_list(role) { grants.push("issues.list") }
     if can_edit(role) {
@@ -174,7 +174,12 @@ pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
         grants.push("issues.close")
         grants.push("issues.edit")
     }
-    api().catalog(grants, Issues.json_responses())?
+    redweft.CatalogOptions { grants, json_responses: Issues.json_responses() }
+}
+
+pub fn catalog(role: Role) -> redweft.Catalog fails { redweft.Diagnostic } {
+    let options = catalog_options(role)
+    api().catalog(options.grants, options.json_responses)?
 }
 
 priv fn can_list(role: Role) -> bool { role != .Anonymous }
