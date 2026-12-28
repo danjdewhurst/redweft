@@ -24,7 +24,9 @@ test "a close during an edit returns to a board that includes the saved issue" {
         let header = "Content-Type: application/x-www-form-urlencoded"
         for _ in 0..2 {
             let reply = http.call(.Post, route, header, http.format_query(input))
-            assert reply.status == 303 && reply.header("Location") == .Some("/#issue-1")
+            assert reply.status == 303 && reply.header("Location") == .Some("/?state=open&focus=1#issue-1")
+            let follow = http.call(.Get, "/?state=open&focus=1")
+            assert follow.status == 303 && follow.header("Location") == .Some("/#issue-1")
         }
         let issue = Store.list()?[0]
         assert issue.title == input.title && issue.state == "closed"

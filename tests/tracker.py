@@ -452,11 +452,11 @@ class TrackerTest(TrackerFixture):
             board = self.request("GET", "/?state=closed")
             self.assertIn(f'href="{path}"'.encode(), board)
             page = self.request("GET", path, content_type="text/html")
-            self.assertIn(b'href="/?state=closed#issue-2"', page)
+            self.assertIn(b'href="/?state=closed&amp;focus=2#issue-2"', page)
             self.assertNotIn(b"<em>", page)
             fields = self.edit_fields(page, path, original)
             fields["title"] = 'Fix "A" + <B> & café'
-            self.board_edit(path, fields, location="/?state=closed#issue-2")
+            self.board_edit(path, fields, location="/?state=closed&focus=2#issue-2")
             self.edit_fields(self.request("GET", path), path, fields["title"])
         self.assert_store([ISSUES[0], dict(ISSUES[1], title=fields["title"])])
 
@@ -519,9 +519,27 @@ class TrackerTest(TrackerFixture):
             self.assertRegex(page, rb"<textarea [^>]*readonly[^>]*>  Draft &amp; &lt;/textarea&gt;"
                                    rb"&lt;em&gt;copy&lt;/em&gt;  </textarea>")
             self.assertIn(f'href="{path}"'.encode(), page)
-            self.assertIn(b'href="/?state=open#issue-1"', page)
+            self.assertIn(b'href="/?state=open&amp;focus=1#issue-1"', page)
             self.edit_fields(self.request("GET", path), path, EDIT["title"])
         self.assert_store([dict(ISSUES[0], title=EDIT["title"]), ISSUES[1]])
+
+    def test_close_between_saving_and_following_the_redirect(self):
+        self.seed()
+        path = BOARD_EDIT + "?state=open"
+        with self.serve("editor"):
+            fields = self.edit_fields(self.request("GET", path), path, EDIT["expected_title"])
+            fields["title"] = EDIT["title"]
+            target = "/?state=open&focus=1"
+            self.board_edit(path, fields, location=target + "#issue-1")
+            self.assertTrue(self.close_issue()["changed"])
+            self.request("GET", target, 303, location="/#issue-1")
+            page = self.request("GET", "/")
+            self.assertIn(b'id="issue-1"', page)
+            self.assertIn(EDIT["title"].encode(), page)
+            self.assertNotIn(b'id="issue-1"', self.request("GET", "/?state=open"))
+            self.request("GET", "/?state=open&focus=01", 400)
+            self.request("GET", "/?state=open&focus=9", 404)
+        self.assert_store([dict(ISSUES[0], state="closed", title=EDIT["title"]), ISSUES[1]], (1,))
 
     def test_board_create_and_retry(self):
         self.seed()

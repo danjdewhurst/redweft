@@ -61,7 +61,7 @@ priv fn submission_error(role: Role, input: CreateIssue, error: http.Response) -
         "The store is unavailable. Retry with the same title to recover the issue."
     } else { return board_error(role, status) }
     let form = issue_form(input, status, message) ?? return board_error(role, 500)
-    let board = Issues.Http.Url {}.board(.None)
+    let board = Issues.Http.Url {}.board(.None, .None)
     document(status, role, html"""
     $form
     <a class="back" href="$board">Return to issues</a>

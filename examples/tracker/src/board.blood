@@ -1,7 +1,7 @@
 namespace tracker
 
 priv fn tab(filter: Option<str>, state: Option<str>, title: str, count: u64) -> html.Html {
-    let link = Issues.Http.Url {}.board(filter)
+    let link = Issues.Http.Url {}.board(filter, .None)
     let current = if filter == state { "page" } else { "false" }
     html"<a href=\"$link\" aria-current=\"$current\">$title <span>$count</span></a>"
 }
@@ -82,7 +82,7 @@ priv fn board_page(role: Role, issues: Vec<Issue>, state: Option<str>) -> http.R
             .None => "No issues yet",
         }
         let all = if state is .Some {
-            html"<a href=\"${url.board(.None)}\">View all issues</a>"
+            html"<a href=\"${url.board(.None, .None)}\">View all issues</a>"
         } else { html.Html.empty() }
         html"<section class=\"notice\"><h2>$message</h2>$all</section>"
     } else { html"<ul>$rows</ul>" }
@@ -114,7 +114,7 @@ priv fn notice(role: Role, status: u16, message: str) -> http.Response {
     let body = html"""
     <section class="notice">
       <h2>$message</h2>
-      <a href="${url.board(.None)}">Return to issues</a>
+      <a href="${url.board(.None, .None)}">Return to issues</a>
     </section>
     """
     document(status, role, body)

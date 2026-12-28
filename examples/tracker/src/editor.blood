@@ -1,13 +1,10 @@
 namespace tracker
 
-// A concurrent close can move the row out of the selected filter. A failed
-// navigation lookup after a successful write must still return a redirect.
-priv fn board_after_edit(id: i64, state: Option<str>) -> str needs { Store } {
-    let url = Issues.Http.Url {}
-    if state is .Some && (try Store.get(id)) is .Ok(issue) && matches(issue, state) {
-        return url.board(state)
-    }
-    url.board(.None)
+// Only the browser sees the fragment. A filtered board also needs the ID.
+priv fn issue_link(id: str, state: Option<str>) -> str {
+    let focus = if state is .Some { Option.Some(id.clone()) } else { Option<str>.None }
+    let board = Issues.Http.Url {}.board(state, focus)
+    "$board#issue-$id"
 }
 
 priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
@@ -17,7 +14,7 @@ priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
     let key = service.form_name("issues.rename", "title") ?? return board_error(role, 500)
     let url = Issues.Http.Url {}
     let action = url.rename(id, state)
-    let cancel = url.board(state)
+    let cancel = issue_link(id, state)
     let invalid = if status == 400 { "true" } else { "false" }
     let label = if status == 503 { "Retry" } else { "Save title" }
     document(status, role, html"""
@@ -31,7 +28,7 @@ priv fn edit_page(role: Role, id: str, state: Option<str>, input: EditIssue,
         <button type="submit">$label</button>
       </div>
     </form>
-    <a class="back" href="$cancel#issue-$id">Cancel</a>
+    <a class="back" href="$cancel">Cancel</a>
     """, "Edit title")
 }
 
@@ -41,7 +38,7 @@ priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, er
         // another editor. Keep the draft available without a submit action.
         let url = Issues.Http.Url {}
         let reload = url.editor(id, state)
-        let board = url.board(state)
+        let board = issue_link(id, state)
         return document(409, role, html"""
         <section class="conflict">
           <h2>The title of issue #$id has changed</h2>
@@ -49,7 +46,7 @@ priv fn edit_error(role: Role, id: str, state: Option<str>, input: EditIssue, er
           <label for="draft">Your draft</label>
           <textarea id="draft" rows="3" readonly>${input.title}</textarea>
           <a class="back" href="$reload">Review current title</a>
-          <a class="back" href="$board#issue-$id">Return to issues</a>
+          <a class="back" href="$board">Return to issues</a>
         </section>
         """, "Edit title")
     }

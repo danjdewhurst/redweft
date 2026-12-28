@@ -43,7 +43,7 @@ The [form](../examples/tracker/src/forms.blood) carries a fresh request ID in a 
 ### Edit in two tabs
 
 1. Choose **Edit title** on the same issue in two tabs. You can use an open or closed issue.
-2. Save a new title in the first tab. The board highlights the changed row. If someone closed the issue while you edited it under **Open**, the board returns to **All**.
+2. Save a new title in the first tab. The board highlights the changed row. A filtered return link includes the issue ID in `focus`. If someone closed the issue while you edited it under **Open**, the board returns to **All**.
 3. Save a different title in the second tab. The [editor](../examples/tracker/src/editor.blood) keeps your draft in a read-only field. Copy it, then choose **Review current title**. Decide which changes to keep before saving again.
 
 **Cancel** returns to the board without saving. Correct a validation error on the same form. If the database is busy, choose **Retry** with the same title. The browser submits the original title as `expected-title`. The [JSON endpoint](#edit-a-title) and MCP use `expected_title`. All three call the same operation.
