@@ -12,6 +12,20 @@ pub struct ScenarioStep {
     pub expectations: Vec<Expectation> = [],
 }
 
+/// Replace the headers and body with a synthetic JSON request.
+pub fn ScenarioStep.with_json<T: std.Json>(move step: ScenarioStep, input: T) -> ScenarioStep {
+    step.headers = JSON_HEADER
+    step.body = std.json.encode(input)
+    step
+}
+
+/// Replace the headers and body with a URL-encoded form.
+pub fn ScenarioStep.with_form<T: http.Query>(move step: ScenarioStep, input: T) -> ScenarioStep {
+    step.headers = FORM_HEADER
+    step.body = http.format_query(input)
+    step
+}
+
 /// The fixture installs fresh providers once and calls plan.run() inside that scope.
 pub struct Scenario {
     pub name: str,

@@ -79,18 +79,18 @@ priv fn verified_lines(results: Vec<Verified>) -> str {
     std.text.join(lines, "\n")
 }
 
-priv fn run_examples(cli: Cli, selected: Vec<CheckedCall>) -> Vec<Verified> fails { Mismatch } {
+priv fn run_examples(cli: Cli, selected: Vec<CheckedExample>) -> Vec<Verified> fails { Mismatch } {
     let results: Vec<Verified> = []
-    for step in selected {
-        let item = cli.examples[step.index]
-        let call = item.fixture
-        let response = call(step.method, item.target)
-        results.push(assess(item.name, item.operation, step.expected, response, item.check, item.expectations)?)
+    for example in selected {
+        let result = dispatch_example(cli, example) { response, name, operation, check, expectations =>
+            try assess(name, operation, example.call.expected, response, check, expectations)
+        }
+        results.push(result?)
     }
     results
 }
 
-priv fn verify(cli: Cli, selected: Vec<CheckedCall>, json: bool) -> Output {
+priv fn verify(cli: Cli, selected: Vec<CheckedExample>, json: bool) -> Output {
     let results = try { run_examples(cli, selected)? } catch {
         error => return failed_check(error, json),
     }
@@ -103,7 +103,7 @@ priv struct Verification {
     scenarios: Vec<Sequence<Verified>>,
 }
 
-priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedCall>, selection: CheckSelection, json: bool) -> Output {
+priv fn verify_all(cli: Cli, table: RouteTable, selected: Vec<CheckedExample>, selection: CheckSelection, json: bool) -> Output {
     // An invalid scenario must prevent even the first example from running.
     let plans = try { checked_scenarios(cli, table, selection)? } catch {
         error => return failure(json, 1, "invalid_scenario", error.message),

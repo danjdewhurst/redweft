@@ -82,7 +82,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
 | `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Plain `verify` needs alpha.11 or later. |
 | `verify --operation ID` returns `usage` and exits 2 | Packages through alpha.11 lack `--operation`. Check that `--help` lists the option. Supply one ID and omit the example name. |
-| `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples`. With `--operation ID`, the selected operation needs an example of its own. |
+| `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, in this checkout, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
 | `verify --scenario NAME` returns `usage` or `unknown_scenario` and exits 2 | For `usage`, check for alpha.17 or later and supply one name. For `unknown_scenario`, run `scenarios` with the same executable. Each application [registers its own scenarios](cli.md#share-a-fixture-across-steps). |
 | `scenarios --operation ID` returns `usage` and exits 2 | Check for alpha.18 or later and supply one operation ID from `routes`. A known ID without a scenario gives an empty list. |
 | `verify --all` returns `unknown_example` or `usage` and exits 2 | Alpha.18 treats `--all` as an example name. Rebuild with alpha.19 or later. |
@@ -90,7 +90,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
-| A body request returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
+| A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
 | A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |

@@ -154,7 +154,7 @@ After the [quick start](../README.md#quick-start), try the tracker’s editor fi
 
 `edit-title` sends the ID of issue 1 in the path and its [old and new titles](tracker.md#edit-a-title) in JSON. It expects HTTP 200 and `{"id":1,"changed":true}`. Run `./build/redweft verify --operation issues.edit` to check both. Applications without examples list an empty array in JSON.
 
-The [tracker entry point](../examples/tracker/src/main.blood) builds its example target with Blood's URL helper. Moving the route and rebuilding also updates the example. Here is the minimal declaration without a response check.
+Use Blood’s generated URL helper for the target. Moving the route and rebuilding also updates the example. To give an example its own callback, put this entry in `redweft.Cli.examples`.
 
 ```blood
 redweft.Example {
@@ -163,11 +163,39 @@ redweft.Example {
 }
 ```
 
-Pass these entries in `redweft.Cli.examples`. Each callback takes an `http.Method` and a target string and returns an `http.Response`. The ordinary `request` callback is optional. The [card preview tutorial](json-example.md) shows how to give an example its own callback to supply a JSON body.
+Each callback takes an `http.Method` and a target string and returns an `http.Response`. The [card preview tutorial](json-example.md) shows how to supply JSON this way with alpha.20.
 
 Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. The CLI validates all example declarations before listing, running or verifying examples. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
 
 Listing never calls a fixture. The `example` command calls only the selected fixture. The router cannot check how the callback uses its arguments. Pass them through to `http.call`, provide fresh in-memory state and keep permission checks in the operation. Use synthetic data throughout. The `example` command prints the fixture response, which can include echoed inputs. Keep secrets out of names, targets, bodies and headers.
+
+### Reuse a request in an example
+
+Build from this checkout. The [tracker](../examples/tracker/src/main.blood) sends the same draft as JSON and as a form. It gives both examples one [body fixture](#connect-a-body-fixture). Each call starts with a fresh store.
+
+```blood
+let draft = CreateIssue { request_id: "demo-1", title: "Add filters" }
+let url = Issues.Http.Url {}
+let cli = redweft.Cli {
+    api: api(), body_fixture: .Some(fixture),
+    request_examples: [
+        redweft.ScenarioStep {
+            name: "create-issue", operation: "issues.create",
+            target: url.create(), check: .Some(created_issue),
+        }.with_json(draft),
+        redweft.ScenarioStep {
+            name: "submit-issue", operation: "issues.submit",
+            target: url.submit(), check: .Some(redirected_to_issue),
+        }.with_form(draft),
+    ],
+}
+```
+
+`with_json` calls `std.json.encode`. `with_form` calls `http.format_query`. Each replaces the step’s headers and body with the matching Content-Type and encoded text. Encoding happens when the application builds the step, even for inspection. Use local sample values. To try malformed input, set `headers` and `body` directly.
+
+The CLI lists and verifies `examples` first, then `request_examples`. Names must be unique across both lists. Every selected request example uses `body_fixture`, even with empty headers and body. If it is missing, the command exits 1 with `missing_fixture` before any example runs. Listing and running an unrelated callback need no body fixture.
+
+Reuse a step in [a scenario](#share-a-fixture-across-steps) to share state across requests. The scenario supplies its own fixture.
 
 ## Send JSON or a form from stdin
 
@@ -203,7 +231,7 @@ priv fn fixture(method: http.Method, target: str, headers: str, body: str) -> ht
 }
 ```
 
-Pass `body_fixture: .Some(fixture)` when constructing the CLI. The headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. Blood’s in-memory `http.call` skips the server’s body limit.
+Pass `body_fixture: .Some(fixture)` when constructing the CLI. With `--body-stdin`, the headers argument contains one `Content-Type` header with `application/json` or `application/x-www-form-urlencoded`. A [request example](#reuse-a-request-in-an-example) supplies its own headers and body without reading stdin. Blood’s in-memory `http.call` skips the server’s body limit.
 
 Use the [same body checks](request-checks.md) in both processes. For standard HTTP errors, install [`redweft.CheckedBodies(checks)`](request-checks.md#choose-how-to-answer) after the generated app in the `provide` block. The tracker uses `Requests` for role checks and custom errors. Keep permission checks in the operation.
 
@@ -406,7 +434,9 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 ```
 
-Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples). Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings.
+Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
+
+Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. In this checkout you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
 Each scenario needs at least one step. Names follow the [example rules](#run-a-named-example). Scenario names are unique across the CLI. Step names are unique within a scenario. Listing, verification and replay validate all scenario declarations before running a fixture. `invalid_scenario` gives positions starting at 1. Provide fresh local state and check permissions inside each operation.
 
@@ -486,7 +516,7 @@ The raw request `./build/redweft request GET '/issues?state=pending' --json` exi
 {"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_field","field":"state","message":"Expected open or closed."}}}
 ```
 
-Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. It sets the request media type and accepts no custom headers. Keep credentials and private data out of requests. The CLI is a development interface. Keep it off the network.
+Use the version and code for branching. Ignore extra fields and do not parse the human message. Removing a field, changing its meaning or changing an exit code requires a new contract version. The binary accepts local targets and UTF-8 fixture responses. The `request` command sets the media type for stdin and accepts no custom headers. Keep credentials and private data out of requests. The CLI is a development interface. Keep it off the network.
 
 ### Follow a command error
 
