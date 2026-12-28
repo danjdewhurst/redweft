@@ -12,7 +12,7 @@ import sys
 import unittest
 
 from server import HOST
-from tracker import CREATE, ISSUES, TrackerFixture
+from tracker import BOARD_CREATE, CREATE, FORM_TYPE, ISSUES, TrackerFixture, form_body
 
 
 def request(number, method, **params):
@@ -249,17 +249,34 @@ class AgentTest(TrackerFixture):
         self.broken_output("issues.create", dict(CREATE, title=" Add filters "))
         self.assert_created()
         with self.serve("editor"):
+            self.board_create()
             self.assertEqual(self.create_issue(), {"id": 3})
         self.assert_created()
+
+    def lose_reply(self, path, media, body):
+        with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
+            conn.request("POST", path, body=body,
+                         headers={"Origin": self.origin, "Content-Type": media})
+            # Disconnect once the reply is available, without consuming it.
+            self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+
+    def test_lost_board_redirect_then_agent(self):
+        self.seed()
+        with self.serve("editor"):
+            draft = dict(CREATE, request_id=self.form_key(self.request("GET", "/")))
+            self.lose_reply(BOARD_CREATE, FORM_TYPE, form_body(draft))
+        self.assert_created(draft)
+        retry, conflict = self.session(
+            "editor", call(1, "issues.create", draft),
+            call(2, "issues.create", dict(draft, title="Other")), persistent=True)
+        self.assertEqual(self.content(retry), {"id": 3})
+        self.assertEqual(self.content(conflict, error=True)["code"], "request_conflict")
+        self.assert_created(draft)
 
     def test_create_lost_http_reply_then_agent(self):
         self.seed()
         with self.serve("editor"):
-            with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
-                conn.request("POST", "/issues", body=json.dumps(CREATE),
-                             headers={"Origin": self.origin, "Content-Type": "application/json"})
-                # Wait for the server to reply, then disconnect without consuming the response.
-                self.assertTrue(conn.sock.recv(1, socket.MSG_PEEK))
+            self.lose_reply("/issues", "application/json", json.dumps(CREATE))
             self.assert_created()
         retry, conflict = self.session(
             "editor", call(1, "issues.create", dict(CREATE, title="Add filters ")),

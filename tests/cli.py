@@ -234,7 +234,8 @@ class CliTest(ApplicationTest):
             {"in": "path", "name": "id", "required": True, "schema": {"type": "string"}},
             {"in": "header", "name": "Origin", "required": True, "schema": {"type": "string"}},
         ])
-        for local in ("Handlers", "tracker.Store", "handler", "effects", "issues.board", "issues.resolve"):
+        for local in ("Handlers", "tracker.Store", "tracker.RequestIds", "handler", "effects",
+                      "issues.board", "issues.resolve", "issues.submit", "/board/issues", "request-id"):
             self.assertNotIn(local, json.dumps(spec))
 
     def test_requests(self):
@@ -255,7 +256,7 @@ class CliTest(ApplicationTest):
     def test_fixture_writes_do_not_persist(self):
         op = self.document("inspect", "issues.close")
         self.assertEqual((op["method"], op["path"]), ("POST", "/issues/{id}/close"))
-        self.assertEqual(op["effects"], ["tracker.Store"])
+        self.assertEqual(op["effects"], ["tracker.Store", "tracker.RequestIds"])
         self.assertEqual([(i["name"], i["location"]) for i in op["inputs"]], [("id", "path")])
         for _ in range(2):
             closed = self.document("request", "POST", "/issues/1/close")
@@ -266,14 +267,17 @@ class CliTest(ApplicationTest):
         self.assertIn("example NAME", self.invoke("--help").stdout)
         names = self.document("examples")
         self.assertEqual(names, [{"name": "close-first", "operation": "issues.close"},
-                                 {"name": "create-issue", "operation": "issues.create"}])
-        self.assertEqual(self.invoke("examples").stdout, "close-first  issues.close\ncreate-issue  issues.create\n")
+                                 {"name": "create-issue", "operation": "issues.create"},
+                                 {"name": "submit-issue", "operation": "issues.submit"}])
+        self.assertEqual(self.invoke("examples").stdout,
+                         "close-first  issues.close\ncreate-issue  issues.create\nsubmit-issue  issues.submit\n")
         direct = self.document("request", "POST", "/issues/1/close")
         self.assertEqual(direct["body"], {"id": 1, "changed": True})
         for _ in range(2):
             self.assertEqual(self.document("example", "close-first"), direct)
             created = self.document("example", "create-issue")
             self.assertEqual((created["status"], created["body"]), (201, {"id": 3}))
+            self.assertEqual(self.document("example", "submit-issue")["status"], 303)
         self.assertEqual([row["state"] for row in self.document("request", "GET", "/issues")["body"]],
                          ["open", "closed"])
         denied = self.invoke("example", "CLOSE-FIRST", exit_code=2)
@@ -383,6 +387,37 @@ class CliTest(ApplicationTest):
         replies = list(map(json.loads, proc.stdout.splitlines()))
         self.assertEqual([reply["id"] for reply in replies], [line["id"] for line in lines])
         return replies
+
+    def test_moved_form_and_renamed_key_update_html_and_submission(self):
+        src = self.root / "examples/tracker/src"
+        for filename, old, new in [
+            ("issues.blood", '"/board/issues"', '"/new-issue"'),
+            ("create.blood", '@http.Query(name: "request-id")', '@http.Query(name: "ticket")'),
+        ]:
+            path = src / filename
+            original = path.read_text()
+            self.assertEqual(original.count(old), 1)
+            self.addCleanup(path.write_text, original)
+            path.write_text(original.replace(old, new))
+        self.binary = self.root / "moved-form"
+        self.blood("build", self.entry, "--dev", "-o", str(self.binary))
+        op = self.document("match", "POST", "/new-issue")
+        self.assertEqual(op, self.document("inspect", "issues.submit"))
+        self.assertEqual(op["inputs"][0]["location"], "form")
+        self.assertEqual(op["inputs"][0]["fields"][0]["name"], "ticket")
+        page = self.document("request", "GET", "/")["body"]
+        self.assertEqual(page, self.document("request", "GET", "/")["body"])
+        self.assertIn('action="/new-issue"', page)
+        self.assertIn('name="ticket"', page)
+        self.assertNotIn('name="request-id"', page)
+        self.assertNotIn("/board/issues", page)
+        self.assertEqual(self.document("request", "POST", "/board/issues")["status"], 404)
+        self.assertEqual(self.document("example", "submit-issue")["status"], 303)
+        self.assertEqual(self.document("example", "create-issue")["body"], {"id": 3})
+        spec = self.document("request", "GET", "/openapi.json")["body"]
+        self.assertNotIn("/new-issue", spec["paths"])
+        body = spec["paths"]["/issues"]["post"]["requestBody"]
+        self.assertEqual(body["content"]["application/json"]["schema"]["required"], ["request_id", "title"])
 
     def test_body_rename_updates_inspection_example_schema_calls_and_errors(self):
         source = self.root / "examples/tracker/src/create.blood"

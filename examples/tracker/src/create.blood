@@ -1,8 +1,9 @@
 namespace tracker
 
-@derive(std.Json, std.JsonSchema)
+@derive(std.Json, std.JsonSchema, http.Query)
 @std.Json(deny_unknown_fields)
 pub struct CreateIssue {
+    @http.Query(name: "request-id")
     pub request_id: str,
     pub title: str,
 }

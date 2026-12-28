@@ -1,0 +1,73 @@
+namespace tracker
+
+/// A request ID groups retries. It grants no permission.
+pub service RequestIds {
+    fn next() -> str fails { std.os.Errno }
+}
+
+pub layer LiveIds: RequestIds needs { std.sys.Random } {
+    fn next() -> str fails { std.os.Errno } {
+        std.enc.hex_str(std.sys.Random.bytes(16)?)
+    }
+}
+
+priv layer FixtureIds: RequestIds {
+    let state: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn next() -> str {
+        std.sync.Shared.with_mutex(state, { mut counter =>
+            counter += 1
+            "fixture-$counter"
+        })
+    }
+}
+
+priv fn issue_form(input: CreateIssue, status: u16 = 200, message: str = "") -> html.Html fails { redweft.Diagnostic } {
+    let service = api()
+    let key = service.form_name("issues.submit", "request_id")?
+    let title = service.form_name("issues.submit", "title")?
+    let action = Issues.Http.Url {}.submit()
+    let invalid = if status == 400 { "true" } else { "false" }
+    let label = if status == 503 { "Retry" } else { "Create issue" }
+    html"""
+    <form class="create" method="post" action="$action" aria-label="New issue">
+      <input type="hidden" name="$key" value="${input.request_id}">
+      <label for="issue-title">Issue title</label>
+      <p id="issue-error" role="alert">$message</p>
+      <div>
+        <input type="text" id="issue-title" name="$title" value="${input.title}" required
+               placeholder="What needs attention?" aria-invalid="$invalid" aria-describedby="issue-error">
+        <button type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          $label
+        </button>
+      </div>
+    </form>
+    """
+}
+
+priv fn submission_error(role: Role, input: CreateIssue, error: http.Response) -> http.Response {
+    let status = error.status
+    if status == 403 { return board_error(role, status) }
+    if status == 409 {
+        return notice(role, status, "This form already created another issue. Use a new form to create a different issue.")
+    }
+    let message = if status == 400 {
+        let problem = std.json.decode_bytes<redweft.Problem>(error.body.as_bytes()) ??
+            return bad_form(role)
+        if !valid_request_id(input.request_id) { return bad_form(role) }
+        problem.message.clone()
+    } else if status == 503 {
+        "The store is unavailable. Retry with the same title to recover the issue."
+    } else { return board_error(role, status) }
+    let form = issue_form(input, status, message) ?? return board_error(role, 500)
+    let board = Issues.Http.Url {}.board(.None)
+    document(status, role, html"""
+    $form
+    <a class="back" href="$board">Return to issues</a>
+    """)
+}
+
+priv fn bad_form(role: Role) -> http.Response {
+    notice(role, 400, "The form is incomplete or invalid. Open a fresh form and try again.")
+}

@@ -1,0 +1,72 @@
+namespace tracker
+
+priv layer NoIds: RequestIds {
+    fn next() -> str fails { std.os.Errno } { fail std.os.Errno { code: 5 } }
+}
+
+test "only an editor needs a fresh request ID to read the board" {
+    provide { Memory, NoIds, Handlers(.Reader), Issues.Http.App } {
+        let reply = http.call(.Get, "/")
+        assert reply.status == 200
+        assert !std.text.from_utf8_slice(reply.body.as_bytes())?.contains("<form")
+    }
+    provide { Memory, NoIds, Handlers(.Editor), Issues.Http.App } {
+        let reply = http.call(.Get, "/")
+        assert reply.status == 503
+        assert !std.text.from_utf8_slice(reply.body.as_bytes())?.contains("<form")
+        assert http.call(.Get, "/issues").status == 200
+        assert Store.list()? == fixtures()
+    }
+}
+
+test "fixture request IDs advance within a session and restart with a new one" {
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App } {
+        for expected in ["fixture-1", "fixture-2"] {
+            let reply = http.call(.Get, "/")
+            assert std.text.from_utf8_slice(reply.body.as_bytes())?.contains("value=\"$expected\"")
+        }
+    }
+    let reply = request(.Get, "/")
+    assert std.text.from_utf8_slice(reply.body.as_bytes())?.contains("value=\"fixture-1\"")
+}
+
+test "submitting directly or with bad headers cannot bypass the role" {
+    for role in [Role.Reader, Role.Anonymous] {
+        provide { Memory, FixtureIds, Handlers(role), Issues.Http.App, Requests(role) } {
+            let input = CreateIssue { request_id: "draft", title: "Example" }
+            assert Issues.submit(input).status == 403
+            assert http.call(.Post, Issues.Http.Url {}.submit(), "X-Role: editor", "%ZZ").status == 403
+            assert Store.list()? == fixtures()
+        }
+    }
+}
+
+test "the board fixture requires one media type and the exact set of form fields" {
+    let route = Issues.Http.Url {}.submit()
+    let header = "Content-Type: application/x-www-form-urlencoded"
+    let input = http.format_query(CreateIssue { request_id: "draft", title: "Example" })
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        for headers in [
+            "", "Content-Type: application/json", "$header, text/plain",
+            "$header\r\ncontent-type: text/plain", "$header\r\nX-Other: test\r\n$header",
+        ] {
+            assert http.call(.Post, route, headers, input).status == 415
+        }
+        for invalid in [
+            "title=private", "title=private&request-id=bad.id", "title=private&title=second",
+            "title=private&unknown=key", "$input&extra=private", "$input%FF", "$input%GG",
+        ] {
+            let reply = http.call(.Post, route, header, invalid)
+            assert reply.status == 400
+            let content = std.text.from_utf8_slice(reply.body.as_bytes())?
+            assert !content.contains("private") && !content.contains("<form")
+        }
+        let full = input.clone()
+        full.push(std.text.repeat("+", 8192 - input.len()))
+        assert http.call(.Post, route, header, "$full+").status == 413
+        assert Store.list()? == fixtures()
+        let saved = http.call(.Post, route, "$header; charset=UTF-8", full)
+        assert saved.status == 303 && saved.header("Location") == .Some("/#issue-3")
+        assert Store.list()?.len() == 3 && Store.list()?[2].title == "Example"
+    }
+}

@@ -34,7 +34,11 @@ Start the upgraded programs together. The old tracker cannot use a version 2 fil
 
 Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
 
-The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. The form and JSON endpoint both call `close_issue`. A reader sees no close button and the operation rejects a direct submission.
+The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. The form and JSON endpoint both call `close_issue`. A reader sees neither form. Both operations check the role even on a direct call.
+
+To add an issue, type a title and choose **Create issue**. The browser follows an HTTP 303 redirect to **All** and highlights the saved row. Refreshing that page repeats the read. Try this after the curl examples below if you want the same issue counts.
+
+The [form](../examples/tracker/src/forms.blood) carries a fresh request ID in a hidden field. Correct a rejected title on the same form. If the database is busy, keep the title and choose **Retry**. A repeat submission recovers the saved issue even if another client closed it. Open a fresh form for a different issue.
 
 ## Try the JSON endpoints
 
@@ -60,11 +64,11 @@ curl -H "Origin: $origin" -H 'Content-Type: application/json' \
   --data '{"request_id":"demo-1","title":"Add filters"}' "$origin/issues"
 ```
 
-On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board shows one new issue. To try this without a database, use `./build/redweft example create-issue --json`. Each CLI invocation gets a fresh store.
+On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board shows one new issue. To try this without a database, use `./build/redweft example create-issue --json` for JSON or `./build/redweft example submit-issue --json` for the browser submission. Each CLI invocation gets a fresh store.
 
 - Choose a new `request_id` per issue. Use 1 to 64 ASCII letters, digits, hyphens or underscores. IDs apply to the whole store. Reuse the same ID and title when a reply is lost, including when retrying [through MCP](actions.md#use-the-tracker-over-stdio).
 - The [create operation](../examples/tracker/src/create.blood) removes leading and trailing spaces from `title`. The result must contain 1 to 160 UTF-8 bytes. ASCII control characters are invalid anywhere in the submitted title.
-- Send both keys exactly once as strings. The [request layer](../examples/tracker/src/requests.blood) checks the media type and keeps unrecognized keys out of error messages. The route limits the entire body to 8192 bytes.
+- Send both keys exactly once as strings. The JSON endpoint uses `request_id`. The browser posts `request-id` and `title` to `/board/issues`. Redweft [derives the form names](cli.md#inspect-a-post-form) from the same record. The [request layer](../examples/tracker/src/requests.blood) checks the media type and keeps unrecognized keys out of error messages. Both routes limit the entire body to 8192 bytes.
 
 ### HTTP errors
 
@@ -73,11 +77,11 @@ On a freshly seeded tracker both calls return HTTP 201 and `{"id":3}`. The board
 | 400 | Check the field and constraint in the response. |
 | 403 | Check the process role, host and origin. A request cannot change the role. |
 | 404 | Check the route and issue ID. |
-| 409 | `request_conflict` means the request ID already belongs to a different title. |
+| 409 | The request ID already belongs to a different title. Start a new form or choose a new ID. |
 | 413 | Reduce the size of the request body. |
-| 415 | Supply one `Content-Type: application/json` header when creating an issue. |
+| 415 | Supply one Content-Type header. Use `application/json` for JSON or `application/x-www-form-urlencoded` for the form. |
 | 422 | `invalid_body` means the JSON is malformed or has the wrong fields or types. Check `field` when the decoder identifies a declared key. |
-| 503 | The store is unavailable. Check the file and retry when other transactions finish. |
+| 503 | If the tracker cannot prepare a form, reload the board. If a write fails, check the store and retry with the same inputs. |
 
 ## What persists
 

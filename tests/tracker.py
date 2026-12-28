@@ -1,6 +1,7 @@
 """Run with python3 tests/tracker.py PATH_TO_TRACKER."""
 
 from contextlib import closing, contextmanager
+from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 import os
@@ -12,15 +13,43 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import urlencode
 
 from server import HOST, running
 
 CLOSE = "/issues/1/close"
+BOARD_CREATE = "/board/issues"
+FORM_TYPE = "application/x-www-form-urlencoded"
 CREATE = {"request_id": "Draft_1-a", "title": "Add filters"}
 ISSUES = [
     {"id": 1, "title": "Fix keyboard navigation", "state": "open"},
     {"id": 2, "title": "Update the handbook", "state": "closed"},
 ]
+
+
+def form_body(draft):
+    return urlencode({"request-id": draft["request_id"], "title": draft["title"]})
+
+
+class CreateForm(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.methods = []
+        self.inputs = []
+        self.active = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.active = attrs.get("action") == BOARD_CREATE
+            if self.active:
+                self.methods.append(attrs.get("method", "").lower())
+        elif self.active and tag == "input" and "name" in attrs and "disabled" not in attrs:
+            self.inputs.append(attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.active = False
 
 
 class TrackerFixture(unittest.TestCase):
@@ -82,13 +111,16 @@ class TrackerFixture(unittest.TestCase):
             self.origin = f"http://{HOST}:{port}"
             yield proc
 
-    def request(self, method, path, status=200, headers=None, *, location=None, body=None):
+    def request(self, method, path, status=200, headers=None, *, location=None, body=None,
+                content_type=None):
         with closing(HTTPConnection(HOST, self.port, timeout=5)) as conn:
             conn.request(method, path, body=body, headers=headers or {})
             response = conn.getresponse()
             body = response.read()
             self.assertEqual(response.status, status, (method, path, body))
             self.assertEqual(response.getheader("Location"), location)
+            if content_type:
+                self.assertEqual(response.headers.get_content_type(), content_type)
             return body
 
     def get(self, query="", status=200):
@@ -100,6 +132,26 @@ class TrackerFixture(unittest.TestCase):
     def create_issue(self, draft=CREATE, status=201):
         headers = {"Origin": self.origin, "Content-Type": "application/json"}
         return json.loads(self.request("POST", "/issues", status, headers, body=json.dumps(draft)))
+
+    def form_key(self, page, title=""):
+        form = CreateForm()
+        form.feed(page.decode())
+        form.close()
+        self.assertEqual(form.methods, ["post"])
+        self.assertCountEqual([i["name"] for i in form.inputs], ["request-id", "title"])
+        fields = {i["name"]: i for i in form.inputs}
+        self.assertEqual(fields["title"].get("type", "text").lower(), "text")
+        self.assertEqual(fields["title"].get("value", ""), title)
+        self.assertEqual(fields["request-id"]["type"].lower(), "hidden")
+        key = fields["request-id"]["value"]
+        self.assertRegex(key, r"^[0-9a-f]{32}\Z")
+        return key
+
+    def board_create(self, draft=CREATE, status=303):
+        headers = {"Origin": self.origin, "Content-Type": FORM_TYPE}
+        return self.request("POST", BOARD_CREATE, status, headers, body=form_body(draft),
+                            content_type="text/html" if status in (400, 503) else None,
+                            location="/#issue-3" if status == 303 else None)
 
 
 class TrackerTest(TrackerFixture):
@@ -151,6 +203,7 @@ class TrackerTest(TrackerFixture):
             self.assertEqual(self.get("?state=other", 400)["field"], "state")
             self.request("POST", CLOSE, 403, {"Origin": self.origin, "X-Role": "editor"})
             self.assertNotIn(b"<form", self.request("GET", "/"))
+            self.board_create(status=403)
             self.request("POST", "/board/1/close", 403, {"Origin": self.origin})
         self.assert_store()
 
@@ -162,9 +215,11 @@ class TrackerTest(TrackerFixture):
             self.assertEqual(self.close_issue("/issues/3/close"), {"id": 3, "changed": True})
         with self.serve("reader"):
             self.create_issue(status=403)
+            self.board_create(status=403)
             self.assertEqual(self.get("?state=closed")[-1]["title"], CREATE["title"])
         with self.serve("editor"):
             self.assertEqual(self.create_issue(), {"id": 3})
+            self.board_create()
             conflict = self.create_issue(dict(CREATE, title="Other"), 409)
             self.assertEqual(conflict["code"], "request_conflict")
         self.assert_created(closed=True)
@@ -243,6 +298,72 @@ class TrackerTest(TrackerFixture):
     def test_create_busy_reader(self):
         self.check_busy_create(reader=True)
 
+    def test_board_create_and_retry(self):
+        self.seed()
+        with self.serve("editor"):
+            keys = [self.form_key(self.request("GET", path))
+                    for path in ("/", "/", "/?state=open", "/?state=closed")]
+            self.assertEqual(len(set(keys)), len(keys))
+            draft = dict(request_id=keys[-1], title="Café + tea & 50% = lunch")
+            self.board_create(dict(draft, title="  " + draft["title"] + " "))
+            self.assert_created(draft)
+            self.assertIn(b'id="issue-3"', self.request("GET", "/"))
+            self.assertIn(b'id="issue-3"', self.request("GET", "/?state=open"))
+            self.assertNotIn(b'id="issue-3"', self.request("GET", "/?state=closed"))
+            self.assertEqual(self.create_issue(draft), {"id": 3})
+            self.board_create(dict(draft, title="Other"), 409)
+            self.assert_created(draft)
+            self.close_issue("/issues/3/close")
+        with self.serve("editor"):
+            self.board_create(draft)
+            self.assertIn(b'id="issue-3"', self.request("GET", "/?state=closed"))
+            self.assertNotIn(b'id="issue-3"', self.request("GET", "/?state=open"))
+        self.assert_created(draft, closed=True)
+
+    def test_board_create_correction_and_busy_retry(self):
+        self.seed()
+        with self.serve("editor"):
+            key = self.form_key(self.request("GET", "/"))
+            invalid = '"><em>draft</em>&' + "é" * 80
+            page = self.board_create(dict(request_id=key, title=invalid), 400)
+            self.assertIn(b"<title>Issue error", page)
+            self.assertIn(b'aria-invalid="true"', page)
+            self.assertIn(b'aria-describedby="issue-error"', page)
+            self.assertNotIn(b"<em>draft</em>", page)
+            self.assertEqual(self.form_key(page, invalid), key)
+            self.assert_store()
+            draft = dict(request_id=key, title="Fix \"A\" & <B>")
+            with closing(sqlite3.connect(self.db)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                page = self.board_create(draft, 503)
+                self.assertIn(b'aria-invalid="false"', page)
+                self.assertIn(b"Retry", page)
+                self.assertEqual(self.form_key(page, draft["title"]), key)
+            self.assert_store()
+            self.board_create(draft)
+        self.assert_created(draft)
+
+    def test_board_create_rejections(self):
+        self.seed()
+        with self.serve("editor"):
+            media = {"Content-Type": FORM_TYPE}
+            headers = dict(media, Origin=self.origin)
+            body = "request-id=a&title=Test"
+            self.request("POST", BOARD_CREATE, 403, media, body=body)
+            self.request("POST", BOARD_CREATE, 403, dict(media, Origin="https://example.invalid"),
+                         body=body)
+            self.request("POST", BOARD_CREATE, 415, headers | {"Content-Type": "text/plain"}, body=body)
+            self.request("POST", BOARD_CREATE, 413, headers, body=body.ljust(8193, "+"))
+            for bad in ["title=Test", "request-id=a", "request_id=a&title=Test",
+                        "request-id=a.b&title=Test", "request-id=a&title=+++",
+                        body + "%ZZ", body + "&extra=x", body + "&title=B", body + "&request-id=b"]:
+                with self.subTest(body=bad):
+                    self.request("POST", BOARD_CREATE, 400, headers, body=bad)
+            self.assert_store()
+            self.request("POST", BOARD_CREATE, 303, headers, body=body.ljust(8192, "+"),
+                         location="/#issue-3")
+        self.assert_created(dict(request_id="a", title="Test"))
+
     def test_board_and_api_share_persistent_state(self):
         self.seed()
         with self.serve("editor"):
@@ -265,7 +386,8 @@ class TrackerTest(TrackerFixture):
             page = self.request("GET", "/?state=closed").decode()
             for issue in closed:
                 self.assertIn(issue["title"], page)
-            self.assertNotIn("<form", page)
+                self.assertNotIn(f'/board/{issue["id"]}/close', page)
+            self.assertNotIn("Close issue", page)
             self.assertFalse(self.close_issue()["changed"])
         self.assert_store(closed, (1,))
 

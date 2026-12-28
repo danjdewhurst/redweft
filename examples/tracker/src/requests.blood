@@ -2,7 +2,7 @@ namespace tracker
 
 // Request.header() returns only the first value. Reject a second Content-Type
 // instead of letting clients disagree on how to read the same body.
-priv fn json_media(req: http.Request) -> bool {
+priv fn has_media(req: http.Request, expected: str) -> bool {
     let bytes = req.rx.view_of()
     let lines = req.head.headers
     let first = http.header_in(bytes, lines, "Content-Type") ?? return false
@@ -10,7 +10,7 @@ priv fn json_media(req: http.Request) -> bool {
     let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
     if (try http.header_in(bytes, rest, "Content-Type")) is .Ok(_) { return false }
     let value = req.header("Content-Type") ?? return false
-    !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case("application/json")
+    !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
 }
 
 priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> http.Response {
@@ -31,12 +31,30 @@ priv fn body_error(result: http.Response, endpoint: http.EndpointContract) -> ht
     http.Response.error_json(422, "invalid_body", "Supply the required fields once as strings.")
 }
 
-priv fn json_request(role: Role, mut req: http.Request, endpoint: http.EndpointContract) -> http.Response needs { http.App } {
-    if !can_edit(role) { return denied().answer }
+priv fn form_request(role: Role, mut req: http.Request, endpoint: http.EndpointContract) -> http.Response needs { http.App } {
+    if !has_media(req, "application/x-www-form-urlencoded") {
+        return notice(role, 415, "Send the issue from the browser form.")
+    }
+    // Blood requires each declared scalar exactly once but ignores extra keys.
+    // Count decoded pairs, then leave field decoding to the generated handler.
+    let operation = api().lookup(endpoint.method, endpoint.path) ?? return board_error(role, 500)
+    let input = operation.inputs.find({ p => p.location == "form" }) ?? return board_error(role, 500)
+    if input.fields.is_empty() { return board_error(role, 500) }
+    let raw = std.bytes.to_str(req.body_bytes()) ?? return bad_form(role)
+    let pairs = http.parse_query_pairs(raw) ?? return bad_form(role)
+    if pairs.len() != input.fields.len() { return bad_form(role) }
+    let result = http.App.handle(mut req)
+    if result.status == 400 && !result.content_type.starts_with("text/html") { return bad_form(role) }
+    result
+}
+
+priv fn write_request(role: Role, mut req: http.Request, endpoint: http.EndpointContract, form: bool) -> http.Response needs { http.App } {
+    if !can_edit(role) { return if form { board_error(role, 403) } else { denied().answer } }
     // The live server applies this policy before dispatch. http.call does not.
     let limit = endpoint.body_plan.effective_max_body(endpoint.max_body)
     if limit is .Some(size) && req.body_bytes().len() > size { return http.Response.status(413) }
-    if !json_media(req) {
+    if form { return form_request(role, mut req, endpoint) }
+    if !has_media(req, "application/json") {
         return http.Response.error_json(415, "unsupported_media_type", "Use application/json.")
     }
     let result = http.App.handle(mut req)
@@ -44,7 +62,7 @@ priv fn json_request(role: Role, mut req: http.Request, endpoint: http.EndpointC
     result
 }
 
-/// Apply the same JSON policy to the tracker CLI and the local HTTP process.
+/// Apply the same body checks to the tracker CLI and the local HTTP process.
 pub layer Requests(role: Role): http.App needs { http.App } {
     let contract: http.ApiContract = Issues.Http.contract()
 
@@ -55,9 +73,11 @@ pub layer Requests(role: Role): http.App needs { http.App } {
     fn handle(mut req: http.Request) -> http.Response {
         if req.route_pattern() is .Some(pattern) {
             for endpoint in contract.endpoints {
-                if endpoint.method == req.method() && endpoint.path == pattern &&
-                    (endpoint.params.any { p => p.location == .Body }) {
-                    return json_request(role, mut req, endpoint)
+                if endpoint.method != req.method() || endpoint.path != pattern { continue }
+                for p in endpoint.params {
+                    if p.location == .Body || p.location == .Form {
+                        return write_request(role, mut req, endpoint, p.location == .Form)
+                    }
                 }
             }
         }

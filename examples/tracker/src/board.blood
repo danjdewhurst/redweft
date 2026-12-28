@@ -34,7 +34,7 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         """
     } else { html.Html.empty() }
     html"""
-    <li id="issue-${issue.id}">
+    <li id="issue-${issue.id}" tabindex="-1">
       $mark
       <div>
         <h2>${issue.title}</h2>
@@ -45,7 +45,12 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
     """
 }
 
-priv fn board_page(role: Role, issues: Vec<Issue>, state: Option<str>) -> http.Response {
+priv fn board_page(role: Role, issues: Vec<Issue>, state: Option<str>) -> http.Response needs { RequestIds } {
+    let form = if can_edit(role) {
+        let request_id = RequestIds.next() ??
+            return notice(role, 503, "The tracker could not prepare a new form. Reload to try again.")
+        issue_form(CreateIssue { request_id, title: "" }) ?? return board_error(role, 500)
+    } else { html.Html.empty() }
     let rows: Vec<html.Html> = []
     let open = 0u64
     for issue in issues {
@@ -76,6 +81,7 @@ priv fn board_page(role: Role, issues: Vec<Issue>, state: Option<str>) -> http.R
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M6 6h12v12"/></svg>
       </a>
     </div>
+    $form
     $content
     """
     document(200, role, body)
@@ -88,6 +94,10 @@ priv fn board_error(role: Role, status: u16) -> http.Response {
         404 => "That issue doesn’t exist.",
         _ => "The tracker is unavailable. Check the database and try again.",
     }
+    notice(role, status, message)
+}
+
+priv fn notice(role: Role, status: u16, message: str) -> http.Response {
     let url = Issues.Http.Url {}
     let body = html"""
     <section class="notice">
@@ -101,13 +111,14 @@ priv fn board_error(role: Role, status: u16) -> http.Response {
 priv fn document(status: u16, role: Role, body: html.Html) -> http.Response {
     let access = match role { .Editor => "Editor", .Reader => "Read only", .Anonymous => "Guest" }
     let icon = Issues.Http.Url {}.icon()
+    let title = if status >= 400 { "Issue error" } else { "Issues" }
     let page = html"""
     <!doctype html>
     <html lang="en">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>Issues · Redweft</title>
+      <title>$title · Redweft</title>
       <link rel="icon" type="image/svg+xml" href="$icon">
       ${styles()}
     </head>
