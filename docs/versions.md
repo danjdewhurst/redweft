@@ -50,6 +50,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [List checks with the handler file](cli.md#locate-a-layer-in-the-current-checkout) and [get replay arguments for a failed scenario step](cli.md#follow-a-command-error) | alpha.24 |
 | [Find routes without checks](cli.md#find-routes-without-checks), [diagnose a stale check](cli.md#follow-a-command-error) and [verify the tracker’s close form](cli.md#check-the-close-form) | alpha.25 |
 | [Report several field errors](cli.md#report-several-field-errors), [preview a postcard](../examples/postcards/README.md) and [check a handler across routes](cli.md#check-a-handler-across-routes) | alpha.26 |
+| [Reject stale query keys](cli.md#reject-stale-query-keys) and [bind typed MCP inputs](actions.md#bind-a-typed-tool) | alpha.27 |
 
 ## Upgrade a standalone application
 
@@ -112,4 +113,6 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 
 Alpha.24 adds two fields to version 1. A `locate` result has `checks` with two lists of names. Empty lists mean no checks are registered. A null value means a declaration is invalid. Alpha.23 omits the field. A scenario mismatch adds `error.replay_args` to [replay the failed step](cli.md#replay-one-step). Its `error.next_args` still inspects the operation.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.26 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+**Tracker links.** From alpha.27, the [board and JSON list](tracker.md#try-the-json-endpoints) return HTTP 400 for unknown query keys. For example, change `/issues?status=closed` to `/issues?state=closed`. Remove unrelated tracking parameters. Other applications opt in by selecting operations with `query_checks`.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.27 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
