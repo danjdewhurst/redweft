@@ -1,10 +1,10 @@
 # Test a JSON POST without a server
 
-Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.20 or later. Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI sends a typed sample or your own JSON to the handler in memory.
+Complete steps 1 to 3 of the [greeting application](start.md) with Redweft alpha.21 or later. Keep its manifest, lock file and `src/main.blood`. You’ll build a second executable that previews a greeting card. The CLI sends a typed sample or your own JSON to the handler in memory.
 
 ## Declare the request
 
-Save this as `src/cards.blood`. Clients send `display-name` for the Blood member `display_name`. The handler and the example both use the typed record.
+Save this as `src/cards.blood`. Clients send `display-name` for the Blood member `display_name`. The handler and the example both use the typed record. [`with_json`](cli.md#reuse-a-request-in-an-example) encodes the card and sets the JSON media type.
 
 ```blood
 namespace greet.cards
@@ -46,30 +46,29 @@ priv fn send(method: http.Method, target: str, headers: str, body: str) -> http.
     }
 }
 
-priv fn sample(method: http.Method, target: str) -> http.Response {
-    let card = Draft { display_name: "Ada", greeting: "Welcome", ending: .None }
-    send(method, target, "Content-Type: application/json", std.json.encode(card))
-}
-
 priv fn welcomed(reply: http.Response) -> bool {
     let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
     body == "Welcome, Ada!"
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } {
-    let example = redweft.Example {
+priv fn app() -> redweft.Cli {
+    let card = Draft { display_name: "Ada", greeting: "Welcome", ending: .None }
+    let example = redweft.ScenarioStep {
         name: "welcome", operation: "cards.preview",
-        target: Cards.Http.Url {}.preview(), fixture: sample, check: .Some(welcomed),
-    }
-    provide { std.sys.Host } {
-        redweft.Cli { api: api(), body_fixture: .Some(send), examples: [example] }.run()?
+        target: Cards.Http.Url {}.preview(), check: .Some(welcomed),
+    }.with_json(card)
+    redweft.Cli {
+        api: api(), body_fixture: .Some(send),
+        request_examples: [example],
     }
 }
 
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } { app().run()? }
+}
+
 test "the generated URL and encoded card reach the handler" {
-    let result = sample(.Post, Cards.Http.Url {}.preview())
-    assert result.status == 200
-    assert welcomed(result)
+    assert app().execute(["verify", "welcome"]).exit == 0
 }
 ```
 

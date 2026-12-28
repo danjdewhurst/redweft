@@ -163,7 +163,7 @@ redweft.Example {
 }
 ```
 
-Each callback takes an `http.Method` and a target string and returns an `http.Response`. The [card preview tutorial](json-example.md) shows how to supply JSON this way with alpha.20.
+Each callback takes an `http.Method` and a target string and returns an `http.Response`. For a request with a body, see the [JSON card preview](json-example.md) or [invitation form](form-example.md).
 
 Names are unique and case-sensitive. Use one or more ASCII letters, digits, underscores or hyphens. A name cannot start with a hyphen. The CLI validates all example declarations before listing, running or verifying examples. The target must pass the same checks as `match` and resolve to the declared operation ID. Update hard-coded targets when moving a route. Update the operation ID when renaming the operation. An `invalid_example` error gives the declaration's position, starting at 1.
 

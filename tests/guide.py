@@ -33,6 +33,8 @@ def check_wrong_greeting(run, path, entry, binary, example, template):
     error = json.loads(run([binary, "verify", example, "--json"], exit_code=1))["error"]
     assert error["code"] == "unexpected_response" and error["name"] == example
     assert error["status"] == 200 and "body" not in error
+    scoped = [binary, "verify", "--all", "--operation", error["operation"], "--json"]
+    assert json.loads(run(scoped, exit_code=1))["error"] == error
     assert error["next_args"] == ["example", example, "--json"]
     assert json.loads(run([binary, *error["next_args"]]))["result"] == reply
 
