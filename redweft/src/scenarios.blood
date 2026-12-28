@@ -1,5 +1,12 @@
 namespace redweft
 
+/// Compare the same value across two or more steps in one fixture run.
+/// Only the name appears in verification reports. Return None if the value is unavailable.
+pub struct ScenarioKey {
+    pub name: str,
+    pub read: fn(http.Response) -> Option<str>,
+}
+
 /// A synthetic request. Its operation supplies the method and default success status.
 pub struct ScenarioStep {
     pub name: str,
@@ -13,6 +20,8 @@ pub struct ScenarioStep {
     pub expected_status: Option<u16> = .None,
     pub check: Option<fn(http.Response) -> bool> = .None,
     pub expectations: Vec<Expectation> = [],
+    /// Read this key after the status and other response checks pass.
+    pub same_key: Option<ScenarioKey> = .None,
 }
 
 /// Replace the headers and body with a synthetic JSON request.
@@ -85,10 +94,19 @@ priv fn following_target(plan: ScenarioPlan, call: CheckedCall, response: http.R
     }
 }
 
+priv fn matches_key(mut keys: Map<str, str>, key: ScenarioKey, response: http.Response) -> bool {
+    let read = key.read
+    let value = read(response) ?? return false
+    if (try keys.get(key.name)) is .Ok(first) { return first == value }
+    keys.insert(key.name.clone(), value.clone())
+    true
+}
+
 /// Stop at the first failed check or the response selected for replay.
 pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App } {
     let results: Vec<Verified> = []
     let scenario: Option<str> = .Some(plan.name.clone())
+    let keys = Map.new<str, str>()
     let resolved = ""
     for call in plan.calls {
         let step = plan.steps[call.index]
@@ -100,6 +118,13 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
             assess(step.name, step.operation, call.expected, response, step.check, step.expectations, scenario)?
         } catch {
             error => return ScenarioReport { outcome: .Failed(error) },
+        }
+        if step.same_key is .Some(key) {
+            if !matches_key(mut keys, key, response) {
+                let error = mismatch(step.name, step.operation, call.expected, response.status, scenario, .Some(key.name.clone()))
+                return ScenarioReport { outcome: .Failed(error) }
+            }
+            result.response_checked = true
         }
         results.push(result)
         // Resolve while the checked response is still available, without retaining its body.
@@ -139,11 +164,18 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
             .ByHandler(ids) => item.steps.any({ step => ids.contains(step.operation) }),
         }
         let steps = Set.new<str>()
+        let keys = Map.new<str, u64>()
         let calls: Vec<CheckedCall> = []
         for j in 0..item.steps.len() {
             let step = item.steps[j]
             let location = "scenario $position step ${j + 1}"
             check_names(mut steps, step.name, step.check is .Some, step.expectations, location)?
+            if step.same_key is .Some(key) {
+                if !valid_name(key.name) || key.name.starts_with("-") || step.expectations.any({ e => e.name == key.name }) {
+                    fail InvalidCall { message: "Use a valid, distinct expectation name for same_key in $location." }
+                }
+                keys.insert(key.name.clone(), (keys.get_cloned(key.name) ?? 0) + 1)
+            }
             let call = if step.target_from is .Some {
                 if j == 0 || !step.target.is_empty() {
                     fail InvalidCall { message: "Use target_from only after a preceding step and omit target for $location." }
@@ -153,6 +185,14 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
                 checked_call(cli.api, table, j, step.operation, step.target, step.expected_status, location)?
             }
             if include && !listing { calls.push(call) }
+        }
+        // Check in declaration order, even when selection excludes this scenario.
+        if !keys.is_empty() {
+            for j in 0..item.steps.len() {
+                if item.steps[j].same_key is .Some(key) && keys.get_cloned(key.name) == .Some(1) {
+                    fail InvalidCall { message: "Use the same key name on at least two steps. Check scenario $position step ${j + 1}." }
+                }
+            }
         }
         if include { selected.push(CheckedScenario { index: i, calls }) }
     }
