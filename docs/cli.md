@@ -587,7 +587,7 @@ Both `--all --operation ID` and `--operation ID --all` work. All declarations mu
 
 ### Check a handler across routes
 
-Use the workspace package. If you edited a layer shared by several routes, take the exact `handler` from `match`. For example, the tracker handles form and JSON submissions in `tracker.Handlers`.
+Use alpha.26 or later. If you edited a layer shared by several routes, take the exact `handler` from `match`. For example, the tracker handles form and JSON submissions in `tracker.Handlers`.
 
 ```sh
 ./build/redweft match POST /board/issues --json
@@ -804,7 +804,7 @@ The [tracker](../examples/tracker/src/create.blood) checks permission before val
 
 ### Report several field errors
 
-Try [Postcards](../examples/postcards/README.md) in the workspace. Submit a blank card to see both errors. Enter a recipient and submit again. Only the message needs correction.
+Try [Postcards](../examples/postcards/README.md) in alpha.26 or later. Submit a blank card to see both errors. Enter a recipient and submit again. Only the message needs correction.
 
 Collect one `InvalidMember` per failed field in the order you want to show them. The code below uses the Blood member names from [the shared record](#inspect-a-post-form).
 
