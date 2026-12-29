@@ -74,6 +74,8 @@ priv fn board_edit_follows_its_own_form_names_and_urls(root: str)
         r#"{"version":1,"result":{"status":303,"content_type":"text/plain","body":"See Other\n"}}"#, "previous=Fix+keyboard+navigation&subject=New")?
     check(root, "moved-editor", ["verify", "--scenario", "edit-conflict", "--json"], 0, "@tracker-moved-editor-verify-scenario-edit-conflict")?
     check(root, "moved-editor", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
+    check(root, "moved-editor", ["verify", "--scenario", "edit-form", "--json"], 0, "@tracker-verify-scenario-edit-form")?
+    check(root, "moved-editor", ["scenario", "edit-form", "--step", "read", "--json"], 0, "@tracker-scenario-edit-form-step-read")?
     check(root, "moved-editor", ["example", "edit-title", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
     check(root, "moved-editor", ["request", "GET", "/openapi.json", "--json"], 0, "@tracker-moved-editor-request-get-openapi-json")?
@@ -252,6 +254,17 @@ priv fn edit_conflict_detects_a_write_despite_the_409(root: str)
     check(root, "stale-write", returned_args(failure, "replay_args")?, 0, "@tracker-stale-write-scenario-edit-conflict-step-read")?
     check(root, "stale-write", ["scenario", "edit-conflict", "--step", "stale-form", "--json"], 0, "@tracker-stale-write-scenario-edit-conflict-step-stale-form")?
     restore(root, "examples/tracker/src/store.blood")?
+}
+
+priv fn edit_form_detects_a_disabled_title(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let editor = "examples/tracker/src/editor.blood"
+    integration.replace(root, editor, r#"value="${input.title}" required"#, r#"value="${input.title}" required disabled"#)?
+    integration.build(root, "tracker.main", "disabled-title")?
+    restore(root, editor)?
+    check(root, "disabled-title", ["verify", "--all", "--operation", "issues.rename", "--json"], 1, "@tracker-disabled-edit")?
+    check(root, "disabled-title", ["scenario", "edit-form", "--step", "save", "--json"], 1, "@tracker-disabled-edit")?
 }
 
 priv fn errors(root: str)
@@ -1060,6 +1073,9 @@ priv fn scenarios_share_state_only_within_a_run(root: str)
     check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit", "", 0, "pipe")?
     check(root, "app", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit", "", 0, "pipe")?
     check(root, "app", ["verify", "--scenario", "create-edit"], 0, "@tracker-verify-scenario-create-edit")?
+    check(root, "app", ["verify", "--scenario", "edit-form", "--json"], 0, "@tracker-verify-scenario-edit-form", "", 0, "pipe")?
+    check(root, "app", ["verify", "--scenario", "edit-form"], 0, "@tracker-verify-scenario-edit-form-2")?
+    check(root, "app", ["scenario", "edit-form", "--step", "read", "--json"], 0, "@tracker-scenario-edit-form-step-read")?
     check(root, "app", ["example", "close-first", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
 }
@@ -1297,6 +1313,7 @@ priv fn tracker(root: str)
     create_edit_uses_an_assigned_id_after_an_allocation_change(root)?
     create_retry_detects_a_duplicate_even_when_receipts_match(root)?
     edit_conflict_detects_a_write_despite_the_409(root)?
+    edit_form_detects_a_disabled_title(root)?
     errors(root)?
     example_target_must_match_its_operation_after_a_rebuild(root)?
     example_uses_the_moved_route(root)?

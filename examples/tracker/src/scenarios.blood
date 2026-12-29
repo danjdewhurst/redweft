@@ -120,6 +120,34 @@ priv fn edit_conflict() -> redweft.Scenario {
     }
 }
 
+priv fn returned_to_edited_issue(reply: http.Response) -> bool {
+    let board = Issues.Http.Url {}.board(.Some("open"), .Some("1"))
+    reply.header("Location") == .Some("$board#issue-1")
+}
+
+priv fn edit_form() -> redweft.Scenario {
+    let url = Issues.Http.Url {}
+    let expected = fixtures()
+    expected[0].title = "Review A & B + café"
+    redweft.Scenario {
+        name: "edit-form", fixture: run_scenario,
+        steps: [
+            redweft.ScenarioStep {
+                name: "editor", operation: "issues.editor", target: url.editor("1", .Some("open")),
+            },
+            redweft.ScenarioStep {
+                name: "save", operation: "issues.rename",
+                post_form: .Some(redweft.PostForm { input_id: "issue-title", value: expected[0].title.clone() }),
+                expectations: [redweft.Expectation { name: "back-to-open-issue", check: returned_to_edited_issue }],
+            },
+            redweft.ScenarioStep {
+                name: "read", operation: "issues.list", target: url.list(.None),
+                expectations: [redweft.expect_json("both-issues", expected)],
+            },
+        ],
+    }
+}
+
 priv fn filtered_board(reply: http.Response, state: str) -> Option<str> {
     let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None
     let target = Issues.Http.Url {}.board(.Some(state.clone()), .None)

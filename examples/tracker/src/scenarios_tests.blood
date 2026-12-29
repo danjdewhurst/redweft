@@ -58,6 +58,21 @@ test "a read-only field elsewhere cannot stand in for the stale draft" {
     assert !kept_draft(http.Response.text(409, page))
 }
 
+test "the rendered title form updates only the chosen issue and keeps the open filter" {
+    let cli = redweft.Cli { api: api(), scenarios: [edit_form()] }
+    for _attempt in 0..2 {
+        let result = cli.execute(["verify", "--all", "--operation", "issues.rename", "--json"])
+        assert result.exit == 0 && result.stderr.is_empty()
+        assert !result.stdout.contains("keyboard") && !result.stdout.contains("café")
+    }
+    let url = Issues.Http.Url {}
+    let open = url.board(.Some("open"), .None)
+    let focused = url.board(.Some("open"), .Some("1"))
+    for location in [issue_link("1", .None), "$open#issue-1", focused, "$focused#issue-2"] {
+        assert !returned_to_edited_issue(http.Response.status(303).with_header("Location", location))
+    }
+}
+
 test "close form checks the active filter and exact redirect on every run" {
     let cli = redweft.Cli { api: api(), scenarios: [close_form()] }
     for _attempt in 0..2 {
