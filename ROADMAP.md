@@ -2,6 +2,8 @@
 
 Redweft starts with one test. Can a coding agent make a correct, reviewable change to an unfamiliar Blood application? The [quick start](README.md#quick-start) covers the working example.
 
+The next milestone is a [local development beta](BETA.md). The checklist tracks the supported interfaces, upgrades, local operating limits and an application built outside this repository.
+
 ## 1. Route discovery · implemented
 
 The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on a Blood 0.0.25 service. The generated `Issues.Http.contract()` supplies method, path, parameters and response metadata. The same derive supplies the app for `http.call`. Redweft adds a stable operation ID, a resolvable layer symbol and optional service information. [Design notes](docs/cli.md#connect-a-service) explain the limits of the generated metadata.
