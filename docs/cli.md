@@ -200,7 +200,7 @@ Use test data on a trusted machine. Any local program can send those headers. Ch
 
 ## Find a handler from a URL
 
-Use `match METHOD /path` when you have a local request target. A match has the same output as `inspect ID`.
+To find the file to edit, run [`locate METHOD /path`](#locate-a-layer-in-the-current-checkout) from the workspace root. It asks Blood to resolve the handler in this checkout. If you only need the route and its inputs, `match METHOD /path` gives the same output as `inspect ID` without starting the compiler.
 
 In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways. Use alpha.14 or later for `operation`, `declared` and the [field helpers on an operation](#inspect-a-post-form).
 
@@ -215,7 +215,7 @@ Use `operation` for a stable ID and `lookup` for a request URL. Use `declared` i
 
 All three calls validate the entire service. They return local metadata without running the handler or granting access.
 
-To go from a URL to the file you can edit, build the [desk example](#inspect-mounted-services) and run these commands from the workspace root.
+If your CLI provides `match` without `locate`, you can resolve the layer yourself. Build the [desk example](#inspect-mounted-services) and run these commands from the workspace root.
 
 ```sh
 ./build/desk match GET /api/projects/7

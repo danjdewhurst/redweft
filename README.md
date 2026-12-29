@@ -22,7 +22,7 @@ blood build tracker.main --frozen -o ./build/redweft
 ./build/redweft request GET '/issues?state=closed'
 ```
 
-`match` finds `issues.list` and its handler, [tracker.Handlers](examples/tracker/src/issues.blood). If you already know the ID, use `./build/redweft inspect issues.list`. The `request` command runs the handler and prints the closed issue.
+`match` finds `issues.list` and its handler, [tracker.Handlers](examples/tracker/src/issues.blood). If you already know the ID, use `./build/redweft inspect issues.list`. To [find the source file and the checks to run](docs/cli.md#locate-a-layer-in-the-current-checkout), use `./build/redweft locate GET /issues` from the workspace root. The `request` command runs the handler and prints the closed issue.
 
 ```text
 HTTP 200
@@ -103,9 +103,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Actions](redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. See how to [edit a record by ID](docs/actions.md#edit-a-record-by-id) through HTTP and MCP. |
 | [CLI](redweft/src/cli.blood) | Renders the same result as text or JSON. Reports command failures separately from HTTP responses. |
 
-Run `blood show tracker.Issues.list` to read the declaration. To [find the file to edit](docs/cli.md#locate-a-layer-in-the-current-checkout), run `./build/redweft locate GET '/issues?state=closed'` from the workspace root. It prints the handler, its source file and the command to check the change.
-
-Change the list path to `/tickets` and rebuild. The ID stays `issues.list`. The old `GET /issues` now returns 405 because `POST /issues` still exists.
+Run `blood show tracker.Issues.list` to read the declaration. Change the list path to `/tickets` and rebuild. The ID stays `issues.list`. The old `GET /issues` now returns 405 because `POST /issues` still exists.
 
 Each application builds its own executable. Inspection needs no fixture provider. To test a page in a browser, supply the same handlers to the [local HTTP server](docs/cli.md#serve-the-same-routes-locally).
 
