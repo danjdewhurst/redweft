@@ -82,6 +82,18 @@ test "the editor returns to the saved row on the open board" {
     assert page.contains("id=\"issue-1\"") && !page.contains("id=\"issue-2\"")
 }
 
+test "both board reads use the Location query even when it differs from the initial filter" {
+    let target = Issues.Http.Url {}.board(.Some("closed"), .Some("2"))
+    let redirect = http.Response.status(303).with_header("Location", "$target#issue-2")
+    for scenario in [edit_form(), close_form()] {
+        let step = scenario.steps[2]
+        assert step.operation == "issues.board" && step.target.is_empty()
+        let .Some(resolve) = step.target_from else { fail std.NotFound {} }
+        assert resolve(redirect) == .Some(target.clone())
+        assert resolve(redirect.clone().with_added_header("Location", "/")) is .None
+    }
+}
+
 test "the board check rejects a stale title, a missing filter or the wrong row" {
     let url = Issues.Http.Url {}
     let target = url.board(.Some("open"), .Some("1"))

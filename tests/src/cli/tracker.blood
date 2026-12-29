@@ -1074,7 +1074,7 @@ priv fn scenarios_share_state_only_within_a_run(root: str)
     check(root, "app", ["scenarios", "--operation", "issues.submit", "--json"], 0, "@tracker-scenarios-operation-issues-submit")?
     check(root, "app", ["scenarios", "--operation", "issues.list", "--json"], 0, "@tracker-scenarios-operation-issues-list")?
     check(root, "app", ["scenarios", "--operation", "issues.board", "--json"], 0, "@tracker-scenarios-operation-issues-board")?
-    check(root, "app", ["scenarios", "--operation", "issues.resolve", "--json"], 0, "@tracker-scenarios-operation-issues-board")?
+    check(root, "app", ["scenarios", "--operation", "issues.resolve", "--json"], 0, "@tracker-scenarios-operation-issues-resolve")?
     check(root, "app", ["scenarios", "--operation", "issues.icon", "--json"], 0,
         r#"{"version":1,"result":[]}"#)?
     check(root, "app", ["scenarios"], 0, "@tracker-scenarios-2")?
@@ -1273,10 +1273,10 @@ priv fn verify_all_selects_whole_scenarios_by_operation(root: str)
     check(root, "app", ["verify", "--scenario", "close-form"], 0, "@tracker-verify-scenario-close-form-2")?
     check(root, "app", ["verify", "--operation", "issues.board", "--all"], 0, "@tracker-verify-operation-issues-board-all-2")?
     check(root, "app", ["verify", "--scenario", "close-form", "--json"], 0, "@tracker-verify-scenario-close-form")?
-    check(root, "app", ["verify", "--operation", "issues.resolve", "--all", "--json"], 0, "@tracker-verify-operation-issues-board-all")?
-    check(root, "app", ["verify", "--all", "--operation", "--json", "issues.resolve"], 0, "@tracker-verify-operation-issues-board-all")?
+    check(root, "app", ["verify", "--operation", "issues.resolve", "--all", "--json"], 0, "@tracker-verify-operation-issues-resolve-all")?
+    check(root, "app", ["verify", "--all", "--operation", "--json", "issues.resolve"], 0, "@tracker-verify-operation-issues-resolve-all")?
     check(root, "app", ["verify", "--scenario", "close-form"], 0, "@tracker-verify-scenario-close-form-2")?
-    check(root, "app", ["verify", "--operation", "issues.resolve", "--all"], 0, "@tracker-verify-operation-issues-board-all-2")?
+    check(root, "app", ["verify", "--operation", "issues.resolve", "--all"], 0, "@tracker-verify-operation-issues-resolve-all-2")?
 }
 
 priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
