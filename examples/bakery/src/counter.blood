@@ -1,0 +1,99 @@
+namespace bakery
+
+priv fn amount(basket: Basket, code: str) -> i64 {
+    match code {
+        "loaf" => basket.loaf,
+        "croissant" => basket.croissant,
+        "bun" => basket.bun,
+        _ => 0,
+    }
+}
+
+priv fn quantity_select(field: redweft.FormControl, product: Item, count: i64) -> html.Html fails { redweft.Diagnostic } {
+    let options: Vec<redweft.SelectOption> = []
+    let offered = if product.remaining < MAX_EACH { product.remaining } else { MAX_EACH }
+    let selected = if count > offered { offered } else { count }
+    for n in 0..(offered.to_u64() + 1) {
+        options.push(redweft.SelectOption { value: "$n", label: "$n", selected: n == selected.to_u64() })
+    }
+    let correction = if count > offered {
+        html"<p class=\"correction\">You chose $count. We have $offered left.</p>"
+    } else { html"" }
+    html"""
+    <div class="quantity">
+      <label for="${field.id}">Quantity<span class="sr"> of ${product.name}</span></label>
+      ${field.select(options)?}
+    </div>
+    $correction
+    """
+}
+
+priv fn tile(product: Item, field: redweft.FormControl, count: i64, open: bool) -> html.Html fails { redweft.Diagnostic } {
+    let left = if product.remaining == 0 { "Sold out" } else { "${product.remaining} left" }
+    let picker = if open { quantity_select(field, product, count)? } else { html"" }
+    html"""
+    <li class="product ${product.code}">
+      <div class="picture">
+        <span>$left</span>
+        ${illustration(product.code)}
+      </div>
+      <div class="details">
+        <h2>${product.name}</h2>
+        <p>${product.note}</p>
+        <div class="price">
+          <strong>${price_text(product.price_pence)}</strong>
+          $picker
+        </div>
+      </div>
+    </li>
+    """
+}
+
+priv fn storefront(menu: Menu, basket: Basket, key: str, status: u16 = 200, message: str = "")
+    -> http.Response fails { redweft.Diagnostic } {
+    let review = api().operation("storefront.review")?
+    let controls = review.form_controls()?
+    let request_id = review.form_name("key")?
+    let products: Vec<html.Html> = []
+    for product in menu.items {
+        let field = controls.control(product.code, "qty-${product.code}")?
+        products.push(tile(product, field, amount(basket, product.code), menu.open)?)
+    }
+    let list = html"<ul class=\"products\">$products</ul>"
+    let url = Storefront.Http.Url {}.review()
+    let content = if menu.open {
+        html"""
+        <form method="post" action="$url" aria-label="Saturday preorder">
+          <input type="hidden" name="$request_id" value="$key">
+          $list
+          <div class="checkout">
+            <p><strong>Collect at the bakery</strong><span>Choose your time next · Pay on collection</span></p>
+            <button type="submit">Review basket <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+        """
+    } else {
+        html"""
+        <p class="alert" role="status">This bake is closed for preorders.</p>
+        $list
+        """
+    }
+    let deadline = if menu.open {
+        html"<span>Order by ${display_date(menu.day, true)}, 18:00 UTC</span>"
+    } else { html"" }
+    let page = html"""
+    <div class="heading">
+      <div>
+        <p class="eyebrow">Fresh from the oven</p>
+        <h1>The Saturday bake</h1>
+      </div>
+      <div class="date">
+        <strong>${display_date(menu.day)}</strong>
+        $deadline
+      </div>
+    </div>
+    ${alert(message)}
+    $content
+    """
+    document(status, "The Saturday bake", page)
+}

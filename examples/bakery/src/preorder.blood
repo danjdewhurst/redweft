@@ -47,6 +47,8 @@ pub struct Order {
 pub enum ShopError { Invalid, Conflict, Closed, Full, Stock(str), Missing, Unavailable }
 
 pub service Shop {
+    fn now() -> std.time.Timestamp
+    fn basket_key() -> str fails { ShopError }
     fn menu() -> Batch fails { ShopError }
     fn reserve(input: Reservation) -> Ticket fails { ShopError }
     fn receipt(code: str) -> Order fails { ShopError }
@@ -90,18 +92,23 @@ pub fn Basket.price(basket: Basket) -> i64 fails { ShopError } {
     basket.loaf * LOAF_PENCE + basket.croissant * CROISSANT_PENCE + basket.bun * BUN_PENCE
 }
 
-// Check the same rules on the review screen and under the writer lock.
-// A review never takes stock away from another customer.
-pub fn Batch.quote(batch: Batch, input: Reservation, now: std.time.Timestamp) -> i64 fails { ShopError } {
-    if !valid_key(input.key) { fail .Invalid }
-    let total = input.basket.price()?
-    let index = pickup_index(input.pickup)?
+// A review and a checkout use the same rules. Only checkout reserves stock.
+pub fn Batch.review(batch: Batch, basket: Basket, now: std.time.Timestamp, pickup: Option<str> = .None) -> i64 fails { ShopError } {
+    let total = basket.price()?
     let closes = cutoff(batch.day) ?? fail .Unavailable
     if now >= closes { fail .Closed }
-    if index >= batch.places.len() { fail .Unavailable }
-    if batch.places[index] <= 0 { fail .Full }
-    if input.basket.loaf > batch.stock.loaf { fail .Stock("loaf") }
-    if input.basket.croissant > batch.stock.croissant { fail .Stock("croissant") }
-    if input.basket.bun > batch.stock.bun { fail .Stock("bun") }
+    if pickup is .Some(time) {
+        let index = pickup_index(time)?
+        if index >= batch.places.len() { fail .Unavailable }
+        if batch.places[index] <= 0 { fail .Full }
+    } else if !batch.places.any({ count => count > 0 }) { fail .Full }
+    if basket.loaf > batch.stock.loaf { fail .Stock("loaf") }
+    if basket.croissant > batch.stock.croissant { fail .Stock("croissant") }
+    if basket.bun > batch.stock.bun { fail .Stock("bun") }
     total
+}
+
+pub fn Batch.quote(batch: Batch, input: Reservation, now: std.time.Timestamp) -> i64 fails { ShopError } {
+    if !valid_key(input.key) { fail .Invalid }
+    batch.review(input.basket, now, .Some(input.pickup.clone()))?
 }

@@ -1,0 +1,126 @@
+namespace bakery
+
+// Each command invocation gets a new synthetic disk, date and random stream.
+// It takes no production database path, even when the caller knows one.
+priv const DEMO_DB: str = "/saturday.db"
+priv const DEMO_DAY: str = "2027-01-16"
+
+priv layer Demonstration: Shop needs { std.sim.Disk, std.sim.TapeCtrl } {
+    fn now() -> std.time.Timestamp { provide { std.sys.Clock.Fixed } { std.sys.Clock.wall() } }
+    fn basket_key() -> str fails { ShopError } { provide { std.sim.SimRandom } { fresh_key()? } }
+
+    fn menu() -> Batch fails { ShopError } {
+        provide { std.sys.SimFs } { remaining(DEMO_DB)? }
+    }
+
+    fn receipt(code: str) -> Order fails { ShopError } {
+        provide { std.sys.SimFs } { lookup(DEMO_DB, code)? }
+    }
+
+    fn reserve(input: Reservation) -> Ticket fails { ShopError } {
+        provide { std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimRandom } { place_order(DEMO_DB, input)? }
+    }
+}
+
+priv fn exercise(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    let body = api().body_checks() ?? return plan.unavailable()
+    let query = api().query_checks(["storefront.browse"]) ?? return plan.unavailable()
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore,
+        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+        init(DEMO_DB, saturday(DEMO_DAY)) ?? return plan.unavailable()
+        plan.run()
+    }
+}
+
+priv fn example(method: http.Method, target: str, headers: str, data: str) -> http.Response {
+    let body = api().body_checks() ?? return http.Response.status(500)
+    let query = api().query_checks(["storefront.browse"]) ?? return http.Response.status(500)
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore,
+        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+        init(DEMO_DB, saturday(DEMO_DAY)) ?? return http.Response.status(500)
+        http.call(method, target, headers, data)
+    }
+}
+
+priv fn read_example(method: http.Method, target: str) -> http.Response {
+    example(method, target, "", "")
+}
+
+priv fn shows_bakes(reply: http.Response) -> bool {
+    let page = redweft.html_body(reply) ?? return false
+    page.contains("Country sourdough") && page.contains("Almond croissant") && page.contains("Cardamom bun")
+}
+
+priv fn shows_total(reply: http.Response) -> bool {
+    let page = redweft.html_body(reply) ?? return false
+    page.contains("£12.45") && page.contains("Choose a time")
+}
+
+priv fn shows_receipt(reply: http.Response) -> bool {
+    let page = redweft.html_body(reply) ?? return false
+    page.contains("Order #1") && page.contains("£12.45") && page.contains("09:00 UTC")
+}
+
+priv fn preorder() -> redweft.Scenario {
+    let receipt = redweft.ScenarioKey { name: "receipt", read: redweft.see_other_location }
+    let time = redweft.PostForm { input_id: "pickup", value: "09:00" }
+    let expected = Menu {
+        day: DEMO_DAY, closes_at: "2027-01-15T18:00:00Z", open: true, max_each: 6,
+        items: items(Basket { loaf: 16, croissant: 12, bun: 15 }),
+        pickups: [
+            Pickup { time: "09:00", remaining: 3 }, Pickup { time: "10:00", remaining: 6 },
+            Pickup { time: "11:00", remaining: 4 },
+        ],
+    }
+    redweft.Scenario {
+        name: "preorder", fixture: exercise,
+        steps: [
+            redweft.ScenarioStep {
+                name: "choose", operation: "storefront.browse", target: home(),
+                expectations: [redweft.Expectation { name: "three-bakes", check: shows_bakes }],
+            },
+            redweft.ScenarioStep {
+                name: "review", operation: "storefront.review",
+                post_form: .Some(redweft.PostForm {
+                    input_id: "qty-loaf", value: "2", additional: [
+                        redweft.FormEdit { input_id: "qty-croissant" },
+                        redweft.FormEdit { input_id: "qty-bun", value: .Some("1") },
+                    ],
+                }),
+                expectations: [redweft.Expectation { name: "basket-total", check: shows_total }],
+            },
+            redweft.ScenarioStep {
+                name: "place", operation: "storefront.place",
+                post_form: .Some(time.clone()), same_key: .Some(receipt.clone()),
+            },
+            redweft.ScenarioStep {
+                name: "retry", operation: "storefront.place", from_step: .Some("review"),
+                post_form: .Some(time), same_key: .Some(receipt),
+            },
+            redweft.ScenarioStep {
+                name: "read", operation: "storefront.receipt", target_from: .Some(redweft.see_other_target),
+                expectations: [redweft.Expectation { name: "one-order", check: shows_receipt }],
+            },
+            redweft.ScenarioStep {
+                name: "remaining", operation: "storefront.menu", target: Storefront.Http.Url {}.menu(),
+                expectations: [redweft.expect_json("one-debit", expected)],
+            },
+        ],
+    }
+}
+
+priv fn menu_catalog() -> redweft.CatalogOptions {
+    redweft.CatalogOptions { grants: ["storefront.menu"], json_responses: Storefront.json_responses() }
+}
+
+priv fn app() -> redweft.Cli {
+    redweft.Cli {
+        api: api(), fixture: .Some(read_example), body_fixture: .Some(example), scenarios: [preorder()],
+        response_catalog: .Some(menu_catalog),
+    }
+}
+
+test "the rendered basket, pickup, receipt and remaining stock agree" {
+    app().assert_verified()
+    app().assert_route_checks()
+}

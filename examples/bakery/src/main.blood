@@ -1,0 +1,38 @@
+namespace bakery
+
+priv const USAGE: str = """
+Rise & Fold · local Saturday bakery
+
+  bakery init FILE [YYYY-MM-DD]     Start a new bake. Defaults to the next open Saturday.
+  bakery serve FILE                 Print the local shop URL and serve until interrupted.
+  bakery pack FILE                  List orders and quantities still to pack.
+  bakery collect FILE NUMBER        Mark an order collected after payment.
+  bakery routes                     List customer routes offline.
+  bakery verify --all               Test the shop using a synthetic bake.
+"""
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() || args == ["--help"] {
+            std.sys.Stdio.write_out("$USAGE\n")?
+            return 0
+        }
+        if args[0] == "serve" {
+            if args.len() != 2 || args[1].is_empty() || args[1].starts_with("-") {
+                return staff_error(2, "invalid_usage  Use serve FILE.")
+            }
+            let body = api().body_checks() ?? return staff_error(1, "route_error  Check the form declarations.")
+            let query = api().query_checks(["storefront.browse"]) ?? return staff_error(1, "route_error  Check the menu filters.")
+            provide { Persistent(args[1]) } {
+                let _ = Shop.menu() ?? return staff_error(1, "store_unavailable  Run init on a new file or check the bakery database.")
+                provide { Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+                    redweft.serve_local() ?? return staff_error(1, "serve_failed  Check the routes and the loopback interface.")
+                }
+            }
+            return 0
+        }
+        if args[0] == "init" || args[0] == "pack" || args[0] == "collect" { return staff(args)? }
+        app().run_in_project()?
+    }
+}

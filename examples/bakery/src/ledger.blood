@@ -129,42 +129,51 @@ pub fn collect(path: str, number: i64) -> bool needs { std.sys.Fs } fails { Shop
     fail .Missing
 }
 
+priv fn remaining(path: str) -> Batch needs { std.sys.Fs } fails { ShopError } {
+    let book = snapshot(path) ?? fail .Unavailable
+    book.menu
+}
+
+priv fn lookup(path: str, code: str) -> Order needs { std.sys.Fs } fails { ShopError } {
+    if !valid_key(code) { fail .Missing }
+    let book = snapshot(path) ?? fail .Unavailable
+    for entry in book.entries {
+        if entry.code == code { return entry.order.clone() }
+    }
+    fail .Missing
+}
+
+priv fn fresh_key() -> str needs { std.sys.Random } fails { ShopError } {
+    std.enc.hex_str(std.sys.Random.bytes(16) ?? fail .Unavailable)
+}
+
+priv fn place_order(path: str, input: Reservation) -> Ticket needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ShopError } {
+    let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
+    let book = read_ledger(mut db) ?? fail .Unavailable
+    // A retry can arrive after the last pickup sells out or orders close.
+    for entry in book.entries {
+        if entry.key != input.key { continue }
+        if entry.order.basket != input.basket || entry.order.pickup != input.pickup { fail .Conflict }
+        return Ticket { number: entry.order.number, code: entry.code.clone(), total_pence: entry.order.total_pence }
+    }
+    let total_pence = book.menu.quote(input, std.sys.Clock.wall())?
+    let code = fresh_key()?
+    let count = db.exec_params("INSERT INTO orders(request_key,code,pickup,loaf,croissant,bun,total_pence) VALUES(?,?,?,?,?,?,?)", [
+        bsqlite.OwnedVal.text(input.key), bsqlite.OwnedVal.text(code), bsqlite.OwnedVal.text(input.pickup),
+        .Int(input.basket.loaf), .Int(input.basket.croissant), .Int(input.basket.bun), .Int(total_pence),
+    ]) ?? fail .Unavailable
+    if count != 1 { fail .Unavailable }
+    let number = db.last_insert_rowid()
+    let _ = db.exec("COMMIT") ?? fail .Unavailable
+    Ticket { number, code, total_pence }
+}
+
 pub layer Persistent(path: str): Shop needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    fn menu() -> Batch fails { ShopError } {
-        let book = snapshot(path) ?? fail .Unavailable
-        book.menu
-    }
-
-    fn receipt(code: str) -> Order fails { ShopError } {
-        if !valid_key(code) { fail .Missing }
-        let book = snapshot(path) ?? fail .Unavailable
-        for entry in book.entries {
-            if entry.code == code { return entry.order.clone() }
-        }
-        fail .Missing
-    }
-
-    fn reserve(input: Reservation) -> Ticket fails { ShopError } {
-        let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
-        defer bsqlite.Database.close(move db)
-        let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
-        let book = read_ledger(mut db) ?? fail .Unavailable
-        // A retry can arrive after the last pickup sells out or orders close.
-        for entry in book.entries {
-            if entry.key != input.key { continue }
-            if entry.order.basket != input.basket || entry.order.pickup != input.pickup { fail .Conflict }
-            return Ticket { number: entry.order.number, code: entry.code.clone(), total_pence: entry.order.total_pence }
-        }
-        let total_pence = book.menu.quote(input, std.sys.Clock.wall())?
-        let bytes = std.sys.Random.bytes(16) ?? fail .Unavailable
-        let code = std.enc.hex_str(bytes)
-        let count = db.exec_params("INSERT INTO orders(request_key,code,pickup,loaf,croissant,bun,total_pence) VALUES(?,?,?,?,?,?,?)", [
-            bsqlite.OwnedVal.text(input.key), bsqlite.OwnedVal.text(code), bsqlite.OwnedVal.text(input.pickup),
-            .Int(input.basket.loaf), .Int(input.basket.croissant), .Int(input.basket.bun), .Int(total_pence),
-        ]) ?? fail .Unavailable
-        if count != 1 { fail .Unavailable }
-        let number = db.last_insert_rowid()
-        let _ = db.exec("COMMIT") ?? fail .Unavailable
-        Ticket { number, code, total_pence }
-    }
+    fn now() -> std.time.Timestamp { std.sys.Clock.wall() }
+    fn basket_key() -> str fails { ShopError } { fresh_key()? }
+    fn menu() -> Batch fails { ShopError } { remaining(path)? }
+    fn receipt(code: str) -> Order fails { ShopError } { lookup(path, code)? }
+    fn reserve(input: Reservation) -> Ticket fails { ShopError } { place_order(path, input)? }
 }

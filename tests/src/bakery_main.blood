@@ -1,0 +1,105 @@
+namespace integration.bakery
+
+priv const KEY: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const FILE: str = "test-bakery.db"
+
+priv struct Fixture { binary: str, root: str, file: str }
+
+priv fn invoke(f: Fixture, args: Vec<str>, code: u8 = 0, receipt: str = "") -> str
+    needs { std.sys.Process } fails { integration.Failure, std.sys.IoError } {
+    let out = std.sys.Process.run_status(integration.server.command(f.binary, args, f.root))?
+    let action = args[0]
+    integration.require(out.status == .Code { code }, "Bakery $action expected exit $code")?
+    if code == 0 {
+        integration.require(out.stderr.is_empty(), "Bakery $action unexpected stderr")?
+    } else {
+        integration.require(out.stdout.is_empty() && !out.stderr.trim().is_empty(), "Bakery $action expected stderr only")?
+        integration.require(!out.stderr.contains(f.root) && !out.stderr.contains(FILE), "Bakery $action exposed a path")?
+    }
+    for text in [out.stdout.clone(), out.stderr.clone()] {
+        integration.require(!text.contains(KEY) && !text.contains("/orders/") && (receipt.is_empty() || !text.contains(receipt)),
+            "Bakery $action exposed a request or receipt")?
+    }
+    out.stdout
+}
+
+priv fn headers(s: integration.server.Server) -> str {
+    "Origin: ${s.origin}\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+}
+
+// The first redirect chooses a new receipt. Subsequent requests can use the exact Location check.
+priv fn submit(s: integration.server.Server, order: str) -> str
+    needs { std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let fd = integration.server.connect(s)?
+    defer std.sys.Net.close_quiet(move fd)
+    integration.server.send(fd, s, "POST", "/orders", headers(s), order)?
+    let bytes = std.bytes.Bytes.new()
+    let reply = integration.server.receive(fd, mut bytes)?
+    integration.require(reply.status == 303, "Expected order redirect")?
+    let receipt = reply.header("Location").strip_prefix("/orders/") ?? ""
+    integration.require(receipt.len() == 32 && std.enc.is_lower_hex(receipt), "Invalid receipt location")?
+    receipt
+}
+
+priv fn purchase(f: Fixture, empty: str, items: str, order: str) -> str
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let s = integration.server.start(f.binary, ["serve", f.file.clone()], f.root)?
+    defer integration.server.stop(move s)?
+    let _ = integration.server.get(s, "/")?
+    let review = integration.server.request(s, "POST", "/review", 200, headers(s), items)?
+    integration.require(review.body.contains("£12.45"), "Review total")?
+    integration.require(invoke(f, ["pack", f.file.clone()])? == empty, "Review changed the packing list")?
+    let receipt = submit(s, order)?
+    let (page, media) = integration.server.get_reply(s, "/orders/$receipt", 200)?
+    integration.require(media == "text/html" && page.contains("#1") && page.contains("£12.45"), "Receipt details")?
+    let _ = integration.server.request(s, "POST", "/orders", 409, headers(s), order.replace("loaf=2", "loaf=1"))?
+    receipt
+}
+
+priv fn exercise(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let _ = invoke(f, ["init", f.file.clone(), "2099-01-04"], 2)?
+    integration.require(!std.sys.Fs.exists(f.file)?, "Invalid pickup date created a store")?
+    let init: Vec<str> = ["init", f.file.clone(), "2099-01-03"]
+    let _ = invoke(f, init)?
+    let _ = invoke(f, init, 1)?
+    let pack: Vec<str> = ["pack", f.file.clone()]
+    let empty = invoke(f, pack)?
+    integration.require(empty.contains("Outstanding: 0") && !empty.contains("#1"), "New store is not empty")?
+    let items = "request-id=$KEY&loaf=2&croissant=0&bun=1"
+    let order = "$items&pickup-time=09%3A00"
+    let receipt = purchase(f, empty, items, order)?
+    {
+        let s = integration.server.start(f.binary, ["serve", f.file.clone()], f.root)?
+        defer integration.server.stop(move s)?
+        let _ = integration.server.request(s, "POST", "/orders", 303, headers(s), order, "/orders/$receipt")?
+    }
+    let _ = invoke(f, ["collect", f.file.clone(), "invalid"], 2, receipt)?
+    let _ = invoke(f, ["collect", f.file.clone(), "2"], 1, receipt)?
+    let pending = invoke(f, pack, 0, receipt)?
+    integration.require(pending.contains("09:00 #1  loaf 2  croissant 0  bun 1  due £12.45  outstanding")
+        && pending.contains("Outstanding: 1"), "Packing list after replay")?
+    let collect: Vec<str> = ["collect", f.file.clone(), "1"]
+    integration.require(invoke(f, collect, 0, receipt)?.trim() == "Order #1 collected.", "First collection")?
+    integration.require(invoke(f, collect, 0, receipt)?.trim() == "Order #1 already collected.", "Repeated collection")?
+    let done = invoke(f, pack, 0, receipt)?
+    integration.require(done.contains("Outstanding: 0") && done.contains("due £0.00  collected"), "Packing list after collection")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            integration.require(args.len() == 1, "Expected one bakery executable")?
+            let binary = std.sys.Fs.resolve(args[0])?
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            exercise(Fixture { binary, root: dir.path(), file: dir.join(FILE)? })?
+            0
+        } catch {
+            integration.Failure { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Bakery process or HTTP request failed"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid bakery process output or response"); 1 },
+        }
+    }
+}
