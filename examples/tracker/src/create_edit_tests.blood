@@ -9,7 +9,9 @@ test "create-edit accepts a fresh ID and checks both saved titles" {
     assert !title_changed(http.Response.json(200, Edited { id: 41, changed: false }))
     let correct = EditIssue { expected_title: NEW_TITLE, title: NEW_TITLE }
     let old = example_draft().title
-    assert shows_saved_title(edit_page(.Editor, "41", .None, correct))
+    let page = edit_page(.Editor, "41", .None, correct)
+    assert shows_saved_title(page)
+    assert !shows_saved_title(http.Response { content_type: "text/plain", ..page })
     assert !shows_saved_title(edit_page(.Editor, "41", .None, EditIssue { title: old.clone(), ..correct.clone() }))
     assert !shows_saved_title(edit_page(.Editor, "41", .None, EditIssue { expected_title: old.clone(), ..correct }))
 }

@@ -66,7 +66,10 @@ test "the competing edit begins with a replayable copy of the original title" {
 
 test "a read-only field elsewhere cannot stand in for the stale draft" {
     let page = "<input readonly><textarea id=\"draft\">$STALE_DRAFT</textarea>"
-    assert !kept_draft(http.Response.text(409, page))
+    let reply = edit_error(.Editor, "1", .None, EditIssue { title: STALE_DRAFT, ..example_edit() }, 409)
+    assert kept_draft(reply)
+    assert !kept_draft(http.Response { content_type: "text/plain", ..reply.clone() })
+    assert !kept_draft(http.Response { body: .Text(page), ..reply })
 }
 
 test "the rendered title form updates only the chosen issue and keeps the open filter" {
@@ -145,7 +148,8 @@ test "the close button names its issue" {
     let reply = request(.Get, Issues.Http.Url {}.board(.Some("open"), .None))
     assert shows_close_form(reply)
     let page = std.text.from_utf8_slice(reply.body.as_bytes())?
-    assert !shows_close_form(http.Response.text(200, page.replace("Close issue #1", "Close issue #2")))
+    assert !shows_close_form(http.Response { content_type: "text/plain", ..reply.clone() })
+    assert !shows_close_form(http.Response { body: .Text(page.replace("Close issue #1", "Close issue #2")), ..reply })
 }
 
 priv fn closed_only_new_issue(reply: http.Response) -> bool {

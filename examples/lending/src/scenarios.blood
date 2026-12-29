@@ -8,12 +8,12 @@ priv fn run_search(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 
 priv fn shelf_page(reply: http.Response) -> Option<str> {
-    if reply.status != 200 || reply.content_type.split(";")[0] != "text/html" { return .None }
-    .Some(std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None)
+    if reply.status != 200 { return .None }
+    redweft.html_body(reply)
 }
 
 priv fn camp_card(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = shelf_page(reply) ?? return false
     let cards = page.split("<li>")
     cards.len() == 2 && cards[1].contains("<h2>Camp lamp</h2>") &&
         cards[1].contains(">On loan</span>") && page.contains("<span>1 item</span>")

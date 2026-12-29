@@ -16,7 +16,7 @@ priv fn borrowed_lamps() -> ProductFilter {
 }
 
 priv fn filtered_shelf(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = shelf_page(reply) ?? return false
     let key = products().query_member_name("products.page", "filter", "term") ?? return false
     let link = Products.Http.Url {}.list(borrowed_lamps()).replace("&", "&amp;")
     page.contains("<form") && page.contains("name=\"$key\"") &&
@@ -83,8 +83,12 @@ test "lending examples reject missing and extra products" {
 
 test "shelf expects the current search key and escaped JSON link" {
     let reply = request(.Get, Products.Http.Url {}.page(borrowed_lamps()))
-    let page = std.text.from_utf8_slice(reply.body.as_bytes())?
+    assert filtered_shelf(reply) && camp_card(reply)
+    let plain = http.Response { content_type: "text/plain", ..reply.clone() }
+    assert !filtered_shelf(plain) && !camp_card(plain)
+    let page = shelf_page(reply) ?? fail std.NotFound {}
     let key = products().query_member_name("products.page", "filter", "term")?
-    assert !filtered_shelf(http.Response.text(200, page.replace("name=\"$key\"", "name=\"stale\"")))
-    assert !filtered_shelf(http.Response.text(200, page.replace("&amp;", "&")))
+    let stale = page.replace("name=\"$key\"", "name=\"stale\"")
+    assert !filtered_shelf(http.Response { body: .Text(stale), ..reply.clone() })
+    assert !filtered_shelf(http.Response { body: .Text(page.replace("&amp;", "&")), ..reply })
 }
