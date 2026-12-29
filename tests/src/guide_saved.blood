@@ -16,7 +16,10 @@ pub fn saved_inbox(original: Project, root: str)
         path: root.clone(), binary: "./build/saved", cache: original.cache.clone(),
         offline: std.sys.Env.var("BLOOD_OFFLINE") == .Some("1"),
     }
-    let _ = p.run(["blood", "pkg", "lock"])?
+    // Blood 0.0.25 needs the flag on pkg lock even with BLOOD_OFFLINE=1.
+    let lock: Vec<str> = ["blood", "pkg", "lock"]
+    if p.offline { lock.push("--offline") }
+    let _ = p.run(lock)?
     p.offline = true
     let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
     std.sys.write_text("$root/src/sqlite.blood", parts[1])?
