@@ -189,7 +189,7 @@ priv fn create_edit_detects_an_unrelated_write_after_a_successful_edit(root: str
     integration.build(root, "tracker.main", "unrelated-edit")?
     check(root, "unrelated-edit", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":3,"changed":true}}}"#)?
-    let failure = checked_output(root, "unrelated-edit", ["verify", "--all", "--operation", "issues.editor", "--json"], 1, "@tracker-unrelated-edit-verify-all-operation-issues-editor")?
+    let failure = checked_output(root, "unrelated-edit", ["verify", "--scenario", "create-edit", "--json"], 1, "@tracker-unrelated-edit-verify-scenario-create-edit")?
     check(root, "unrelated-edit", returned_args(failure, "replay_args")?, 0, "@tracker-unrelated-edit-scenario-create-edit-step-read")?
     restore(root, "examples/tracker/src/store.blood")?
 }
