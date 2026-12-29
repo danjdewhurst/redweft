@@ -73,6 +73,27 @@ test "the rendered title form updates only the chosen issue and keeps the open f
     }
 }
 
+test "the editor returns to the saved row on the open board" {
+    let cli = redweft.Cli { api: api(), scenarios: [edit_form()] }
+    let replay = cli.execute(["scenario", "edit-form", "--step", "board", "--json"])
+    assert replay.exit == 0 && replay.stderr.is_empty()
+    let page = std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() ?? ""
+    assert page.contains("<h2>Review A &amp; B + café</h2>")
+    assert page.contains("id=\"issue-1\"") && !page.contains("id=\"issue-2\"")
+}
+
+test "the board check rejects a stale title, a missing filter or the wrong row" {
+    let url = Issues.Http.Url {}
+    let target = url.board(.Some("open"), .Some("1"))
+    let rows = fixtures()
+    assert !saved_title_on_board(query(rows, target))
+    rows[0].title = FORM_TITLE
+    assert saved_title_on_board(query(rows, target))
+    assert !saved_title_on_board(query(rows, url.board(.None, .Some("1"))))
+    rows[0].id = 42
+    assert !saved_title_on_board(query(rows, url.board(.Some("open"), .Some("42"))))
+}
+
 test "close form checks the active filter and exact redirect on every run" {
     let cli = redweft.Cli { api: api(), scenarios: [close_form()] }
     for _attempt in 0..2 {

@@ -267,6 +267,26 @@ priv fn edit_form_detects_a_disabled_title(root: str)
     check(root, "disabled-title", ["scenario", "edit-form", "--step", "save", "--json"], 1, "@tracker-disabled-edit")?
 }
 
+priv fn form_redirects_follow_the_board_and_check_its_title(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let service = "examples/tracker/src/issues.blood"
+    integration.replace(root, service, r#"@http.get(path: "/")"#, r#"@http.get(path: "/tasks")"#)?
+    integration.build(root, "tracker.main", "moved-board")?
+    restore(root, service)?
+    check(root, "moved-board", ["verify", "--all", "--operation", "issues.board", "--json"], 0,
+        "@tracker-verify-operation-issues-board-all")?
+
+    // Save the right title but keep showing the original heading after the redirect.
+    let view = "examples/tracker/src/board.blood"
+    integration.replace(root, view, r#"<h2>${issue.title}</h2>"#, "<h2>Fix keyboard navigation</h2>")?
+    integration.build(root, "tracker.main", "stale-board")?
+    restore(root, view)?
+    let failure = checked_output(root, "stale-board", ["verify", "--scenario", "edit-form", "--json"],
+        1, "@tracker-stale-board")?
+    check(root, "stale-board", returned_args(failure, "replay_args")?, 0, "@tracker-scenario-close-form-step-open")?
+}
+
 priv fn errors(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1314,6 +1334,7 @@ priv fn tracker(root: str)
     create_retry_detects_a_duplicate_even_when_receipts_match(root)?
     edit_conflict_detects_a_write_despite_the_409(root)?
     edit_form_detects_a_disabled_title(root)?
+    form_redirects_follow_the_board_and_check_its_title(root)?
     errors(root)?
     example_target_must_match_its_operation_after_a_rebuild(root)?
     example_uses_the_moved_route(root)?
