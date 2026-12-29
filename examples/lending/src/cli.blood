@@ -1,18 +1,14 @@
 namespace lending
 
-priv fn both_lamps(reply: http.Response) -> bool {
-    redweft.check_json<Vec<Product>>(reply) { rows =>
-        rows == [
-            Product { name: "Desk lamp", available: true },
-            Product { name: "Camp lamp", available: false },
-        ]
-    }
+priv fn both_lamps() -> Vec<Product> {
+    [
+        Product { name: "Desk lamp", available: true },
+        Product { name: "Camp lamp", available: false },
+    ]
 }
 
-priv fn camp_only(reply: http.Response) -> bool {
-    redweft.check_json<Vec<Product>>(reply) { rows =>
-        rows == [Product { name: "Camp lamp", available: false }]
-    }
+priv fn camp_only() -> redweft.Expectation {
+    redweft.expect_json<Vec<Product>>("camp-lamp-only", [Product { name: "Camp lamp", available: false }])
 }
 
 priv fn borrowed_lamps() -> ProductFilter {
@@ -41,11 +37,11 @@ priv fn app() -> redweft.Cli {
         examples: [
             redweft.Example {
                 name: "lamps", operation: "products.list", target: url.list(lamps),
-                fixture: request, expectations: [redweft.Expectation { name: "both-lamps-and-availability", check: both_lamps }],
+                fixture: request, expectations: [redweft.expect_json("both-lamps-and-availability", both_lamps())],
             },
             redweft.Example {
                 name: "on-loan", operation: "products.list", target: url.list(borrowed_lamps()),
-                fixture: request, expectations: [redweft.Expectation { name: "camp-lamp-only", check: camp_only }],
+                fixture: request, expectations: [camp_only()],
             },
             redweft.Example {
                 name: "shelf", operation: "products.page", target: url.page(borrowed_lamps()),
@@ -76,8 +72,16 @@ test "lending examples check responses for every route" {
 test "lending examples reject missing and extra products" {
     let url = Products.Http.Url {}
     let lamps = ProductFilter { term: .Some("lamp"), available: .None }
-    assert !both_lamps(request(.Get, url.list(borrowed_lamps())))
-    assert !camp_only(request(.Get, url.list(lamps)))
+    let cli = app()
+    cli.examples[0].target = url.list(borrowed_lamps())
+    cli.examples[1].target = url.list(lamps)
+    for name in ["lamps", "on-loan"] {
+        let output = cli.execute(["verify", name.clone(), "--json"])
+        assert output.exit == 1 && output.stderr.is_empty()
+        let diff = std.json.Value.parse(output.stdout)?.get("error")?.get("json_difference")?
+        assert diff.get("reason")?.as_str() == .Some("array_length")
+        assert diff.get("pointer")?.as_str() == .Some("")
+    }
     assert !filtered_shelf(request(.Get, url.page(lamps)))
 }
 

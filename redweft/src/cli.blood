@@ -13,6 +13,8 @@ pub struct Expectation {
     pub observed_count: Option<fn(http.Response) -> Option<u64>> = .None,
     /// Alternative to observed_count. Called only on failure and includes the observed count.
     pub fixture_ids: Option<fn(http.Response) -> Option<FixtureIds>> = .None,
+    /// Optional exact body comparison after check passes. Construct with expect_json.
+    pub expected_json: Option<ExpectedJson> = .None,
 }
 
 /// A local request with synthetic inputs supplied by its own fixture.
@@ -171,10 +173,9 @@ priv fn reply(verb: http.Method, response: http.Response, json: bool) -> Output 
         std.text.from_utf8_slice(response.body.as_bytes())
             ?? return failure(json, 1, "binary_response", "Use a UTF-8 fixture response.")
     }
-    let media = std.text.ascii_lower_str(response.content_type.split(";")[0].trim())
     let body = if no_body {
         std.json.Value.Null
-    } else if media == "application/json" || media.ends_with("+json") {
+    } else if json_media_type(response) {
         std.json.Value.parse(text) ?? return failure(json, 1, "invalid_json", "Check the fixture response body.")
     } else {
         std.json.Value.Str(text.clone())
@@ -203,6 +204,9 @@ priv fn check_names(mut names: Set<str>, name: str, has_check: bool, expectation
     for expectation in expectations {
         if expectation.observed_count is .Some && expectation.fixture_ids is .Some {
             fail InvalidCall { message: "Use either observed_count or fixture_ids for an expectation in $location." }
+        }
+        if expectation.expected_json is .Some(json) && json.value is .Err {
+            fail InvalidCall { message: "Check the expected JSON for an expectation in $location." }
         }
         if !register_name(mut labels, expectation.name) {
             fail InvalidCall { message: "Check the names and uniqueness of expectations for $location." }
