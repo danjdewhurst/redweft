@@ -1,0 +1,145 @@
+namespace redweft
+
+@derive(http.Api)
+priv service Buttons {
+    @http.get(path: "/buttons/{mode}")
+    fn page(mode: str) -> http.Response
+
+    @http.post(path: "/tasks/{id}/archive")
+    @http.query_params(state: "state", tag: "tag")
+    fn archive(id: str, state: str, tag: str) -> str
+
+    @http.post(path: "/other")
+    fn other() -> str
+}
+
+priv fn action_button() -> str {
+    r#"<form action="/tasks/3/archive?state=open&amp;tag=A%2BB" method="POST">
+        <button type="submit" id="archive-3" aria-label="Archive #3"><svg><path d="M0 0"/></svg>Archive</button>
+    </form>"#
+}
+
+priv layer ButtonHandlers: Buttons {
+    fn page(mode: str) -> http.Response {
+        let chosen = action_button()
+        let sibling = chosen.replace("3", "1")
+        let page = match mode {
+            "first" => "$chosen$sibling",
+            "duplicate" => "$chosen$chosen",
+            "disabled" => "<fieldset disabled>$chosen</fieldset>",
+            "wrong" => chosen.replace("/tasks/3/archive", "/other"),
+            _ => "${edit_markup()}$sibling$chosen",
+        }
+        http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(page) }
+    }
+
+    fn archive(id: str, state: str, tag: str) -> str {
+        assert id == "3"
+        "$id/$state/$tag"
+    }
+
+    fn other() -> str { assert false; "" }
+}
+
+priv layer CheckButtonBody: http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_pattern() == .Some("/tasks/{id}/archive") {
+            assert req.header("Content-Type") == .Some("application/x-www-form-urlencoded")
+            assert req.body_bytes().is_empty()
+        }
+        http.App.handle(mut req)
+    }
+}
+
+priv fn button_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { ButtonHandlers, Buttons.Http.App, CheckButtonBody } { plan.run() }
+}
+
+priv fn button_page(mode: str) -> ScenarioStep {
+    ScenarioStep { name: "list", operation: "buttons.page", target: "/buttons/$mode" }
+}
+
+priv fn archive_three() -> ScenarioStep {
+    ScenarioStep { name: "archive", operation: "buttons.archive", submit_button: .Some("archive-3") }
+}
+
+priv fn button_cli(mode: str) -> Cli {
+    Cli {
+        api: Api { contract: Buttons.Http.contract(), handler: "redweft.ButtonHandlers" },
+        scenarios: [Scenario { name: "tasks", steps: [button_page(mode), archive_three()], fixture: button_session }],
+    }
+}
+
+test "submit_button selects the rendered POST in either row order and preserves its query" {
+    for mode in ["first", "last"] {
+        let cli = button_cli(mode)
+        let report = cli.execute(["verify", "--all", "--operation", "buttons.archive", "--json"])
+        assert report.exit == 0 && report.stderr.is_empty() && !report.stdout.contains("A%2B")
+        assert cli.execute(["scenario", "tasks", "--step", "archive"]).stdout == "HTTP 200\n3/open/A+B\n"
+    }
+}
+
+test "submit_button rejects unsupported controls and ambiguous ownership" {
+    let form = action_button()
+    let page = http.Response { status: 200, content_type: "text/html", body: .Text(form.clone()), headers: "" }
+    assert rendered_button_target(.Head, page, "archive-3") is .None
+    assert rendered_button_target(.Get, http.Response.text(200, form.clone()), "archive-3") is .None
+    assert rendered_button_target(.Get, page, "archive-4") is .None
+    for (old, new) in [
+        ("POST", "get"), ("submit", "button"), ("<button", "<button disabled"),
+        ("<button", "<button name='intent'"), ("<button", "<button formaction='/other'"),
+        ("<button", "<button form='other'"), ("<form", "<form enctype='text/plain'"),
+        ("<form", "<div id='archive-3'></div><form"), ("<form", "<form method='post'><form"),
+        ("</form>", ""), ("</button>", ""), ("</form>", "<input name='extra'></form>"),
+        ("</form>", "<button type='submit'>Other</button></form>"),
+        ("/tasks", "//private.test/tasks"), ("/tasks", "/a/../tasks"), ("A%2BB", "private#part"),
+    ] {
+        let broken = http.Response { body: .Text(form.replace(old, new)), ..page.clone() }
+        assert rendered_button_target(.Get, broken, "archive-3") is .None
+    }
+}
+
+test "submit_button stops before dispatch and points to the page or the declared operation" {
+    for mode in ["disabled", "duplicate", "wrong"] {
+        let cli = button_cli(mode)
+        let output = cli.execute(["verify", "--scenario", "tasks", "--json"])
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("archive-3")
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        let code = if mode == "wrong" { "unexpected_target" } else { "unresolved_target" }
+        assert error.get("code")?.as_str() == .Some(code)
+        let args: Vec<str> = if mode == "wrong" { ["inspect", "buttons.archive", "--json"] }
+                   else { ["scenario", "tasks", "--step", "list", "--json"] }
+        assert error.get("next_args")? == std.json.Value.parse(std.json.encode(args))?
+        assert cli.execute(args).exit == 0
+        assert cli.execute(["scenario", "tasks", "--step", "archive", "--json"]).stdout == output.stdout
+    }
+}
+
+test "submit_button registration requires a previous step and an exclusive POST request" {
+    let step = archive_three()
+    let api = button_cli("last").api
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [step.clone()],
+        [button_page("first"), ScenarioStep { submit_button: .Some("bad id"), ..step.clone() }],
+        [button_page("first"), ScenarioStep { operation: "buttons.page", ..step.clone() }],
+        [button_page("first"), ScenarioStep { target: "/other", ..step.clone() }],
+        [button_page("first"), ScenarioStep { target_from: .Some(wrong_target), ..step.clone() }],
+        [button_page("first"), ScenarioStep { body_from: .Some(forbidden_body), ..step.clone() }],
+        [button_page("first"), ScenarioStep { body: "private", ..step.clone() }],
+        [button_page("first"), ScenarioStep { headers: FORM_HEADER, ..step.clone() }],
+        [button_page("first"), ScenarioStep { post_form: post_draft().post_form, ..step.clone() }],
+        [button_page("first"), ScenarioStep { get_form: .Some(GetFormInput { input_id: "q", value: "" }), ..step.clone() }],
+        [button_page("first"), ScenarioStep { follow_link: .Some("next"), ..step.clone() }],
+    ]
+    for steps in invalid {
+        let cli = Cli { api: api.clone(), scenarios: [unused_scenario("bad", steps)] }
+        let listing = cli.execute(["scenarios"])
+        assert listing.exit == 1 && listing.stderr.contains("invalid_scenario") && listing.stderr.contains("submit_button")
+        assert !listing.stderr.contains("private") && cli.execute(["verify", "--all"]).stderr == listing.stderr
+    }
+    assert Cli { api, request_examples: [step] }.execute(["examples"]).stderr.contains("invalid_example")
+}
