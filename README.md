@@ -37,9 +37,12 @@ To try a write, run `./build/redweft example close-first` twice. Each [example](
 
 Now run `./build/redweft scenario close-retry --step retry`. This [replays both requests](docs/cli.md#replay-one-step) in one in-memory store. The second returns `"changed":false` because issue 1 is already closed.
 
-Run `./build/redweft verify --scenario create-edit` to [follow a new issue’s ID](docs/cli.md#use-the-preceding-response) from a JSON edit to the HTML form and back to the issue list.
+To test an edit, choose the path you want to check.
 
-Run `./build/redweft verify --all` to [check seven examples and five scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
+- `./build/redweft verify --scenario create-edit` [follows a new issue’s ID](docs/cli.md#use-the-preceding-response) through a JSON edit, the HTML editor and the final list.
+- `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and checks the redirect and both saved issues.
+
+Run `./build/redweft verify --all` to [check seven examples and six scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
 After editing the list handler, use `blood run` to build the current source and [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios) in one command.
 
