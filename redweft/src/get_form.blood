@@ -258,6 +258,7 @@ priv fn rendered_button_target(method: http.Method, response: http.Response, id:
     let action: Option<str> = .None
     let inside = false
     let button = false
+    let anchor = false
     let selected = false
     let controls = 0u64
     let target: Option<str> = .None
@@ -279,8 +280,14 @@ priv fn rendered_button_target(method: http.Method, response: http.Response, id:
         } else if tag.name == "input" {
             if button { return .None }
             controls += 1
+        } else if tag.name == "a" {
+            if anchor || button { return .None }
+            anchor = true
+        } else if tag.name == "/a" {
+            if !anchor { return .None }
+            anchor = false
         } else if tag.name == "button" {
-            if button { return .None }
+            if button || anchor { return .None }
             button = true
             controls += 1
             if (attrs.get("id") ?? "") == id {
@@ -290,14 +297,12 @@ priv fn rendered_button_target(method: http.Method, response: http.Response, id:
                 }
                 selected = true
             }
-        } else if button && (tag.name == "a" || tag.name == "/a") {
-            return .None
         } else if tag.name == "/button" {
             if !button { return .None }
             button = false
         }
     }
-    if inside || button { return .None }
+    if inside || button || anchor { return .None }
     target
 }
 

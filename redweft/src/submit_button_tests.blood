@@ -89,6 +89,14 @@ test "submit_button rejects unsupported controls and ambiguous ownership" {
     assert rendered_button_target(.Head, page, "archive-3") is .None
     assert rendered_button_target(.Get, http.Response.text(200, form.clone()), "archive-3") is .None
     assert rendered_button_target(.Get, page, "archive-4") is .None
+    for mixed in [
+        form.replace("<button", "<a href='/other'><button").replace("</button>", "</button></a>"),
+        form.replace("<svg>", "<a href='/other'><svg>").replace("</svg>", "</svg></a>"),
+        "<a href='/other'>$form</a>",
+    ] {
+        let broken = http.Response { body: .Text(mixed.clone()), ..page.clone() }
+        assert rendered_button_target(.Get, broken, "archive-3") is .None
+    }
     for (old, new) in [
         ("POST", "get"), ("submit", "button"), ("<button", "<button disabled"),
         ("<button", "<button name='intent'"), ("<button", "<button formaction='/other'"),

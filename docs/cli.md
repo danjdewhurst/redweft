@@ -844,7 +844,7 @@ redweft.ScenarioStep {
 
 Put the step immediately after a checked HTML page. Give the button a unique `id`, an explicit `type="submit"` and no name. The enclosing form needs `method="post"` and a local `action`. Other forms may appear on the page. Omit all other request fields on the step.
 
-Redweft reads the action and its query from the page. It sends an empty URL-encoded body. A missing or duplicate ID, a disabled control, an override such as `formaction` or an extra input in the selected form gives `unresolved_target`. Follow `error.next_args` to replay the page. The [markup limits](#read-the-controls-directly) apply to the whole page, including the restriction on fieldsets.
+Redweft reads the action and its query from the page. It sends an empty URL-encoded body. A missing or duplicate ID, a disabled control, an override such as `formaction` or an extra input in the selected form gives `unresolved_target`. Follow `error.next_args` to replay the page. Keep buttons and links separate. The [markup limits](#read-the-controls-directly) apply to the whole page. A fieldset anywhere on the page, even an enabled one in a different form, prevents the scenario from reading the button.
 
 A different operation gives `unexpected_target` before dispatch. Two buttons can call the same operation with different IDs, so [check the resulting rows](../examples/tracker/src/scenarios_tests.blood) as well as the redirect.
 
