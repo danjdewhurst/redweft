@@ -18,6 +18,30 @@ test "the application declares a navigable list operation" {
     assert op.response_type == "Vec<Issue>"
 }
 
+test "every tracker route has a registered check" {
+    let cli = checks()
+    cli.require_checks()?
+    cli.assert_verified(.Operation("issues.openapi"))
+    cli.assert_verified(.Operation("issues.icon"))
+}
+
+test "tracker route examples reject a different catalog and an empty icon" {
+    let url = Issues.Http.Url {}
+    provide { Memory, FixtureIds, Handlers(.Reader), Issues.Http.App } {
+        let reader = http.call(.Get, url.openapi())
+        assert reader.status == 200 && !editor_actions(reader)
+    }
+    let reply = request(.Get, url.openapi())
+    let spec = std.text.from_utf8_slice(reply.body.as_bytes())?
+    let edit = api().operation("issues.edit")?
+    for changed in [spec.replace(edit.path, "/wrong"), spec.replace("issues.edit", "issues.create")] {
+        assert !editor_actions(http.Response { body: .Text(changed.clone()), ..reply.clone() })
+    }
+    let icon = request(.Get, url.icon())
+    assert !svg_icon(http.Response { body: .Text("<svg></svg>"), ..icon.clone() })
+    assert !svg_icon(http.Response { content_type: "text/plain", ..icon })
+}
+
 test "filter the two local issues through the generated router" {
     let rows = fixtures()
     assert issue_list("/issues")? == rows

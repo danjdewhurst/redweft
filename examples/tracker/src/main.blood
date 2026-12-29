@@ -81,6 +81,38 @@ priv fn invalid_state(reply: http.Response) -> bool {
     }
 }
 
+// The editor can use these four actions. Paths and methods follow route edits.
+priv fn editor_actions(reply: http.Response) -> bool {
+    if reply.content_type.split(";")[0] != "application/json" { return false }
+    let doc = std.json.Value.parse_bytes(reply.body.as_bytes()) ?? return false
+    let version = doc.get("openapi") ?? return false
+    if version.as_str() != .Some("3.1.0") { return false }
+    let paths = doc.get("paths") ?? return false
+    let .Object { keys, values } = paths else { return false }
+    let remaining = Set.new<str>()
+    for id in ["issues.list", "issues.create", "issues.close", "issues.edit"] {
+        let _ = remaining.insert(id.clone())
+    }
+    let routes = api().routes() ?? return false
+    for i in 0..keys.len() {
+        let .Object { keys: methods, values: entries } = values[i] else { return false }
+        for j in 0..methods.len() {
+            let field = entries[j].get("operationId") ?? return false
+            let id = field.as_str() ?? return false
+            if !remaining.remove(id) { return false }
+            let op = routes.find({ route => route.id == id }) ?? return false
+            if op.path != keys[i] || std.text.ascii_lower_str(op.method) != methods[j] { return false }
+        }
+    }
+    remaining.is_empty()
+}
+
+priv fn svg_icon(reply: http.Response) -> bool {
+    let image = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    reply.content_type == "image/svg+xml" && image.trim().starts_with("<svg ") &&
+        image.contains("<path ") && image.trim().ends_with("</svg>")
+}
+
 priv fn response_catalog() -> redweft.CatalogOptions { catalog_options(.Editor) }
 
 priv fn checks() -> redweft.Cli {
@@ -134,6 +166,14 @@ priv fn checks() -> redweft.Cli {
                 name: "invalid-state", operation: "issues.list",
                 target: Issues.Http.Url {}.list(.Some("pending")),
                 expected_status: .Some(400), check: .Some(invalid_state),
+            },
+            redweft.ScenarioStep {
+                name: "editor-actions", operation: "issues.openapi", target: Issues.Http.Url {}.openapi(),
+                expectations: [redweft.Expectation { name: "published-editor-routes", check: editor_actions }],
+            },
+            redweft.ScenarioStep {
+                name: "tab-icon", operation: "issues.icon", target: Issues.Http.Url {}.icon(),
+                expectations: [redweft.Expectation { name: "svg-mark", check: svg_icon }],
             },
         ],
     }

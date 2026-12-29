@@ -954,7 +954,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs seven examples and six scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs nine examples and six scenarios. Use `verify editor-actions` to check that OpenAPI publishes all four editor operations at the declared methods and paths. Use `verify tab-icon` to check the SVG response. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -969,42 +969,60 @@ A successful `verify --all` can leave a new handler untested. With alpha.25 or l
 ./build/redweft routes --unchecked --json
 ```
 
-The tracker lists `issues.openapi` and `issues.icon`. It leaves out `issues.editor` because the [create-edit scenario](#use-the-preceding-response) opens the form. Registration counts even if a step checks only the HTTP status. The command does not run fixtures or read Blood tests. Use [verification](#check-an-operation-and-its-scenarios) to see whether a check passes.
+The tracker prints no text or an empty JSON array in `result`. The [create-edit scenario](#use-the-preceding-response) opens the editor. The [editor-actions and tab-icon examples](../examples/tracker/src/main.blood) check the OpenAPI document and the SVG icon. Between them, the examples and scenarios cover all eleven routes.
 
-The command keeps route declaration order. When every operation has a check, it prints no text or an empty JSON array in `result` and exits 0. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
+Try the [notebook](#try-the-notebook) to see a gap. Two mounted operations read a request header. Neither has a registered example or scenario step.
+
+```sh
+blood build desk.notes.main --dev --frozen -o ./build/notes
+./build/notes routes --unchecked
+```
+
+```text
+POST /v1/team/notes/context  notes.context
+POST /v1/mine/notes/context  drafts.context
+```
+
+The command keeps route declaration order. A registration counts even if it checks only the HTTP status. Redweft runs no fixtures and reads no Blood tests here. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
 
 ### Require a check for each route
 
-With alpha.36 or later, use `routes --require-checks` in CI to catch a new route before running fixtures. Try the tracker from the [quick start](../README.md#quick-start).
+With alpha.36 or later, put `routes --require-checks` before `verify --all` in CI. The tracker from the [quick start](../README.md#quick-start) passes both commands. The first succeeds silently. The second runs the fixtures.
 
 ```sh
-./build/redweft routes --require-checks --json
+./build/redweft routes --require-checks && ./build/redweft verify --all
 ```
 
-The tracker has two gaps. The command exits 1 and reports the first one in declaration order. Look for `unchecked_operation` in `error.code` and `issues.openapi` in `error.operation`. Follow `error.next_args` to see both routes.
-
-To allow just those two gaps, give each full operation ID. Use `&&` so a registration error stops the script before it runs any fixtures.
+Use the [notebook executable](#find-routes-without-checks) to see the first missing check.
 
 ```sh
-./build/redweft routes --require-checks \
-  --exclude issues.openapi --exclude issues.icon &&
-  ./build/redweft verify --all
+./build/notes routes --require-checks --json
 ```
 
-The first command succeeds silently. If you add a third route without a check, the same command fails on its ID. Register an example or add a step to a scenario. If you register a check for an excluded route, remove that exclusion too. An unknown, repeated or already checked ID gives `invalid_exclusion`. For a mounted service, use the ID shown by `routes` on the parent.
+The command exits 1. Look for `unchecked_operation` in `error.code` and `notes.context` in `error.operation`. Follow `error.next_args` to list both gaps.
 
-A registration can check just the status. This command never calls the fixture or reads the test suite. In a Blood test, use the same two steps as [Postcards](../examples/postcards/src/cli.blood).
+To allow just those two gaps, give each full operation ID from the parent service.
+
+```sh
+./build/notes routes --require-checks \
+  --exclude notes.context --exclude drafts.context &&
+  ./build/notes verify --all
+```
+
+If you add a third route without a check, the first command fails on its ID. Register an example or add a step to a scenario. If you register a check for an excluded route, remove that exclusion too. An unknown, repeated or already checked ID gives `invalid_exclusion`.
+
+In a Blood test, use the same two steps as [Postcards](../examples/postcards/src/cli.blood).
 
 ```blood
 cli.require_checks()?
 cli.assert_verified()
 ```
 
-For the tracker, pass the two exceptions to `require_checks`. It can fail with a `redweft.CliError`. The subsequent [verification](#keep-a-fixture-check-as-a-test) runs all registered checks.
+`require_checks` can fail with a `redweft.CliError`. Pass a list of exceptions when testing the notebook.
 
 ```blood
-let cli = checks()
-cli.require_checks(["issues.openapi", "issues.icon"])?
+let cli = desk.note_checks()
+cli.require_checks(["notes.context", "drafts.context"])?
 cli.assert_verified()
 ```
 
@@ -1041,7 +1059,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all seven examples and six scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all nine examples and six scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
 
 The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 

@@ -736,6 +736,8 @@ priv fn moved_edit_and_renamed_title_follow_the_same_declaration(root: str)
         "    pub title: str,",
         r#"    @std.Json(rename: "replacement") pub title: str,"#)?
     integration.build(root, "tracker.main", "renamed-edit")?
+    check(root, "renamed-edit", ["verify", "editor-actions", "--json"], 0,
+        r#"{"version":1,"result":[{"name":"editor-actions","operation":"issues.openapi","status":200,"response_checked":true}]}"#)?
     check(root, "renamed-edit", ["match", "POST", "/tickets/1/rename", "--json"], 0, "@tracker-renamed-edit-match-post-tickets-1-rename")?
     check(root, "renamed-edit", ["inspect", "issues.edit", "--json"], 0, "@tracker-renamed-edit-match-post-tickets-1-rename")?
     check(root, "renamed-edit", ["request", "POST", "/issues/1/title", "--json"], 0,
@@ -878,8 +880,8 @@ priv fn operation_selection_follows_inspection(root: str)
         r#"{"version":1,"result":[]}"#)?
     check(root, "app", ["verify", "--operation", "issues.board", "--json"], 1,
         r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example for this operation to Cli.examples before running verify."}}"#)?
-    check(root, "app", ["verify", "--all", "--operation", "issues.icon", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
+    check(root, "app", ["verify", "--all", "--operation", "issues.icon", "--json"], 0,
+        r#"{"version":1,"result":{"examples":[{"name":"tab-icon","operation":"issues.icon","status":200,"response_checked":true}],"scenarios":[]}}"#)?
 }
 
 priv fn public_description(root: str)
@@ -1061,12 +1063,9 @@ priv fn routes_unchecked_excludes_examples_and_whole_scenario_registrations(root
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
     check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
     check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
-    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@tracker-routes-unchecked")?
-    check(root, "app", ["routes", "--unchecked"], 0, "@tracker-routes-unchecked-2")?
-    let gap = checked_output(root, "app", ["routes", "--require-checks", "--json"], 1,
-        r#"{"version":1,"error":{"code":"unchecked_operation","message":"Register an example or scenario step for issues.openapi. Use `routes --unchecked` to list all gaps.","next_args":["routes","--unchecked","--json"],"operation":"issues.openapi"}}"#)?
-    check(root, "app", returned_args(gap, "next_args")?, 0, "@tracker-routes-unchecked")?
-    check(root, "app", ["routes", "--require-checks", "--exclude", "issues.openapi", "--exclude", "issues.icon", "--json"], 0,
+    check(root, "app", ["routes", "--unchecked", "--json"], 0, r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["routes", "--unchecked"], 0, "")?
+    check(root, "app", ["routes", "--require-checks", "--json"], 0,
         r#"{"version":1,"result":[]}"#)?
     check(root, "app", ["routes", "--require-checks", "--exclude", "issues.editor"], 1,
         "invalid_exclusion  Remove the exclusion for issues.editor. It already has a check.\n")?
