@@ -1,0 +1,24 @@
+namespace bakery
+
+priv fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Storefront.Http.contract(), handler: "bakery.Handlers",
+        form_bodies: Storefront.form_bodies(), effects: .Some(["bakery.Shop"]),
+    }
+}
+
+priv fn pickup_field(_batch: Batch) -> Option<html.Html> {
+    let op = api().operation("storefront.place") ?? return .None
+    let field = op.form_control("pickup", "pickup") ?? return .None
+    .Some(html"""
+    <input id="${field.id}" type="text" name="${field.name}" required>
+    """)
+}
+
+priv fn get(method: http.Method, path: str) -> http.Response {
+    request(method, path, "", "")
+}
+
+priv fn commands() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+    redweft.Cli { api: api(), fixture: .Some(get), body_fixture: .Some(request) }.run()?
+}

@@ -1,0 +1,28 @@
+namespace bakery
+
+test "the form can reserve exactly one of the advertised pickups" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, demo())?
+        let review = http.call(.Get, "/review")
+        assert review.status == 200 && text(review).contains("<select")
+        assert Shop.menu()? == demo() && orders(DB)?.is_empty()
+        assert submit(ORDER.replace("09%3A00", "10%3A00")).status == 422
+        assert submit(ORDER.replace("09%3A00", "10%3A30")).status == 400
+        assert Shop.menu()? == demo() && orders(DB)?.is_empty()
+        let order = submit(ORDER.replace("09%3A00", "11%3A00"))
+        assert order.status == 303
+        let receipt = http.call(.Get, order.header("Location") ?? "")
+        assert receipt.status == 200 && text(receipt).contains("11:00")
+        assert Shop.menu()?.places == [1, 0, 2] && orders(DB)?.len() == 1
+    }
+}
+
+test "a sold out pickup day cannot take an order" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, Batch { places: [0, 0, 0], ..saturday(DAY) })?
+        assert http.call(.Get, "/review").status == 409
+        assert submit(ORDER).status == 422 && orders(DB)?.is_empty()
+    }
+}
