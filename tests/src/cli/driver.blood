@@ -47,6 +47,13 @@ priv fn check(root: str, binary: str, args: Vec<str>, code: u8, expected: str,
     body: str = "", pad: u64 = 0, mode: str = "")
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let _ = checked_output(root, binary, args, code, expected, body, pad, mode)?
+}
+
+priv fn checked_output(root: str, binary: str, args: Vec<str>, code: u8, expected: str,
+    body: str = "", pad: u64 = 0, mode: str = "") -> str
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
     let cmd = integration.server.command("$root/$binary", args, root)
     if args.contains("locate") { cmd.timeout_ns = 35000000000 }
     cmd.env = .Some(environment(root, args.contains("locate")))
@@ -73,6 +80,14 @@ priv fn check(root: str, binary: str, args: Vec<str>, code: u8, expected: str,
         value.as_str() ?? "${value.encode()}\n"
     } else if json { "$expected\n" } else { expected.clone() }
     integration.require(without_css(actual) == wanted, "Unexpected response for $label ($mode), expected $expected")?
+    actual
+}
+
+priv fn returned_args(stdout: str, field: str) -> Vec<str> fails { integration.Failure, std.json.Bad } {
+    let key = if field == "verify_args" { "result" } else { "error" }
+    let value = std.json.Value.parse(stdout)?.get(key) ?? fail integration.Failure { message: "Missing $key" }
+    let args = value.get(field) ?? fail integration.Failure { message: "Missing $field" }
+    std.json.decode<Vec<str>>(args.encode())?
 }
 
 priv fn compiler(root: str, args: Vec<str>, code: u8, fragments: Vec<str>)
