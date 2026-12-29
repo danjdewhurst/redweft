@@ -691,11 +691,9 @@ A direct request to the API can pass even when the search form loses a hidden fi
 
 The [scenario](../examples/lending/src/scenarios.blood) starts on the **On loan** shelf. Each [callback](../examples/lending/src/submission.blood) takes its target from the previous HTML response.
 
-| Call | What the test follows |
-| --- | --- |
-| `redweft.read_get_form(page, "term")` | Find the editable input by ID. Read its `key`, `value` and `input_type` and the form’s `action`. |
-| `form.target("lamp")` | Replace the search text. Encode the input and hidden fields in document order, including repeated names. |
-| `redweft.read_local_link(results, "json")` | Find the one anchor with the class token `json` and decode its `href`. |
+1. Call `redweft.read_get_form(page, "term")` to find the input by ID. Read its `key`, `value` and `input_type` and the form’s `action`.
+2. Call `form.target("lamp")` to replace the search text. The query keeps the hidden fields and repeated names in document order.
+3. Call `redweft.read_local_link(results, "json")` to get the decoded `href` of the one anchor with the class token `json`.
 
 These calls return data. The scenario sends each request through `http.call`. If the hidden field moves outside the form, the callback returns `.None` and the step reports `unresolved_target`. [Replay the shelf](#replay-one-step) to inspect the input.
 
