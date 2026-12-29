@@ -70,11 +70,11 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [List examples and scenarios by handler](cli.md#check-a-handler-across-routes) without running fixtures | alpha.40 |
 | [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 |
 | [Preview a scenario](cli.md#preview-a-scenario) with `scenario NAME --plan` | alpha.41 |
-| [Check a 303 destination](cli.md#follow-a-303-redirect) including the fragment with `see_other_location` | This checkout |
-| [Name a declared JSON field](request-checks.md#name-a-field-in-a-json-error) in a 422 response with `json_problem_field` | This checkout |
-| [Choose a dropdown value](cli.md#choose-an-offered-value) in a POST scenario | This checkout |
-| [Render a dropdown](cli.md#render-a-dropdown-from-a-form-field) with `FormControl.select` | This checkout |
-| [Choose a POST form](cli.md#choose-a-form-by-id) with `PostForm.form_id` or `PostForm.hidden` | This checkout |
+| [Check a 303 destination](cli.md#follow-a-303-redirect) including the fragment with `see_other_location` | alpha.42 |
+| [Name a declared JSON field](request-checks.md#name-a-field-in-a-json-error) in a 422 response with `json_problem_field` | alpha.42 |
+| [Choose a dropdown value](cli.md#choose-an-offered-value) in a POST scenario | alpha.42 |
+| [Render a dropdown](cli.md#render-a-dropdown-from-a-form-field) with `FormControl.select` | alpha.42 |
+| [Choose a POST form](cli.md#choose-a-form-by-id) with `PostForm.form_id` or `PostForm.hidden` | alpha.42 |
 
 ## Upgrade a standalone application
 
@@ -189,4 +189,6 @@ The [starter in alpha.40](../starter/README.md#make-a-copy) and [installation gu
 
 The [starter in alpha.41](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.40. All three inbox lessons, including the [SQLite restart](../starter/sqlite.md), work with that version. To [preview a scenario](cli.md#preview-a-scenario) in the starter, upgrade to alpha.41, rebuild and run `./build/greet scenario card-form --plan`.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.41 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.42](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.41. Upgrade to alpha.42 and rebuild to use the new [form controls](cli.md#render-a-dropdown-from-a-form-field). To run the [Saturday bakery](../examples/bakery/README.md), use the alpha.42 workspace checkout.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.42 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

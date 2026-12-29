@@ -986,7 +986,7 @@ redweft.ScenarioStep {
 
 The retry reads the message from the HTTP 400 response. Leave out `value` to keep it. Pass `.Some("")` to clear it. Check the final preview text as well as its status. A different message can still produce HTTP 200.
 
-Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. This checkout also accepts [single selects](#choose-an-offered-value) in either position. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
+Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. Alpha.42 and later also accept [single selects](#choose-an-offered-value) in either position. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
 
 With additional controls, a form can use `novalidate` to send an empty required field. A textarea can specify `rows`. Escape its text as in the postcard template. The reader drops one initial line break, decodes character references once and submits line breaks as CRLF. Single-line inputs still reject line breaks. Use the [same simple markup](#read-the-controls-directly) for the other controls.
 
@@ -994,7 +994,7 @@ A duplicate ID in the step is an `invalid_scenario`. A missing control, a repeat
 
 ### Choose an offered value
 
-In this checkout, a POST scenario can choose a pickup time from a dropdown. This lets the test catch a form that stops offering a slot even when the handler still accepts it.
+With alpha.42 or later, a POST scenario can choose a pickup time from a dropdown. This lets the test catch a form that stops offering a slot even when the handler still accepts it.
 
 ```html
 <form method="post" action="/review">
@@ -1019,7 +1019,7 @@ Give each option a unique, explicit, single-line value and a closing tag. Only t
 
 ### Render a dropdown from a form field
 
-Blood’s HTML templates restrict dynamic markup inside a `select`. In this checkout, build the complete control with [`FormControl.select`](../redweft/src/select_control.blood). The following fragment uses the [bakery](../examples/bakery/README.md) checkout operation. The enclosing function must handle `redweft.Diagnostic`.
+Blood’s HTML templates restrict dynamic markup inside a `select`. With alpha.42 or later, build the complete control with [`FormControl.select`](../redweft/src/select_control.blood). The following fragment uses the [bakery](../examples/bakery/README.md) checkout operation. The enclosing function must handle `redweft.Diagnostic`.
 
 ```blood
 let op = bakery.api().operation("storefront.place")?
@@ -1040,7 +1040,7 @@ The route maps `pickup` to the wire name `pickup-time`. Pass `true` to require a
 
 ### Choose a form by ID
 
-The [basket page](../examples/bakery/src/review.blood) has two POST forms. **Edit basket** sends the quantities and the original request ID back to the menu. **Confirm preorder** sends the same fields plus a pickup time. The request ID stays out of the URL.
+With alpha.42 or later, choose which form to submit by its ID. The [basket page](../examples/bakery/src/review.blood) has two POST forms. **Edit basket** sends the quantities and the original request ID back to the menu. **Confirm preorder** sends the same fields plus a pickup time. The request ID stays out of the URL.
 
 ```blood
 redweft.PostForm.hidden("edit-basket")
@@ -1082,7 +1082,7 @@ A different operation gives `unexpected_target` before dispatch. Two buttons can
 
 A save can update the right record and still send the editor to the wrong row. The browser uses `#issue-1` to scroll to issue 1. It leaves that fragment out of the GET request. Checking the page alone cannot tell you which row the browser selected.
 
-In this checkout, the [tracker](../examples/tracker/src/scenarios.blood) checks the full destination on the save step. Use `see_other_location` to read one local `Location` from an HTTP 303 response. The comparison includes the encoded query and the fragment.
+In alpha.42 and later, the [tracker](../examples/tracker/src/scenarios.blood) checks the full destination on the save step. Use `see_other_location` to read one local `Location` from an HTTP 303 response. The comparison includes the encoded query and the fragment.
 
 ```blood
 priv fn returned_to_edited_issue(reply: http.Response) -> bool {
