@@ -1,0 +1,215 @@
+namespace redweft
+
+priv struct RenderedTag { name: str, attrs: Map<str, str> }
+
+priv fn skip_space(s: str, mut i: u64) {
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+}
+
+// For synthetic HTML from Blood templates. Require quoted attribute values,
+// apart from boolean input flags. Do not guess how a browser repairs broken HTML.
+priv fn rendered_tag(s: str) -> Option<RenderedTag> {
+    let i = 0u64
+    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) { i += 1 }
+    let name = std.text.ascii_lower_str(s[0..i].clone())
+    if name.contains("/") && !name.starts_with("/") { return .None }
+    let attrs = Map.new<str, str>()
+    while i < s.len() {
+        if s.byte(i) == '/' && i + 1 == s.len() { break }
+        if !std.text.is_ascii_space(s.byte(i)) { return .None }
+        skip_space(s, mut i)
+        if i == s.len() || (s.byte(i) == '/' && i + 1 == s.len()) { break }
+        let start = i
+        while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != '=' && s.byte(i) != '/' { i += 1 }
+        let key = std.text.ascii_lower_str(s[start..i].clone())
+        if !html.is_valid_attr_name(key) || attrs.contains(key) { return .None }
+        let after_key = i
+        skip_space(s, mut i)
+        if i == s.len() || s.byte(i) != '=' {
+            if name != "input" || (key != "required" && key != "disabled" && key != "readonly") { return .None }
+            attrs.insert(move key, "")
+            i = after_key
+            continue
+        }
+        i += 1
+        skip_space(s, mut i)
+        if i == s.len() { return .None }
+        let quote = s.byte(i)
+        if quote != '"' && quote != 39 { return .None }
+        i += 1
+        let value = i
+        while i < s.len() && s.byte(i) != quote { i += 1 }
+        if i == s.len() { return .None }
+        attrs.insert(move key, html.decode_entities_in(s[value..i].clone(), .Attribute))
+        i += 1
+    }
+    .Some(RenderedTag { name, attrs })
+}
+
+priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
+    let tags: Vec<RenderedTag> = []
+    let raw = ""
+    let relevant: Vec<str> = ["form", "/form", "input", "button", "/button", "a", "/a"]
+    let pieces = page.split("<")
+    for index in 1..pieces.len() {
+        let piece = pieces[index]
+        let end = piece.find(">") ?? return .None
+        let element = piece[0..end].clone()
+        if !raw.is_empty() {
+            if element != raw { return .None }
+            raw = ""
+            continue
+        }
+        if std.text.eq_ignore_ascii_case(element, "!doctype html") { continue }
+        let tag = rendered_tag(element) ?? return .None
+        if tag.name == "style" || tag.name == "title" { raw = "/${tag.name}" }
+        for unsupported in ["base", "script", "template", "noscript", "textarea", "select", "fieldset",
+            "datalist", "object", "iframe", "plaintext", "xmp"] {
+            if tag.name == unsupported { return .None }
+        }
+        if tag.name.is_empty() || tag.name.starts_with("!") || tag.attrs.contains("form") ||
+            tag.attrs.contains("inert") || (tag.name.starts_with("/") && !tag.attrs.is_empty()) ||
+            (!field.is_empty() && tag.name != "input" && (tag.attrs.get("id") ?? "") == field) { return .None }
+        if relevant.contains(tag.name) {
+            tags.push(move tag)
+        }
+    }
+    if !raw.is_empty() { return .None }
+    .Some(move tags)
+}
+
+priv fn local_destination(target: str) -> bool {
+    !target.contains("\\") && valid_target(.Get, target) && (try html.Url.parse_local(target)) is .Ok
+}
+
+priv fn single_line(value: str) -> bool {
+    !value.contains("\n") && !value.contains("\r")
+}
+
+/// A local GET form with one editable text or search input and zero or more hidden inputs.
+pub struct GetForm {
+    pub action: str,
+    pub input_type: str,
+    pub key: str,
+    pub value: str,
+    required: bool,
+    fields: Vec<(str, Option<str>)>,
+}
+
+/// Encode the replacement and hidden inputs in document order, including repeated keys.
+pub fn GetForm.target(form: GetForm, replacement: str) -> str fails { Diagnostic } {
+    if (form.required && replacement.is_empty()) || !single_line(replacement) {
+        fail Diagnostic { code: "invalid_form_value", message: "Enter one line of text. Fill in a required field." }
+    }
+    let target = form.action.clone()
+    let separator = "?"
+    for (key, original) in form.fields {
+        target.push(separator)
+        separator = "&"
+        std.url.encode_form(mut target, key)
+        target.push("=")
+        if original is .Some(value) { std.url.encode_form(mut target, value) }
+        else { std.url.encode_form(mut target, replacement) }
+    }
+    if form.action.contains("?") || !local_destination(target) {
+        fail Diagnostic { code: "invalid_form_value", message: "Check the local form action and the encoded target length." }
+    }
+    target
+}
+
+priv fn parse_get_form(page: str, input_id: str) -> Option<GetForm> {
+    if !control_id(input_id) { return .None }
+    let tags = rendered_tags(page, input_id) ?? return .None
+    let form = GetForm { action: "", key: "", value: "", input_type: "", required: false, fields: [] }
+    let inside = false
+    let button = false
+    let submitted = false
+    for tag in tags {
+        let attrs = tag.attrs
+        if tag.name == "form" {
+            if !form.action.is_empty() || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", "get") { return .None }
+            for key in attrs.keys() {
+                if key != "action" && key != "method" && key != "role" { return .None }
+            }
+            form.action = attrs.get("action") ?? return .None
+            if form.action.contains("?") || !local_destination(form.action) { return .None }
+            inside = true
+        } else if tag.name == "/form" {
+            if !inside || !submitted { return .None }
+            inside = false
+        } else if tag.name == "button" {
+            if !inside || button || submitted || attrs.len() != 1 ||
+                !std.text.eq_ignore_ascii_case(attrs.get("type") ?? "", "submit") { return .None }
+            button = true
+        } else if tag.name == "/button" {
+            if !button { return .None }
+            button = false
+            submitted = true
+        } else if tag.name == "input" {
+            if !inside || button { return .None }
+            let kind = std.text.ascii_lower_str(attrs.get("type") ?? "text")
+            let key = attrs.get("name") ?? return .None
+            if key.is_empty() || !single_line(key) { return .None }
+            let editable = (attrs.get("id") ?? "") == input_id
+            for attr in attrs.keys() {
+                if attr == "type" || attr == "id" || attr == "name" || attr == "value" { continue }
+                if !editable || (attr != "placeholder" && attr != "autocomplete" && attr != "required") { return .None }
+            }
+            if editable {
+                if !form.key.is_empty() || (kind != "search" && kind != "text") { return .None }
+                form.key = key.clone()
+                form.input_type = move kind
+                form.value = attrs.get("value") ?? ""
+                if !single_line(form.value) { return .None }
+                form.required = attrs.contains("required")
+                form.fields.push((move key, .None))
+            } else {
+                if kind != "hidden" || std.text.eq_ignore_ascii_case(key, "_charset_") { return .None }
+                let value = attrs.get("value") ?? return .None
+                if !single_line(value) { return .None }
+                form.fields.push((move key, .Some(move value)))
+            }
+        }
+    }
+    if inside || form.key.is_empty() { return .None }
+    .Some(move form)
+}
+
+/// Read one supported form from synthetic markup. This does not submit a request.
+pub fn read_get_form(page: str, input_id: str) -> GetForm fails { Diagnostic } {
+    parse_get_form(page, input_id) ?? fail Diagnostic {
+        code: "invalid_get_form",
+        message: "Check the local GET form, its editable input ID, hidden values and submit button.",
+    }
+}
+
+priv fn find_local_link(page: str, class_name: str) -> Option<str> {
+    if !control_id(class_name) { return .None }
+    let tags = rendered_tags(page) ?? return .None
+    let link: Option<str> = .None
+    let inside = false
+    for tag in tags {
+        if tag.name == "a" {
+            if inside { return .None }
+            inside = true
+            if std.text.split_whitespace(tag.attrs.get("class") ?? "").contains(class_name) {
+                let href = tag.attrs.get("href") ?? return .None
+                if link is .Some || tag.attrs.len() != 2 || !local_destination(href) { return .None }
+                link = .Some(move href)
+            }
+        } else if tag.name == "/a" {
+            if !inside { return .None }
+            inside = false
+        }
+    }
+    if inside { return .None }
+    link
+}
+
+/// Find one local anchor by class token and decode its href for an offline request.
+pub fn read_local_link(page: str, class_name: str) -> str fails { Diagnostic } {
+    find_local_link(page, class_name) ?? fail Diagnostic {
+        code: "invalid_local_link",
+        message: "Check for one anchor with this class and a local href.",
+    }
+}
