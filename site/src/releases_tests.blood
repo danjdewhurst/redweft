@@ -61,7 +61,8 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             (24u64, "starter/inbox.md", "# Filter two issues\n\n[Starter](README.md)"),
             (25u64, "starter/retry.md", "# Close an issue twice\n\n[Inbox](inbox.md)"),
             (26u64, "examples/postcards/README.md", "# Postcards\n\n[Start](../../README.md#quick-start)"),
-            (27u64, "docs/README.md", "# Duplicate overview"),
+            (41u64, "starter/sqlite.md", "# Keep the inbox after a restart\n\n[Retry](retry.md)"),
+            (42u64, "docs/README.md", "# Duplicate overview"),
         ] {
             std.sys.Fs.make_dir_all(std.path.parent("$root/$file")?)?
             std.sys.write_text("$root/$file", text)?
@@ -71,11 +72,11 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
                 "-c", "commit.gpgSign=false", "commit", "-qm", "Test guide"])?
             let _ = git_output(["-C", root.clone(), "tag", "v0.1.0-alpha.$alpha"])?
         }
-        for alpha in [26u64, 25u64, 24u64, 16u64, 7u64, 1u64] {
+        for alpha in [41u64, 26u64, 25u64, 24u64, 16u64, 7u64, 1u64] {
             let tag = "v0.1.0-alpha.$alpha"
             build([fixture_release(tag)], root, root)?
             let page = std.sys.Fs.read_text("$dist/index.html")?
-            assert page.contains("Preview a postcard") == (alpha == 26)
+            assert page.contains("Preview a postcard") == (alpha >= 26)
             assert page.contains("Build a greeting card") == (alpha >= 16)
             assert page.contains("Connect an agent") == (alpha >= 7)
             assert page.contains("Filter issues") && page.contains("Source ZIP")
@@ -84,7 +85,7 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             assert release.contains("A <strong>guide</strong> to &lt;em&gt;tea&lt;/em&gt;.")
             assert release.contains("guide%20notes.txt") && !release.contains(">hidden</a>")
             let overview = std.sys.Fs.read_text("$dist/docs/$tag/index.html")?
-            assert overview.contains(">Postcards</a>") == (alpha == 26)
+            assert overview.contains(">Postcards</a>") == (alpha >= 26)
             assert overview.contains(">Filter two issues</a>") == (alpha >= 24)
             assert overview.contains(">Close an issue twice</a>") == (alpha >= 25)
             if alpha >= 25 {
@@ -95,7 +96,12 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
                 let inbox = std.sys.Fs.read_text("$dist/docs/$tag/starter/inbox/index.html")?
                 assert inbox.contains("href=\"/docs/$tag/starter/\"")
             }
-            if alpha == 26 {
+            assert overview.contains(">Keep the inbox after a restart</a>") == (alpha >= 41)
+            if alpha >= 41 {
+                let saved = std.sys.Fs.read_text("$dist/docs/$tag/starter/sqlite/index.html")?
+                assert saved.contains("href=\"/docs/$tag/starter/retry/\"")
+            }
+            if alpha >= 26 {
                 let guide = std.sys.Fs.read_text("$dist/docs/$tag/examples/postcards/index.html")?
                 assert guide.contains("href=\"/docs/$tag/#quick-start\"")
             }
@@ -105,11 +111,11 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
         assert std.sys.Fs.read_text("$dist/favicon.ico")? == "fixture public/favicon.ico"
         assert !std.sys.Fs.exists("$dist/_redirects")? && !std.sys.Fs.exists("$dist/docs/v0.1.0-alpha.1")?
         try {
-            build([fixture_release("v0.1.0-alpha.27")], root, root)?
+            build([fixture_release("v0.1.0-alpha.42")], root, root)?
             assert false
         } catch {
             redweft.Diagnostic { code, message } => {
-                assert code == "static_conflict" && message.contains("/docs/v0.1.0-alpha.27/index.html")
+                assert code == "static_conflict" && message.contains("/docs/v0.1.0-alpha.42/index.html")
             },
             _ => ?,
         }

@@ -1,0 +1,79 @@
+namespace integration.guide
+
+// Add the optional dependency to a copy of the finished memory exercise.
+pub fn saved_inbox(original: Project, root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let guide = std.sys.Fs.read_text("${original.path}/sqlite.md")?
+    let parts = blocks(guide, "blood")?
+    assert parts.len() == 3
+    integration.copy_tree("${original.path}/src", "$root/src")?
+    for file in ["package.blood", "package.lock"] {
+        let _ = std.sys.Fs.copy_file("${original.path}/$file", "$root/$file")?
+    }
+    integration.replace(root, "package.blood", "    deps: [\n", "    deps: [\n${parts[0]}")?
+    let p = Project {
+        path: root.clone(), binary: "./build/saved", cache: original.cache.clone(),
+        offline: std.sys.Env.var("BLOOD_OFFLINE") == .Some("1"),
+    }
+    // Blood 0.0.25 needs the flag on pkg lock even with BLOOD_OFFLINE=1.
+    let lock: Vec<str> = ["blood", "pkg", "lock"]
+    if p.offline { lock.push("--offline") }
+    let _ = p.run(lock)?
+    p.offline = true
+    let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
+    std.sys.write_text("$root/src/sqlite.blood", parts[1])?
+    std.sys.write_text("$root/src/saved.blood", parts[2])?
+    let _ = p.run(["blood", "test", "--frozen"])?
+    p.build("greet.saved.main")?
+
+    let db = "$root/inbox.db"
+    let serve: Vec<str> = [p.binary.clone(), "serve", db.clone()]
+    let init: Vec<str> = [p.binary.clone(), "init", db.clone()]
+    assert p.run(serve, 1, "", "store_unavailable")?.is_empty()
+    assert !std.sys.Fs.exists(db)?
+    assert p.run(init)?.is_empty()
+    let before = std.sys.Fs.read(db)?
+    assert p.run(init, 1, "", "init_failed")?.is_empty()
+    assert std.sys.Fs.read(db)? == before
+
+    let args: Vec<str> = ["serve", db.clone()]
+    let target = "/tickets/1/close"
+    {
+        let server = integration.server.start(p.binary, args, root)?
+        defer integration.server.stop(move server, 9)?
+        let origin = "Origin: ${server.origin}\r\n"
+        let _ = integration.server.request(server, "POST", target, 403)?
+        let _ = integration.server.request(server, "POST", "/tickets/01/close", 400, origin)?
+        let _ = integration.server.request(server, "POST", "/tickets/99/close", 404, origin)?
+        assert std.sys.Fs.read(db)? == before
+        let first = integration.server.request(server, "POST", target, 200, origin)?
+        assert first.body == r#"{"id":1,"changed":true}"#
+    }
+    let saved = std.sys.Fs.read(db)?
+    assert saved != before
+    {
+        let server = integration.server.start(p.binary, args, root)?
+        defer integration.server.stop(move server)?
+        let origin = "Origin: ${server.origin}\r\n"
+        let retry = integration.server.request(server, "POST", target, 200, origin)?
+        assert retry.body == r#"{"id":1,"changed":false}"#
+        let closed = integration.server.get(server, "/tickets?state=closed")?
+        let expected = blocks(guide, "json")?
+        assert expected.len() == 1 && std.json.Value.parse(expected[0])?.encode() == closed
+        assert std.sys.Fs.read(db)? == saved
+
+        std.sys.Fs.rename(db, "$db.offline")?
+        let error = integration.server.request(server, "POST", target, 503, origin)?
+        assert std.json.Value.parse(error.body)?.get("code")?.as_str() == .Some("store_unavailable")
+        assert !std.sys.Fs.exists(db)?
+        std.sys.Fs.rename("$db.offline", db)?
+        assert integration.server.get(server, "/tickets")? == closed
+    }
+
+    let memory = Project { binary: "./build/inbox", ..p }
+    memory.build("greet.inbox.main")?
+    let replay = memory.cli(["scenario", "close-retry", "--step", "retry"])?
+    assert replay.get("body")?.encode() == r#"{"id":1,"changed":false}"#
+    assert std.sys.Fs.read(db)? == saved
+}

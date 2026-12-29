@@ -226,3 +226,5 @@ blood build greet.inbox.main --dev --frozen -o ./build/inbox
 ./build/inbox verify --all --json
 blood test --frozen
 ```
+
+Next, [keep the inbox after a restart](sqlite.md). Reuse both handlers and retry the POST after you stop and start a local server.

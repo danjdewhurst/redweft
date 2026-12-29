@@ -57,7 +57,7 @@ The checks include [following **View JSON** from the closed board](docs/cli.md#c
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) to the starter and check it offline.
+To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) and [check a retry in memory](starter/retry.md). The optional [SQLite exercise](starter/sqlite.md) repeats the request after a server restart.
 
 ## Issue tracker
 

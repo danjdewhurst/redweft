@@ -216,7 +216,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound, std.Malform
             defer std.r#test.TempDir.close(move dir)?
             let root = dir.join("greet")?
             integration.copy_tree("starter/src", "$root/src")?
-            for file in ["package.blood", "package.lock", "README.md", "inbox.md", "retry.md"] {
+            for file in ["package.blood", "package.lock", "README.md", "inbox.md", "retry.md", "sqlite.md"] {
                 let _ = std.sys.Fs.copy_file("starter/$file", "$root/$file")?
             }
             let p = integration.guide.Project { path: root.clone(), binary: "./build/greet" }
@@ -233,6 +233,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound, std.Malform
             assert tag == "v${installed.get("version")?.as_str() ?? ""}"
             assert std.sys.Fs.read_text("$root/README.md")?.contains("https://github.com/danjdewhurst/redweft/releases/tag/$tag)")
             integration.guide.inbox(p)?
+            integration.guide.saved_inbox(p, dir.join("saved")?)?
             assert std.sys.Fs.read("$root/package.lock")? == locked
             let _ = p.run(["blood", "build", "greet.check_card.main", "--dev", "--frozen", "-o", "./build/check-card"])?
             exercise(p, "/hello", "/welcome", "name", "message")?
