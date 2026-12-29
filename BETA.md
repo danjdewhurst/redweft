@@ -13,12 +13,12 @@ Every item under **Before tagging** must pass. A missing result, a failing check
 - [x] **Prove the local operating limits.** The [local deployment guide](docs/local.md) covers setup, transport, roles, readiness, shutdown and recovery. The tracker passed HTTP and stdio checks on Linux x86-64. Recheck the release binaries before tagging.
 - [x] **Upgrade a locked application.** The [upgrade rehearsal](#upgrade-rehearsal) rebuilt the published alpha.42 tracker with both packages from this work. CLI success and failure, HTTP and MCP checks, an existing SQLite receipt, a new write and offline rollback passed. Repeat with the final release commit.
 - [x] **Try an independent application.** The [rain gauge trial](#standalone-results) passed the source upgrade, retry, rejection, route move and rollback checks. An independent review covered the source and acceptance checks. Repeat with the final tag and publish the replay project.
-- [ ] **Test the candidate.** Run frozen check, lint, development and release tests, CLI and application integrations, the standalone install and upgrade checks, and the documentation build. Verify both package versions, release notes, starter archive and checksums. Resolve review findings and check CI before tagging.
+- [ ] **Test the candidate.** Run frozen check, lint, development and release tests, CLI and application integrations, the standalone install and upgrade checks, and the documentation build. Verify both package versions and the release notes. Rehearse building the starter archive with a local test tag, verify the checksum and reject an altered copy. Resolve review findings and check CI before tagging.
 
 ## Publication checks
 
-- [ ] **Verify the tag before release.** Resolve both Git dependencies from the public tag with an empty cache. Check the commit and versions. Rebuild and run the independent application, starter and upgrade checks. Stop publication on any discrepancy.
-- [ ] **Verify the published files.** Fetch the release and starter archives again. Compare checksums and sources, run the downloaded starter, and open the versioned guides. Record any failure here and mark the affected release unusable until resolved.
+- [ ] **Verify the tag before release.** Resolve both Git dependencies from the public tag with an empty cache. Check the commit and versions. Rebuild and run the independent application and upgrade checks. Pin the starter to the verified public tag in a [reviewed follow-up](site/README.md#package-the-starter). Build the final starter and rain gauge archives, verify both checksums and test the unpacked projects. Stop publication on any discrepancy.
+- [ ] **Verify the published files.** Download the tagged source, starter and rain gauge again. Compare their contents to the tested inputs, check both attached checksum files, run both downloaded projects and open the versioned guides. Record any failure here and mark the affected release unusable until resolved.
 
 ## Interface checks
 

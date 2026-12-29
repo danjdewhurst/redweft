@@ -68,7 +68,7 @@ BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
 
 ## Package the starter
 
-Run this from the root of the reviewed commit that supplies the starter. To pin the starter to the new release, create and verify the tag first. Update the starter manifest and lock in a follow-up PR. Use that merged commit for the archive and record its ID in the release notes. The tagged checkout keeps the previous pin for upgrade tests.
+Run this from the root of the reviewed commit that supplies the starter. To pin the starter to the new release, create and verify the tag first. In a follow-up PR, update the starter manifest, lock and README together. Run the installation checks with the new tag. Use that merged commit for the archive and record its ID in the release notes. The tagged checkout keeps the previous pin for upgrade tests.
 
 Use Git with `git archive --mtime`, GNU tar, `sha256sum` and the [starter prerequisites](../starter/README.md). The archive includes only the tracked starter and the project licence. The dependency stays pinned to the published version in the starter lock file.
 
