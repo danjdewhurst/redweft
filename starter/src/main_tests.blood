@@ -58,6 +58,40 @@ test "templates escape names and links encode query values" {
     assert redweft.check_json<Greeting>(json) { note => note.message == "Hello, $name!" }
 }
 
+test "an offline card uses relative links and the same greeting as HTTP" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("a card")?
+        let name = "Ada & <Lin>"
+        card_site("  $name  ")?.write(root)?
+        let page = std.sys.Fs.read_text("$root/index.html")?
+        assert page.contains("<span>Hello,</span> Ada &amp; &lt;Lin&gt;!")
+        assert !page.contains("<form") && !page.contains("href=\"/") && !page.contains("src=\"/")
+        let url = Greetings.Http.Url {}
+        for (file, target) in [("greeting.txt", url.hello(name)), ("greeting.json", url.message(name)), ("logo.svg", url.icon())] {
+            assert page.contains("href=\"$file\"")
+            let response = request(.Get, target)
+            assert std.sys.Fs.read("$root/$file")? == std.slice.to_vec(response.body.as_bytes())
+        }
+    }
+}
+
+test "card files require a complete successful response of the declared type" {
+    let site = redweft.StaticSite.new()
+    for status in [200u16, 400u16, 500u16] {
+        let reply = http.Response.text(status, "Unavailable")
+        let media = if status == 200 { "application/json" } else { "text/plain" }
+        let .Err(error) = try add_file(mut site, "card.txt", media, move reply) else { assert false; return }
+        assert error.code == "invalid_card_file"
+    }
+    let head = http.Response.text(200, "Hi")
+    head.body = .SizedEmpty(2u64)
+    let .Err(error) = try add_file(mut site, "card.txt", "text/plain", move head) else { assert false; return }
+    assert error.code == "invalid_card_file"
+    add_file(mut site, "card.txt", "text/plain", http.Response.text(200, "Hi"))?
+}
+
 test "unexpected card fields offer a fresh form without echoing the request" {
     let key = api().query_name("greetings.card", "name")?
     for query in ["old-key=LostValue", "$key=PrivateName&old-key=LostValue", "old%2Dkey=LostValue"] {

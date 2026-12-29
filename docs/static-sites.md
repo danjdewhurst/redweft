@@ -4,6 +4,10 @@ Use `redweft.StaticSite` to build a directory that a static host can serve.
 Only the build machine needs Blood. Choose each public page and asset explicitly.
 The generator does not crawl links, enumerate routes or start a listener.
 
+For a complete example, [export a greeting card](../starter/README.md#export-a-card).
+The starter uses the same handlers for its text, JSON and logo files as it
+does for live requests. You can open the result from disk.
+
 ## Build a page
 
 This example uses the workspace versions of `redweft`, `http` and `html`.

@@ -1,0 +1,35 @@
+namespace greet
+
+// Accept only complete responses for the files linked from the card.
+priv fn add_file(mut site: redweft.StaticSite, path: str, media: str, move response: http.Response)
+    fails { redweft.Diagnostic } {
+    let bytes = response.body.as_bytes()
+    if response.status != 200 || !response.content_type.split(";")[0].trim().eq_ignore_ascii_case(media)
+        || bytes.len() != response.body.len() {
+        fail redweft.Diagnostic { code: "invalid_card_file", message: "Check the GET handler for $path. Expected HTTP 200 and a complete $media response." }
+    }
+    site.asset("/$path", std.slice.to_vec(bytes))?
+}
+
+/// Plan a standalone card without opening a listener or writing any files.
+pub fn card_site(name: str) -> redweft.StaticSite fails { redweft.Diagnostic } {
+    let display = recipient(name)
+    let icon = "logo.svg"
+    let text = "greeting.txt"
+    let json = "greeting.json"
+    let header = html"""
+      <span class="brand"><img src="$icon" width="32" height="32" alt="">Redweft</span>
+      <nav aria-label="Greeting formats">
+        <a href="$text">Plain text</a>
+        <a href="$json">JSON</a>
+      </nav>
+    """
+    let document = layout(greeting(display), icon, header, heading(display), html.Html.empty())
+    let site = redweft.StaticSite.new()
+    site.page("/", http.Response.html(200, move document))?
+    let url = Greetings.Http.Url {}
+    add_file(mut site, text, "text/plain", request(.Get, url.hello(display)))?
+    add_file(mut site, json, "application/json", request(.Get, url.message(display)))?
+    add_file(mut site, icon, "image/svg+xml", request(.Get, url.icon()))?
+    site
+}
