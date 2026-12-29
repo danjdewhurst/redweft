@@ -1,0 +1,124 @@
+namespace redweft
+
+@derive(http.Api)
+priv service Links {
+    @http.get(path: "/pages/{mode}")
+    fn page(mode: str) -> http.Response
+
+    @http.head(path: "/headers", status: 200)
+    fn headers() -> http.Response
+
+    @http.get(path: "/items/{id}")
+    @http.query_params(tag: "tag", state: "state")
+    fn item(id: str, tag: str, state: str) -> str
+}
+
+priv fn link_markup() -> str {
+    "<a class='next-page' href='/pages/forbidden'>Skip</a><a class='item next' href='/items/7?tag=A%2BB&amp;state=open'>Next</a>"
+}
+
+priv layer LinkHandlers: Links {
+    fn page(mode: str) -> http.Response {
+        assert mode != "forbidden"
+        let link = link_markup()
+        let page = match mode {
+            "ambiguous" => "$link$link",
+            "external" => link.replace("/items", "//private.test/items"),
+            "wrong" => link.replace("/items/7", "/pages/forbidden"),
+            _ => link.clone(),
+        }
+        let status = if mode == "retry" { 404u16 } else { 200u16 }
+        let mime = if mode == "text" { "text/plain" } else { "Text/HTML; charset=UTF-8" }
+        http.Response { status, content_type: mime, headers: "", body: .Text(page) }
+    }
+
+    fn headers() -> http.Response {
+        http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(link_markup()) }
+    }
+
+    fn item(id: str, tag: str, state: str) -> str { "$id/$tag/$state" }
+}
+
+priv fn link_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { LinkHandlers, Links.Http.App } { plan.run() }
+}
+
+priv fn link_page(mode: str = "start") -> ScenarioStep {
+    ScenarioStep { name: "page", operation: "links.page", target: "/pages/$mode" }
+}
+
+priv fn linked_item() -> ScenarioStep {
+    ScenarioStep { name: "open", operation: "links.item", follow_link: .Some("next") }
+}
+
+priv fn link_api() -> Api {
+    Api { contract: Links.Http.contract(), handler: "redweft.LinkHandlers" }
+}
+
+priv fn link_cli(first: ScenarioStep) -> Cli {
+    Cli {
+        api: link_api(),
+        scenarios: [Scenario { name: "browse", steps: [first.clone(), linked_item()], fixture: link_session }],
+    }
+}
+
+test "follow_link dispatches the decoded href and reproduces the result on replay" {
+    let cli = link_cli(link_page())
+    let verified = cli.execute(["verify", "--all", "--operation", "links.item", "--json"])
+    assert verified.exit == 0 && verified.stderr.is_empty() && verified.stdout.contains("links.item")
+    let replay = cli.execute(["scenario", "browse", "--step", "open", "--json"])
+    assert replay.exit == 0 && replay.stderr.is_empty()
+    assert std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() == .Some("7/A+B/open")
+}
+
+test "follow_link can recover from a checked HTML error page" {
+    let cli = link_cli(ScenarioStep { expected_status: .Some(404), ..link_page("retry") })
+    assert cli.execute(["verify", "--scenario", "browse"]).exit == 0
+    assert cli.execute(["scenario", "browse", "--step", "open"]).stdout == "HTTP 200\n7/A+B/open\n"
+}
+
+test "follow_link points back to the preceding step when no unique local HTML link is available" {
+    let head = ScenarioStep { name: "page", operation: "links.headers", target: "/headers" }
+    for first in [head, link_page("text"), link_page("ambiguous"), link_page("external")] {
+        let cli = link_cli(first)
+        let doc = cli.execute(["verify", "--all", "--json"])
+        assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private")
+        let error = std.json.Value.parse(doc.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some("unresolved_target")
+        assert error.get("name")?.as_str() == .Some("open")
+        let args: Vec<str> = ["scenario", "browse", "--step", "page", "--json"]
+        assert error.get("next_args")? == std.json.Value.parse(std.json.encode(args))?
+        assert cli.execute(args).exit == 0
+        assert cli.execute(["scenario", "browse", "--step", "open", "--json"]).stdout == doc.stdout
+    }
+}
+
+test "follow_link rejects a different operation before its handler runs" {
+    let cli = link_cli(link_page("wrong"))
+    let doc = cli.execute(["verify", "--scenario", "browse", "--json"])
+    assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("forbidden")
+    let error = std.json.Value.parse(doc.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("unexpected_target")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["inspect","links.item","--json"]"#)?
+}
+
+test "follow_link registration requires a previous step, one class and an otherwise empty GET request" {
+    let step = linked_item()
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [step.clone()],
+        [link_page(), ScenarioStep { operation: "links.headers", ..step.clone() }],
+        [link_page(), ScenarioStep { follow_link: .Some("item next"), ..step.clone() }],
+        [link_page(), ScenarioStep { target: "/items/7?tag=a&state=open", ..step.clone() }],
+        [link_page(), ScenarioStep { target_from: .Some(forbidden_target), ..step.clone() }],
+        [link_page(), ScenarioStep { body_from: .Some(forbidden_body), ..step.clone() }],
+        [link_page(), ScenarioStep { post_form: post_draft().post_form, ..step.clone() }],
+        [link_page(), ScenarioStep { headers: "X-Test: private", ..step.clone() }],
+        [link_page(), ScenarioStep { body: "private", ..step.clone() }],
+    ]
+    for steps in invalid {
+        let cli = Cli { api: link_api(), scenarios: [unused_scenario("bad", steps)] }
+        let output = cli.execute(["scenarios"])
+        assert output.exit == 1 && output.stdout.is_empty() && output.stderr.contains("invalid_scenario")
+        assert !output.stderr.contains("private") && cli.execute(["verify", "--all"]).stderr == output.stderr
+    }
+}
