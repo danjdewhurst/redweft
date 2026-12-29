@@ -39,7 +39,7 @@ priv fn results(rows: Vec<Item>, filter: ProductFilter, home: str) -> html.Html 
         let target = Products.Http.Url {}.item(row.code, filter)
         items.push(html"""
         <li>
-          ${illustration(row.product.name)}
+          ${illustration(row.code)}
           <div class="caption">
             <a class="details" href="$target"><h2>${row.product.name}</h2></a>
             ${availability(row.product)}
@@ -72,8 +72,9 @@ priv fn search_form(filter: ProductFilter, home: str) -> html.Html fails { redwe
     """
 }
 
-priv fn document(status: u16, title: str, home: str, action: html.Html, content: html.Html) -> http.Response {
+priv fn document(status: u16, title: str, action: html.Html, content: html.Html) -> http.Response {
     let url = Products.Http.Url {}
+    let home = url.page(ProductFilter { term: .None, available: .None })
     let page = html"""
     <!doctype html>
     <html lang="en">
@@ -113,10 +114,10 @@ priv fn search_error(move error: redweft.InvalidQuery) -> http.Response {
         $form
         <a class="browse" href="$home">Browse all equipment</a>
       </div>
-      ${illustration("Binoculars")}
+      ${illustration("binoculars")}
     </div>
     """
-    document(400, "Try a new search", home, html.Html.empty(), content)
+    document(400, "Try a new search", html.Html.empty(), content)
 }
 
 priv fn shelf(filter: ProductFilter, rows: Vec<Item>) -> http.Response fails { redweft.Diagnostic } {
@@ -146,7 +147,7 @@ priv fn shelf(filter: ProductFilter, rows: Vec<Item>) -> http.Response fails { r
     </div>
     ${results(rows, filter, home)}
     """
-    document(200, "Equipment library", home, action, content)
+    document(200, "Equipment library", action, content)
 }
 
 priv fn back_link(filter: ProductFilter) -> html.Html {
@@ -157,11 +158,10 @@ priv fn back_link(filter: ProductFilter) -> html.Html {
 }
 
 priv fn item_page(item: Item, filter: ProductFilter) -> http.Response {
-    let home = Products.Http.Url {}.page(ProductFilter { term: .None, available: .None })
     let content = html"""
     ${back_link(filter)}
     <article>
-      ${illustration(item.product.name)}
+      ${illustration(item.code)}
       <div>
         <div class="caption">${availability(item.product)}</div>
         <h1>${item.product.name}</h1>
@@ -173,11 +173,10 @@ priv fn item_page(item: Item, filter: ProductFilter) -> http.Response {
       </div>
     </article>
     """
-    document(200, item.product.name, home, html.Html.empty(), content)
+    document(200, item.product.name, html.Html.empty(), content)
 }
 
 priv fn missing_item(filter: ProductFilter) -> http.Response {
-    let home = Products.Http.Url {}.page(ProductFilter { term: .None, available: .None })
     let content = html"""
     <div class="recovery">
       <div>
@@ -186,8 +185,8 @@ priv fn missing_item(filter: ProductFilter) -> http.Response {
         <p>We couldn’t find this item. Go back to the shelf to see what’s available.</p>
         ${back_link(filter)}
       </div>
-      ${illustration("Binoculars")}
+      ${illustration("binoculars")}
     </div>
     """
-    document(404, "Item not found", home, html.Html.empty(), content)
+    document(404, "Item not found", html.Html.empty(), content)
 }

@@ -1,9 +1,9 @@
 namespace lending
 
 // Blood's HTML templates expect a complete SVG. A nested Html fragment inside a <g> is discarded.
-priv fn illustration(name: str) -> html.Html {
-    match name {
-        "Desk lamp" => html"""
+priv fn illustration(code: str) -> html.Html {
+    match code {
+        "desk-lamp" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#f2d7c2"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>
@@ -24,7 +24,7 @@ priv fn illustration(name: str) -> html.Html {
           </g>
         </svg>
         """,
-        "Camp lamp" => html"""
+        "camp-lamp" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#dae4cf"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>
@@ -44,7 +44,7 @@ priv fn illustration(name: str) -> html.Html {
           </g>
         </svg>
         """,
-        "Folding chair" => html"""
+        "folding-chair" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#d7e3ee"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>
@@ -60,7 +60,7 @@ priv fn illustration(name: str) -> html.Html {
           </g>
         </svg>
         """,
-        "Field camera" => html"""
+        "field-camera" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#f1dfb4"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>
@@ -80,7 +80,7 @@ priv fn illustration(name: str) -> html.Html {
           </g>
         </svg>
         """,
-        "Binoculars" => html"""
+        "binoculars" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#e4dded"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>
@@ -108,7 +108,7 @@ priv fn illustration(name: str) -> html.Html {
           </g>
         </svg>
         """,
-        "Pocket radio" => html"""
+        "pocket-radio" => html"""
         <svg viewBox="0 0 240 160" aria-hidden="true">
           <rect x="-400" y="-100" width="1040" height="360" fill="#f2d3c8"/>
           <ellipse cx="120" cy="139" rx="77" ry="6" fill="#263833" opacity=".12"/>

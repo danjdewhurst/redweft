@@ -97,6 +97,9 @@ test "a stale shelf link offers a fresh search and leaves API errors in JSON" {
     let expected = http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
     assert api.status == 400 && api.content_type == expected.content_type
     assert api.body.as_bytes() == expected.body.as_bytes()
+    let camp = urls.item("camp-lamp", blank)
+    let item = request(.Get, "$camp$bad")
+    assert item.status == 400 && item.body.as_bytes() == reply.body.as_bytes()
 }
 
 test "an equipment card keeps the selected filters through the detail page" {
