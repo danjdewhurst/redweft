@@ -131,6 +131,15 @@ test "verify by handler covers both mounts of desk.Now once" {
             },
         ],
     }
+    let listed = cli.execute(["examples", "--handler", "desk.Now"])
+    assert listed.exit == 0 && listed.stderr.is_empty()
+    assert listed.stdout == "recent  current.list\nreplica  mirror.list\n"
+    let scenarios = cli.execute(["scenarios", "--handler", "desk.Now"])
+    assert scenarios.exit == 0 && scenarios.stderr.is_empty()
+    assert scenarios.stdout == std.text.join([
+        "compare", "  history  archive.list", "  recent  current.list", "  replica  mirror.list", "  again  archive.list", "",
+    ], "\n")
+
     let args: Vec<str> = ["verify", "--all", "--handler", "desk.Now"]
     let report = cli.execute(args)
     let current = "recent  current.list  HTTP 200  status only"

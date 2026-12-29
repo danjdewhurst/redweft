@@ -95,7 +95,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  routes --require-checks [--exclude ID]... [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  routes --require-checks [--exclude ID]... [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID | --handler SYMBOL] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID | --handler SYMBOL] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -358,7 +358,7 @@ priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection
         error => return failure(json, 1, error.code, error.message, error.next_args),
     }
     let ExamplePlan { entries, selected, .. } = plan
-    if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
+    if unknown_scope(table, selection) is .Some(error) { return command_failure(json, 2, error) }
     if command is .List {
         let lines = ["${e.name}  ${e.operation}" for e in entries]
         return success(json, entries, std.text.join(lines, "\n"))
@@ -417,6 +417,13 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
 // A mount scope can itself start with hyphens. Reserve only the selector flags.
 priv fn selector_value(word: str) -> bool {
     word != "--operation" && word != "--scenario" && word != "--handler" && word != "--all"
+}
+
+priv fn check_scope(flag: str, value: str) -> Option<VerifyScope> {
+    if !selector_value(value) { return .None }
+    if flag == "--operation" { return .Some(.Operation(value.clone())) }
+    if flag == "--handler" && !value.trim().is_empty() { return .Some(.Handler(value.clone())) }
+    .None
 }
 
 priv fn route_list(operations: Vec<Operation>, json: bool) -> Output {
@@ -518,18 +525,24 @@ priv fn route_checks(cli: Cli, table: RouteTable, words: Vec<str>, json: bool, h
 }
 
 priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: bool, help: str) -> Output {
-    let selector = words.len() == 3 && selector_value(words[2])
-    let scoped = selector && words[1] == "--operation"
-    let replay = words.len() == 4 && words[0] == "scenario" && words[2] == "--step" &&
-        !words[1].starts_with("-") && !words[3].starts_with("-")
-    if replay || ((words.len() == 1 || scoped) && words[0] == "scenarios") ||
-        (selector && words[0] == "verify" && words[1] == "--scenario") {
-        return scenarios(cli, table, words, json)
-    }
-    if (words.len() == 1 || scoped) && (words[0] == "examples" || words[0] == "verify") {
-        let command: ExampleCommand = if words[0] == "examples" { .List } else { .Verify }
-        let selection: CheckSelection = if scoped { .ByOperation(words[2].clone()) } else { .All }
+    if words.is_empty() { return failure(json, 2, "usage", help) }
+    let listing = words[0] == "examples" || words[0] == "scenarios"
+    let verify_examples = words[0] == "verify" && (words.len() == 1 || (words.len() == 3 && words[1] == "--operation"))
+    if listing || verify_examples {
+        let scope: VerifyScope = if words.len() == 1 { .All }
+            else if words.len() == 3 { check_scope(words[1], words[2]) ?? return failure(json, 2, "usage", help) }
+            else { return failure(json, 2, "usage", help) }
+        let selection = select_checks(table, scope)
+        if words[0] == "scenarios" { return scenarios(cli, table, selection, .None, json) }
+        let command: ExampleCommand = if listing { .List } else { .Verify }
         return examples(cli, table, command, selection, json)
+    }
+    if words.len() == 4 && words[0] == "scenario" && words[2] == "--step" &&
+        !words[1].starts_with("-") && !words[3].starts_with("-") {
+        return scenarios(cli, table, .Named(words[1].clone()), .Some(words[3].clone()), json)
+    }
+    if words.len() == 3 && words[0] == "verify" && words[1] == "--scenario" && selector_value(words[2]) {
+        return scenarios(cli, table, .Named(words[2].clone()), .None, json)
     }
     if words.len() == 2 && words[0] == "example" {
         return examples(cli, table, .Run, .Named(words[1].clone()), json)
@@ -542,12 +555,8 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
         let index: u64 = if words[1] == "--all" { 2 }
             else if words[3] == "--all" { 1 }
             else { return failure(json, 2, "usage", help) }
-        let flag = words[index]
-        let value = words[index + 1]
-        if !selector_value(value) { return failure(json, 2, "usage", help) }
-        if flag == "--operation" { return verify_all(cli, table, .Operation(value.clone()), json) }
-        if flag == "--handler" && !value.trim().is_empty() {
-            return verify_all(cli, table, .Handler(value.clone()), json)
+        if check_scope(words[index], words[index + 1]) is .Some(scope) {
+            return verify_all(cli, table, scope, json)
         }
     }
     if words.len() == 1 && words[0] == "routes" {

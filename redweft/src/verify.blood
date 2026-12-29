@@ -222,6 +222,18 @@ priv fn select_checks(table: RouteTable, scope: VerifyScope) -> CheckSelection {
     }
 }
 
+// Check the selector after validating the declarations, even when no checks match.
+priv fn unknown_scope(table: RouteTable, selection: CheckSelection) -> Option<CliError> {
+    if selection is .ByOperation(id) && !table.rows.contains(id) {
+        let error = missing_operation()
+        return .Some(cli_error(error.code, error.message))
+    }
+    if selection is .ByHandler(ids) && ids.is_empty() {
+        return .Some(cli_error("unknown_handler", "Use `routes --json` to find the exact handler symbol."))
+    }
+    .None
+}
+
 priv fn run_suite(cli: Cli, table: RouteTable, scope: VerifyScope) -> Verification fails { VerificationError } {
     let selection = select_checks(table, scope)
     let plan = try { example_plan(cli, table, .Verify, selection)? } catch {
@@ -231,15 +243,9 @@ priv fn run_suite(cli: Cli, table: RouteTable, scope: VerifyScope) -> Verificati
     let plans = try { checked_scenarios(cli, table, selection)? } catch {
         error => fail invalid_suite("invalid_scenario", error.message, error.next_args),
     }
-    if selection is .ByOperation(id) && !table.rows.contains(id) {
-        let error = missing_operation()
-        fail invalid_suite(error.code, error.message)
-    }
+    if unknown_scope(table, selection) is .Some(error) { fail VerificationError.Invalid(error) }
     if plan.selected.is_empty() && plans.is_empty() {
-        if selection is .ByHandler(ids) {
-            if ids.is_empty() {
-                fail invalid_suite("unknown_handler", "Use `routes --json` to find the exact handler symbol.")
-            }
+        if selection is .ByHandler {
             fail invalid_suite("no_checks", "Add an example or a scenario step for an operation on this handler.")
         }
         if selection is .ByOperation {

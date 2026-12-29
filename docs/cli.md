@@ -147,11 +147,12 @@ The team edit returns `{"note-id":"7","title":"Art & design"}`. The draft previe
 ```sh
 ./build/notes inspect notes.edit --response
 ./build/notes inspect drafts.edit
+./build/notes examples --handler desk.Writer
 ./build/notes verify --all --handler desk.Writer
 ./build/notes routes --unchecked
 ```
 
-The handler check runs four examples across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
+In the alpha.40 development checkout, `examples --handler desk.Writer` lists `team-edit`, `team-preview`, `draft-edit` and `draft-preview` without making a request. The handler check runs all four across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
 
 ### Manual bindings
 
@@ -1227,9 +1228,20 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all thirteen examples and six scenarios in this checkout. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all thirteen examples and six scenarios in this checkout.
 
-The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
+In the alpha.40 development checkout, preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
+
+```sh
+./build/redweft examples --handler tracker.Handlers --json
+./build/redweft scenarios --handler tracker.Handlers --json
+```
+
+Each list keeps declaration order. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. The example list covers both `current.list` and `mirror.list`. The scenario list includes `compare` once, with its setup and final read through another layer. Verification runs the whole sequence once.
+
+A known handler with no matches gives an empty list. If neither list has a match, `verify --all --handler SYMBOL` gives `no_checks` and exit 1. All three commands return `unknown_handler` and exit 2 for an unknown symbol. Run `routes --json` to find current symbols.
+
+Each route declares its handler. The selector cannot infer which methods call a helper you edited. For verification, use `--handler SYMBOL` or `--operation ID` with `--all` in either order.
 
 ## Output contract
 
@@ -1246,11 +1258,11 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file` and `verify_args`. Alpha.24 and later also return `checks`. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
-| `examples [--operation ID]` | Array of `name` and `operation` pairs in declaration order. |
+| `examples`, `examples --operation ID`, `examples --handler SYMBOL` | Array of `name` and `operation` pairs in declaration order. |
 | `example NAME` | Same HTTP result as `request`. |
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
 | `verify --operation ID` | Same array for the selected operation. |
-| `scenarios`, `scenarios --operation ID` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
+| `scenarios`, `scenarios --operation ID`, `scenarios --handler SYMBOL` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
 | `scenario NAME --step STEP` | Same HTTP result as `request` for the selected step. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |
