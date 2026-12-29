@@ -15,13 +15,26 @@ Use Blood 0.0.25, the [workspace prerequisites](../../README.md#quick-start) and
 blood pkg fetch --frozen
 blood build integration.bakery_trial.main --dev --frozen -o ./build/bakery-trial
 work=$(mktemp -d)
-./build/bakery-trial dropdown blood "$work/a"
-./build/bakery-trial dropdown redweft "$work/b"
+./build/bakery-trial dropdown blood "$work/baseline-a"
+./build/bakery-trial dropdown redweft "$work/baseline-b"
 ```
 
 Replace `dropdown` with `retry` for the other task. The [driver](../../tests/src/bakery_trial.blood) moves a price and availability check ahead of the request ID lookup in both retry projects. The source application stays unchanged.
 
-Prepare one baseline per project and task. Save all four lock files. Before timing, check that shared dependencies have the same versions, commits and content hashes. Stop if they differ. Give each worker a fresh copy of its baseline, including the lock file and prebuilt command. Run the same offline check, lint and test on each copy before starting the timer.
+Prepare one baseline per project and task. Keep the two tasks in separate temporary directories. Save all four lock files. Before timing, check that shared dependencies have the same versions, commits and content hashes. Stop if they differ.
+
+For each pair, make fresh copies of the baselines, including the lock files and prebuilt commands. Run the same offline checks on both copies before starting the timer.
+
+```sh
+export BLOOD_OFFLINE=1
+a=$(mktemp -d "$work/attempt.XXXXXXXX")
+b=$(mktemp -d "$work/attempt.XXXXXXXX")
+cp -R "$work/baseline-a/." "$a/"
+cp -R "$work/baseline-b/." "$b/"
+for project in "$a" "$b"; do
+  (cd "$project" && blood check --frozen && blood lint --frozen && blood test --frozen) || exit 1
+done
+```
 
 Give each worker one directory, the matching task and the common instructions below. Keep the repository, the other project, the grading checks and previous results outside the worker’s brief.
 
@@ -45,13 +58,15 @@ After both workers finish, run the following for the dropdown pair. Use `retry` 
 
 ```sh
 export BLOOD_OFFLINE=1
-./build/bakery-trial dropdown grade "$work/a"
-./build/bakery-trial dropdown grade "$work/b"
+./build/bakery-trial dropdown grade "$a"
+./build/bakery-trial dropdown grade "$b"
 ```
 
 The grader copies each submission into an empty directory. It runs frozen check, lint and test first with the worker’s regression test, then with the independent checks in its place. The [dropdown checks](dropdown.blood) exercise checkout and sold out times. An independent [HTML parser](controls.py) checks four [rendered menus](capture.blood) with different counts. The [retry checks](retry.blood) read the receipt and compare the ledger before and after an immediate retry. They also cover the last bun, collection and cutoff.
 
 Compare the diff with the original project. Require a new HTTP regression test that passes on the edited project and fails on the original. Reject changed dependency files, modified fixtures, edited existing tests and unrelated behavior changes.
+
+For each dropdown submission, rebuild with `blood build bakery.main --dev --frozen -o ./build/shop` in the worker’s copy. Load the HTML from `./build/shop preview` in a browser with JavaScript disabled. Intercept requests locally. At widths of 320, 390 and 1012 pixels, check that the label, choices and button are visible. Check that an empty choice prevents submission. Use the keyboard to move from 09:00 to 11:00 past the full 10:00 pickup. Choose 09:00 again and confirm. Check that the browser sends one form POST to `/orders` with the original basket, request ID and `pickup-time=09%3A00`.
 
 ## Timing plan
 
