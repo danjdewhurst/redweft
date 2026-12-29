@@ -810,6 +810,14 @@ priv fn named_examples_run_with_fresh_state(root: str)
     check(root, "app", ["examples"], 0, "@tracker-examples-2")?
     check(root, "app", ["example", "closed-only", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":2,"title":"Update the handbook","state":"closed"}]}}"#)?
+    check(root, "app", ["example", "closed-many", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":83,"title":"Check the tab order","state":"closed"},{"id":14,"title":"More than one","state":"closed"}]}}"#)?
+    check(root, "app", ["example", "open-many", "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":2,"title":"Split the examples","state":"open"},{"id":7,"title":"Read & write","state":"open"}]}}"#)?
+    for name in ["closed-empty", "open-empty"] {
+        check(root, "app", ["example", name.clone(), "--json"], 0,
+            r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[]}}"#)?
+    }
     check(root, "app", ["example", "open-only", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":1,"title":"Fix keyboard navigation","state":"open"}]}}"#)?
     check(root, "app", ["example", "invalid-state", "--json"], 0,
@@ -881,7 +889,7 @@ priv fn operation_selection_follows_inspection(root: str)
     check(root, "app", ["match", "GET", "/issues?state=closed", "--json"], 0, "@tracker-inspect-issues-list-3")?
     check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
     check(root, "app", ["examples", "--operation", "issues.list", "--json"], 0,
-        r#"{"version":1,"result":[{"name":"closed-only","operation":"issues.list"},{"name":"open-only","operation":"issues.list"},{"name":"invalid-state","operation":"issues.list"}]}"#)?
+        r#"{"version":1,"result":[{"name":"closed-only","operation":"issues.list"},{"name":"open-only","operation":"issues.list"},{"name":"invalid-state","operation":"issues.list"},{"name":"closed-many","operation":"issues.list"},{"name":"open-many","operation":"issues.list"},{"name":"closed-empty","operation":"issues.list"},{"name":"open-empty","operation":"issues.list"}]}"#)?
     check(root, "app", ["verify", "--operation", "issues.list", "--json"], 0, "@tracker-verify-operation-issues-list")?
     check(root, "app", ["examples", "--operation", "issues.list"], 0, "@tracker-examples-operation-issues-list")?
     check(root, "app", ["verify", "--operation", "issues.submit", "--json"], 0,
@@ -1299,6 +1307,25 @@ priv fn verify_all_selects_whole_scenarios_by_operation(root: str)
     check(root, "app", ["verify", "--operation", "issues.resolve", "--all"], 0, "@tracker-verify-operation-issues-resolve-all-2")?
 }
 
+priv fn verify_rejects_only_the_first_match(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let source = "examples/tracker/src/issues.blood"
+    integration.replace(root, source, "    issues.filter { issue => matches(issue, state) }",
+        r#"    let selected = issues.filter { issue => matches(issue, state) }
+    if selected.len() > 1 { return [selected[0].clone()] }
+    selected"#)?
+    integration.build(root, "tracker.main", "first only")?
+    restore(root, source)?
+    check(root, "first only", ["verify", "closed-only", "--json"], 0,
+        r#"{"version":1,"result":[{"name":"closed-only","operation":"issues.list","status":200,"response_checked":true}]}"#)?
+    let failure = checked_output(root, "first only", ["verify", "--operation", "issues.list", "--json"], 1,
+        "@tracker-first-only-verify")?
+    check(root, "first only", ["verify", "--all", "--operation", "issues.list", "--json"], 1, "@tracker-first-only-verify")?
+    check(root, "first only", returned_args(failure, "next_args")?, 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":83,"title":"Check the tab order","state":"closed"}]}}"#)?
+}
+
 priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1399,5 +1426,6 @@ priv fn tracker(root: str)
     verify_all_by_handler(root)?
     verify_all_checks_examples_then_each_scenario(root)?
     verify_all_selects_whole_scenarios_by_operation(root)?
+    verify_rejects_only_the_first_match(root)?
     verify_rejects_wrong_closed_issues_at_expected_status(root)?
 }
