@@ -49,13 +49,15 @@ priv fn describe_checks(checks: Option<RegisteredChecks>, id: str) -> str {
     std.text.join(lines, "\n")
 }
 
-priv fn project_required(json: bool) -> Output {
-    failure(json, 1, "source_unavailable", "Use Cli.run_in_project() to enable local source lookup.")
+priv fn project_required(id: str, json: bool) -> Output {
+    source_unavailable(id, json, "Use Cli.run_in_project() to enable local source lookup.")
 }
 
-priv fn source_unavailable(json: bool) -> Output {
-    failure(json, 1, "source_unavailable",
-        "Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.")
+// The route is known even when its source file cannot be confirmed.
+priv fn source_unavailable(id: str, json: bool,
+    advice: str = "Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.") -> Output {
+    failure(json, 1, "source_unavailable", "Run `inspect $id` to read the compiled route. $advice",
+        ["inspect", id.clone(), "--json"])
 }
 
 priv fn layer_file(handler: str, report: str) -> Option<str> {
@@ -86,7 +88,7 @@ priv fn qualified_handler(name: str) -> bool {
 }
 
 priv fn locate_layer(op: Operation, checks: Option<RegisteredChecks>, json: bool) -> Output needs { std.sys.Env, std.sys.Process } {
-    if !qualified_handler(op.handler) { return source_unavailable(json) }
+    if !qualified_handler(op.handler) { return source_unavailable(op.id, json) }
     let env: Vec<str> = ["BLOOD_OFFLINE=1", "BLOOD_TOOLCHAIN_AUTO=0"]
     for key in ["HOME", "PATH", "XDG_CACHE_HOME", "BLOOD_PKG_CACHE"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
@@ -95,8 +97,8 @@ priv fn locate_layer(op: Operation, checks: Option<RegisteredChecks>, json: bool
         args: ["map", "--frozen", "--json", op.handler.clone()],
         env: .Some(env), timeout_ns: 30000000000, ..std.sys.command("blood")
     }
-    let result = std.sys.Process.run(cmd) ?? return source_unavailable(json)
-    let file = layer_file(op.handler, result.stdout) ?? return source_unavailable(json)
+    let result = std.sys.Process.run(cmd) ?? return source_unavailable(op.id, json)
+    let file = layer_file(op.handler, result.stdout) ?? return source_unavailable(op.id, json)
     let check: Vec<str> = ["verify", "--all", "--operation", op.id.clone(), "--json"]
     let location = Location { operation: op.clone(), file: file.clone(), checks: checks.clone(), verify_args: check }
     success(json, location, "${describe(op)}\nFile  $file\n${describe_checks(checks, op.id)}")

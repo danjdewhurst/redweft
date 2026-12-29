@@ -661,8 +661,9 @@ priv fn locate_keeps_compiler_failures_local(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     let args: Vec<str> = ["locate", "GET", "/issues?state=private-query", "--json"]
-    let expected = "@mounts-locate-get-api-projects-private-id-token-private-query"
-    check(root, "app", args, 1, expected, "", 0, "compiler")?
+    let expected = "@tracker-locate-unavailable"
+    let missing = checked_output(root, "app", args, 1, expected, "", 0, "compiler")?
+    check(root, "app", returned_args(missing, "next_args")?, 0, "@tracker-inspect-issues-list-3", "", 0, "compiler")?
     std.sys.Fs.symlink(std.sys.Process.self_path()?, "$root/blood")?
     for mode in ["malformed", "nonzero"] {
         std.sys.write_text("$root/compiler-mode", mode)?
