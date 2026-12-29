@@ -1011,20 +1011,28 @@ To allow just those two gaps, give each full operation ID from the parent servic
 
 If you add a third route without a check, the first command fails on its ID. Register an example or add a step to a scenario. If you register a check for an excluded route, remove that exclusion too. An unknown, repeated or already checked ID gives `invalid_exclusion`.
 
-In a Blood test, use the same two steps as [Postcards](../examples/postcards/src/cli.blood).
+### Show a missing check in a Blood test
+
+In a Blood test, use `assert_route_checks` with alpha.37 or later. It checks registrations without running fixtures. Follow it with `assert_verified` to run the checks, as in [Postcards](../examples/postcards/src/cli.blood).
 
 ```blood
-cli.require_checks()?
+cli.assert_route_checks()
 cli.assert_verified()
 ```
 
-`require_checks` can fail with a `redweft.CliError`. Pass a list of exceptions when testing the notebook.
+The [notebook test](../examples/desk/src/mounted_bodies_tests.blood) allows the two header routes. Remove `"notes.context"` from its list and run the test again.
 
 ```blood
-let cli = desk.note_checks()
-cli.require_checks(["notes.context", "drafts.context"])?
-cli.assert_verified()
+note_checks().assert_route_checks(["drafts.context"])
 ```
+
+```sh
+blood test --frozen -k "only the notebook header routes"
+```
+
+The test fails with `unchecked_operation` and names `notes.context`. Restore the entry and run the same command to check the fix.
+
+For a structured `redweft.CliError`, use `cli.require_checks()?` or pass the same list of exceptions to `require_checks`. This method works from alpha.36 and can run outside a test. Propagating its error with `?` in a test can show only the error type and tag.
 
 ### Check an operation and its scenarios
 

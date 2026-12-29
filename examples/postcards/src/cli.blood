@@ -54,6 +54,6 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 
 test "the postcard checks exercise every route with a response expectation" {
     let cli = app()
-    cli.require_checks()?
+    cli.assert_route_checks()
     cli.assert_verified()
 }

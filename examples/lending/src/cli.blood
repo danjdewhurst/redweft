@@ -58,7 +58,7 @@ priv fn app() -> redweft.Cli {
 test "lending examples and scenarios check responses for every route" {
     let cli = app()
     assert cli.execute(["examples"]).stdout == "lamps  products.list\non-loan  products.list\nshelf  products.page\nicon  products.icon\n"
-    cli.require_checks()?
+    cli.assert_route_checks()
     let report = cli.verify()?
     assert report.examples.len() == 4
     for example in report.examples { assert example.response_checked }

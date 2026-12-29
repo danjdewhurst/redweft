@@ -60,7 +60,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Read rendered forms and links with `read_get_form` and `read_local_link`](cli.md#read-the-controls-directly), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
 | [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms with `verify --scenario card-form`](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
 | [Require a check for each route](cli.md#require-a-check-for-each-route), [choose an error page](cli.md#choose-an-error-page), [generate a mount layer](cli.md#generate-a-mount-layer) and [return to the same equipment results](../examples/lending/README.md#return-to-the-same-results) | alpha.36 |
-| [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form) and [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) in a scenario | alpha.37 |
+| [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form), [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) and [report a missing route check in a test](cli.md#show-a-missing-check-in-a-blood-test) | alpha.37 |
 
 ## Upgrade a standalone application
 
@@ -113,7 +113,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A failed named check has no `observed_count` | Use alpha.22 or later. Check that the failed expectation [supplies a counter](cli.md#report-a-count) and that it returned `.Some`. A missing count does not mean zero. |
 | A failed check shows a count but no IDs | With alpha.28 or later, supply [`fixture_ids`](cli.md#report-fixture-ids) in place of `observed_count`. Use only synthetic IDs that are safe to print. |
-| A Blood test prints only a verification error tag | Use [`assert_verified`](cli.md#keep-a-fixture-check-as-a-test) to print the failing check. Use `verify` to inspect the structured result. Both require alpha.28 or later. |
+| A Blood test prints only an error tag | Use [`assert_verified`](cli.md#keep-a-fixture-check-as-a-test) from alpha.28 for a failing check or [`assert_route_checks`](cli.md#show-a-missing-check-in-a-blood-test) from alpha.37 for a missing check. Use `verify` or `require_checks` to inspect the structured error. |
 | `inspect ID --response` returns `missing_catalog` | Set [`Cli.response_catalog`](cli.md#inspect-a-json-response) and rebuild with alpha.29 or later. Use plain `inspect ID` to read the local declaration. |
 | A published operation shows `"schema":null` | Check the [supported response types](actions.md#describe-a-json-response) and pass the service’s JSON response bindings to the catalog. A null schema leaves the body unspecified. |
 | A mounted route has no input fields or response schema | With alpha.30 or later, put the child’s records on its [binding](cli.md#inspect-a-mounted-body). Use the service’s original IDs in those records and the scoped IDs in grants. Check the [notebook example](cli.md#try-the-notebook). |

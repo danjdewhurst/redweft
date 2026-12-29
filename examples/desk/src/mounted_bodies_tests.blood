@@ -1,5 +1,9 @@
 namespace desk
 
+test "only the notebook header routes lack examples or scenario steps" {
+    note_checks().assert_route_checks(["notes.context", "drafts.context"])
+}
+
 test "mounted records follow both decoders and the scoped ID" {
     let api = notebook()
     let checks = api.body_checks()?
