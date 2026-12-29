@@ -19,6 +19,27 @@ test "combine a case-insensitive name and stock state in the same typed request"
     assert list_at(urls.list(ProductFilter { term: .Some("A+B"), ..all }))?.is_empty()
 }
 
+test "every item has a drawing on its filtered shelf" {
+    let urls = Products.Http.Url {}
+    for item in list_at(urls.list(ProductFilter { term: .None, available: .None }))? {
+        let target = urls.page(ProductFilter { term: .Some(item.name.clone()), available: .None })
+        let page = std.text.from_utf8_slice(request(.Get, target).body.as_bytes())?
+        let cards = page.split("<li>")
+        assert cards.len() == 2
+        assert cards[1].contains(item.name)
+        assert cards[1].contains("<svg ") && cards[1].contains("<path ")
+    }
+}
+
+test "search keeps the selected stock state and escapes the search term" {
+    let filter = ProductFilter { term: .Some("\">&"), available: .Some(false) }
+    let page = std.text.from_utf8_slice(request(.Get, Products.Http.Url {}.page(filter)).body.as_bytes())?
+    let key = products().query_member_name("products.page", "filter", "available")?
+    assert page.contains("value=\"&quot;&gt;&amp;\"")
+    assert page.contains("type=\"hidden\" name=\"$key\" value=\"false\"")
+    assert page.contains("No matching equipment") && !page.contains("<li>")
+}
+
 test "unknown, repeated and invalid catalog filters fail on both routes" {
     let key = products().query_member_name("products.list", "filter", "term")?
     let availability = products().query_member_name("products.list", "filter", "available")?

@@ -24,6 +24,10 @@ pub service Products {
     @http.get(path: "/api/products", public: true)
     @http.query_struct(filter)
     fn list(filter: ProductFilter) -> Vec<Product>
+
+    /// Use the same mark on the shelf and in the browser tab.
+    @http.get(path: "/favicon.ico")
+    fn icon() -> http.Response
 }
 
 pub fn products() -> redweft.Api {
@@ -71,6 +75,8 @@ pub layer ProductHandlers: Products {
     fn list(filter: ProductFilter) -> Vec<Product> {
         select_products(filter)
     }
+
+    fn icon() -> http.Response { mark() }
 }
 
 pub fn request(method: http.Method, target: str) -> http.Response {
