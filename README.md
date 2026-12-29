@@ -146,7 +146,9 @@ blood run integration.guide.main --dev --frozen
 blood run integration.starter.main --dev --frozen
 ```
 
-The [upgrade test](tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar`, SQLite and network access for the initial download. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+The [upgrade test](tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar` and SQLite. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+
+Stay online for this test. It uses a separate package cache to fetch alpha.42 and, in published mode, the beta. It runs the rollback offline.
 
 ```sh
 unset BLOOD_OFFLINE

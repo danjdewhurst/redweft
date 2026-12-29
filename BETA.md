@@ -39,7 +39,7 @@ The tagged workspace passed all 485 tests per profile, six CLI suites and the tr
 
 ### Replay the public upgrade
 
-Use the [quick start prerequisites](README.md#quick-start), `tar`, SQLite and a network connection for the initial fetch. Start in an empty directory.
+Use the [quick start prerequisites](README.md#quick-start), `tar` and SQLite. Start in an empty directory. Stay online for the upgrade test. It fetches alpha.42 and beta.1 into a separate cache, then runs the rollback offline.
 
 ```sh
 git clone --depth 1 --branch v0.1.0-beta.1 https://github.com/danjdewhurst/redweft.git
