@@ -1,7 +1,19 @@
 namespace greet
 
 test "run the registered greetings" {
-    checks().assert_verified()
+    let cli = checks()
+    cli.assert_route_checks(["greetings.icon"])
+    cli.assert_verified()
+}
+
+test "the plain text link declares how to read accented names" {
+    let name = "Zoë + 李"
+    let card = request(.Get, Greetings.Http.Url {}.card(.Some(name.clone())))
+    let html = std.text.from_utf8_slice(card.body.as_bytes())?
+    let reply = request(.Get, redweft.read_local_link(html, "plain")?)
+    assert reply.status == 200
+    assert reply.content_type == "text/plain; charset=utf-8"
+    assert std.text.from_utf8_slice(reply.body.as_bytes())? == "Hello, $name!"
 }
 
 test "greet by name" {

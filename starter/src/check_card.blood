@@ -50,9 +50,9 @@ priv fn blank_input(reply: http.Response) -> bool {
     form.value.is_empty()
 }
 
-priv fn submit(reply: http.Response) -> Option<str> {
-    let form = card_form(reply) ?? return .None
-    .Some(form.target(SUBMITTED_NAME) ?? return .None)
+priv fn plain_greeting(reply: http.Response) -> bool {
+    let text = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    reply.content_type == "text/plain; charset=utf-8" && text == "Hello, $SUBMITTED_NAME!"
 }
 
 priv fn matches_submission(page: str, form: redweft.GetForm) -> bool {
@@ -78,7 +78,8 @@ pub fn scenario() -> redweft.Scenario {
         expectations: [redweft.Expectation { name: "blank-input", check: blank_input }],
     }
     let send = redweft.ScenarioStep {
-        name: "submit", operation: "greetings.card", target_from: .Some(submit),
+        name: "submit", operation: "greetings.card",
+        get_form: .Some(redweft.GetFormInput { input_id: "name", input_type: .Some("text"), value: SUBMITTED_NAME }),
         expectations: [redweft.Expectation { name: "greeting-and-value", check: submitted_card }],
     }
     redweft.Scenario {
@@ -87,6 +88,10 @@ pub fn scenario() -> redweft.Scenario {
             open.clone(), send.clone(),
             redweft.ScenarioStep { name: "recover", target: stale_target(key), expected_status: .Some(400), ..open },
             redweft.ScenarioStep { name: "retry", ..send },
+            redweft.ScenarioStep {
+                name: "plain", operation: "greetings.hello", follow_link: .Some("plain"),
+                expectations: [redweft.Expectation { name: "plain-greeting", check: plain_greeting }],
+            },
         ],
     }
 }
