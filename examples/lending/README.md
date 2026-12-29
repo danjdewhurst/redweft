@@ -18,7 +18,20 @@ blood build lending.main --dev --frozen -o ./build/lending
 
 Look for `Camp lamp` in the JSON body. Omit `available` to include the desk lamp. The search trims spaces and ignores ASCII case. A repeated key, unknown key or invalid boolean gives HTTP 400.
 
-The four examples check the two lamps, the loan filter, the page and the icon. No listener or model is required.
+The four examples check the two lamps, the loan filter, the page and the icon. The final three steps check a search from the form through to the API. No listener or model is required.
+
+## Follow a search offline
+
+```sh
+./build/lending verify --scenario search-on-loan
+./build/lending scenario search-on-loan --step json --json
+```
+
+The [scenario](src/scenarios.blood) opens **On loan**, enters `lamp` and follows **View JSON**. The shelf must show one card. The JSON body must contain just the camp lamp with `available` set to `false`.
+
+If the form loses the hidden filter, a direct API request can still pass. Replay the page that supplied the controls with `./build/lending scenario search-on-loan --step shelf`. Check that the hidden input is inside the form. Use `--step search` to inspect the result and its JSON link.
+
+The [test helper](src/submission.blood) reads the quoted attributes in this shelf’s single GET form and local JSON link. It keeps the field order, including repeated keys. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
 
 ## Browse the shelf
 
@@ -49,4 +62,4 @@ blood build integration.cli.main --dev --frozen -o ./build/cli-tests
 ./build/cli-tests lending
 ```
 
-[The test](../../tests/src/cli/lending.blood) changes the external name of `term` from `q` to `search` in a temporary copy. It rebuilds the CLI and agent. The form, JSON link and tool schema must use the new key. An old URL returns HTTP 400. An old tool call returns JSON-RPC error `-32602`. The updated request and tool call still find the same lamp.
+[The test](../../tests/src/cli/lending.blood) changes the external name of `term` from `q` to `search` in a temporary copy. It rebuilds the CLI and agent. The form, JSON link and tool schema must use the new key. An old URL returns HTTP 400. An old tool call returns JSON-RPC error `-32602`. The updated request and tool call still find the same lamp. The test then moves the hidden input outside the form. The direct shelf example still passes. The scenario fails and suggests how to replay the broken page.

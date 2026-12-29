@@ -37,6 +37,7 @@ priv fn app() -> redweft.Cli {
     let lamps = ProductFilter { term: .Some("lamp"), available: .None }
     redweft.Cli {
         api: products(), fixture: .Some(request), response_catalog: .Some(descriptions),
+        scenarios: [search_on_loan()],
         examples: [
             redweft.Example {
                 name: "lamps", operation: "products.list", target: url.list(lamps),

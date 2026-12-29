@@ -1,0 +1,94 @@
+namespace lending
+
+priv fn shelf_fragment(body: str) -> http.Response {
+    http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(body.clone()) }
+}
+
+priv const SEARCH: str = "<input id='term' type='search' name='find'>"
+priv const SUBMIT: str = "<button type='submit'>Search</button>"
+
+test "submission follows the rendered on loan shelf through to its JSON" {
+    let start = Products.Http.Url {}.page(ProductFilter { term: .None, available: .Some(false) })
+    let target = submitted_search(request(.Get, start), "lamp") ?? ""
+    let page = request(.Get, target)
+    let body = std.text.from_utf8_slice(page.body.as_bytes())?
+    assert body.contains("Camp lamp") && !body.contains("Desk lamp")
+    let link = rendered_list(page) ?? ""
+    assert list_at(link)? == [Product { name: "Camp lamp", available: false }]
+}
+
+test "the all items form omits stock and keeps a typed search through the HTML link" {
+    let start = Products.Http.Url {}.page(ProductFilter { term: .None, available: .None })
+    let form = request(.Get, start)
+    for term in ["lamp", "A + é & \"", ""] {
+        let target = submitted_search(form, term) ?? ""
+        let result = request(.Get, target)
+        let link = rendered_list(result) ?? ""
+        for url in [target, link.clone()] {
+            let fields = url.split("?")
+            assert fields.len() == 2
+            let filter = http.parse_query<ProductFilter>(fields[1])?
+            assert filter.term == .Some(term.clone()) && filter.available is .None
+        }
+        if term == "lamp" { assert both_lamps(request(.Get, link)) }
+    }
+}
+
+test "submission uses the decoded action and controls in order including repeated keys" {
+    let page = shelf_fragment("""
+    <form action="/new&amp;path" method="GET">
+      <input type="hidden" name="stock" value="a&amp;b">
+      <input name="find&#43;it" type="search" id="term" value="old">
+      <input name="stock" type="hidden" value="&quot;&gt;">
+      <button type="submit">Search</button>
+    </form>
+    """)
+    let target = submitted_search(page, "A + é &") ?? ""
+    assert target == "/new&path?stock=a%26b&find%2Bit=A+%2B+%C3%A9+%26&stock=%22%3E"
+    assert submitted_search(shelf_fragment("<form action='/' method='get'>$SEARCH$SUBMIT</form>"), "") == .Some("/?find=")
+}
+
+test "submission rejects missing ambiguous disabled and displaced controls" {
+    let start = "<form method='get' action='/find'>"
+    let form = "$start$SEARCH$SUBMIT</form>"
+    for page in [
+        "", "$form$form", "$start$SUBMIT</form>", "$start$SEARCH</form>", "$start$SEARCH$SUBMIT",
+        "$start$SEARCH$SEARCH$SUBMIT</form>", "$start$SEARCH$SUBMIT$SUBMIT</form>",
+        "$SEARCH$start$SUBMIT</form>", "$form<input type='hidden' name='stock' value='1'>",
+        "$form<input form='other' name='find'>", "<fieldset disabled>$form</fieldset>",
+        "<template>$form</template>", "<!-- $form -->", "<base href='https://example.test'>$form",
+        form.replace("method='get'", "method='post'"), form.replace("action=", "data-action="),
+        form.replace("name='find'", "data-name='find'"), form.replace("name='find'", "name=''"),
+        form.replace("name='find'", "name='a' NAME='b'"), form.replace("type='search'", "type='text'"),
+        form.replace("id='term'", "id='other'"), form.replace("id='term'", "id='term' readonly"),
+        form.replace("id='term'", "id='term' disabled='false'"), form.replace("id='term'", "id='term' form='elsewhere'"),
+        form.replace("type='submit'", "type='submit' formaction='/elsewhere'"),
+        form.replace("type='submit'", "type='submit' disabled"),
+        "$start$SEARCH<input type='hidden' name='stock' value='1' disabled='disabled'>$SUBMIT</form>",
+        "$start$SEARCH<input type='hidden' name='stock'>$SUBMIT</form>",
+        "$start$SEARCH<select name='other'></select>$SUBMIT</form>",
+    ] {
+        assert submitted_search(shelf_fragment(page), "lamp") is .None
+    }
+}
+
+test "submission follows one local JSON anchor with a decoded query" {
+    let link = "<a class='other json' href='/new?name=a%26b&amp;free=false'>View JSON</a>"
+    assert rendered_list(shelf_fragment("<a href='/'>Home</a>$link")) == .Some("/new?name=a%26b&free=false")
+    for page in ["", "$link$link", "<a class='json'>View JSON</a>", link.replace("href=", "data-href="),
+        link.replace("href=", "href='/first' HREF="), link.replace("other json", "not-json"),
+        link.replace("</a>", ""), "<a href='/'>$link</a>", "<script>$link</script>"] {
+        assert rendered_list(shelf_fragment(page)) is .None
+    }
+}
+
+test "submission rejects unsupported destinations" {
+    for target in ["", "relative", "https://example.test", "//example.test", "/&#47;example.test",
+        "/\\example.test", "/bad#part", "/bad path", "/bad%XY", "/&#10;test"] {
+        let page = shelf_fragment("<form action='$target' method='get'>$SEARCH$SUBMIT</form><a class='json' href='$target'>View JSON</a>")
+        assert submitted_search(page, "lamp") is .None
+        assert rendered_list(page) is .None
+    }
+    let query = shelf_fragment("<form action='/find?old=1' method='get'>$SEARCH$SUBMIT</form>")
+    assert submitted_search(query, "lamp") is .None
+}
