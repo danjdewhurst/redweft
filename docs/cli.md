@@ -701,7 +701,7 @@ These calls return data. The scenario sends each request through `http.call`. If
 
 Use synthetic HTML from a template with quoted attribute values. Give one form an explicit GET method, a local action without a query, one named text or search input and a single `<button type="submit">`. The input can omit `type` and can be `required`. Give hidden inputs a name and value. A matching link needs just `class` and `href`. Use root-relative paths without fragments or dot segments.
 
-The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_link`. An empty required value, a line break or an oversized target gives `invalid_form_value`. Use a browser for scripts, other control types and keyboard interaction.
+The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_link`. An empty required value, a line break or an oversized target gives `invalid_form_value`. Keep controls and links outside SVG and MathML. Use a browser for scripts, other control types and keyboard interaction.
 
 ### Use the preceding response
 

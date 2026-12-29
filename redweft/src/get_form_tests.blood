@@ -90,3 +90,18 @@ test "rendered destinations retain hidden fields around the editable field" {
     let .Err(err) = try form.target("private-\x00data") else { fail std.NotFound {} }
     assert err.code == "invalid_form_value" && !err.message.contains("private-")
 }
+
+test "rendered helpers reject controls and links in raw text and foreign content" {
+    let field = r#"<input id="name" name="name">"#
+    let hidden = r#"<input type="hidden" name="stock" value="1"/>"#
+    let link = r#"<a class="json" href="/items">Open</a>"#
+    for tag in ["noembed", "noframes", "svg", "math"] {
+        let controls = "<$tag>$hidden</$tag>$field"
+        assert (try read_get_form(greeting_form(controls), "name")).is_err()
+        assert (try read_local_link("<$tag>$link</$tag>", "json")).is_err()
+    }
+    let icon = r#"<svg aria-hidden="true"><path d="M0 0L1 1"/></svg>"#
+    let form = read_get_form(greeting_form("$icon$field"), "name")?
+    assert form.target("lamp")? == "/?name=lamp"
+    assert read_local_link(link.replace("Open", "Open $icon"), "json")? == "/items"
+}

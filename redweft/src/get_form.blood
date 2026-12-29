@@ -50,6 +50,7 @@ priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
     if page.contains("\x00") { return .None }
     let tags: Vec<RenderedTag> = []
     let raw = ""
+    let foreign_end = ""
     let relevant: Vec<str> = ["form", "/form", "input", "button", "/button", "a", "/a"]
     let pieces = page.split("<")
     for index in 1..pieces.len() {
@@ -65,17 +66,25 @@ priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
         let tag = rendered_tag(element) ?? return .None
         if tag.name == "style" || tag.name == "title" { raw = "/${tag.name}" }
         for unsupported in ["base", "script", "template", "noscript", "textarea", "select", "fieldset",
-            "datalist", "object", "iframe", "plaintext", "xmp"] {
+            "datalist", "object", "iframe", "plaintext", "xmp", "noembed", "noframes", "frameset"] {
             if tag.name == unsupported { return .None }
         }
         if tag.name.is_empty() || tag.name.starts_with("!") || tag.attrs.contains("form") ||
             tag.attrs.contains("inert") || (tag.name.starts_with("/") && !tag.attrs.is_empty()) ||
             (!field.is_empty() && tag.name != "input" && (tag.attrs.get("id") ?? "") == field) { return .None }
-        if relevant.contains(tag.name) {
+        // Allow decorative graphics, but don't treat foreign elements as HTML controls.
+        if tag.name == "svg" || tag.name == "math" {
+            if !foreign_end.is_empty() { return .None }
+            if !element.ends_with("/") { foreign_end = "/${tag.name}" }
+        } else if tag.name == "/svg" || tag.name == "/math" {
+            if foreign_end != tag.name { return .None }
+            foreign_end = ""
+        } else if relevant.contains(tag.name) {
+            if !foreign_end.is_empty() { return .None }
             tags.push(move tag)
         }
     }
-    if !raw.is_empty() { return .None }
+    if !raw.is_empty() || !foreign_end.is_empty() { return .None }
     .Some(move tags)
 }
 
