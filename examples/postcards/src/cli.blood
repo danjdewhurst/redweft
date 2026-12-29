@@ -12,14 +12,14 @@ priv fn request(method: http.Method, target: str) -> http.Response {
 }
 
 priv fn compose_form(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     let name = api().form_name("postcards.preview", "recipient_name") ?? return false
     let target = Postcards.Http.Url {}.preview()
     page.contains("action=\"$target\"") && page.contains("name=\"$name\"")
 }
 
 priv fn both_messages(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     page.contains("Enter a recipient.") && page.contains("Write a message.")
 }
 
@@ -29,12 +29,12 @@ priv fn run_draft(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 
 priv fn needs_recipient(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     page.contains("Enter a recipient.") && !page.contains("Write a message.")
 }
 
 priv fn corrected_card(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     page.contains("<figcaption>Your preview</figcaption>") && page.contains("<p>Dear Ada &amp; Lin,</p>") &&
         page.contains("<p>A walk + café\r\n\r\nWeather &amp; waves</p>")
 }
@@ -95,6 +95,15 @@ priv fn app() -> redweft.Cli {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } { app().run_in_project()? }
+}
+
+test "the recipient error must be an HTML page even when its messages match" {
+    let draft = Draft { recipient_name: "", message: "Wish you were here." }
+    let .Err(issues) = validate(draft) else { fail std.NotFound {} }
+    let response = page(draft, issues, false)?
+    assert response.status == 400 && needs_recipient(response)
+    response.content_type = "text/plain"
+    assert !needs_recipient(response)
 }
 
 test "the postcard checks exercise every route with a response expectation" {

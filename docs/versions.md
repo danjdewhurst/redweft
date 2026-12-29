@@ -66,6 +66,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
 | [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 |
 | [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 |
+| [Check the media type and read an HTML response](cli.md#check-an-html-response) with `html_body` | alpha.40 (development) |
 
 ## Upgrade a standalone application
 

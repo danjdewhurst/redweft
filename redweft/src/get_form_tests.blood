@@ -1,5 +1,26 @@
 namespace redweft
 
+test "HTML checks read markup on success and error pages" {
+    let page = "<p>Zoë &amp; Ada</p>"
+    let reply = http.Response { status: 400, content_type: "text/html", headers: "", body: .Text(page.clone()) }
+    assert html_body(reply) == .Some(page.clone())
+    for mime in ["Text/HTML; charset=UTF-8", " text/html ; CHARSET=\"utf-8\" "] {
+        let bytes = http.Response {
+            status: 200, content_type: mime.clone(), headers: "", body: .Bytes(std.bytes.of_str(page)),
+        }
+        assert html_body(bytes) == .Some(page.clone())
+    }
+}
+
+test "HTML checks reject the wrong media type, unsupported parameters and invalid bytes" {
+    let reply = http.Response { status: 200, content_type: "text/html", headers: "", body: .Text("<p>Hello</p>") }
+    for mime in ["", "text/plain", "text/htmlx", "application/xhtml+xml", "text/html;",
+        "text/html; charset=windows-1252", "text/html; format=flowed", "text/html; charset=utf-8; charset=utf-8"] {
+        assert html_body(http.Response { content_type: mime.clone(), ..reply.clone() }) is .None
+    }
+    assert html_body(http.Response { body: .Bytes([255]), ..reply }) is .None
+}
+
 priv fn greeting_form(field: str) -> str {
     let label = r#"<label for="name">Your name</label>"#
     let button = r#"<button type="submit">Say hello <span aria-hidden="true">→</span></button>"#
