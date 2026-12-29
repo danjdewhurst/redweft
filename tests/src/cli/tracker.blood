@@ -1441,7 +1441,6 @@ priv fn tracker_edits(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     board_edit_follows_its_own_form_names_and_urls(root)?
-    body_rename_updates_inspection_example_schema_calls_and_errors(root)?
     close_form_requires_an_enabled_button(root)?
     close_form_detects_a_missing_write_despite_the_redirect(root)?
     board_link_keeps_the_filter(root)?
@@ -1457,10 +1456,16 @@ priv fn tracker_edits(root: str)
     example_target_must_match_its_operation_after_a_rebuild(root)?
     example_uses_the_moved_route(root)?
     locate_check_rejects_the_wrong_open_issue(root)?
-    moved_edit_and_renamed_title_follow_the_same_declaration(root)?
     moved_form_and_renamed_key_update_html_and_submission(root)?
+    record_derivation_rejects_unsupported_fields(root)?
+    json_body_derivation_refuses_unrepresentable_records(root)?
+    unknown_scenario_operation_suggests_routes_after_a_rebuild(root)?
+    verify_rejects_only_the_first_match(root)?
+    verify_rejects_wrong_closed_issues_at_expected_status(root)?
 }
 
+// Keep all four agent builds in one workspace so that the first build
+// can warm the compiler cache for the remaining three.
 priv fn tracker(root: str, include_edits: bool = true)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1468,10 +1473,10 @@ priv fn tracker(root: str, include_edits: bool = true)
     alias_is_visible_locally_and_clients_use_only_the_wire_name(root)?
     if include_edits { tracker_edits(root)? }
     body_input_refuses_a_terminal_and_reports_io_failures(root)?
+    body_rename_updates_inspection_example_schema_calls_and_errors(root)?
     close_form_replays_filtered_boards(root)?
     errors(root)?
     fixture_writes_do_not_persist(root)?
-    record_derivation_rejects_unsupported_fields(root)?
     query_key_follows_the_renamed_record_member(root)?
     let guide = integration.guide.query_tool_source() ??
         fail integration.Failure { message: "Check the product filter examples in docs/cli.md and docs/actions.md." }
@@ -1483,12 +1488,12 @@ priv fn tracker(root: str, include_edits: bool = true)
     inspect(root)?
     inspect_response(root)?
     inspection_reports_the_body_limit(root)?
-    json_body_derivation_refuses_unrepresentable_records(root)?
     locate_keeps_compiler_failures_local(root)?
     locate_names_a_scenario_once_for_two_matching_steps(root)?
     locate_returns_the_declared_get_and_replayable_check(root)?
     locate_validates_the_request_before_lookup(root)?
     match_returns_only_declaration_data(root)?
+    moved_edit_and_renamed_title_follow_the_same_declaration(root)?
     named_examples_run_with_fresh_state(root)?
     only_valid_body_commands_read_stdin(root)?
     operation_selection_follows_inspection(root)?
@@ -1502,11 +1507,8 @@ priv fn tracker(root: str, include_edits: bool = true)
     stdin_byte_limit_and_encoding(root)?
     stdin_http_errors_remain_replies(root)?
     stdin_writes_use_fresh_editor_fixtures(root)?
-    unknown_scenario_operation_suggests_routes_after_a_rebuild(root)?
     verify_all_and_named(root)?
     verify_all_by_handler(root)?
     verify_all_checks_examples_then_each_scenario(root)?
     verify_all_selects_whole_scenarios_by_operation(root)?
-    verify_rejects_only_the_first_match(root)?
-    verify_rejects_wrong_closed_issues_at_expected_status(root)?
 }
