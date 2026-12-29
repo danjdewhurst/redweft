@@ -58,6 +58,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Build a JSON or form body from the previous reply](cli.md#build-the-next-request-body), [share a query filter across routes](cli.md#share-a-filter-between-two-routes) and [save a greeting card](../starter/README.md#export-a-card) | alpha.32 |
 | [Publish a query record and decode it in MCP](actions.md#publish-a-query-record), [try the equipment library](../examples/lending/README.md) and [download the starter](../starter/README.md#make-a-copy) | alpha.33 |
 | [Submit a rendered GET form](cli.md#submit-a-rendered-get-form), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
+| [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
 
 ## Upgrade a standalone application
 
@@ -116,6 +117,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | A mounted route has no input fields or response schema | With alpha.30 or later, put the child’s records on its [binding](cli.md#inspect-a-mounted-body). Use the service’s original IDs in those records and the scoped IDs in grants. Check the [notebook example](cli.md#try-the-notebook). |
 | A scenario reports `unresolved_target` or `unexpected_target` | Follow [the suggested command](cli.md#follow-a-command-error) to check the previous reply or the declared route. The failing step did not run. Earlier steps may have written to the fixture. |
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
+| Blood cannot find `redweft.PostForm` or `redweft.see_other_target` | Upgrade to alpha.35 or later. Rebuild the CLI. Use [`post_form`](cli.md#submit-a-rendered-post-form) on the POST step and [`target_from`](cli.md#follow-a-303-redirect) on the next GET. |
 | A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the preceding step. Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
 | `inspect` shows a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
 | A grant for a query record returns `unsupported_input` | Use alpha.33 or later. Check that the public GET takes only that record. [Derive `QueryRecords`](actions.md#publish-a-query-record) on the service and rebuild. |
@@ -149,4 +151,6 @@ The [standalone starter](../starter/README.md#make-a-copy) and installation guid
 
 The [starter](../starter/README.md#run-the-app) and [installation guide](start.md) in alpha.34 pin Redweft to alpha.33. For `read_get_form`, `read_local_link`, `expect_json` or `plan.unavailable()`, upgrade the package to alpha.34 or later and rebuild.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.34 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.35](../starter/README.md#submit-the-rendered-form-offline) and installation guide pin Redweft to alpha.34. Run `./build/greet verify --scenario card-form` in this starter to check both the original form and a stale link’s recovery form. Upgrading a dependency leaves an older starter’s own examples and scenarios unchanged.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.35 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
