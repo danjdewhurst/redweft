@@ -73,6 +73,39 @@ test "the rendered title form updates only the chosen issue and keeps the open f
     }
 }
 
+test "the editor returns to the saved row on the open board" {
+    let cli = redweft.Cli { api: api(), scenarios: [edit_form()] }
+    let replay = cli.execute(["scenario", "edit-form", "--step", "board", "--json"])
+    assert replay.exit == 0 && replay.stderr.is_empty()
+    let page = std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() ?? ""
+    assert page.contains("<h2>Review A &amp; B + café</h2>")
+    assert page.contains("id=\"issue-1\"") && !page.contains("id=\"issue-2\"")
+}
+
+test "both board reads use the Location query even when it differs from the initial filter" {
+    let target = Issues.Http.Url {}.board(.Some("closed"), .Some("2"))
+    let redirect = http.Response.status(303).with_header("Location", "$target#issue-2")
+    for scenario in [edit_form(), close_form()] {
+        let step = scenario.steps[2]
+        assert step.operation == "issues.board" && step.target.is_empty()
+        let .Some(resolve) = step.target_from else { fail std.NotFound {} }
+        assert resolve(redirect) == .Some(target.clone())
+        assert resolve(redirect.clone().with_added_header("Location", "/")) is .None
+    }
+}
+
+test "the board check rejects a stale title, a missing filter or the wrong row" {
+    let url = Issues.Http.Url {}
+    let target = url.board(.Some("open"), .Some("1"))
+    let rows = fixtures()
+    assert !saved_title_on_board(query(rows, target))
+    rows[0].title = FORM_TITLE
+    assert saved_title_on_board(query(rows, target))
+    assert !saved_title_on_board(query(rows, url.board(.None, .Some("1"))))
+    rows[0].id = 42
+    assert !saved_title_on_board(query(rows, url.board(.Some("open"), .Some("42"))))
+}
+
 test "close form checks the active filter and exact redirect on every run" {
     let cli = redweft.Cli { api: api(), scenarios: [close_form()] }
     for _attempt in 0..2 {

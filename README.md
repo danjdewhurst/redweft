@@ -40,7 +40,7 @@ Now run `./build/redweft scenario close-retry --step retry`. This [replays both 
 To test an edit, choose the path you want to check.
 
 - `./build/redweft verify --scenario create-edit` [follows a new issue’s ID](docs/cli.md#use-the-preceding-response) through a JSON edit, the HTML editor and the final list.
-- `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and checks the redirect and both saved issues.
+- `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and [follows the redirect](docs/cli.md#follow-a-303-redirect) to check the board and both saved issues.
 
 Run `./build/redweft verify --all` to [check seven examples and six scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 

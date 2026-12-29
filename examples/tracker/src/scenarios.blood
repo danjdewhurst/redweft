@@ -125,10 +125,21 @@ priv fn returned_to_edited_issue(reply: http.Response) -> bool {
     reply.header("Location") == .Some("$board#issue-1")
 }
 
+priv const FORM_TITLE: str = "Review A & B + café"
+
+priv fn saved_title_on_board(reply: http.Response) -> bool {
+    let page = filtered_board(reply, "open") ?? return false
+    let rows = page.split("<li ")
+    if rows.len() != 2 { return false }
+    let row = rows[1].split("</li>")[0]
+    row.starts_with("id=\"issue-1\"") && row.contains("<h2>${html.escape_text(FORM_TITLE)}</h2>") &&
+        row.contains(" Open</p>")
+}
+
 priv fn edit_form() -> redweft.Scenario {
     let url = Issues.Http.Url {}
     let expected = fixtures()
-    expected[0].title = "Review A & B + café"
+    expected[0].title = FORM_TITLE
     redweft.Scenario {
         name: "edit-form", fixture: run_scenario,
         steps: [
@@ -137,8 +148,12 @@ priv fn edit_form() -> redweft.Scenario {
             },
             redweft.ScenarioStep {
                 name: "save", operation: "issues.rename",
-                post_form: .Some(redweft.PostForm { input_id: "issue-title", value: expected[0].title.clone() }),
+                post_form: .Some(redweft.PostForm { input_id: "issue-title", value: FORM_TITLE }),
                 expectations: [redweft.Expectation { name: "back-to-open-issue", check: returned_to_edited_issue }],
+            },
+            redweft.ScenarioStep {
+                name: "board", operation: "issues.board", target_from: .Some(redweft.see_other_target),
+                expectations: [redweft.Expectation { name: "saved-title-on-board", check: saved_title_on_board }],
             },
             redweft.ScenarioStep {
                 name: "read", operation: "issues.list", target: url.list(.None),
@@ -204,7 +219,7 @@ priv fn close_form() -> redweft.Scenario {
                 expectations: [redweft.Expectation { name: "redirect-to-open", check: redirected_to_open }],
             },
             redweft.ScenarioStep {
-                name: "read-open", operation: "issues.board", target: url.board(.Some("open"), .None),
+                name: "read-open", operation: "issues.board", target_from: .Some(redweft.see_other_target),
                 expectations: [redweft.Expectation { name: "empty-open-board", check: empty_open_board }],
             },
             redweft.ScenarioStep {

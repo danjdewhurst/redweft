@@ -124,6 +124,6 @@ After the [quick start](../README.md#quick-start), run `./build/redweft verify -
 
 Run `./build/redweft verify --scenario create-edit` to [edit a newly created issue](cli.md#use-the-preceding-response). The scenario takes the ID from each receipt, reopens the form and checks the saved title and both original issues.
 
-To [submit the rendered editor](cli.md#submit-a-rendered-post-form), run `./build/redweft verify --scenario edit-form`. The save must return to issue 1 under **Open**. Use `./build/redweft scenario edit-form --step read --json` to see the new title and the unchanged second issue.
+To [submit the rendered editor](cli.md#submit-a-rendered-post-form), run `./build/redweft verify --scenario edit-form`. The save must return to issue 1 under **Open**. Use `./build/redweft scenario edit-form --step board --json` to [inspect the page after the redirect](cli.md#follow-a-303-redirect). Use `./build/redweft scenario edit-form --step read --json` to see the new title and the unchanged second issue.
 
 Run `blood run integration.tracker.main --dev --frozen -- ./build/tracker` to check the actual server. The [tests](../tests/src/tracker_main.blood) race two writers, drop a reply, restart after a write and check the rows with the SQLite CLI. The [Blood tests](../examples/tracker/src/sqlite_tests.blood) simulate a full disk during commit and power loss during migration, creation, editing and closing. They check the resulting rows after reopening the store and retrying.
