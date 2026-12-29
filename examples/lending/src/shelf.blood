@@ -1,0 +1,29 @@
+namespace lending
+
+priv fn shelf(filter: ProductFilter, rows: Vec<Product>) -> http.Response fails { redweft.Diagnostic } {
+    let key = products().query_member_name("products.page", "filter", "term")?
+    let url = Products.Http.Url {}.list(filter)
+    let term = filter.term ?? ""
+    let names: Vec<html.Html> = []
+    for row in rows {
+        names.push(html"""
+        <li>${row.name}</li>
+        """)
+    }
+    let page = html"""
+    <!doctype html>
+    <html lang="en">
+    <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Common Shelf</title></head>
+    <body><main>
+    <h1>Common Shelf</h1>
+    <form method="get" action="/">
+        <label>Find equipment <input type="search" name="$key" value="$term"></label>
+        <button type="submit">Search</button>
+    </form>
+    <ul>$names</ul>
+    <a href="$url">View JSON</a>
+    </main></body>
+    </html>
+    """
+    http.Response.html(200, move page)
+}

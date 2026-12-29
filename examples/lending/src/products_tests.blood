@@ -1,0 +1,40 @@
+namespace lending
+
+priv fn list_at(target: str) -> Vec<Product> fails { std.json.Bad } {
+    let reply = request(.Get, target)
+    assert reply.status == 200
+    std.json.decode_bytes<Vec<Product>>(reply.body.as_bytes())?
+}
+
+test "combine a case-insensitive name and stock state in the same typed request" {
+    let urls = Products.Http.Url {}
+    let all = ProductFilter { term: .None, available: .None }
+    assert list_at(urls.list(all))?.len() == 6
+    let lamps = ProductFilter { term: .Some(" LaMP "), available: .None }
+    let desk = Product { name: "Desk lamp", available: true }
+    let camp = Product { name: "Camp lamp", available: false }
+    assert list_at(urls.list(lamps))? == [desk.clone(), camp.clone()]
+    assert list_at(urls.list(ProductFilter { available: .Some(true), ..lamps.clone() }))? == [desk]
+    assert list_at(urls.list(ProductFilter { available: .Some(false), ..lamps.clone() }))? == [camp]
+    assert list_at(urls.list(ProductFilter { term: .Some("A+B"), ..all }))?.is_empty()
+}
+
+test "unknown, repeated and invalid catalog filters fail on both routes" {
+    let key = products().query_member_name("products.list", "filter", "term")?
+    let availability = products().query_member_name("products.list", "filter", "available")?
+    for path in ["/", "/api/products"] {
+        for query in ["term=lamp", "$key=lamp&$key=radio", "$availability=unknown", "$availability=true&$availability=false"] {
+            assert request(.Get, "$path?$query").status == 400
+        }
+    }
+}
+
+test "catalog clients can discover only the JSON list" {
+    let public_api = visible()?
+    assert public_api.actions.len() == 1
+    assert public_api.actions[0].id == "products.list"
+    let spec = public_api.openapi("Shelf", "1")
+    assert spec.get("paths")?.len() == 1
+    assert spec.get("paths")?.get("/api/products")?.get("get")?.get("parameters")?.len() == 2
+    assert (try products().catalog(["products.page"])) is .Err
+}

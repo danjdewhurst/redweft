@@ -1,0 +1,8 @@
+namespace lending.web
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict, redweft.Diagnostic } {
+    let rules = lending.checks()?
+    provide { std.sys.Host, lending.ProductHandlers, lending.Products.Http.App, redweft.CheckedQueries(rules) } {
+        redweft.serve_local()?
+    }
+}
