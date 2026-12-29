@@ -7,8 +7,8 @@ priv fn page(controls: str) -> str {
 test "submit repeated keys in their rendered order" {
     let field = r#"<input name="guest-label" id="name">"#
     let hidden = r#"<input type="hidden" name="guest-label" value="B &amp; C">"#
-    assert read_card(page("$field$hidden"))?.target("A+") == "/?guest-label=A%2B&guest-label=B+%26+C"
-    assert read_card(page("$hidden$field"))?.target("A+") == "/?guest-label=B+%26+C&guest-label=A%2B"
+    assert read_card(page("$field$hidden"))?.target("A+")? == "/?guest-label=A%2B&guest-label=B+%26+C"
+    assert read_card(page("$hidden$field"))?.target("A+")? == "/?guest-label=B+%26+C&guest-label=A%2B"
 }
 
 test "reject disabled, missing, ambiguous and constrained controls" {
@@ -33,14 +33,36 @@ test "the original and recovery forms submit the current query key" {
         let reply = greet.request(.Get, url)
         let form = read_card(std.text.from_utf8_slice(reply.body.as_bytes())?)?
         assert form.key == key && form.value.is_empty()
-        assert form.target("Ada & Lin") == "/?$key=Ada+%26+Lin"
+        assert form.target("Ada & Lin")? == "/?$key=Ada+%26+Lin"
     }
 }
 
 test "a self-closing slash does not hide boolean input attributes" {
     let field = r#"<input id="name" name="guest""#
-    assert read_card(page("$field/>"))?.target("Ada") == "/?guest=Ada"
+    assert read_card(page("$field/>"))?.target("Ada")? == "/?guest=Ada"
     for flag in ["disabled", "readonly"] {
         assert (try read_card(page("$field $flag/>"))).is_err()
     }
+}
+
+test "the card requires the root action and a text input" {
+    let field = r#"<input id="name" name="guest">"#
+    assert (try read_card(page(field).replace("action=\"/\"", "action=\"/other\""))).is_err()
+    assert (try read_card(page(field.replace("<input ", "<input type=\"search\" ")))).is_err()
+}
+
+test "reject ambiguous input IDs and controls outside the supported form" {
+    let field = r#"<input id="name" name="guest">"#
+    for invalid in [
+        page("<span id=\"name\"></span>$field"),
+        page("<noscript>$field</noscript>"),
+        page("$field<input type=\"hidden\" name=\"_charset_\" value=\"ignored\">"),
+        page(field).replace("</button>", ""),
+    ] { assert (try read_card(invalid)).is_err() }
+}
+
+test "only the decoded heading text counts as the greeting" {
+    let title = "<title>Hello, Ada!</title>"
+    assert heading_text(title).is_empty()
+    assert heading_text("$title<h1><span>Hello,</span> A &amp; B!</h1>Other") == "Hello, A & B!"
 }

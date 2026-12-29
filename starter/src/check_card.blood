@@ -1,128 +1,28 @@
 namespace greet.check_card
 
 priv struct Problem { message: str }
-pub struct Form {
-    key: str = "", value: str = "", heading: str = "",
-    fields: Vec<(str, Option<str>)> = [],
-    seen: bool = false, inside: bool = false, submit: bool = false,
-}
 
-// Keep repeated keys and the rendered order, as a browser would.
-pub fn Form.target(form: Form, name: str) -> str {
-    let target = "/?"
-    for (key, value) in form.fields {
-        if target.len() > 2 { target.push("&") }
-        std.url.encode_form(mut target, key)
-        target.push("=")
-        if value is .Some(v) { std.url.encode_form(mut target, v) }
-        else { std.url.encode_form(mut target, name) }
+priv fn read_card(page: str) -> redweft.GetForm fails { Problem } {
+    let form = redweft.read_get_form(page, "name") ?? fail Problem {
+        message: "Expected one editable #name input with a name.",
     }
-    target
+    if form.action != "/" { fail Problem { message: "Expected one GET form with action /." } }
+    if form.input_type != "text" { fail Problem { message: "Expected a text input for #name." } }
+    form
 }
 
-priv fn skip_space(s: str, mut i: u64) {
-    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
-}
-
-priv fn word(s: str, mut i: u64, attribute: bool = false) -> str {
-    let start = i
-    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 61 && (!attribute || s.byte(i) != 47) { i += 1 }
-    s[start..i].clone()
-}
-
-// The starter emits quoted attributes and bare flags. Reject ambiguous
-// controls, including duplicate names that a map would otherwise overwrite.
-priv fn attributes(s: str, mut i: u64) -> Map<str, str> fails { Problem } {
-    let attrs = Map.new<str, str>()
-    skip_space(s, mut i)
-    while i < s.len() {
-        if s.byte(i) == 47 && i + 1 == s.len() { break }
-        let key = std.text.ascii_lower_str(word(s, mut i, true))
-        if key.is_empty() || attrs.contains(key) {
-            fail Problem { message: "Check for malformed or duplicate attributes." }
-        }
-        skip_space(s, mut i)
-        let value = ""
-        if i < s.len() && s.byte(i) == 61 {
-            i += 1
-            skip_space(s, mut i)
-            if i < s.len() && (s.byte(i) == 34 || s.byte(i) == 39) {
-                let quote = s.byte(i)
-                i += 1
-                let start = i
-                while i < s.len() && s.byte(i) != quote { i += 1 }
-                if i == s.len() { fail Problem { message: "Check attribute quoting." } }
-                value = s[start..i].clone()
-                i += 1
-            } else { value = word(s, mut i) }
-        }
-        attrs.insert(move key, html.decode_entities(value))
-        skip_space(s, mut i)
-    }
-    attrs
-}
-
-priv fn control(mut form: Form, tag: str, attrs: Map<str, str>) fails { Problem } {
-    let unsupported: Vec<str> = ["base", "datalist", "fieldset", "select", "textarea", "template", "script"]
-    if unsupported.contains(tag) || attrs.contains("form") {
-        fail Problem { message: "Use the starter's single form with inline text and hidden inputs." }
-    }
-    let kind = attrs.get("type") ?? ""
-    if tag == "form" {
-        if form.seen || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", "get") || (attrs.get("action") ?? "") != "/" {
-            fail Problem { message: "Expected one GET form with action /." }
-        }
-        form.seen = true
-        form.inside = true
-    } else if tag == "button" && form.inside {
-        if form.submit || kind != "submit" || attrs.contains("disabled") || attrs.contains("formaction") ||
-            attrs.contains("formmethod") || attrs.contains("name") {
-            fail Problem { message: "Expected one enabled submit button without overrides." }
-        }
-        form.submit = true
-    } else if tag == "input" {
-        if !form.inside { fail Problem { message: "Place the input inside the card form." } }
-        let key = attrs.get("name") ?? ""
-        let value = attrs.get("value") ?? ""
-        if (attrs.get("id") ?? "") == "name" {
-            if !form.key.is_empty() || key.is_empty() || (!kind.is_empty() && !std.text.eq_ignore_ascii_case(kind, "text")) ||
-                attrs.contains("disabled") || attrs.contains("readonly") {
-                fail Problem { message: "Expected one editable #name input with a name." }
-            }
-            for unsupported in ["dirname", "pattern", "minlength", "maxlength"] {
-                if attrs.contains(unsupported) { fail Problem { message: "Use a browser to check $unsupported." } }
-            }
-            form.key = key.clone()
-            form.value = value
-            form.fields.push((move key, .None))
-        } else if !std.text.eq_ignore_ascii_case(kind, "hidden") {
-            fail Problem { message: "Only the #name text input and hidden fields are supported." }
-        } else if !key.is_empty() && !attrs.contains("disabled") {
-            form.fields.push((move key, .Some(move value)))
-        }
-    }
-}
-
-priv fn read_card(page: str) -> Form fails { Problem } {
-    let form = Form {}
+priv fn heading_text(page: str) -> str {
+    let text = ""
     let heading = false
     for piece in page.split("<") {
-        if piece.is_empty() { continue }
-        let end = piece.find(">") ?? fail Problem { message: "Check the rendered markup." }
-        let element = piece[0..end].clone()
-        let i = 0u64
-        let tag = std.text.ascii_lower_str(word(element, mut i))
-        if tag == "/form" { form.inside = false }
+        let end = piece.find(">") ?? continue
+        let words = std.text.split_whitespace(piece[0..end].clone())
+        if words.is_empty() { continue }
+        let tag = std.text.ascii_lower_str(words[0])
         if tag == "h1" || tag == "/h1" { heading = tag == "h1" }
-        if !tag.starts_with("/") && tag != "!doctype" {
-            control(mut form, tag, attributes(element, mut i)?)?
-        }
-        if heading { form.heading.push(html.decode_entities(piece[end + 1..piece.len()].clone())) }
+        if heading { text.push(html.decode_entities(piece[end + 1..piece.len()].clone())) }
     }
-    if form.inside || form.key.is_empty() || !form.submit {
-        fail Problem { message: "Check the card form, #name input and submit button." }
-    }
-    form
+    text
 }
 
 priv fn cli(command: str, target: str) -> std.json.Value needs { std.sys.Process }
@@ -141,13 +41,13 @@ priv fn cli(command: str, target: str) -> std.json.Value needs { std.sys.Process
     doc.get("result")?
 }
 
-priv fn request(target: str, status: u64) -> Form needs { std.sys.Process }
+priv fn request(target: str, status: u64) -> str needs { std.sys.Process }
     fails { Problem, std.json.Bad, NotFound } {
     let reply = cli("request", target)?
     if reply.get("status")?.encode() != "$status" || !(reply.get("content_type")?.as_str() ?? "").starts_with("text/html") {
         fail Problem { message: "Expected an HTML $status response. Check the submitted fields." }
     }
-    read_card(reply.get("body")?.as_str() ?? "")?
+    reply.get("body")?.as_str() ?? ""
 }
 
 priv fn check() needs { std.sys.Process } fails { Problem, std.json.Bad, NotFound } {
@@ -160,12 +60,15 @@ priv fn check() needs { std.sys.Process } fails { Problem, std.json.Bad, NotFoun
     let key = inputs.at(0)?.get("name")?.as_str() ?? ""
     let stale = if key == "name" { "display-name" } else { "name" }
     let name = "Ada + é & \"Lin\""
-    for form in [request("/", 200)?, request("/?$stale=Old", 400)?] {
+    for page in [request("/", 200)?, request("/?$stale=Old", 400)?] {
+        let form = read_card(page)?
         if form.key != key || !form.value.is_empty() {
             fail Problem { message: "Expected a blank #name input using the current query key." }
         }
-        let card = request(form.target(name), 200)?
-        if card.key != key || card.value != name || card.heading != "Hello, $name!" {
+        let target = form.target(name) ?? fail Problem { message: "Check the submitted fields." }
+        let result = request(target, 200)?
+        let card = read_card(result)?
+        if card.key != key || card.value != name || heading_text(result) != "Hello, $name!" {
             fail Problem { message: "Check the greeting and the value shown after submission." }
         }
     }
