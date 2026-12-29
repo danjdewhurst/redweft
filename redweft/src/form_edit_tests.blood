@@ -1,0 +1,40 @@
+namespace redweft
+
+priv fn draft_form() -> str {
+    r#"<form action="/preview?lang=en&amp;size=3" method="post" novalidate>
+      <input type="hidden" name="tag" value="sun">
+      <textarea id="note" name="body" rows="3" required aria-invalid="false" aria-describedby="error">
+
+North &amp; south + café
+
+&lt;open&gt; &amp;amp; 🌊
+</textarea>
+      <input id="to" name="guest" value="" required>
+      <input type="search" id="place" name="town" value="New &amp; Old">
+      <input type="hidden" name="tag" value="sea">
+      <button type="submit">Preview</button>
+    </form>"#
+}
+
+priv fn keep_draft() -> Vec<FormEdit> {
+    [FormEdit { input_id: "place" }, FormEdit { input_id: "note" }]
+}
+
+test "a POST keeps a rendered draft, decodes it once and encodes controls in page order" {
+    let form = parse_form(draft_form(), "to", "post", keep_draft()) ?? fail std.NotFound {}
+    assert form.action == "/preview?lang=en&size=3"
+    let text = "%0D%0ANorth+%26+south+%2B+caf%C3%A9%0D%0A%0D%0A%3Copen%3E+%26amp%3B+%F0%9F%8C%8A%0D%0A"
+    assert encode_rendered_fields(form.controls, "") == .Some("tag=sun&body=$text&guest=&town=New+%26+Old&tag=sea")
+    assert encode_rendered_fields(form.controls, "Ada & Lin") ==
+        .Some("tag=sun&body=$text&guest=Ada+%26+Lin&town=New+%26+Old&tag=sea")
+}
+
+test "explicit edits can clear a rendered value and submit a new multiline value" {
+    let edits: Vec<FormEdit> = [
+        FormEdit { input_id: "place", value: .Some("") },
+        FormEdit { input_id: "note", value: .Some("\rFirst\r\nSecond\nThird\n") },
+    ]
+    let form = parse_form(draft_form(), "to", "post", edits) ?? fail std.NotFound {}
+    assert encode_rendered_fields(form.controls, "A") ==
+        .Some("tag=sun&body=%0D%0AFirst%0D%0ASecond%0D%0AThird%0D%0A&guest=A&town=&tag=sea")
+}
