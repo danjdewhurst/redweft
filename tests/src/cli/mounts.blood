@@ -89,7 +89,7 @@ priv fn mount_with_captures_cannot_derive_bindings(root: str)
     integration.replace(root, "examples/desk/src/main_tests.blood",
         "    let a = root.issues(issues.show(7u64))",
         "    let a = root.issues(1u64, issues.show(7u64))")?
-    compiler(root, ["--frozen", "check", "--json"], 1, ["[expand] rejected derive_attr: issues: Use a static path on this mount. (Bindings_for_Root)"])?
+    compiler(root, ["--frozen", "check", "--json", "examples/desk/src/main.blood"], 1, ["[expand] rejected derive_attr: issues: Use a static path on this mount. (Bindings_for_Root)"])?
     restore(root, "examples/desk/src/main_tests.blood")?
     restore(root, "examples/desk/src/main.blood")?
 }
@@ -143,7 +143,7 @@ priv fn renamed_mount_requires_its_new_binding_name(root: str)
     integration.replace(root, "examples/desk/src/main.blood",
         "    fn issues(mut r: http.At<Issues.Http.Routes>) -> http.Response {",
         "    fn tickets(mut r: http.At<Issues.Http.Routes>) -> http.Response {")?
-    compiler(root, ["--frozen", "check", "--json"], 1, ["[check] rejected extra_struct_field: issues (desk.api)"])?
+    compiler(root, ["--frozen", "check", "--json", "examples/desk/src/main.blood"], 1, ["[check] rejected extra_struct_field: issues (desk.api)"])?
     check(root, "app", ["routes", "--json"], 0, "@mounts-routes")?
     restore(root, "examples/desk/src/main.blood")?
     integration.replace(root, "examples/desk/src/main.blood",
@@ -201,12 +201,12 @@ priv fn changing_one_static_provider_preserves_both_ids(root: str)
     check_static_mount(root, "history.list", "/shelf/archive/entries", "Now", "bindings.blood", "new")?
 
     integration.replace(root, shelf, "dispatch: Current.Http.handle, scope:", "dispatch: Archive.Http.handle, scope:")?
-    compiler(root, ["--frozen", "check", "--json"], 1,
+    compiler(root, ["--frozen", "check", "--json", shelf.clone()], 1,
         ["[expand] rejected derive_attr: archive: Use desk.Current.Http.handle to dispatch this mount."])?
     integration.replace(root, shelf, "dispatch: Archive.Http.handle, scope:", "dispatch: redirect, scope:")?
     integration.replace(root, shelf, "namespace desk",
         "namespace desk\npriv fn redirect(mut r: http.At<Current.Http.Routes>) -> http.Response {\n    provide { Yesterday } { Current.Http.handle(mut r) }\n}")?
-    compiler(root, ["--frozen", "check", "--json"], 1,
+    compiler(root, ["--frozen", "check", "--json", shelf], 1,
         ["[expand] rejected derive_attr: archive: Use desk.Current.Http.handle to dispatch this mount."])?
     std.sys.Fs.rename("$src/bindings.blood", "$src/bindings_tests.blood")?
     std.sys.Fs.rename("$src/static.blood", "$src/static_tests.blood")?
