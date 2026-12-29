@@ -24,10 +24,11 @@ priv fn locate_follows_a_file_move_without_rebuilding(root: str)
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     std.sys.Fs.rename("$root/examples/desk/src/projects.blood", "$root/examples/desk/src/current_projects.blood")?
     check(root, "app", ["match", "GET", "/api/projects/7", "--json"], 0, "@mounts-match-get-api-projects-7")?
-    check(root, "app", ["locate", "GET", "/api/projects/7", "--json"], 0, "@mounts-locate-get-api-projects-7")?
+    let location = checked_output(root, "app", ["locate", "GET", "/api/projects/7", "--json"], 0, "@mounts-locate-get-api-projects-7")?
     check(root, "app", ["locate", "--operation", "projects.show", "--json"], 0, "@mounts-locate-get-api-projects-7")?
-    check(root, "app", ["verify", "--all", "--operation", "projects.show", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
+    let args = returned_args(location, "verify_args")?
+    check(root, "app", args.clone(), 0, "@mounts-verify-project")?
+    check(root, "app", ["verify", "--all", "--handler", "desk.ProjectsLive", "--json"], 0, "@mounts-verify-project")?
     check(root, "app", ["locate", "GET", "/api/projects/7"], 0, "@mounts-locate-get-api-projects-7-2")?
     check(root, "app", ["match", "GET", "/api/issues/7", "--json"], 0, "@mounts-match-get-api-issues-7")?
     check(root, "app", ["locate", "GET", "/api/issues/7", "--json"], 0, "@mounts-locate-get-api-issues-7")?
@@ -35,7 +36,10 @@ priv fn locate_follows_a_file_move_without_rebuilding(root: str)
     check(root, "app", ["verify", "--all", "--operation", "issues.show", "--json"], 1,
         r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
     check(root, "app", ["locate", "GET", "/api/issues/7"], 0, "@mounts-locate-get-api-issues-7-2")?
+    check(root, "app", ["verify", "--all", "--handler", "desk.IssuesLive", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for an operation on this handler."}}"#)?
     std.sys.Fs.rename("$root/examples/desk/src/current_projects.blood", "$root/examples/desk/src/projects.blood")?
+    check_project_edit(root, args)?
 }
 
 priv fn locate_rejects_a_stale_handler(root: str)
@@ -64,7 +68,7 @@ priv fn match_precedes_typed_argument_extraction(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     check(root, "app", ["examples", "--json"], 0,
-        r#"{"version":1,"result":[]}"#)?
+        r#"{"version":1,"result":[{"name":"project-seven","operation":"projects.show"}]}"#)?
     check(root, "app", ["match", "GET", "/api/projects/not-a-number", "--json"], 0, "@mounts-match-get-api-projects-7")?
     check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
     check(root, "app", ["request", "GET", "/api/projects/not-a-number", "--json"], 0,
@@ -94,7 +98,7 @@ priv fn moving_a_mount_preserves_child_ids_and_handlers(root: str)
     check(root, "app", ["inspect", "issues.show", "--json"], 0, "@mounts-match-get-api-issues-7")?
     check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
     check(root, "app", ["routes", "--json"], 0, "@mounts-routes")?
-    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@mounts-routes")?
+    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@mounts-unchecked")?
     compiler(root, ["--frozen", "show", "desk.IssuesLive"], 0, ["fn show("])?
     check(root, "app", ["match", "GET", "/api/issues/7", "--json"], 0, "@mounts-match-get-api-issues-7")?
     check(root, "app", ["request", "GET", "/api/issues/7", "--json"], 0,
@@ -111,7 +115,7 @@ priv fn moving_a_mount_preserves_child_ids_and_handlers(root: str)
     integration.build(root, "desk.main", "moved")?
     check(root, "moved", ["inspect", "issues.show", "--json"], 0, "@mounts-moved-inspect-issues-show")?
     check(root, "moved", ["routes", "--json"], 0, "@mounts-moved-routes")?
-    check(root, "moved", ["routes", "--unchecked", "--json"], 0, "@mounts-moved-routes")?
+    check(root, "moved", ["routes", "--unchecked", "--json"], 0, "@mounts-moved-unchecked")?
     check(root, "moved", ["match", "GET", "/api/issues/7", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_route","message":"Use the same executable with `routes` to find a declared path.","next_args":["routes","--json"]}}"#)?
     check(root, "moved", ["match", "GET", "/api/tickets/7", "--json"], 0, "@mounts-moved-inspect-issues-show")?
@@ -178,8 +182,14 @@ priv fn changing_one_static_provider_preserves_both_ids(root: str)
     std.sys.Fs.rename("$src/bindings_tests.blood", "$src/bindings.blood")?
     std.sys.Fs.rename("$src/static_tests.blood", "$src/static.blood")?
     integration.replace(root, main, "RootLive, Root.Http.App", "Shelf.Dispatch, Shelf.Http.App")?
-    integration.replace(root, main, "api: api()", "api: Shelf.mounted(Shelf.Http.contract())")?
+    integration.replace(root, main, "checks().run_in_project()?",
+        "redweft.Cli { api: Shelf.mounted(Shelf.Http.contract()), fixture: .Some(request) }.run_in_project()?")?
     integration.build(root, "desk.main", "shelf")?
+    check(root, "shelf", ["examples", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "shelf", ["verify", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example to Cli.examples before running verify."}}"#)?
+    check(root, "shelf", ["verify"], 1, "no_examples  Add a named example to Cli.examples before running verify.\n")?
     check_static_mount(root, "current.list", "/shelf/current/entries", "Now", "bindings.blood", "new")?
     check_static_mount(root, "history.list", "/shelf/archive/entries", "Yesterday", "static.blood", "yesterday")?
 
@@ -202,15 +212,25 @@ priv fn changing_one_static_provider_preserves_both_ids(root: str)
     restore(root, main)?
 }
 
-priv fn verify_requires_examples(root: str)
+priv fn check_project_edit(root: str, args: Vec<str>)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
-    check(root, "app", ["inspect", "projects.show", "--json"], 0, "@mounts-match-get-api-projects-7")?
-    check(root, "app", ["verify", "--all", "--handler", "desk.ProjectsLive", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for an operation on this handler."}}"#)?
-    check(root, "app", ["verify", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example to Cli.examples before running verify."}}"#)?
-    check(root, "app", ["verify"], 1, "no_examples  Add a named example to Cli.examples before running verify.\n")?
+    let handler = "examples/desk/src/projects.blood"
+    integration.replace(root, handler, "project-", "issue-")?
+    integration.build(root, "desk.main", "wrong-project")?
+    let failure = checked_output(root, "wrong-project", args.clone(), 1, "@mounts-wrong-project")?
+    check(root, "wrong-project", returned_args(failure, "next_args")?, 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"issue-7"}}"#)?
+    restore(root, handler)?
+
+    let main = "examples/desk/src/main.blood"
+    integration.replace(root, main, r#"@http.mount(path: "/projects")"#, r#"@http.mount(path: "/plans")"#)?
+    integration.build(root, "desk.main", "plans")?
+    check(root, "plans", ["match", "GET", "/api/projects/7", "--json"], 2,
+        r#"{"version":1,"error":{"code":"unknown_route","message":"Use the same executable with `routes` to find a declared path.","next_args":["routes","--json"]}}"#)?
+    check(root, "plans", ["match", "GET", "/api/plans/7", "--json"], 0, "@mounts-match-plans")?
+    check(root, "plans", args, 0, "@mounts-verify-project")?
+    restore(root, main)?
 }
 
 priv fn mounts(root: str)
@@ -225,5 +245,4 @@ priv fn mounts(root: str)
     mount_with_captures_cannot_derive_bindings(root)?
     moving_a_mount_preserves_child_ids_and_handlers(root)?
     renamed_mount_requires_its_new_binding_name(root)?
-    verify_requires_examples(root)?
 }
