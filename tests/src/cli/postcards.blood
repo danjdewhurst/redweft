@@ -62,6 +62,36 @@ priv fn untrimmed_message(root: str)
     restore(root, file)?
 }
 
+priv fn replay_failed_preview(root: str, binary: str) -> std.json.Value
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let failure = checked_output(root, binary, ["verify", "--scenario", "retry-draft", "--json"], 1,
+        "@postcards-incorrect-preview")?
+    let cmd = integration.server.command("$root/$binary", returned_args(failure, "replay_args")?, root)
+    cmd.env = .Some(environment(root, false))
+    let reply = integration.input(cmd, [])?
+    integration.require(reply.status == (.Code { code: 0 }) && reply.stderr.is_empty(), "Replay postcard correction")?
+    std.json.Value.parse(reply.stdout)?.get("result") ??
+        fail integration.Failure { message: "Missing postcard replay" }
+}
+
+priv fn retry_detects_plain_text_markup(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let page = "examples/postcards/src/page.blood"
+    let render = "http.Response.html(if issues.is_empty() { 200 } else { 400 }, move document)"
+    integration.replace(root, page, render,
+        "let reply = $render\n    if ready { reply.content_type = \"text/plain\" }\n    reply")?
+    integration.build(root, "postcards.main", "plain")?
+    restore(root, page)?
+    let result = replay_failed_preview(root, "plain")?
+    let media = result.get("content_type") ?? fail integration.Failure { message: "Missing preview type" }
+    let card = result.get("body") ?? fail integration.Failure { message: "Missing preview" }
+    let body = card.as_str() ?? fail integration.Failure { message: "Expected preview markup" }
+    integration.require(media.as_str() == .Some("text/plain") &&
+        body.contains("<p>Dear Ada &amp; Lin,</p>"), "Expected the original preview served as text")?
+}
+
 priv fn retry_detects_lost_fields(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
@@ -81,14 +111,7 @@ priv fn retry_detects_lost_fields(root: str)
     integration.replace(root, handler, "page(input, issues, false)",
         r#"page(Draft { message: "Different draft", ..input.clone() }, issues, false)"#)?
     integration.build(root, "postcards.main", "changed")?
-    let changed = checked_output(root, "changed", ["verify", "--scenario", "retry-draft", "--json"], 1,
-        "@postcards-replaced-draft")?
-    let cmd = integration.server.command("$root/changed", returned_args(changed, "replay_args")?, root)
-    cmd.env = .Some(environment(root, false))
-    let reply = integration.input(cmd, [])?
-    integration.require(reply.status == (.Code { code: 0 }) && reply.stderr.is_empty(), "Replay postcard correction")?
-    let result = std.json.Value.parse(reply.stdout)?.get("result") ??
-        fail integration.Failure { message: "Missing postcard replay" }
+    let result = replay_failed_preview(root, "changed")?
     let card = result.get("body") ?? fail integration.Failure { message: "Missing postcard body" }
     let body = card.as_str() ?? fail integration.Failure { message: "Missing postcard HTML" }
     integration.require(body.contains("<p>Dear Ada &amp; Lin,</p>") &&
@@ -103,4 +126,5 @@ priv fn postcards(root: str)
     missing_message_fails_before_validation(root)?
     untrimmed_message(root)?
     retry_detects_lost_fields(root)?
+    retry_detects_plain_text_markup(root)?
 }

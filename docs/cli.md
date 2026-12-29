@@ -483,6 +483,21 @@ A check sees the response. For a write, test the resulting state separately. The
 
 By itself, `verify` runs all examples in declaration order. It stops at the first mismatch and exits 1. Run `./build/redweft example closed-only` to inspect the actual response. Verification reports exclude targets, headers and bodies. To include retry scenarios, [run all checks](#run-all-checks).
 
+### Check an HTML response
+
+A preview served as `text/plain` can contain every expected tag. A browser will show the markup as text. In the alpha.40 development checkout, use `redweft.html_body` before checking what the page says.
+
+The [Postcards scenario](../examples/postcards/README.md#retry-a-draft) expects HTTP 400 when the recipient is missing. It then checks the HTML for the right validation message.
+
+```blood
+priv fn needs_recipient(reply: http.Response) -> bool {
+    let page = redweft.html_body(reply) ?? return false
+    page.contains("Enter a recipient.") && !page.contains("Write a message.")
+}
+```
+
+The helper returns the original UTF-8 text for `text/html` with no parameters or a single `charset=utf-8` parameter. It accepts quoted UTF-8 and ignores case. Other media types, unsupported parameters and invalid UTF-8 return `.None`. Check the status separately with `expected_status`. Use the [form and link readers](#read-the-controls-directly) to check individual controls.
+
 ### Name the check that failed
 
 The [tracker](../examples/tracker/src/main.blood) distinguishes two failures that both return HTTP 200. If the filter includes an open issue, `only-closed-issues` fails. If it returns an empty list, `issue-2-only` fails.

@@ -31,7 +31,7 @@ Keep both keys in the request. An empty string reaches the validator. If you omi
 
 ## Retry a draft
 
-The [offline scenario](src/cli.blood) fills in **Message** and leaves **To** empty. It expects an HTTP 400 page asking for a recipient. It then types `Ada & Lin` into that page. The final check reads the recipient and both paragraphs from **Your preview**.
+The [offline scenario](src/cli.blood) fills in **Message** and leaves **To** empty. It expects an HTTP 400 page asking for a recipient. It then types `Ada & Lin` into that page. The final check reads the recipient and both paragraphs from **Your preview**. In the alpha.40 development checkout, [each page check](../../docs/cli.md#check-an-html-response) also requires HTML. Serving the preview as plain text fails `corrected-card` even when the status and markup are identical.
 
 Run these commands with the CLI built above. The first prints the checks. The other two print the response pages.
 

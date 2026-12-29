@@ -294,6 +294,12 @@ priv fn rendered_html(method: http.Method, response: http.Response) -> Option<st
     // http.call retains a HEAD body to calculate its length. A browser cannot use it.
     let status = response.status
     if method == .Head || status < 200 || status == 204 || status == 205 || (status >= 300 && status < 400) { return .None }
+    html_body(response)
+}
+
+/// Read UTF-8 text/html with no parameters or a single UTF-8 charset.
+/// Check the request method and expected status separately.
+pub fn html_body(response: http.Response) -> Option<str> {
     let parts = response.content_type.split(";")
     if !std.text.eq_ignore_ascii_case(parts[0].trim(), "text/html") || parts.len() > 2 { return .None }
     if parts.len() == 2 {
