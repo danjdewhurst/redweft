@@ -32,7 +32,15 @@ priv fn mounted_examples_follow_route_and_wire_names(root: str)
     check(root, "app", ["inspect", "drafts.edit", "--response", "--json"], 1,
         r#"{"version":1,"error":{"code":"unpublished_action","message":"This catalog does not publish drafts.edit.","next_args":["inspect","drafts.edit","--json"]}}"#)?
     check(root, "app", ["inspect", "drafts.edit", "--json"], 0, "@notes-inspect-drafts-edit")?
-    check(root, "app", ["routes", "--unchecked", "--json"], 0, "@notes-routes-unchecked")?
+    let gap = checked_output(root, "app", ["routes", "--require-checks", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unchecked_operation","message":"Register an example or scenario step for notes.context. Use `routes --unchecked` to list all gaps.","next_args":["routes","--unchecked","--json"],"operation":"notes.context"}}"#)?
+    check(root, "app", returned_args(gap, "next_args")?, 0, "@notes-routes-unchecked")?
+    check(root, "app", ["routes", "--unchecked"], 0,
+        "POST /v1/team/notes/context  notes.context\nPOST /v1/mine/notes/context  drafts.context\n")?
+    check(root, "app", ["routes", "--require-checks", "--exclude", "notes.context", "--exclude", "drafts.context", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["verify", "--all", "--operation", "notes.context", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_checks","message":"Add an example or a scenario step for this operation before running verify --all."}}"#)?
     integration.replace(root, "examples/desk/src/notebook.blood",
         "    @std.Json(rename: \"new-title\")\n    @http.Query(name: \"heading\")",
         "    @std.Json(rename: \"caption\")\n    @http.Query(name: \"subject\")")?
