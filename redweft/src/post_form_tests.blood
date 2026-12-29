@@ -35,6 +35,10 @@ priv layer EditHandlers: Edits {
         let content = match mode {
             "disabled" => page.replace(" required", " required disabled"),
             "other" => page.replace("/moved/1", "/other"),
+            "fields" => page.replace(
+                r#"<input type="hidden" name="ticket" value="private &amp; old+">"#,
+                r#"<textarea id="note" name="ticket" required>private &amp; old+</textarea>"#,
+            ),
             _ => page.clone(),
         }
         let status = if mode == "retry" { 400u16 } else { 200u16 }
