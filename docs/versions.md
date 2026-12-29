@@ -55,6 +55,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Inspect a JSON response](cli.md#inspect-a-json-response), [describe it in OpenAPI](actions.md#describe-a-json-response) and [publish an MCP output schema](actions.md#inputs-and-errors) | alpha.29 |
 | [Bind JSON and form inputs](cli.md#inspect-a-mounted-body) and [choose response schemas per mount](actions.md#choose-a-response-schema-per-mount) | alpha.30 |
 | [Build a target from the previous reply](cli.md#use-the-preceding-response), [compare values across replies](cli.md#compare-a-value-across-steps) and [export a static site](static-sites.md) | alpha.31 |
+| [Build a JSON or form body from the previous reply](cli.md#build-the-next-request-body), [share a query filter across routes](cli.md#share-a-filter-between-two-routes) and [save a greeting card](../starter/README.md#export-a-card) | alpha.32 |
 
 ## Upgrade a standalone application
 
@@ -113,6 +114,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | A mounted route has no input fields or response schema | With alpha.30 or later, put the child’s records on its [binding](cli.md#inspect-a-mounted-body). Use the service’s original IDs in those records and the scoped IDs in grants. Check the [notebook example](cli.md#try-the-notebook). |
 | A scenario reports `unresolved_target` or `unexpected_target` | Follow [the suggested command](cli.md#follow-a-command-error) to check the previous reply or the declared route. The failing step did not run. Earlier steps may have written to the fixture. |
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
+| A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the preceding step. Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
+| `inspect` shows a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
 | A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |
 | A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. |
@@ -134,4 +137,6 @@ The [starter in alpha.30](../starter/README.md#inspect-a-json-greeting) pins Red
 
 The starter and the [installation guide](start.md) in alpha.31 pin Redweft to alpha.30. That version supports [both mounted services](mounts.md). Upgrade the package before adding a scenario that follows a new ID or a static site build.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.31 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.32](../starter/README.md#export-a-card) and the installation guide pin Redweft to alpha.31. That package includes the static site builder. The exporter lives in the starter. Copy the new example to try it. For `body_from` or `QueryRecords`, upgrade the dependency to alpha.32 or later.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.32 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
