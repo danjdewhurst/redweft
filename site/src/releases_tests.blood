@@ -64,6 +64,29 @@ priv fn fixture_assets(root: str) needs { std.sys.Fs } fails { std.sys.IoError }
     }
 }
 
+test "the stylesheet URL changes with the CSS even without a new release" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.path()
+        fixture_assets(root)?
+        build([], root, root)?
+        let first = std.sys.Fs.read_text("$root/dist/index.html")?
+        let marker = "href=\"/style.css?v="
+        let version = first.split_once(marker)?.after.split_once("\"")?.before
+        assert !version.is_empty()
+        assert std.sys.Fs.read_text("$root/dist/404.html")?.contains("$marker$version\"")
+        std.sys.write_text("$root/style.css", "body { color: pink }")?
+        build([], root, root)?
+        let second = std.sys.Fs.read_text("$root/dist/index.html")?
+        assert second.contains(marker) && !second.contains("$marker$version\"")
+        assert std.sys.Fs.read_text("$root/dist/style.css")? == "body { color: pink }"
+        std.sys.write_text("$root/style.css", "fixture style.css")?
+        build([], root, root)?
+        assert std.sys.Fs.read_text("$root/dist/index.html")? == first
+    }
+}
+
 test "withdrawn releases remove stale pages and a conflicting guide preserves the last build" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?

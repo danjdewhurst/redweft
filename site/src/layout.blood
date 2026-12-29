@@ -1,6 +1,9 @@
 namespace sitegen
 
-priv fn render(path: str, title: str, content: html.Html, latest: str) -> http.Response {
+priv struct Layout { latest: str, stylesheet: str }
+
+priv fn render(path: str, title: str, content: html.Html, layout: Layout) -> http.Response {
+    let latest = layout.latest
     let origin = "https://redweft.ddewhurst.com"
     let repo = REPO
     let url = "$origin${path}"
@@ -41,7 +44,7 @@ priv fn render(path: str, title: str, content: html.Html, latest: str) -> http.R
     <link rel="icon" href="/mark.svg" type="image/svg+xml" sizes="any">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="${layout.stylesheet}">
     </head><body>
     <header><a class="brand" href="/"><img src="/mark.svg" alt="">Redweft</a>
     <nav>$navigation
