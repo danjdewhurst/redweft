@@ -986,11 +986,36 @@ redweft.ScenarioStep {
 
 The retry reads the message from the HTTP 400 response. Leave out `value` to keep it. Pass `.Some("")` to clear it. Check the final preview text as well as its status. A different message can still produce HTTP 200.
 
-Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
+Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. This checkout also accepts [single selects](#choose-an-offered-value) in either position. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
 
 With additional controls, a form can use `novalidate` to send an empty required field. A textarea can specify `rows`. Escape its text as in the postcard template. The reader drops one initial line break, decodes character references once and submits line breaks as CRLF. Single-line inputs still reject line breaks. Use the [same simple markup](#read-the-controls-directly) for the other controls.
 
 A duplicate ID in the step is an `invalid_scenario`. A missing control, a repeated ID on the page or an unlisted editable field gives `unresolved_target`. A replacement that the control cannot accept gives `unresolved_body`.
+
+### Choose an offered value
+
+In this checkout, a POST scenario can choose a pickup time from a dropdown. This lets the test catch a form that stops offering a slot even when the handler still accepts it.
+
+```html
+<form method="post" action="/review">
+  <select id="pickup" name="pickup-time" required>
+    <option value="" disabled selected>Choose a time</option>
+    <option value="09:00">Nine o’clock</option>
+    <option value="10:00" disabled>Full</option>
+  </select>
+  <button type="submit">Review</button>
+</form>
+```
+
+Use the control ID and the option’s value in the next step.
+
+```blood
+redweft.PostForm { input_id: "pickup", value: "09:00" }
+```
+
+Redweft sends `pickup-time=09%3A00`. The label, an unknown time or a disabled option gives `unresolved_body`. For a second dropdown, use a `FormEdit` with its ID. Omit its value to keep the selected option. Without a selection, the first enabled option wins.
+
+Give each option a unique, explicit, single-line value and a closing tag. Only the first option can have an empty value. Use plain text labels and at most one `selected` option. Disabled menus, option groups, lists with `size`, multiple selections and ambiguous markup give `unresolved_target`.
 
 ### Submit a button with no fields
 

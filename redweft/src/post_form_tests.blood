@@ -35,6 +35,13 @@ priv layer EditHandlers: Edits {
         let content = match mode {
             "disabled" => page.replace(" required", " required disabled"),
             "other" => page.replace("/moved/1", "/other"),
+            "choices" => page.replace(
+                r#"<input type="text" id="draft" name="title" value="private" required aria-invalid="false" aria-describedby="error">"#,
+                r#"<select id="draft" name="title" required>
+                  <option value="9&amp;10">Early</option>
+                  <option value="private" disabled>Full</option>
+                </select>"#,
+            ),
             "fields" => page.replace(
                 r#"<input type="hidden" name="ticket" value="private &amp; old+">"#,
                 r#"<textarea id="note" name="ticket" required>private &amp; old+</textarea>"#,
@@ -88,6 +95,13 @@ test "a rendered POST form uses the action query, aliased hidden field and new t
     assert !verified.stdout.contains("private") && !verified.stdout.contains("Review")
 }
 
+test "a POST select uses the visible option value and the rendered action" {
+    let cli = edit_cli([show_form("choices"), post_draft("9&10")])
+    let output = cli.execute(["scenario", "edit", "--step", "save"])
+    assert output.exit == 0 && output.stdout == "HTTP 200\n1/open/2/private & old+/9&10\n"
+    assert cli.execute(["verify", "--all", "--json"]).exit == 0
+}
+
 test "a rendered POST form preserves repeated names and puts only the controls in the body" {
     let page = edit_markup().replace("name=\"title\"", "name=\"new&amp;title\"")
         .replace("</form>", "<input type='hidden' name='ticket' value='last'></form>")
@@ -121,6 +135,7 @@ test "a rendered POST form must resolve before the operation runs" {
     for (mode, value, code) in [
         ("disabled", "private", "unresolved_target"), ("text", "private", "unresolved_target"),
         ("legacy", "private café", "unresolved_target"),
+        ("choices", "private", "unresolved_body"), ("choices", "new", "unresolved_body"),
         ("other", "private", "unexpected_target"), ("edit", "", "unresolved_body"),
         ("edit", "private\n", "unresolved_body"),
     ] {

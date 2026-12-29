@@ -1,0 +1,72 @@
+namespace redweft
+
+priv fn pickup_form() -> str {
+    r#"<form action="/review" method="post">
+        <input type="hidden" name="request-id" value="fixture">
+        <select id="bread" name="loaf" aria-describedby="info">
+          <option value="0">None</option>
+          <option value="2" selected>Two</option>
+          <option value="6" disabled>Six</option>
+        </select>
+        <select id="slot" name="pickup-time" required>
+          <option value="" selected disabled>Pick a time</option>
+          <option value="9&amp;10 + café">Early</option>
+          <option value="11:00" disabled="">Full</option>
+        </select>
+        <button type="submit">Review</button>
+    </form>"#
+}
+
+test "POST selects submit offered values in document order" {
+    let bread = FormEdit { input_id: "bread" }
+    let chosen = parse_form(pickup_form(), "slot", "post", [bread]) ?? fail std.NotFound {}
+    assert encode_rendered_fields(chosen.controls, "9&10 + café") ==
+        .Some("request-id=fixture&loaf=2&pickup-time=9%2610+%2B+caf%C3%A9")
+    for bad in ["", "Early", "11:00", "12:00", "9&amp;10 + café"] {
+        assert encode_rendered_fields(chosen.controls, bad) is .None
+    }
+}
+
+test "preserving a POST selection requires an enabled option" {
+    let page = pickup_form()
+    let slot = FormEdit { input_id: "slot" }
+    let blocked = parse_form(page, "bread", "post", [slot.clone()]) ?? fail std.NotFound {}
+    assert encode_rendered_fields(blocked.controls, "2") is .None
+    let automatic = parse_form(page.replace(" selected", ""), "bread", "post", [slot.clone()]) ?? fail std.NotFound {}
+    assert encode_rendered_fields(automatic.controls, "0") ==
+        .Some("request-id=fixture&loaf=0&pickup-time=9%2610+%2B+caf%C3%A9")
+    assert encode_rendered_fields(automatic.controls, "6") is .None
+    let bad = FormEdit { value: .Some("11:00"), ..slot }
+    let denied = parse_form(page, "bread", "post", [bad]) ?? fail std.NotFound {}
+    assert encode_rendered_fields(denied.controls, "0") is .None
+}
+
+test "single POST selects distinguish a placeholder from an empty choice" {
+    let page = r#"<form action="/order" method="post"><select name="n" id="count">
+        <option value="">Skip</option><option value="1">One</option>
+        </select><button type="submit">Order</button></form>"#
+    let optional = parse_form(page, "count", "post") ?? fail std.NotFound {}
+    assert (try read_get_form(page.replace("post", "get"), "count")).is_err()
+    assert encode_rendered_fields(optional.controls, "") == .Some("n=")
+    let required = parse_form(page.replace("<select", "<select required"), "count", "post") ?? fail std.NotFound {}
+    assert encode_rendered_fields(required.controls, "") is .None
+    assert encode_rendered_fields(required.controls, "1") == .Some("n=1")
+    assert parse_form(page.replace("<option", "<option disabled"), "count", "post") is .None
+    assert parse_form(page.replace("value=\"1\"", "value=\"\""), "count", "post") is .None
+}
+
+test "POST select parsing refuses ambiguous or unsupported markup" {
+    let page = pickup_form()
+    for (old, new) in [
+        ("<select", "<select multiple"), ("<select", "<select disabled=''"), ("<select", "<select size='2'"),
+        ("<option", "<option id='bread'"), ("<option", "<optgroup><option"),
+        ("<select", "<svg><select"), ("<select", "<select form='other'"),
+        ("</select>", ""), ("</option>", ""), ("None", "<b>None</b>"),
+        ("value=\"0\"", ""), ("value=\"0\"", "value=\"2\""), ("value=\"0\"", "value='0' selected"),
+        ("value=\"2\"", "value='2&#10;'"), ("<option", "<option disabled='disabled'"),
+        ("name=\"loaf\"", "name='pickup-time'"), ("</form>", "<input id='slot' name='extra'></form>"),
+    ] {
+        assert parse_form(page.replace(old, new), "slot", "post", [FormEdit { input_id: "bread" }]) is .None
+    }
+    assert parse_form(page, "slot", "post") is .None
+}
