@@ -31,6 +31,8 @@ priv fn check_export(p: integration.guide.Project, field: str, greeting: str)
     let _ = p.run(["blood", "build", "greet.export.main", "--dev", "--frozen", "-o", binary.clone()])?
     let root = "./build/card-$field"
     let index = "$root/index.html"
+    let missing = p.run([binary.clone(), "--json", "$root/card", "Ada"], 1)?
+    assert integration.guide.result(missing, 1)?.get("code")?.as_str() == .Some("export_io")
     let saved = p.run([binary.clone(), "--json", root.clone(), "Ada & Lin"])?
     assert integration.guide.result(saved)?.as_str() == .Some(index.clone())
     let page = std.sys.Fs.read_text("${p.path}/$index")?
@@ -40,6 +42,9 @@ priv fn check_export(p: integration.guide.Project, field: str, greeting: str)
     assert std.sys.Fs.read_text("${p.path}/$index")? == page
     assert std.sys.Fs.read_text("${p.path}/$root/greeting.txt")? == "Hello, Ada & Lin!"
     assert std.json.Value.parse(std.sys.Fs.read_text("${p.path}/$root/greeting.json")?)?.encode() == greeting
+    let blank = "$root blank"
+    assert p.run([binary.clone(), blank.clone(), "   "])? == "Open $blank/index.html\n"
+    assert std.sys.Fs.read_text("${p.path}/$blank/greeting.txt")? == "Hello, world!"
     let usage = p.output([binary.clone(), root.clone()], 2)?
     assert usage.stdout.is_empty() && usage.stderr.starts_with("usage  ")
 }
