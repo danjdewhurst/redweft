@@ -7,7 +7,7 @@ A Saturday bakery that takes preorders for collection. A customer can choose thr
 Use Blood 0.0.25 from the Redweft workspace root. Fetch the locked packages once. The remaining steps work offline.
 
 ```sh
-blood pkg fetch --frozen
+blood pkg fetch
 export BLOOD_OFFLINE=1
 blood build bakery.main --dev --frozen -o ./build/bakery
 bake=$(mktemp -d)/saturday.db
