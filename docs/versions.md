@@ -62,6 +62,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Require a check for each route](cli.md#require-a-check-for-each-route), [choose an error page](cli.md#choose-an-error-page), [generate a mount layer](cli.md#generate-a-mount-layer) and [return to the same equipment results](../examples/lending/README.md#return-to-the-same-results) | alpha.36 |
 | [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form), [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) and [report a missing route check in a test](cli.md#show-a-missing-check-in-a-blood-test) | alpha.37 |
 | [Filter two issues](../starter/inbox.md) and [retry a write](../starter/retry.md) in a standalone starter | alpha.37 |
+| [Test draft recovery](../examples/postcards/README.md#retry-a-draft) and [check the plain text reply after retrying the starter form](../starter/README.md#submit-the-rendered-form-offline) | alpha.38 |
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
 
 ## Upgrade a standalone application
@@ -123,6 +124,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
 | `routes --require-checks` returns `usage` | Use alpha.36 or later and rebuild. Run [`routes --unchecked`](cli.md#find-routes-without-checks) to list gaps. Pass one `--exclude ID` for each gap you intend to keep. |
 | `routes --require-checks` returns `invalid_exclusion` | Use each ID only once. Remove exclusions for deleted routes and routes that now have a registered check. Use the full ID from the parent for mounted routes. |
+| Blood cannot find `submit_button`, `redweft.FormEdit` or `PostForm.additional` | Use alpha.38 or later and rebuild. Choose [a button](cli.md#submit-a-button-with-no-fields) for a form with no fields. Use [additional controls](cli.md#keep-a-field-on-retry) to edit or keep a draft. |
 | Blood cannot find `get_form` or `follow_link` on a scenario step | Use alpha.37 or later for [GET form steps](cli.md#submit-a-rendered-get-form) and [link steps](cli.md#follow-a-rendered-link). The [standalone readers](cli.md#read-the-controls-directly) have been available since alpha.34. |
 | Blood cannot find `redweft.StaticMounts` or `on_invalid` | Upgrade to alpha.36 or later. See [the mount example](cli.md#generate-a-mount-layer) and [the query error example](cli.md#choose-an-error-page). |
 | Blood cannot find `redweft.PostForm` or `redweft.see_other_target` | Upgrade to alpha.35 or later. Rebuild the CLI. Use [`post_form`](cli.md#submit-a-rendered-post-form) on the POST step and [`target_from`](cli.md#follow-a-303-redirect) on the next GET. |
@@ -165,4 +167,6 @@ The [starter](../starter/README.md#run-the-app) and [installation guide](start.m
 
 The [starter in alpha.37](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.36. Both [inbox lessons](../starter/inbox.md) work with that lock. To use `get_form`, `follow_link` or `assert_route_checks`, upgrade to alpha.37 and rebuild.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.37 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.38](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.37. The starter declares UTF-8 on plain text replies so browsers display names such as `Zoë` correctly. This fix is in the [application](../starter/src/page.blood). Updating the dependency alone leaves an older starter’s response headers unchanged.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.38 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
