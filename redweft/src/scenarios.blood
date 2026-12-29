@@ -7,6 +7,20 @@ pub struct ScenarioKey {
     pub read: fn(http.Response) -> Option<str>,
 }
 
+/// A typed request encoded together with the corresponding content type.
+pub struct ScenarioBody {
+    headers: str,
+    body: str,
+}
+
+pub fn ScenarioBody.json<T: std.Json>(input: T) -> ScenarioBody {
+    ScenarioBody { headers: JSON_HEADER, body: std.json.encode(input) }
+}
+
+pub fn ScenarioBody.form<T: http.Query>(input: T) -> ScenarioBody {
+    ScenarioBody { headers: FORM_HEADER, body: http.format_query(input) }
+}
+
 /// A synthetic request. Its operation supplies the method and default success status.
 pub struct ScenarioStep {
     pub name: str,
@@ -15,6 +29,8 @@ pub struct ScenarioStep {
     /// Instead of target, build a local path from the preceding checked response.
     /// Only available after the first step of a scenario.
     pub target_from: Option<fn(http.Response) -> Option<str>> = .None,
+    /// Encode a request from the preceding checked response. Omit static headers and body.
+    pub body_from: Option<fn(http.Response) -> Option<ScenarioBody>> = .None,
     pub headers: str = "",
     pub body: str = "",
     pub expected_status: Option<u16> = .None,
@@ -26,16 +42,14 @@ pub struct ScenarioStep {
 
 /// Replace the headers and body with a synthetic JSON request.
 pub fn ScenarioStep.with_json<T: std.Json>(move step: ScenarioStep, input: T) -> ScenarioStep {
-    step.headers = JSON_HEADER
-    step.body = std.json.encode(input)
-    step
+    let encoded = ScenarioBody.json(input)
+    ScenarioStep { headers: encoded.headers, body: encoded.body, ..step }
 }
 
 /// Replace the headers and body with a URL-encoded form.
 pub fn ScenarioStep.with_form<T: http.Query>(move step: ScenarioStep, input: T) -> ScenarioStep {
-    step.headers = FORM_HEADER
-    step.body = http.format_query(input)
-    step
+    let encoded = ScenarioBody.form(input)
+    ScenarioStep { headers: encoded.headers, body: encoded.body, ..step }
 }
 
 /// The fixture installs fresh providers once and calls plan.run() inside that scope.
@@ -73,25 +87,46 @@ pub struct ScenarioSteps<T> {
     pub steps: Vec<T>,
 }
 
-// A target error precedes dispatch. There is no status or response to report for this step.
-priv fn following_target(plan: ScenarioPlan, call: CheckedCall, response: http.Response) -> str fails { CliError } {
-    let step = plan.steps[call.index]
-    let resolve = step.target_from ?? return ""
-    let previous = plan.steps[call.index - 1].name
+priv struct ResolvedStep {
+    target: str = "",
+    body: Option<ScenarioBody> = .None,
+}
+
+// Resolution precedes dispatch. There is no status or response for the failed step.
+priv fn unresolved(plan: ScenarioPlan, index: u64, code: str, field: str) -> CliError {
+    let step = plan.steps[index]
+    let previous = plan.steps[index - 1].name
     let label = "${plan.name} step ${step.name} (${step.operation})"
-    let target = resolve(response) ?? fail CliError {
-        code: "unresolved_target",
-        message: "$label could not build a target. Run `scenario ${plan.name} --step $previous` to check the preceding response.",
+    CliError {
+        code: code.clone(),
+        message: "$label could not build a $field. Run `scenario ${plan.name} --step $previous` to check the preceding response.",
         scenario: .Some(plan.name.clone()), name: .Some(step.name.clone()), operation: .Some(step.operation.clone()),
         next_args: ["scenario", plan.name.clone(), "--step", previous.clone(), "--json"],
     }
-    if plan.router is .Some(router) && matches_target(call, router, target) { return target.clone() }
-    fail CliError {
-        code: "unexpected_target",
-        message: "$label needs a local target for its operation. Run `inspect ${step.operation}` to check the route.",
-        scenario: .Some(plan.name.clone()), name: .Some(step.name.clone()), operation: .Some(step.operation.clone()),
-        next_args: ["inspect", step.operation.clone(), "--json"],
+}
+
+priv fn following_step(plan: ScenarioPlan, call: CheckedCall, response: http.Response) -> ResolvedStep fails { CliError } {
+    let step = plan.steps[call.index]
+    let next = ResolvedStep {}
+    if step.target_from is .Some(resolve) {
+        let target = resolve(response) ?? fail unresolved(plan, call.index, "unresolved_target", "target")
+        if plan.router is .Some(router) && matches_target(call, router, target) {
+            next.target = target.clone()
+        } else {
+            let label = "${plan.name} step ${step.name} (${step.operation})"
+            fail CliError {
+                code: "unexpected_target",
+                message: "$label needs a local target for its operation. Run `inspect ${step.operation}` to check the route.",
+                scenario: .Some(plan.name.clone()), name: .Some(step.name.clone()), operation: .Some(step.operation.clone()),
+                next_args: ["inspect", step.operation.clone(), "--json"],
+            }
+        }
     }
+    if step.body_from is .Some(encode) {
+        let input = encode(response) ?? fail unresolved(plan, call.index, "unresolved_body", "request body")
+        next.body = .Some(input.clone())
+    }
+    next
 }
 
 priv fn matches_key(mut keys: Map<str, str>, key: ScenarioKey, response: http.Response) -> bool {
@@ -107,10 +142,15 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
     let results: Vec<Verified> = []
     let scenario: Option<str> = .Some(plan.name.clone())
     let keys = Map.new<str, str>()
-    let resolved = ""
+    let resolved = ResolvedStep {}
     for call in plan.calls {
         let step = plan.steps[call.index]
-        let response = http.call(call.method, if step.target_from is .Some { resolved } else { step.target }, step.headers, step.body)
+        let target = if step.target_from is .Some { resolved.target } else { step.target }
+        let response = if resolved.body is .Some(input) {
+            http.call(call.method, target, input.headers, input.body)
+        } else {
+            http.call(call.method, target, step.headers, step.body)
+        }
         if plan.replay == .Some(call.index) {
             return ScenarioReport { outcome: .Replayed(reply(call.method, response, plan.json)) }
         }
@@ -128,8 +168,8 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
         }
         results.push(result)
         // Resolve while the checked response is still available, without retaining its body.
-        if plan.router is .Some && call.index + 1 < plan.calls.len() {
-            resolved = try { following_target(plan, plan.calls[call.index + 1], response)? } catch {
+        if call.index + 1 < plan.calls.len() {
+            resolved = try { following_step(plan, plan.calls[call.index + 1], response)? } catch {
                 error => return ScenarioReport { outcome: .Invalid(error) },
             }
         }
@@ -175,6 +215,9 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
                     fail InvalidCall { message: "Use a valid, distinct expectation name for same_key in $location." }
                 }
                 keys.insert(key.name.clone(), (keys.get_cloned(key.name) ?? 0) + 1)
+            }
+            if step.body_from is .Some && (j == 0 || !step.headers.is_empty() || !step.body.is_empty()) {
+                fail InvalidCall { message: "Use body_from only after a preceding step and omit headers and body for $location." }
             }
             let call = if step.target_from is .Some {
                 if j == 0 || !step.target.is_empty() {

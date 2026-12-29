@@ -686,7 +686,7 @@ redweft.ScenarioStep {
 
 The callback runs once after the preceding step passes its status and response checks. Returning `.None` stops the scenario with `unresolved_target`. Redweft checks the returned path and optional query with the [route matcher](#find-a-handler-from-a-url). A malformed target or a path for another operation stops the scenario with `unexpected_target`. Neither failure sends the edit.
 
-Listing checks the declarations without calling the fixture or callback. Replaying the create step stops before the callback. Replaying the edit runs the create step again in a fresh fixture. A single request example and the first step of a scenario always need a fixed target.
+Listing checks the declarations without calling the fixture or callback. Replaying the create step stops before the callback. Replaying the edit runs the create step again in a fresh fixture. A single request example and the first step of a scenario always need a fixed target. To send a value from the reply in JSON or a form, [build the next request body](#build-the-next-request-body).
 
 ### Compare a value across steps
 
@@ -714,6 +714,43 @@ Give the read step the same key name with a callback for its own response type. 
 Each step can compare one key. Use each key name on at least two steps in the same scenario. Follow the [example naming rules](#run-a-named-example) and keep the name distinct from the step’s other expectations. Single request examples cannot use `same_key`.
 
 Redweft reads the key only after the step passes its status and other response checks. Reading a key counts as a response check. The runner keeps only the first value for each name and discards it at the end of the run. Listing skips the callback. Replay checks earlier steps and returns the selected response before checking its key.
+
+### Build the next request body
+
+Suppose a notes service returns `{"revision":"r7"}` when you read a note. To save a new title, send that revision back as `expected_revision`. If the fixture starts at `r8`, the same check should still work. This feature needs a checkout newer than alpha.31.
+
+In a service that accepts `SaveNote` as JSON, decode the preceding reply and return a typed body. A missing or empty revision stops the edit.
+
+```blood
+@derive(std.Json)
+pub struct NoteVersion { pub revision: str }
+
+@derive(std.Json)
+pub struct SaveNote { pub expected_revision: str, pub title: str }
+
+priv fn save_body(reply: http.Response) -> Option<redweft.ScenarioBody> {
+    let note = std.json.decode_bytes<NoteVersion>(reply.body.as_bytes()) ?? return .None
+    if note.revision.is_empty() { return .None }
+    .Some(redweft.ScenarioBody.json(SaveNote {
+        expected_revision: note.revision, title: "Proofread",
+    }))
+}
+```
+
+Put this step immediately after reading the note. Check the saved title in a later read.
+
+```blood
+redweft.ScenarioStep {
+    name: "save", operation: "notes.save", target: "/notes/latest",
+    body_from: .Some(save_body),
+}
+```
+
+For a form endpoint, use `redweft.ScenarioBody.form(input)` with an `http.Query` record. Both constructors set the content type. Omit `headers`, `body`, `with_json` and `with_form` on a step with `body_from`. The first step and single request examples require fixed input.
+
+You can combine `body_from` with [`target_from`](#use-the-preceding-response). Both callbacks see the same checked response. Redweft checks the target first. It skips the body callback if the target is invalid, an earlier check fails or replay stops at the preceding response. Listing runs neither callback.
+
+Returning `.None` from `body_from` gives `unresolved_body` and skips the request. Use [`next_args`](#follow-a-command-error) to replay the preceding step in a fresh fixture. The error omits both bodies.
 
 ## Run all checks
 
@@ -819,13 +856,13 @@ A [described JSON body](actions.md#describe-a-json-request-body) or [form](#insp
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
 | 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
-| 1 | A scenario could not build or match the next target. | `unresolved_target`, `unexpected_target` |
+| 1 | A scenario could not prepare its next target or body. | `unresolved_target`, `unexpected_target`, `unresolved_body` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
 | 1 | The CLI could not resolve a unique handler layer in this checkout. | `source_unavailable` |
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_handler`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
-For `unresolved_target` and `unexpected_target`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, the preceding response and HTTP status fields.
+For `unresolved_target`, `unexpected_target` and `unresolved_body`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, request body, preceding response and HTTP status fields.
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. A failed [named check](#name-the-check-that-failed) or [key comparison](#compare-a-value-across-steps) adds `error.expectation` to `unexpected_response`. A named check can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
 
@@ -850,7 +887,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_example` | `["examples","--json"]` |
 | `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
-| `unresolved_target` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |
+| `unresolved_target`, `unresolved_body` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |
 | `unexpected_target` | Inspect the intended operation with `["inspect","ID","--json"]`. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
@@ -1112,7 +1149,7 @@ Use `assert_verified()` for every check. To cover a handler, replace `.Operation
 
 For a structured result, call `verify` with the same selection. A successful `Verification` has `examples` and `scenarios`. Each scenario has a `name` and ordered `steps`. Match `VerificationError.Failed` for a response mismatch.
 
-Match `VerificationError.Invalid` for a setup, selection or [target error](#use-the-preceding-response). Check the error code before retrying. With `unresolved_target` or `unexpected_target`, earlier steps have already run and may have changed the fixture. For example, the create request can succeed before the edit step fails to build its URL. Use a fresh fixture for each run.
+Match `VerificationError.Invalid` for an error in setup, selection, the [target](#use-the-preceding-response) or the [request body](#build-the-next-request-body). Check the error code before retrying. With `unresolved_target`, `unexpected_target` or `unresolved_body`, earlier steps have already run and may have changed the fixture. For example, the create request can succeed before the edit step fails to build its URL. Use a fresh fixture for each run.
 
 Use `assert_verified` in tests that need a readable failure message. Propagating an error with `?` alone can show only its type and tag.
 
