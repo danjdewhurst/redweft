@@ -9,7 +9,7 @@ Both projects start with three passing tests, a fixed clock and an installed dep
 
 ## Reproduce a pair
 
-Use Blood 0.0.25, the [workspace prerequisites](../../README.md#quick-start) and Python 3.10 or newer for the independent HTML check. Run from the repository root. Preparation fetches the dependencies. Use a new directory for each attempt.
+Use Blood 0.0.25, the [workspace prerequisites](../../README.md#quick-start) and Python 3.10 or newer for the independent HTML check. Run from the repository root. Preparation fetches the dependencies.
 
 ```sh
 blood pkg fetch --frozen
@@ -20,6 +20,8 @@ work=$(mktemp -d)
 ```
 
 Replace `dropdown` with `retry` for the other task. The [driver](../../tests/src/bakery_trial.blood) moves a price and availability check ahead of the request ID lookup in both retry projects. The source application stays unchanged.
+
+Prepare one baseline per project and task. Save all four lock files. Before timing, check that shared dependencies have the same versions, commits and content hashes. Stop if they differ. Give each worker a fresh copy of its baseline, including the lock file and prebuilt command. Run the same offline check, lint and test on each copy before starting the timer.
 
 Give each worker one directory, the matching task and the common instructions below. Keep the repository, the other project, the grading checks and previous results outside the worker’s brief.
 

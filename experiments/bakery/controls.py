@@ -22,6 +22,9 @@ class Checkout(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         assert len(a) == len(attrs), "duplicate attribute"
+        # The disabled placeholder may disappear once the customer chooses a time.
+        if tag != "input" and not (tag == "option" and a.get("value") == ""):
+            assert "hidden" not in a and "inert" not in a and tag != "template", "hidden checkout"
         if "id" in a:
             assert a["id"] and a["id"] not in self.ids
             self.ids.add(a["id"])

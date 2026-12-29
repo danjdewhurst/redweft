@@ -60,9 +60,16 @@ test "sales close for new requests, but retries still resolve their original key
     provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom } {
         init(DB, saturday(DAY))?
         let first = provide { std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
-            submit(ORDER)
+            let reply = submit(ORDER)
+            let saved = orders(DB)?
+            let remaining = Shop.menu()?
+            assert reply.status == 303 && saved.len() == 1 && remaining.places == [3, 6, 4]
+            // Both changes would be available to a customer using a new request ID.
+            assert submit(ORDER.replace("bun=1", "bun=2")).status == 409
+            assert submit(ORDER.replace("09%3A00", "11%3A00")).status == 409
+            assert orders(DB)? == saved && Shop.menu()? == remaining
+            reply
         }
-        assert first.status == 303
         provide { TrialClock(cutoff(DAY)?), Persistent(DB), Handlers, Storefront.Http.App } {
             assert submit(ORDER.replace(KEY, OTHER)).status == 422
             assert submit(ORDER.replace("loaf=2", "loaf=1")).status == 409
