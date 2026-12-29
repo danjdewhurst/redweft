@@ -50,11 +50,11 @@ pub struct ScenarioStep {
     pub same_key: Option<ScenarioKey> = .None,
 }
 
-priv fn ScenarioStep.dynamic_target(step: ScenarioStep) -> bool {
+priv fn uses_previous_target(step: ScenarioStep) -> bool {
     step.target_from is .Some || step.post_form is .Some || step.follow_link is .Some
 }
 
-priv fn ScenarioStep.has_request_fields(step: ScenarioStep) -> bool {
+priv fn has_request_fields(step: ScenarioStep) -> bool {
     !step.target.is_empty() || step.target_from is .Some || step.body_from is .Some ||
         !step.headers.is_empty() || !step.body.is_empty()
 }
@@ -266,7 +266,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
                 fail InvalidCall { message: "Use body_from only after a preceding step and omit headers and body for $location." }
             }
             let call = if step.follow_link is .Some(class_name) {
-                if j == 0 || !control_id(class_name) || step.post_form is .Some || step.has_request_fields() {
+                if j == 0 || !control_id(class_name) || step.post_form is .Some || has_request_fields(step) {
                     fail InvalidCall {
                         message: "Use follow_link after a preceding step with one class name. Omit other request fields for $location.",
                     }
@@ -277,7 +277,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
                 }
                 get
             } else if step.post_form is .Some(post) {
-                if j == 0 || !control_id(post.input_id) || step.has_request_fields() {
+                if j == 0 || !control_id(post.input_id) || has_request_fields(step) {
                     fail InvalidCall {
                         message: "Use post_form after a preceding step with a valid input ID. Omit other request fields for $location.",
                     }
@@ -313,7 +313,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
 priv fn run_scenario(cli: Cli, table: RouteTable, selected: CheckedScenario, json: bool, replay: Option<u64> = .None) -> ScenarioOutcome {
     let item = cli.scenarios[selected.index]
     let fixture = item.fixture
-    let dynamic_target = item.steps.any({ step => step.dynamic_target() })
+    let dynamic_target = item.steps.any({ step => uses_previous_target(step) })
     let plan = ScenarioPlan {
         name: item.name.clone(), steps: item.steps.clone(), calls: selected.calls.clone(), replay, json,
         router: if dynamic_target { .Some(table.router.clone()) } else { .None },

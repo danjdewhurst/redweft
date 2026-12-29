@@ -1,5 +1,10 @@
 namespace lending
 
+priv fn rendered_list(reply: http.Response) -> Option<str> {
+    let page = shelf_page(reply) ?? return .None
+    .Some(redweft.read_local_link(page, "json") ?? return .None)
+}
+
 priv fn shelf_fragment(body: str) -> http.Response {
     http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(body.clone()) }
 }

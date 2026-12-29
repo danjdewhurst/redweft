@@ -31,7 +31,7 @@ priv fn search_on_loan() -> redweft.Scenario {
                 expectations: [redweft.Expectation { name: "one-camp-lamp-card", check: camp_card }],
             },
             redweft.ScenarioStep {
-                name: "json", operation: "products.list", target_from: .Some(rendered_list),
+                name: "json", operation: "products.list", follow_link: .Some("json"),
                 expectations: [camp_only()],
             },
         ],
@@ -52,11 +52,11 @@ priv fn return_to_shelf() -> redweft.Scenario {
                 expectations: [redweft.Expectation { name: "one-camp-lamp-card", check: camp_card }],
             },
             redweft.ScenarioStep {
-                name: "item", operation: "products.item", target_from: .Some(rendered_item),
+                name: "item", operation: "products.item", follow_link: .Some("details"),
                 expectations: [redweft.Expectation { name: "camp-lamp-loan", check: camp_detail }],
             },
             redweft.ScenarioStep {
-                name: "back", operation: "products.page", target_from: .Some(rendered_back),
+                name: "back", operation: "products.page", follow_link: .Some("back"),
                 expectations: [redweft.Expectation { name: "same-filters", check: filtered_shelf }],
             },
         ],
