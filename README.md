@@ -99,7 +99,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [Field errors](examples/postcards/README.md) | Preview a postcard in HTML or JSON. One validator reports every field that needs attention. The form keeps the draft while you correct it. |
 | [Equipment library](examples/lending/README.md) | Search six items by name and availability. The page, JSON API and MCP tool share one filter. |
-| [Saturday bakery](examples/bakery/README.md) | Place a preorder, edit the basket and recover a lost receipt. The packing list shows which orders still need collecting. |
+| [Saturday bakery](examples/bakery/README.md) | Build a [pickup dropdown](docs/cli.md#render-a-dropdown-from-a-form-field). [Choose a form by ID](docs/cli.md#choose-a-form-by-id) to edit or confirm a basket. Retry the same confirmation after a lost reply. |
 | Optional fields | Read an [unchecked checkbox](docs/cli.md#read-a-checkbox) or [omit a JSON field](docs/actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |
 | [Static sites](docs/static-sites.md) | Export selected HTML responses and assets to a directory. Redweft builds its own release site this way. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
