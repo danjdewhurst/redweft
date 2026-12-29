@@ -46,6 +46,7 @@ priv fn check_shelf(root: str, key: str, session: str, stale: bool)
     """
     check(root, "app", ["verify", "--all"], 0, "$verified\n")?
     check(root, "app", ["routes", "--unchecked", "--json"], 0, r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["routes", "--require-checks"], 0, "")?
 }
 
 priv fn displaced_filter(root: str)
