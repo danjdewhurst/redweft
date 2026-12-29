@@ -1,0 +1,57 @@
+namespace lending
+
+// A short public code keeps bookmarks independent of the display name.
+priv struct Item {
+    code: str,
+    product: Product,
+    description: str,
+    kit: str,
+    days: u16,
+}
+
+priv fn equipment() -> Vec<Item> {
+    [
+        Item {
+            code: "desk-lamp", product: Product { name: "Desk lamp", available: true },
+            description: "An adjustable reading light with a weighted base. Angle the shade to light a book or a workbench.",
+            kit: "Lamp and power cable", days: 14,
+        },
+        Item {
+            code: "camp-lamp", product: Product { name: "Camp lamp", available: false },
+            description: "A rechargeable lantern for evenings outdoors. Hang it from the loop or set it on a picnic table.",
+            kit: "Lantern and USB charging cable", days: 7,
+        },
+        Item {
+            code: "folding-chair", product: Product { name: "Folding chair", available: true },
+            description: "A canvas chair with a folding frame. It packs into a shoulder bag for the walk to the park.",
+            kit: "Chair and carry bag", days: 7,
+        },
+        Item {
+            code: "field-camera", product: Product { name: "Field camera", available: false },
+            description: "A compact camera with a fixed lens and a shoulder strap. Bring your own SD card for photos.",
+            kit: "Camera, strap, battery and charger", days: 3,
+        },
+        Item {
+            code: "binoculars", product: Product { name: "Binoculars", available: true },
+            description: "Lightweight binoculars for watching birds on a walk. Turn the centre wheel to bring them into focus.",
+            kit: "Binoculars, neck strap and case", days: 7,
+        },
+        Item {
+            code: "pocket-radio", product: Product { name: "Pocket radio", available: false },
+            description: "A portable AM and FM radio with a tuning dial. Extend the aerial for a clearer signal.",
+            kit: "Radio and two AA batteries", days: 14,
+        },
+    ]
+}
+
+priv fn select_items(filter: ProductFilter) -> Vec<Item> {
+    let term = std.text.ascii_lower_str((filter.term ?? "").trim())
+    equipment().filter { item =>
+        (filter.available is .None || filter.available == .Some(item.product.available)) &&
+            std.text.ascii_lower_str(item.product.name).contains(term)
+    }
+}
+
+priv fn select_products(filter: ProductFilter) -> Vec<Product> {
+    select_items(filter).map { item => item.product.clone() }
+}

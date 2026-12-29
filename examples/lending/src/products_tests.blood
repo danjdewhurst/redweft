@@ -90,3 +90,18 @@ test "a stale shelf link offers a fresh search and leaves API errors in JSON" {
     assert api.status == 400 && api.content_type == expected.content_type
     assert api.body.as_bytes() == expected.body.as_bytes()
 }
+
+test "an equipment card keeps the selected filters through the detail page" {
+    let urls = Products.Http.Url {}
+    let filter = borrowed_lamps()
+    let start = urls.page(filter)
+    let page = std.text.from_utf8_slice(request(.Get, start).body.as_bytes())?
+    let target = redweft.read_local_link(page, "details")?
+    let item = request(.Get, target)
+    assert item.status == 200 && item.content_type.starts_with("text/html")
+    let detail = std.text.from_utf8_slice(item.body.as_bytes())?
+    assert detail.contains("<h1>Camp lamp</h1>") && detail.contains(">On loan</span>")
+    let back = redweft.read_local_link(detail, "back")?
+    assert back == start
+    assert filtered_shelf(request(.Get, back))
+}
