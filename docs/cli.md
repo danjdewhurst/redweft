@@ -672,7 +672,7 @@ Use the exact ID, including case. Choose either a name or `--operation ID` for `
 
 ### Check the board’s JSON link
 
-In the alpha.41 development checkout, build the [tracker](../README.md#quick-start) to check the link and inspect its destination.
+Build the [tracker](../README.md#quick-start) from this checkout. Run the check, then replay the second step to see the rows behind **View JSON**.
 
 ```sh
 ./build/redweft verify --scenario closed-board
