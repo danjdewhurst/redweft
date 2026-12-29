@@ -97,4 +97,4 @@ The GET returns `Hello, Ada!`. The lookup points to `src/cards.blood` and lists 
 
 Change only `@http.mount(path: "/cards")` to `@http.mount(path: "/studio")` in the parent. Rebuild the executable. Run `./joined locate POST /studio/preview --json`. The old lookup now exits 2 with `unknown_route`. The operation ID and handler stay the same. Repeat the verification command without changing its arguments.
 
-To use the same service at two paths, [give one binding a distinct scope](cli.md#inspect-a-mounted-body).
+To use the same service at two paths, [give one binding a distinct scope](cli.md#inspect-a-mounted-body). If the parent only joins simple services, you can [generate the dispatch layer and handler names together](cli.md#generate-a-mount-layer). Keep the explicit bindings above when you need the JSON field descriptions.

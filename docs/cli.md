@@ -52,6 +52,55 @@ Use static mount paths. Child routes can have path parameters such as `{id}`. Bl
 
 The layer name and dependencies are application declarations. Verify the layer with `blood show`. Include any dependencies introduced by the parent. Omitting `effects` means unknown. Check each ID, handler and response together as in the [desk CLI test](../tests/src/cli/mounts.blood). Keep authorization inside each operation. Update any [action grants](actions.md) that use an old ID.
 
+### Generate a mount layer
+
+Mount a greeting service twice. A request to `/casual/hello` should get the usual greeting. A request to `/formal/hello` should get a different reply. With alpha.36 or later, `StaticMounts` uses the layer in each `@redweft.serve` for both dispatch and inspection.
+
+Start with the [greeting app](start.md#2-add-a-typed-route) before changing its route. [Check your package version](versions.md#upgrade-a-standalone-application). Save this as `src/styles.blood`.
+
+```blood
+namespace greet.styles
+
+pub layer Formal: greet.Greetings {
+    fn hello(name: str) -> str { "Good day, $name." }
+}
+
+@derive(http.Api, redweft.StaticMounts)
+pub service Site {
+    @http.mount(path: "/casual")
+    @redweft.serve(handler: greet.Handlers, dispatch: greet.Greetings.Http.handle)
+    fn casual(mut r: http.At<greet.Greetings.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/formal")
+    @redweft.serve(handler: Formal, dispatch: greet.Greetings.Http.handle, scope: "formal")
+    fn formal(mut r: http.At<greet.Greetings.Http.Routes>) -> http.Response
+}
+
+priv fn request(method: http.Method, target: str) -> http.Response {
+    provide { Site.Dispatch, Site.Http.App } { http.call(method, target) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    let api = Site.mounted(Site.Http.contract())
+    let cli = redweft.Cli { api, fixture: .Some(request) }
+    provide { std.sys.Host } { cli.run_in_project()? }
+}
+```
+
+```sh
+blood build greet.styles.main --dev --frozen -o ./styles
+./styles routes
+./styles locate GET /formal/hello --json
+./styles request GET '/casual/hello?name=Ada'
+./styles request GET '/formal/hello?name=Ada'
+```
+
+The first mount keeps `greetings.hello`. The scope on the second gives it the ID `formal.hello`. The lookup points to `greet.styles.Formal` in `src/styles.blood`. The replies are `Hello, Ada!` and `Good day, Ada.`
+
+Change only `handler: Formal` to `handler: greet.Handlers` and rebuild. Both requests now return `Hello, Ada!`. The lookup for `formal.hello` points to `greet.Handlers` in `src/main.blood`. Both IDs stay the same.
+
+Use this derive when every parent operation is a static mount. Supply a layer with no arguments and the child's generated `Http.handle` function. Use the generated `Dispatch` layer in every entry point and pass the same service's contract to `mounted`. Effects stay unknown. Keep `Bindings` for a parent with its own routes, custom providers, explicit effects or [extra metadata for its children](#inspect-a-mounted-body).
+
 ### Inspect a mounted body
 
 The [notebook](../examples/desk/src/notebook.blood) mounts the same notes service for a team and for personal drafts. Both accept JSON and forms. Only the team binding includes [response schemas](actions.md#choose-a-response-schema-per-mount).
