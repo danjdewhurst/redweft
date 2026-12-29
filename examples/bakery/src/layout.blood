@@ -1,7 +1,7 @@
 namespace bakery
 
 priv fn home() -> str {
-    Storefront.Http.Url {}.browse(.None, .None, .None)
+    Storefront.Http.Url {}.browse()
 }
 
 priv fn display_date(day: str, friday: bool = false) -> str {

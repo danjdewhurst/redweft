@@ -24,9 +24,8 @@ priv layer Demonstration: Shop needs { std.sim.Disk, std.sim.TapeCtrl } {
 
 priv fn exercise(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
     let body = api().body_checks() ?? return plan.unavailable()
-    let query = api().query_checks(["storefront.browse"]) ?? return plan.unavailable()
     provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore,
-        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body) } {
         init(DEMO_DB, saturday(DEMO_DAY)) ?? return plan.unavailable()
         plan.run()
     }
@@ -34,9 +33,8 @@ priv fn exercise(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 
 priv fn example(method: http.Method, target: str, headers: str, data: str) -> http.Response {
     let body = api().body_checks() ?? return http.Response.status(500)
-    let query = api().query_checks(["storefront.browse"]) ?? return http.Response.status(500)
     provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore,
-        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+        Demonstration, Handlers, Storefront.Http.App, redweft.CheckedBodies(body) } {
         init(DEMO_DB, saturday(DEMO_DAY)) ?? return http.Response.status(500)
         http.call(method, target, headers, data)
     }
@@ -63,7 +61,7 @@ priv fn shows_receipt(reply: http.Response) -> bool {
 
 priv fn preorder() -> redweft.Scenario {
     let receipt = redweft.ScenarioKey { name: "receipt", read: redweft.see_other_location }
-    let time = redweft.PostForm { input_id: "pickup", value: "09:00" }
+    let time = redweft.PostForm { form_id: "confirm-order", input_id: "pickup", value: "09:00" }
     let expected = Menu {
         day: DEMO_DAY, closes_at: "2027-01-15T18:00:00Z", open: true, max_each: 6,
         items: items(Basket { loaf: 16, croissant: 12, bun: 15 }),
@@ -89,6 +87,22 @@ priv fn preorder() -> redweft.Scenario {
                 }),
                 expectations: [redweft.Expectation { name: "basket-total", check: shows_total }],
             },
+            redweft.ScenarioStep {
+                name: "edit", operation: "storefront.edit",
+                post_form: .Some(redweft.PostForm.hidden("edit-basket")),
+                expectations: [redweft.Expectation { name: "back-to-menu", check: shows_bakes }],
+            },
+            redweft.ScenarioStep {
+                name: "review-again", operation: "storefront.review",
+                post_form: .Some(redweft.PostForm {
+                    input_id: "qty-croissant", value: "0", additional: [
+                        redweft.FormEdit { input_id: "qty-loaf" },
+                        redweft.FormEdit { input_id: "qty-bun" },
+                    ],
+                }),
+                expectations: [redweft.Expectation { name: "same-basket", check: shows_total }],
+            },
+            // Confirm the edited basket, then retry from the original review.
             redweft.ScenarioStep {
                 name: "place", operation: "storefront.place",
                 post_form: .Some(time.clone()), same_key: .Some(receipt.clone()),

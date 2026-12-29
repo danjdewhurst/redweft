@@ -36,7 +36,7 @@ The first list shows one outstanding order. The second shows **£0.00** due. Run
 ./build/bakery scenario preorder --step remaining --json
 ```
 
-These commands take no shop file. The [scenario](src/scenarios.blood) uses a fresh simulated disk, clock and random stream. It selects the quantities in the rendered form, chooses a time and submits the same checkout twice. Both replies must point to one receipt. The final menu must show **16 loaves, 12 croissants, 15 buns** and **3 places at 09:00**.
+These commands take no shop file. The [scenario](src/scenarios.blood) uses a fresh simulated disk, clock and random stream. It selects the quantities in the rendered form, reopens the basket and checks the total again. It confirms the edited basket, then retries from the original review. Both replies must point to one receipt. The final menu must show **16 loaves, 12 croissants, 15 buns** and **3 places at 09:00**.
 
 To trace a failure, run `./build/bakery scenario preorder --step review`. The [basket page](src/review.blood) uses [`FormControl.select`](../../redweft/src/select_control.blood) to render the choices. Blood restricts dynamic HTML inside a select. The helper builds the whole control with Blood’s HTML buffer. The [form reader](../../redweft/src/get_form.blood) checks that the requested option is available.
 
@@ -44,6 +44,7 @@ To trace a failure, run `./build/bakery scenario preorder --step review`. The [b
 
 - **Last pickup.** Review an order in one tab. In a second tab, place four small orders at 09:00. Return to the first tab and try that time. The basket stays intact and the page offers the remaining times.
 - **Changed stock.** The [ledger](src/ledger.blood) checks stock and pickup capacity in one transaction. If a bake sells out before confirmation, check the new quantities and review the total again.
+- **Edit a basket.** The two [review forms](src/review.blood) send the same hidden request ID. Editing keeps it out of the URL. If you confirm two different versions of the same basket, the first order stands.
 - **Lost reply.** Retry the same confirmation. Its hidden request ID and the saved order recover the original receipt, even after cutoff. Starting from a fresh menu creates a new basket.
 - **Friday cutoff.** Orders close at 18:00 UTC on Friday. A new file defaults to the next Saturday still taking orders. To see a closed bake, use `./build/bakery init "$bake.past" 2000-01-01` and serve that file.
 

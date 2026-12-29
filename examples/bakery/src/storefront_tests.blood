@@ -10,9 +10,8 @@ priv fn post_order(body: str) -> http.Response needs { http.App } {
 
 test "the form boundary rejects changed prices, missing fields and malformed quantities before a write" {
     let bodies = api().body_checks()?
-    let queries = api().query_checks(["storefront.browse"])?
     provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App,
-        redweft.CheckedBodies(bodies), redweft.CheckedQueries(queries) } {
+        redweft.CheckedBodies(bodies) } {
         init(DEMO_DB, last_place())?
         for edited in [
             "$EARLY&total_pence=1", "$EARLY&bun=0", CHOSEN.clone(), EARLY.replace("09%3A00", "09%3A30"),
@@ -21,9 +20,9 @@ test "the form boundary rejects changed prices, missing fields and malformed qua
         ] {
             assert post_order(edited).status == 400
         }
-        assert http.call(.Get, "/?loaf=1&loaf=2").status == 400
-        assert http.call(.Get, "/?bun=7").status == 400
-        assert http.call(.Get, "/?price=0").status == 400
+        assert http.call(.Post, "/basket", FORM_HEADER, "$CHOSEN&bun=2").status == 400
+        assert http.call(.Post, "/basket", FORM_HEADER, CHOSEN.replace("bun=1", "bun=7")).status == 400
+        assert http.call(.Post, "/basket", FORM_HEADER, CHOSEN.replace(ALICE, "short")).status == 400
         assert http.call(.Get, "/orders/$ALICE").status == 404
         let empty = http.call(.Post, "/review", FORM_HEADER, "request-id=$ALICE&loaf=0&croissant=0&bun=0")
         assert empty.status == 422 && (redweft.html_body(empty) ?? "").contains("Choose at least one bake")

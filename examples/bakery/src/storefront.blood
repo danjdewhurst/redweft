@@ -44,9 +44,14 @@ pub struct Menu {
 
 @derive(http.Api, redweft.FormBodies, redweft.JsonResponses)
 pub service Storefront {
-    /// Choose your bakes. Optional quantities let you return from a review.
+    /// Start a fresh basket for the Saturday bake.
     @http.get(path: "/")
-    fn browse(loaf: Option<str>, croissant: Option<str>, bun: Option<str>) -> http.Response
+    fn browse() -> http.Response
+
+    /// Change the quantities while keeping this basket's request ID.
+    @http.post(path: "/basket", max_body: 1024)
+    @http.form(input)
+    fn edit(input: Choices) -> http.Response
 
     /// See the total and choose a pickup. This does not reserve stock.
     @http.post(path: "/review", max_body: 1024)
@@ -133,13 +138,21 @@ priv fn rejection(batch: Batch, basket: Basket, key: str, issue: ShopError) -> h
     }
 }
 
+priv fn show_basket(basket: Basket, key: str) -> http.Response needs { Shop } {
+    let batch = Shop.menu() ?? return unavailable()
+    let listing = describe(batch, Shop.now()) ?? return unavailable()
+    storefront(listing, basket, key) ?? return unavailable()
+}
+
 pub layer Handlers: Storefront needs { Shop } {
-    fn browse(loaf: Option<str>, croissant: Option<str>, bun: Option<str>) -> http.Response {
-        let basket = basket_of(loaf ?? "0", croissant ?? "0", bun ?? "0") ?? return bad_basket()
-        let batch = Shop.menu() ?? return unavailable()
-        let listing = describe(batch, Shop.now()) ?? return unavailable()
-        let key = Shop.basket_key() ?? return unavailable()
-        storefront(listing, basket, key) ?? return unavailable()
+    fn browse() -> http.Response {
+        show_basket(Basket {}, Shop.basket_key() ?? return unavailable())
+    }
+
+    fn edit(input: Choices) -> http.Response {
+        if !valid_key(input.key) { return bad_basket() }
+        let basket = basket_of(input.loaf, input.croissant, input.bun) ?? return bad_basket()
+        show_basket(basket, input.key)
     }
 
     fn review(input: Choices) -> http.Response {

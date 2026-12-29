@@ -56,7 +56,9 @@ priv fn styles() -> html.Html {
       .message button:focus-visible {outline-color:#175f89}
       .alert {background:#fde2cd; color:#812d20; border-left:4px solid var(--brick); margin-bottom:18px; padding:12px 16px; font-weight:600}
       .price .correction {width:100%; color:var(--brick)}
-      .edit {color:var(--brick); font-weight:650; display:inline-block; padding:10px 0}
+      a.edit,.edit button {color:var(--brick); font-weight:650; display:inline-block; padding:10px 0; text-decoration:underline}
+      .edit button {background:transparent; min-height:44px; border-radius:0}
+      .edit button:focus-visible {outline-color:#175f89}
       .panels {display:grid; grid-template-columns:1.25fr 1fr; gap:26px; align-items:start}
       .bill,.pickup,.receipt,.message {padding:clamp(1.4rem,3vw,2.4rem); border-radius:20px}
       .bill,.receipt,.message {border:1px solid var(--rule); background:#fffdf7}

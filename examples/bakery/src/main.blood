@@ -23,10 +23,9 @@ pub fn main() -> u8 fails { std.sys.IoError } {
                 return staff_error(2, "invalid_usage  Use serve FILE.")
             }
             let body = api().body_checks() ?? return staff_error(1, "route_error  Check the form declarations.")
-            let query = api().query_checks(["storefront.browse"]) ?? return staff_error(1, "route_error  Check the menu filters.")
             provide { Persistent(args[1]) } {
                 let _ = Shop.menu() ?? return staff_error(1, "store_unavailable  Run init on a new file or check the bakery database.")
-                provide { Handlers, Storefront.Http.App, redweft.CheckedBodies(body), redweft.CheckedQueries(query) } {
+                provide { Handlers, Storefront.Http.App, redweft.CheckedBodies(body) } {
                     redweft.serve_local() ?? return staff_error(1, "serve_failed  Check the routes and the loopback interface.")
                 }
             }

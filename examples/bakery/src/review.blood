@@ -35,7 +35,7 @@ priv fn hidden_order(op: redweft.Operation, key: str, basket: Basket) -> html.Ht
 priv fn review_page(menu: Menu, basket: Basket, key: str, total: i64, full: bool = false)
     -> http.Response fails { redweft.Diagnostic } {
     let url = Storefront.Http.Url {}
-    let edit = url.browse(.Some("${basket.loaf}"), .Some("${basket.croissant}"), .Some("${basket.bun}"))
+    let edit = api().operation("storefront.edit")?
     let op = api().operation("storefront.place")?
     let issue: Option<redweft.InvalidMember> = if full {
         .Some(redweft.InvalidMember { member: "pickup", message: "That time just filled up. Pick another time." })
@@ -52,11 +52,14 @@ priv fn review_page(menu: Menu, basket: Basket, key: str, total: i64, full: bool
     let page = html"""
     <div class="heading">
       <div><p class="eyebrow">Almost there</p><h1>Your basket</h1></div>
-      <a class="edit" href="$edit">Edit basket</a>
+      <form id="edit-basket" class="edit" method="post" action="${url.edit()}">
+        ${hidden_order(edit, key, basket)?}
+        <button type="submit">Edit basket</button>
+      </form>
     </div>
     <div class="panels">
       <section class="bill" aria-label="Order summary">${order_lines(basket, total)}</section>
-      <form class="pickup" method="post" action="${url.place()}">
+      <form id="confirm-order" class="pickup" method="post" action="${url.place()}">
         ${hidden_order(op, key, basket)?}
         <h2>${display_date(menu.day)}</h2>
         <p>Collect at the bakery within one hour of your chosen time. Pay when you arrive.</p>
