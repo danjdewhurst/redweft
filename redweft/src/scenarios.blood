@@ -52,7 +52,7 @@ pub fn ScenarioStep.with_form<T: http.Query>(move step: ScenarioStep, input: T) 
     ScenarioStep { headers: encoded.headers, body: encoded.body, ..step }
 }
 
-/// The fixture installs fresh providers once and calls plan.run() inside that scope.
+/// Install fresh providers once and call plan.run() in that scope, or return plan.unavailable() if setup fails.
 pub struct Scenario {
     pub name: str,
     pub steps: Vec<ScenarioStep>,
@@ -135,6 +135,17 @@ priv fn matches_key(mut keys: Map<str, str>, key: ScenarioKey, response: http.Re
     if (try keys.get(key.name)) is .Ok(first) { return first == value }
     keys.insert(key.name.clone(), value.clone())
     true
+}
+
+/// Report a setup failure before running any steps. Keep fixture details local.
+pub fn ScenarioPlan.unavailable(plan: ScenarioPlan) -> ScenarioReport {
+    let error = CliError {
+        code: "fixture_unavailable",
+        message: "Scenario ${plan.name} could not start. Check the local fixture setup.",
+        scenario: .Some(plan.name.clone()),
+        next_args: ["scenarios", "--json"],
+    }
+    ScenarioReport { outcome: .Invalid(error) }
 }
 
 /// Stop at the first failed check or the response selected for replay.
