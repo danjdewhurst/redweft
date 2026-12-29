@@ -19,6 +19,39 @@ blood pkg info redweft --frozen --json
 - For a workspace member, `source.kind` is `workspace`. Inspect the files at `source.path`. Local edits can change behavior without changing the version.
 - If you use [the MCP adapter](greeting-tool.md), run `blood pkg info redweft.mcp --frozen --json` too. Pin both Git dependencies to the same tag and confirm the same commit.
 
+## Beta compatibility
+
+The [first beta checklist](../BETA.md) targets **local development on Linux x86-64 with Blood 0.0.25**. The policy below starts at `0.1.0-beta.1` and covers later `0.1.0-beta.N` releases. Check the [release list](https://github.com/danjdewhurst/redweft/releases) before using a tag.
+
+### Supported source
+
+Use `redweft` and, if needed, `redweft.mcp` from the same tag. The contract covers public types, public fields, enum cases, functions, methods, layers and the documented outputs of derives in both packages. Build each application from source. Rebuild after changing a package or a route.
+
+| Application task | Start here |
+| --- | --- |
+| Declare and find a route | [`Api`, `Operation`, `Mount` and `Bindings`](cli.md#connect-a-service), [`StaticMounts`](mounts.md) |
+| Run requests and check effects offline | [`Cli`, `Example`, `Scenario` and `ScenarioPlan`](cli.md#run-a-named-example) |
+| Describe and check inputs | [`JsonBodies`, `FormBodies`, `CheckedBodies` and `CheckedQueries`](request-checks.md) |
+| Show validation errors and submit a choice | [`FormControl` and `SelectOption`](cli.md#render-a-dropdown-from-a-form-field) |
+| Choose actions to expose | [`Catalog`, `Action` and `Catalog.openapi`](actions.md), [`redweft.mcp` tool adapters](greeting-tool.md) |
+| Serve locally or export files | [`serve_local`](cli.md#serve-the-same-routes-locally), [`StaticSite`](static-sites.md) |
+
+For the full list in a release checkout, run `blood map redweft/src redweft-mcp/src --sig --all --frozen`. Use `blood show redweft.Api` to read the fields. The `derive_*` functions and `child_binding` support generated code. Calling those helpers directly is experimental. Use the corresponding derives in application code. Private declarations, generated implementation details, binary layout, example application APIs and development experiments have no compatibility guarantee.
+
+### Limits that affect callers
+
+- Deriving `JsonBodies` requires string or Boolean members, optionally wrapped in `Option`. An integer JSON member can still use Blood’s decoder. Without the binding, `inspect` shows the body parameter and its declared size limit but omits the field list. `Api.body_checks()` reports `unsupported_input` for that unbound body. Keep the application’s own validation in that case.
+- `FormBodies` also describes signed and unsigned integer fields of 8, 16, 32 and 64 bits and their optional forms. Blood decodes the values. Form metadata does not grant an action.
+- The local HTTP server and the MCP stdio example require a trusted machine. Keep the development CLI off the network. The beta makes no public hosting or transport security guarantee.
+
+### Changing a contract
+
+Within the beta series, a compatible change must let an existing supported application rebuild with the same source and keep its documented behavior. New methods and optional inputs are possible if existing callers keep working. A new required field, a new case that breaks an exhaustive match, a different default or a wider capability grant requires a migration. Hold such changes for a new series with a migration guide. Document any urgent correctness fix that changes behavior, the affected inputs and the recovery steps in the release notes.
+
+The [CLI output contract](cli.md#output-contract) has its own version. Keep the version 1 document, operation IDs, error codes, field meanings and exit statuses compatible. Consumers must ignore additional JSON fields. Human messages, help text and HTML spelling can change. A route move keeps its ID when the service, operation and mount scope stay the same. Applications control their own endpoints and grants.
+
+Keep the previous manifest, lock file and a backup of application data before an [upgrade](#upgrade-a-standalone-application). A library update does not change your schema. If the upgrade fails, stop the new clients, restore both files and rebuild. If a migration changed the schema, restore a compatible backup before starting the old clients. Verify the recovered data before accepting writes.
+
 ## Find a feature
 
 These are the first 0.1.0 alphas with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/releases) before changing a Git dependency. The current guides show the APIs in this checkout.

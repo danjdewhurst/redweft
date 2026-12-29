@@ -8,6 +8,13 @@ pub struct SelectOption {
 }
 
 /// Render a POST single-select. The caller supplies the label and any error description.
+/// Use an explicit Vec to grow the list. Pass the required flag by position.
+///
+///     let options: Vec<redweft.SelectOption> = [redweft.SelectOption {
+///         value: "", label: "Choose a time", disabled: true, selected: true,
+///     }]
+///     options.push(redweft.SelectOption { value: "09:00", label: "Morning" })
+///     let menu = field.select(options, true)?
 pub fn FormControl.select(control: FormControl, options: Vec<SelectOption>, required: bool = false)
     -> html.Html fails { Diagnostic } {
     let seen = Set.new<str>()
