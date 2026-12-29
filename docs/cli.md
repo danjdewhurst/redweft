@@ -1139,6 +1139,8 @@ let search = html"""
 
 Change `name: "q"` to `name: "search"` and rebuild. The form, `Products.Http.Url` and `inspect products.list` now use `search`. To reject old links on both routes, pass `products.page` and `products.list` to [`query_checks`](#reject-stale-query-keys) and install the layer. If you already have an operation, use `op.query_member_name("filter", "term")`.
 
+To [return to a filtered shelf](../examples/lending/README.md#return-to-the-same-results), give the item page the same query record. In the [equipment library](../examples/lending/src/shelf.blood), `Products.Http.Url {}.item(row.code, filter)` links to the item. The return link uses `Products.Http.Url {}.page(filter)`. Both links follow a renamed field or route.
+
 Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without defaults. Only `@http.Query(name: ...)` can modify a field. Each key must be unique across the route, including direct parameters. For a mounted service, put `query_records` on its [child binding](#inspect-a-mounted-body).
 
 Derive the records and contract from the same service. Redweft checks the operation, parameter and short record name. A mismatch, an ambiguous parameter or overlapping keys in a described record returns `invalid_query_record`. Blood 0.0.25 omits member names and aliases from the HTTP contract. Redweft cannot detect an old alias in hand-written metadata.
