@@ -1,0 +1,142 @@
+namespace redweft
+
+@derive(http.Api)
+priv service Searches {
+    @http.get(path: "/page/{mode}")
+    fn page(mode: str) -> http.Response
+
+    @http.get(path: "/results")
+    @http.query_params(scope: "in", term: "q")
+    fn results(scope: str, term: str) -> str
+
+    @http.get(path: "/other")
+    @http.query_params(scope: "in", term: "q")
+    fn other(scope: str, term: str) -> str
+
+    @http.post(path: "/save")
+    fn save() -> str
+}
+
+priv layer SearchHandlers: Searches {
+    fn page(mode: str) -> http.Response {
+        let action = if mode == "wrong" { "/other" } else { "/results" }
+        let kind = if mode == "text" { "text" } else { "search" }
+        let page = "<form method='get' action='$action'>
+            <input type='hidden' name='in' value='private &amp; open+'>
+            <input type='$kind' id='filter' name='q' value='old' required>
+            <button type='submit'>Find</button></form>"
+        if mode == "plain" { return http.Response.text(400, move page) }
+        http.Response { status: 400, content_type: "text/html", headers: "", body: .Text(page) }
+    }
+
+    fn results(scope: str, term: str) -> str { "$scope/$term" }
+    fn other(scope: str, term: str) -> str { assert false; "$scope/$term" }
+    fn save() -> str { assert false; "" }
+}
+
+priv fn search_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { SearchHandlers, Searches.Http.App } { plan.run() }
+}
+
+priv fn search_api() -> Api {
+    Api { contract: Searches.Http.contract(), handler: "redweft.SearchHandlers" }
+}
+
+priv fn search_page(mode: str = "search") -> ScenarioStep {
+    ScenarioStep { name: "page", operation: "searches.page", target: "/page/$mode", expected_status: .Some(400) }
+}
+
+priv fn submit_search(input: GetFormInput) -> ScenarioStep {
+    ScenarioStep { name: "find", operation: "searches.results", get_form: .Some(input.clone()) }
+}
+
+priv fn search_cli(mode: str, input: GetFormInput) -> Cli {
+    Cli {
+        api: search_api(),
+        scenarios: [Scenario { name: "search", steps: [search_page(mode), submit_search(input)], fixture: search_session }],
+    }
+}
+
+test "get_form replays aliased controls from a checked HTML 400 page" {
+    let input = GetFormInput { input_id: "filter", value: "A+B & café" }
+    for (mode, form) in [
+        ("search", input.clone()),
+        ("search", GetFormInput { input_type: .Some("search"), ..input.clone() }),
+        ("text", GetFormInput { input_type: .Some("text"), ..input }),
+    ] {
+        let cli = search_cli(mode, form)
+        let verified = cli.execute(["verify", "--all", "--operation", "searches.results", "--json"])
+        assert verified.exit == 0 && verified.stderr.is_empty() && verified.stdout.contains("searches.results")
+        assert !verified.stdout.contains("private") && !verified.stdout.contains("café")
+        let replay = cli.execute(["scenario", "search", "--step", "find", "--json"])
+        assert replay.exit == 0 && replay.stderr.is_empty()
+        assert std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() == .Some("private & open+/A+B & café")
+    }
+}
+
+test "get_form points to the preceding step for unusable pages, controls and replacements" {
+    let input = GetFormInput { input_id: "filter", value: "private" }
+    for (mode, form) in [
+        ("plain", input.clone()),
+        ("search", GetFormInput { input_id: "missing", ..input.clone() }),
+        ("search", GetFormInput { input_type: .Some("text"), ..input.clone() }),
+        ("text", GetFormInput { input_type: .Some("search"), ..input.clone() }),
+        ("search", GetFormInput { value: "", ..input.clone() }),
+        ("search", GetFormInput { value: "private\n", ..input }),
+    ] {
+        let cli = search_cli(mode, form)
+        assert cli.execute(["scenarios"]).exit == 0
+        let doc = cli.execute(["verify", "--all", "--json"])
+        assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private")
+        let error = std.json.Value.parse(doc.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some("unresolved_target")
+        assert error.get("name")?.as_str() == .Some("find")
+        let args: Vec<str> = ["scenario", "search", "--step", "page", "--json"]
+        assert error.get("next_args")? == std.json.Value.parse(std.json.encode(args))?
+        assert cli.execute(args).exit == 0
+        assert cli.execute(["scenario", "search", "--step", "find", "--json"]).stdout == doc.stdout
+    }
+}
+
+test "get_form rejects another GET operation before dispatch" {
+    let cli = search_cli("wrong", GetFormInput { input_id: "filter", value: "private" })
+    let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unexpected_target" && error.name == .Some("find")
+    assert error.next_args == ["inspect", "searches.results", "--json"]
+}
+
+test "get_form listing requires a preceding step and an exclusive GET request" {
+    let input = GetFormInput { input_id: "filter", value: "private" }
+    let step = submit_search(input)
+    let post = ScenarioStep { post_form: .Some(PostForm { input_id: "filter", value: "private" }), ..step.clone() }
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [step.clone()],
+        [search_page(), ScenarioStep { operation: "searches.save", ..step.clone() }],
+        [search_page(), submit_search(GetFormInput { input_id: "bad id", ..input.clone() })],
+        [search_page(), submit_search(GetFormInput { input_type: .Some(""), ..input.clone() })],
+        [search_page(), submit_search(GetFormInput { input_type: .Some("Search"), ..input.clone() })],
+        [search_page(), submit_search(GetFormInput { input_type: .Some("email"), ..input })],
+        [search_page(), ScenarioStep { target: "/results?in=a&q=b", ..step.clone() }],
+        [search_page(), ScenarioStep { target_from: .Some(forbidden_target), ..step.clone() }],
+        [search_page(), ScenarioStep { body_from: .Some(forbidden_body), ..step.clone() }],
+        [search_page(), ScenarioStep { follow_link: .Some("next"), ..step.clone() }],
+        [search_page(), post.clone()],
+        [search_page(), ScenarioStep { operation: "searches.save", ..post }],
+        [search_page(), ScenarioStep { headers: "X-Test: private", ..step.clone() }],
+        [search_page(), ScenarioStep { body: "private", ..step }],
+    ]
+    for steps in invalid {
+        let cli = Cli { api: search_api(), scenarios: [unused_scenario("bad", steps)] }
+        let output = cli.execute(["scenarios"])
+        assert output.exit == 1 && output.stdout.is_empty() && output.stderr.contains("invalid_scenario")
+        assert !output.stderr.contains("private") && cli.execute(["verify", "--all"]).stderr == output.stderr
+    }
+}
+
+test "get_form is invalid in request examples even with a fixed target" {
+    let step = submit_search(GetFormInput { input_id: "filter", value: "private" })
+    let cli = Cli { api: search_api(), request_examples: [ScenarioStep { target: "/results?in=a&q=b", ..step }] }
+    let output = cli.execute(["examples"])
+    assert output.exit == 1 && output.stdout.is_empty() && output.stderr.contains("invalid_example")
+    assert !output.stderr.contains("private")
+}

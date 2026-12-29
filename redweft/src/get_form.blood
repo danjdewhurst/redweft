@@ -232,6 +232,13 @@ priv fn rendered_html(method: http.Method, response: http.Response) -> Option<st
     .Some(std.text.from_utf8_slice(response.body.as_bytes()) ?? return .None)
 }
 
+priv fn rendered_get_target(method: http.Method, response: http.Response, input: GetFormInput) -> Option<str> {
+    let page = rendered_html(method, response) ?? return .None
+    let form = read_get_form(page, input.input_id) ?? return .None
+    if input.input_type is .Some(kind) && form.input_type != kind { return .None }
+    .Some(form.target(input.value) ?? return .None)
+}
+
 priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str) -> Option<RenderedForm> {
     let page = rendered_html(method, response) ?? return .None
     parse_form(page, input_id, "post")

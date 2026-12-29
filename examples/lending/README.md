@@ -33,7 +33,7 @@ The [scenario](src/scenarios.blood) opens **On loan**, enters `lamp` and follows
 
 If the form loses the hidden filter, a direct API request can still pass. Replay the page that supplied the controls with `./build/lending scenario search-on-loan --step shelf`. Check that the hidden input is inside the form. Use `--step search` to inspect the result and its JSON link.
 
-The [search callback](src/submission.blood) reads the [input by ID](../../docs/cli.md#submit-a-rendered-get-form). Change the field name and the test submits the new name. The next step uses [`follow_link`](../../docs/cli.md#follow-a-rendered-link) to open the anchor with the class `json`. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
+The [`get_form` step](../../docs/cli.md#submit-a-rendered-get-form) finds the search input by ID and keeps the hidden availability field. Change the field name and the test submits the new name. The next step uses [`follow_link`](../../docs/cli.md#follow-a-rendered-link) to open the anchor with the class `json`. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
 
 ## Return to the same results
 
