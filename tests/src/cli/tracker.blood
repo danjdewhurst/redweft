@@ -1141,7 +1141,7 @@ priv fn route_edit(root: str)
     integration.replace(root, "examples/tracker/src/issues.blood",
         "    /// List issues, optionally filtering by open or closed state.",
         "    /// List issues, optionally filtering by open or closed state.\n    @http.get(path: \"/issues\", public: true)\n    fn again() -> str")?
-    compiler(root, ["--frozen", "check", "--json"], 1, ["[expand] rejected derive_attr: list: duplicate route `Get /issues` (conflicts with `again`) (Api_for_Issues)"])?
+    compiler(root, ["--frozen", "check", "--json", "examples/tracker/src/issues.blood"], 1, ["[expand] rejected derive_attr: list: duplicate route `Get /issues` (conflicts with `again`) (Api_for_Issues)"])?
     restore(root, "examples/tracker/src/issues.blood")?
     integration.build(root, "tracker.main", "app")?
 }
