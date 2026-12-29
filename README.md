@@ -6,7 +6,7 @@ Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A de
 
 <https://redweft.ddewhurst.com/> · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-> **Early development.** The quick start needs no account, model or running database. An optional local tracker keeps changes in SQLite. The API is experimental.
+> **Early development.** The quick start needs no account, model or running database. The local tracker and [Saturday bakery](examples/bakery/README.md) save changes in SQLite. The API is experimental.
 
 ## Quick start
 
@@ -99,6 +99,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [Field errors](examples/postcards/README.md) | Preview a postcard in HTML or JSON. One validator reports every field that needs attention. The form keeps the draft while you correct it. |
 | [Equipment library](examples/lending/README.md) | Search six items by name and availability. The page, JSON API and MCP tool share one filter. |
+| [Saturday bakery](examples/bakery/README.md) | Place a preorder, edit the basket and recover a lost receipt. The packing list shows which orders still need collecting. |
 | Optional fields | Read an [unchecked checkbox](docs/cli.md#read-a-checkbox) or [omit a JSON field](docs/actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |
 | [Static sites](docs/static-sites.md) | Export selected HTML responses and assets to a directory. Redweft builds its own release site this way. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
@@ -127,9 +128,12 @@ blood build tracker.local.main --dev --frozen -o ./build/tracker
 blood run integration.tracker.main --dev --frozen -- ./build/tracker
 blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
 blood run integration.agent.main --dev --frozen -- ./build/tracker-agent ./build/tracker
+blood build bakery.main --dev --frozen -o ./build/bakery
+./build/bakery verify --all
+blood run integration.bakery.main --dev --frozen -- ./build/bakery
 ```
 
-The [CLI tests](tests/src/cli/tracker.blood) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/src/tracker_main.blood) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/src/agent.blood) create, edit and close issues through one interface and retry through another. See the [roadmap](ROADMAP.md) for the next experiments.
+The [CLI tests](tests/src/cli/tracker.blood) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](tests/src/tracker_main.blood) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](tests/src/agent.blood) create, edit and close issues through one interface and retry through another. The [bakery test](tests/src/bakery_main.blood) retries an order across a restart and checks the packing list after collection. See the [roadmap](ROADMAP.md) for the next experiments.
 
 The [standalone guide](tests/src/guide.blood) and [starter](tests/src/starter.blood) also check installation from the published packages. Run these separately with network access.
 

@@ -12,6 +12,7 @@ priv fn guides() -> Vec<Guide> {
         Guide { file: "starter/sqlite.md", title: "Keep the inbox after a restart" },
         Guide { file: "examples/postcards/README.md", title: "Postcards" },
         Guide { file: "examples/lending/README.md", title: "Equipment library" },
+        Guide { file: "examples/bakery/README.md", title: "Saturday bakery" },
         Guide { file: "docs/cli.md", title: "Local CLI" },
         Guide { file: "docs/static-sites.md", title: "Static sites" },
         Guide { file: "docs/tracker.md", title: "Issue tracker" },

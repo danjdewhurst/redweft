@@ -1017,6 +1017,48 @@ Redweft sends `pickup-time=09%3A00`. The label, an unknown time or a disabled op
 
 Give each option a unique, explicit, single-line value and a closing tag. Only the first option can have an empty value. Use plain text labels and at most one `selected` option. Disabled menus, option groups, lists with `size`, multiple selections and ambiguous markup give `unresolved_target`.
 
+### Render a dropdown from a form field
+
+Blood’s HTML templates restrict dynamic markup inside a `select`. In this checkout, build the complete control with [`FormControl.select`](../redweft/src/select_control.blood). The following fragment uses the [bakery](../examples/bakery/README.md) checkout operation. The enclosing function must handle `redweft.Diagnostic`.
+
+```blood
+let op = bakery.api().operation("storefront.place")?
+let field = op.form_control("pickup", "pickup")?
+let menu = field.select([
+    redweft.SelectOption { value: "", label: "Choose a time", disabled: true, selected: true },
+    redweft.SelectOption { value: "09:00", label: "Nine o’clock" },
+    redweft.SelectOption { value: "10:00", label: "Full", disabled: true },
+], true)?
+html"""
+<label for="${field.id}">Pickup time</label>
+$menu
+<p id="${field.error_id}" role="alert">${field.message}</p>
+"""
+```
+
+The route maps `pickup` to the wire name `pickup-time`. Pass `true` to require a choice. The helper escapes labels and values. It reports `invalid_select_options` for duplicate values, multiple selected options or no usable choice. A required menu needs an enabled, nonempty value. When the field has an error, the menu points to the error element supplied by the caller.
+
+### Choose a form by ID
+
+The [basket page](../examples/bakery/src/review.blood) has two POST forms. **Edit basket** sends the quantities and the original request ID back to the menu. **Confirm preorder** sends the same fields plus a pickup time. The request ID stays out of the URL.
+
+```blood
+redweft.PostForm.hidden("edit-basket")
+redweft.PostForm { form_id: "confirm-order", input_id: "pickup", value: "09:00" }
+```
+
+Use either expression as the value inside `post_form: .Some(…)`. The first form needs at least one hidden input, no editable fields and one unnamed submit button. The second expression selects the enabled option with value `09:00` in the form with ID `confirm-order`. Both forms send only their own controls in document order.
+
+Without `form_id`, the page must have one form. With it, use distinct IDs, separate forms and the [supported markup](#submit-a-rendered-post-form). A missing or ambiguous target gives `unresolved_target`. An action that points to the wrong operation gives `unexpected_target`. Neither case calls the target handler.
+
+Run these commands from the workspace root to [follow a basket through both forms](../examples/bakery/src/scenarios.blood).
+
+```sh
+blood build bakery.main --dev --frozen -o ./build/bakery
+./build/bakery scenario preorder --plan
+./build/bakery verify --scenario preorder
+```
+
 ### Submit a button with no fields
 
 The [issue board](../examples/tracker/src/board.blood) has a separate POST form for each open issue. The URL identifies the issue and the current filter. The button is the only control in that form.
