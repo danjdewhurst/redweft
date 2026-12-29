@@ -22,6 +22,7 @@ jobs:
           - suite: example CLIs
             apps: mounts notes desk postcards lending
           - suite: standalone
+          - suite: upgrade
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -77,3 +78,8 @@ jobs:
       - name: Run the standalone starter before and after a route edit
         if: matrix.suite == 'standalone'
         run: blood run integration.starter.main --dev --frozen
+      - name: Upgrade the published tracker and restore its data
+        if: matrix.suite == 'upgrade'
+        run: |
+          git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.42
+          blood run integration.upgrade.main --dev --frozen

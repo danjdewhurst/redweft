@@ -144,6 +144,15 @@ blood run integration.guide.main --dev --frozen
 blood run integration.starter.main --dev --frozen
 ```
 
+The [upgrade test](tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar`, SQLite and network access for the initial download. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+
+```sh
+unset BLOOD_OFFLINE
+blood run integration.upgrade.main --dev --frozen
+```
+
+To verify a published beta, check out its tag and append `-- --published`. The test requires both downloaded packages to resolve to the checked-out commit.
+
 ## Contributing
 
 Read the [contributor guide](AGENTS.md) for the design principles and checks. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `feat(cli): inspect a route by ID`.
