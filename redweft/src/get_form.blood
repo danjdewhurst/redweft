@@ -105,47 +105,65 @@ pub struct GetForm {
     pub input_type: str,
     pub key: str,
     pub value: str,
-    required: bool,
-    fields: Vec<(str, Option<str>)>,
+    controls: RenderedFields,
+}
+
+priv struct RenderedFields {
+    required: bool = false,
+    fields: Vec<(str, Option<str>)> = [],
+}
+
+priv struct RenderedForm {
+    action: str = "",
+    input_type: str = "",
+    key: str = "",
+    value: str = "",
+    controls: RenderedFields = RenderedFields {},
+}
+
+// Both methods send successful controls in document order. Only the GET
+// method replaces the query. A POST keeps the action and sends these as its body.
+priv fn encode_rendered_fields(controls: RenderedFields, replacement: str) -> Option<str> {
+    if (controls.required && replacement.is_empty()) || !single_line(replacement) { return .None }
+    let data = ""
+    for (key, original) in controls.fields {
+        if !data.is_empty() { data.push("&") }
+        std.url.encode_form(mut data, key)
+        data.push("=")
+        if original is .Some(value) { std.url.encode_form(mut data, value) }
+        else { std.url.encode_form(mut data, replacement) }
+    }
+    .Some(move data)
 }
 
 /// Encode the replacement and hidden inputs in document order, including repeated keys.
 pub fn GetForm.target(form: GetForm, replacement: str) -> str fails { Diagnostic } {
-    if (form.required && replacement.is_empty()) || !single_line(replacement) {
-        fail Diagnostic { code: "invalid_form_value", message: "Enter one line of text. Fill in a required field." }
+    let data = encode_rendered_fields(form.controls, replacement) ?? fail Diagnostic {
+        code: "invalid_form_value", message: "Enter one line of text. Fill in a required field.",
     }
-    let target = form.action.clone()
-    let separator = "?"
-    for (key, original) in form.fields {
-        target.push(separator)
-        separator = "&"
-        std.url.encode_form(mut target, key)
-        target.push("=")
-        if original is .Some(value) { std.url.encode_form(mut target, value) }
-        else { std.url.encode_form(mut target, replacement) }
-    }
+    let target = "${form.action}?$data"
     if form.action.contains("?") || !local_destination(target) {
         fail Diagnostic { code: "invalid_form_value", message: "Check the local form action and the encoded target length." }
     }
     target
 }
 
-priv fn parse_get_form(page: str, input_id: str) -> Option<GetForm> {
+priv fn parse_form(page: str, input_id: str, method: str) -> Option<RenderedForm> {
     if !control_id(input_id) { return .None }
     let tags = rendered_tags(page, input_id) ?? return .None
-    let form = GetForm { action: "", key: "", value: "", input_type: "", required: false, fields: [] }
+    let form = RenderedForm {}
     let inside = false
     let button = false
     let submitted = false
     for tag in tags {
         let attrs = tag.attrs
         if tag.name == "form" {
-            if !form.action.is_empty() || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", "get") { return .None }
+            if !form.action.is_empty() || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", method) { return .None }
             for key in attrs.keys() {
-                if key != "action" && key != "method" && key != "role" { return .None }
+                if key != "action" && key != "method" && key != "role" && key != "class" && key != "aria-label" { return .None }
             }
             form.action = attrs.get("action") ?? return .None
-            if form.action.contains("?") || !local_destination(form.action) { return .None }
+            if (method == "get" && form.action.contains("?")) || !local_destination(form.action) { return .None }
             inside = true
         } else if tag.name == "/form" {
             if !inside || !submitted { return .None }
@@ -166,7 +184,8 @@ priv fn parse_get_form(page: str, input_id: str) -> Option<GetForm> {
             let editable = (attrs.get("id") ?? "") == input_id
             for attr in attrs.keys() {
                 if attr == "type" || attr == "id" || attr == "name" || attr == "value" { continue }
-                if !editable || (attr != "placeholder" && attr != "autocomplete" && attr != "required") { return .None }
+                if !editable || (attr != "placeholder" && attr != "autocomplete" && attr != "required" &&
+                    attr != "aria-invalid" && attr != "aria-describedby") { return .None }
             }
             if editable {
                 if !form.key.is_empty() || (kind != "search" && kind != "text") { return .None }
@@ -174,13 +193,13 @@ priv fn parse_get_form(page: str, input_id: str) -> Option<GetForm> {
                 form.input_type = move kind
                 form.value = attrs.get("value") ?? ""
                 if !single_line(form.value) { return .None }
-                form.required = attrs.contains("required")
-                form.fields.push((move key, .None))
+                form.controls.required = attrs.contains("required")
+                form.controls.fields.push((move key, .None))
             } else {
                 if kind != "hidden" || std.text.eq_ignore_ascii_case(key, "_charset_") { return .None }
                 let value = attrs.get("value") ?? return .None
                 if !single_line(value) { return .None }
-                form.fields.push((move key, .Some(move value)))
+                form.controls.fields.push((move key, .Some(move value)))
             }
         }
     }
@@ -190,10 +209,20 @@ priv fn parse_get_form(page: str, input_id: str) -> Option<GetForm> {
 
 /// Read one supported form from synthetic markup. This does not submit a request.
 pub fn read_get_form(page: str, input_id: str) -> GetForm fails { Diagnostic } {
-    parse_get_form(page, input_id) ?? fail Diagnostic {
+    let form = parse_form(page, input_id, "get") ?? fail Diagnostic {
         code: "invalid_get_form",
         message: "Check the local GET form, its editable input ID, hidden values and submit button.",
     }
+    GetForm {
+        action: form.action, input_type: form.input_type,
+        key: form.key, value: form.value, controls: form.controls,
+    }
+}
+
+priv fn rendered_post_form(response: http.Response, input_id: str) -> Option<RenderedForm> {
+    if !std.text.eq_ignore_ascii_case(response.content_type.split(";")[0].trim(), "text/html") { return .None }
+    let page = std.text.from_utf8_slice(response.body.as_bytes()) ?? return .None
+    parse_form(page, input_id, "post")
 }
 
 priv fn find_local_link(page: str, class_name: str) -> Option<str> {
