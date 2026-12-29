@@ -33,7 +33,7 @@ The [scenario](src/scenarios.blood) opens **On loan**, enters `lamp` and follows
 
 If the form loses the hidden filter, a direct API request can still pass. Replay the page that supplied the controls with `./build/lending scenario search-on-loan --step shelf`. Check that the hidden input is inside the form. Use `--step search` to inspect the result and its JSON link.
 
-The [callbacks](src/submission.blood) use [Redweft’s form and link helpers](../../docs/cli.md#submit-a-rendered-get-form). They read the input by ID and the link by class. Change the field name and the test submits the new name. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
+The [search callback](src/submission.blood) reads the [input by ID](../../docs/cli.md#submit-a-rendered-get-form). Change the field name and the test submits the new name. The next step uses [`follow_link`](../../docs/cli.md#follow-a-rendered-link) to open the anchor with the class `json`. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
 
 ## Return to the same results
 
@@ -45,7 +45,7 @@ The [callbacks](src/submission.blood) use [Redweft’s form and link helpers](..
 
 The first command shows the path parameter `code` and the query fields `q` and `available`. The code selects one item. The query tells **Back to results** which shelf to open. A missing code such as `/equipment/unknown` returns an HTTP 404 page with the same way back.
 
-The scenario follows the only card on the filtered shelf, checks the camp lamp’s seven-day loan period and follows the return link. If the link drops `available=false`, the shelf still returns HTTP 200. Both lamps now appear and the `same-filters` check fails. The last command shows the item page so you can inspect the link.
+The [scenario](src/scenarios.blood) follows the only link with the class `details` on the filtered shelf, checks the camp lamp’s seven-day loan period and follows the link with the class `back`. If the link drops `available=false`, the shelf still returns HTTP 200. Both lamps now appear and the `same-filters` check fails. The last command shows the item page so you can inspect the link.
 
 ## Browse the shelf
 

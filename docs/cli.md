@@ -738,17 +738,40 @@ A direct request to the API can pass even when the search form loses a hidden fi
 ./build/lending scenario search-on-loan --step json --json
 ```
 
-The [scenario](../examples/lending/src/scenarios.blood) starts on the **On loan** shelf. Each [callback](../examples/lending/src/submission.blood) takes its target from the previous HTML response.
+The [scenario](../examples/lending/src/scenarios.blood) starts on the **On loan** shelf. The [search callback](../examples/lending/src/submission.blood) reads the form from that page.
 
 1. Call `redweft.read_get_form(page, "term")` to find the input by ID. Read its `key`, `value` and `input_type` and the form’s `action`.
 2. Call `form.target("lamp")` to replace the search text. The query keeps the hidden fields and repeated names in document order.
-3. Call `redweft.read_local_link(results, "json")` to get the decoded `href` of the one anchor with the class token `json`.
+3. [Follow the link](#follow-a-rendered-link) with the class `json` to the API. To read its decoded `href` directly, use `redweft.read_local_link(results, "json")`.
 
-These calls return data. The scenario sends each request through `http.call`. If the hidden field moves outside the form, the callback returns `.None` and the step reports `unresolved_target`. [Replay the shelf](#replay-one-step) to inspect the input.
+The scenario sends each request through `http.call`. If the hidden field moves outside the form, the callback returns `.None` and the step reports `unresolved_target`. [Replay the shelf](#replay-one-step) to inspect the input.
 
 Use synthetic HTML from a template with quoted attribute values. Give one form an explicit GET method, a local action without a query, one named text or search input and a single `<button type="submit">`. The input can omit `type` and can be `required`. Give hidden inputs a name and value. A matching link needs just `class` and `href`. Use root-relative paths without fragments or dot segments.
 
 The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_link`. An empty required value, a line break or an oversized target gives `invalid_form_value`. Keep controls and links outside SVG and MathML. Use a browser for scripts, other control types and keyboard interaction.
+
+### Follow a rendered link
+
+When an item page loses a search filter, the return link can still give HTTP 200. In alpha.37 or later, set `follow_link` to the class of the anchor you want to follow. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout and run the [return journey](../examples/lending/README.md#return-to-the-same-results).
+
+```sh
+./build/lending verify --scenario return-to-shelf
+./build/lending scenario return-to-shelf --step item --json
+./build/lending scenario return-to-shelf --step back --json
+```
+
+The item page has one link with the class `back`. The [last step](../examples/lending/src/scenarios.blood) follows its decoded `href` and checks that **Camp lamp** is still the only result.
+
+```blood
+redweft.ScenarioStep {
+    name: "back", operation: "products.page", follow_link: .Some("back"),
+    expectations: [redweft.Expectation { name: "same-filters", check: filtered_shelf }],
+}
+```
+
+Choose a GET operation. Put this step immediately after the checked HTML response. Omit the other request fields. Use one class name without a leading dot. The anchor can have other classes. The [link rules](#submit-a-rendered-get-form) apply.
+
+If Redweft cannot find one matching local link, `unresolved_target` points to the page to replay. If the path selects a different operation, `unexpected_target` points to the intended route. Both errors stop the scenario before the GET. For a recovery link on an HTML error page, declare the expected error status on the preceding step. A HEAD response has no page to follow.
 
 ### Submit a rendered POST form
 
