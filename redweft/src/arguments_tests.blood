@@ -94,6 +94,22 @@ test "a generated query record is not a single form field" {
     assert error.code == "unknown_input"
 }
 
+test "human lookup distinguishes an undescribed query record from a repeated URL key" {
+    let api = Api { contract: SearchForm.Http.contract(), handler: "redweft.Example" }
+    let cli = Cli { api, fixture: .Some(forbidden_fixture) }
+    let info = cli.execute(["inspect", "searchform.find"])
+    assert info.exit == 0 && info.stderr.is_empty()
+    assert info.stdout.contains("query  page  PageFilter  keys unavailable")
+    assert !info.stdout.contains("PageFilter  optional")
+    assert info.stdout.contains("query  tag  Vec<str>  optional  parameter tags")
+    let hint = query_hints(cli.api.operation("searchform.find")?)
+    assert hint.contains("QueryRecords") && hint.contains("Api.query_name") && !hint.contains("Api.query_member_name")
+    assert info.stdout == cli.execute(["match", "GET", "/find?tag=private"]).stdout
+    let doc = cli.execute(["inspect", "searchform.find", "--json"])
+    assert doc.exit == 0 && !doc.stdout.contains("keys unavailable")
+    assert doc.stdout == cli.execute(["match", "GET", "/find?tag=private", "--json"]).stdout
+}
+
 test "query checks refuse an opaque record only when selected" {
     let api = Api { contract: SearchForm.Http.contract(), handler: "redweft.Example" }
     let _ = api.query_checks([])?

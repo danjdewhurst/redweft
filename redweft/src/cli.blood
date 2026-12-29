@@ -135,6 +135,8 @@ priv fn describe(op: Operation) -> str {
     for field in op.inputs {
         if field.location == "query" && !field.fields.is_empty() {
             text.push("\nquery record  ${field.name}  ${field.type_name}")
+        } else if field.location == "query" && !direct_query_value(field.required, field.type_name) {
+            text.push("\nquery  ${field.name}  ${field.type_name}  keys unavailable")
         } else {
             let required = if field.required { "required" } else { "optional" }
             text.push("\n${field.location}  ${field.name}  ${field.type_name}  $required")

@@ -37,11 +37,14 @@ priv fn input_row(api: Api, id: str) -> Option<u64> {
     table.rows.get_cloned(id)
 }
 
+// Blood 0.0.25 also reports @http.query_struct as a non-required Query.
+// Only direct parameters use the parameter's wire name as a URL key.
+priv fn direct_query_value(required: bool, type_name: str) -> bool {
+    required || type_name.starts_with("Option<") || type_name.starts_with("Vec<")
+}
+
 priv fn direct_query(param: http.ParamContract) -> bool {
-    // Blood 0.0.25 also reports @http.query_struct as a non-required Query.
-    // That parameter names a whole record with its own URL keys.
-    param.location == .Query &&
-        (param.required || param.type_name.starts_with("Option<") || param.type_name.starts_with("Vec<"))
+    param.location == .Query && direct_query_value(param.required, param.type_name)
 }
 
 priv fn wire_name(api: Api, id: str, parameter: str, query_only: bool = false) -> Option<str> {

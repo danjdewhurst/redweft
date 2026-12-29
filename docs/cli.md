@@ -286,6 +286,8 @@ For an operation with several checks, try the tracker after the [quick start](..
 
 With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
+In the alpha.40 development checkout, look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias instead. These tips appear only in human-readable `locate` output.
+
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
 To enable this in your own CLI, call `cli.run_in_project()?` with `std.sys.Host` as in [desk](../examples/desk/src/main.blood). It needs `std.sys.Process` in addition to the environment and standard I/O providers. The regular `cli.run()?` and in-memory calls can still match and inspect routes without process access.
@@ -1382,6 +1384,8 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 ### Share a filter between two routes
 
 Suppose a product page and a JSON endpoint accept the same search term and stock filter. Use one `@http.query_struct` parameter on each route. Derive `redweft.QueryRecords` on the service so local tools can see the URL keys. Packages through alpha.31 lack this derive.
+
+If `inspect`, `match` or `locate` shows `keys unavailable` in the alpha.40 development checkout, check the record binding. In this example, `filter` names the Blood parameter. The URL uses `q` and `available`. After you bind the fields and rebuild, `inspect products.list` shows both keys.
 
 ```blood
 @derive(http.Query)
