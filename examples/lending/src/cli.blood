@@ -88,6 +88,7 @@ test "shelf expects the current search key and escaped JSON link" {
     assert !filtered_shelf(plain) && !camp_card(plain)
     let page = shelf_page(reply) ?? fail std.NotFound {}
     let key = products().query_member_name("products.page", "filter", "term")?
-    assert !filtered_shelf(shelf_fragment(page.replace("name=\"$key\"", "name=\"stale\"")))
-    assert !filtered_shelf(shelf_fragment(page.replace("&amp;", "&")))
+    let stale = page.replace("name=\"$key\"", "name=\"stale\"")
+    assert !filtered_shelf(http.Response { body: .Text(stale), ..reply.clone() })
+    assert !filtered_shelf(http.Response { body: .Text(page.replace("&amp;", "&")), ..reply })
 }
