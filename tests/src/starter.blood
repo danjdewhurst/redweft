@@ -24,8 +24,28 @@ priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, st
     assert p.cli(["example", "hello"])?.get("body")?.as_str() == .Some("Hello, Ada & Lin!")
 }
 
+priv fn check_export(p: integration.guide.Project, field: str, greeting: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    let binary = "./build/export"
+    let _ = p.run(["blood", "build", "greet.export.main", "--dev", "--frozen", "-o", binary.clone()])?
+    let root = "./build/card-$field"
+    let index = "$root/index.html"
+    let saved = p.run([binary.clone(), "--json", root.clone(), "Ada & Lin"])?
+    assert integration.guide.result(saved)?.as_str() == .Some(index.clone())
+    let page = std.sys.Fs.read_text("${p.path}/$index")?
+    assert page.contains("Ada &amp; Lin!") && !page.contains("<form")
+    let repeat = p.run([binary.clone(), "--json", root.clone(), "Someone else"], 1)?
+    assert integration.guide.result(repeat, 1)?.get("code")?.as_str() == .Some("static_output_exists")
+    assert std.sys.Fs.read_text("${p.path}/$index")? == page
+    assert std.sys.Fs.read_text("${p.path}/$root/greeting.txt")? == "Hello, Ada & Lin!"
+    assert std.json.Value.parse(std.sys.Fs.read_text("${p.path}/$root/greeting.json")?)?.encode() == greeting
+    let usage = p.output([binary.clone(), root.clone()], 2)?
+    assert usage.stdout.is_empty() && usage.stderr.starts_with("usage  ")
+}
+
 priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str, field: str)
-    needs { std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Clock }
+    needs { std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Clock, std.sys.Fs }
     fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound, std.Malformed } {
     for command in ["check", "lint", "test"] { let _ = p.run(["blood", command.clone(), "--frozen"])? }
     p.build("greet.main")?
@@ -45,6 +65,7 @@ priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str
     assert desc.encode() == "{\"operation\":\"greetings.message\",\"status\":200,\"schema\":$schema}"
     let greeting = "{\"$field\":\"Hello, Ada & Lin!\"}"
     assert p.cli(["example", "message"])?.get("body")?.encode() == greeting
+    check_export(p, field, greeting)?
     assert p.cli(["inspect", "greetings.hello", "--response"])?.get("schema")? == .Null
     let hidden = p.cli(["inspect", "greetings.card", "--response"], 1)?
     assert hidden.get("code")?.as_str() == .Some("unpublished_action")

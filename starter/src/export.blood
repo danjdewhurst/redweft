@@ -1,0 +1,42 @@
+namespace greet.export
+
+@derive(std.Json)
+priv struct Written { version: u64 = 1, result: str }
+
+@derive(std.Json)
+priv struct Failed { version: u64 = 1, error: redweft.Diagnostic }
+
+priv fn write(args: Vec<str>, json: bool) -> str needs { std.sys.Fs }
+    fails { redweft.Diagnostic, std.sys.IoError } {
+    let start = if json { 1 } else { 0 }
+    if args.len() != start + 2 || args[start].trim().is_empty() || args[start].starts_with("-") {
+        fail redweft.Diagnostic { code: "usage", message: "Use export [--json] DIRECTORY NAME. Choose a new directory." }
+    }
+    let root = args[start]
+    let site = greet.card_site(args[start + 1])?
+    site.write(root)?
+    std.path.join(root, "index.html")
+}
+
+priv fn failure(json: bool, error: redweft.Diagnostic) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let code = if error.code == "usage" { 2u8 } else { 1u8 }
+    if json { std.sys.Stdio.write_out("${std.json.encode(Failed { error: error.clone() })}\n")? }
+    else { std.sys.Stdio.eprintln("${error.code}  ${error.message}") }
+    code
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let json = !args.is_empty() && args[0] == "--json"
+        let index = try { write(args, json)? } catch {
+            redweft.Diagnostic { code, message } => return failure(json, redweft.Diagnostic { code, message })?,
+            std.sys.IoError { .. } => return failure(json, redweft.Diagnostic {
+                code: "export_io", message: "Choose a new directory under an existing writable parent.",
+            })?,
+        }
+        let text = if json { std.json.encode(Written { result: index.clone() }) } else { "Open $index" }
+        std.sys.Stdio.write_out("$text\n")?
+        0
+    }
+}

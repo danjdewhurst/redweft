@@ -24,8 +24,32 @@ priv fn page(name: str, invalid_link: bool = false) -> http.Response {
           <p>This card link is invalid. Enter a name to make a new card.</p>
         </div>
         """
-    } else { html"<h1><span>$HELLO</span> $display!</h1>" }
-    let document = html"""
+    } else { heading(display) }
+    let header = html"""
+      <a class="brand" href="$home" aria-label="Redweft home">
+        <img src="$icon" width="32" height="32" alt="">
+        Redweft
+      </a>
+      $plain
+    """
+    let form = html"""
+    <form method="get" action="$home">
+      <label for="name">Your name</label>
+      <input id="name" name="$field" value="$name" placeholder="Ada" autocomplete="off" required>
+      <button type="submit">Say hello <span aria-hidden="true">→</span></button>
+    </form>
+    """
+    let document = layout(title, icon, header, content, form)
+    http.Response.html(if invalid_link { 400 } else { 200 }, move document)
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+}
+
+priv fn heading(display: str) -> html.Html {
+    html"<h1><span>$HELLO</span> $display!</h1>"
+}
+
+priv fn layout(title: str, icon: str, header: html.Html, content: html.Html, form: html.Html) -> html.Html {
+    html"""
     <!doctype html>
     <html lang="en">
     <head>
@@ -37,28 +61,16 @@ priv fn page(name: str, invalid_link: bool = false) -> http.Response {
     </head>
     <body>
       <main>
-        <header>
-          <a href="$home" aria-label="Redweft home">
-            <img src="$icon" width="32" height="32" alt="">
-            Redweft
-          </a>
-          $plain
-        </header>
+        <header>$header</header>
         <section aria-label="Greeting card">
           $content
           ${landscape()}
         </section>
-        <form method="get" action="$home">
-          <label for="name">Your name</label>
-          <input id="name" name="$field" value="$name" placeholder="Ada" autocomplete="off" required>
-          <button type="submit">Say hello <span aria-hidden="true">→</span></button>
-        </form>
+        $form
       </main>
     </body>
     </html>
     """
-    http.Response.html(if invalid_link { 400 } else { 200 }, move document)
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 priv fn card_queries() -> Option<redweft.QueryChecks> {

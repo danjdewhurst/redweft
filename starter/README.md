@@ -1,8 +1,8 @@
 # A greeting card in Blood
 
-Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can also request the greeting as JSON. You can inspect the routes from the terminal, run the examples and find routes that still need a check.
+Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can also request the greeting as JSON or [save the card to disk](#export-a-card). You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.30](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.30). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.31](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.31). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -22,7 +22,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter in the alpha.30 tag pins alpha.29. For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.30/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
+The starter in the alpha.31 tag pins alpha.30. For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.31/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -38,6 +38,30 @@ blood build greet.web.main --dev --frozen -o ./build/web
 Open the printed URL. Enter `Ada` and choose **Say hello**. Select **Plain text** to see `Hello, Ada!` at `/hello?name=Ada`. Go back and select **Redweft** to reset the card. Press Ctrl+C in the terminal to stop the server.
 
 Use a sample name. It appears in the URL. The server listens on a free loopback port. Any program on your computer can use it.
+
+## Export a card
+
+After fetching the dependencies, build a card you can open without the server.
+Use a sample name. Everyone with a copy of the directory can read it.
+
+```sh
+blood build greet.export.main --dev --frozen -o ./build/export
+./build/export ./build/card 'Ada & Lin'
+```
+
+Open `./build/card/index.html`. You should see **Hello, Ada & Lin!**.
+Follow **Plain text** and **JSON** to read the same greeting.
+The [exporter](src/site.blood) calls the handlers locally. The saved card has
+links to files and no form. Copy the whole directory to keep the links and logo working.
+
+Choose a new directory for each card. If the directory already exists,
+the command reports `static_output_exists`, exits 1 and keeps the first card.
+For scripts, put `--json` before the directory. The version 1 response gives
+the index path in `result` or a diagnostic in `error`. Usage errors exit 2.
+
+The [static site builder](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.31/docs/static-sites.md) requires Redweft alpha.31 or later.
+For an older starter, copy the current example to a new directory.
+Updating the package alone leaves your application code unchanged.
 
 ## Find a handler
 
@@ -95,13 +119,13 @@ The CLI’s catalog includes the two public greeting routes. The browser card ha
 
 ## Move the route
 
-Replace `/hello` with `/welcome` in [the service declaration](src/main.blood) and [its tests](src/main_tests.blood). Run the tests and rebuild both executables. Restart the server.
+Replace `/hello` with `/welcome` in [the service declaration](src/main.blood) and [its tests](src/main_tests.blood). Run the tests and rebuild the CLI and web server. Restart the server. Rebuild the exporter too if you use it.
 
 The card’s **Plain text** link follows the new path. Run `./build/greet locate --operation greetings.hello --json` to find the same handler at `/welcome`. The old URL in `./build/greet locate GET /hello --json` now gives `unknown_route` and exit code 2.
 
 ## Rename a form field
 
-Add `@http.query_params(name: "display-name")` just above `fn card` in the service declaration. Leave the layer and template unchanged. Run the tests, rebuild both executables and restart the server.
+Add `@http.query_params(name: "display-name")` just above `fn card` in the service declaration. Leave the layer and template unchanged. Run the tests, rebuild the CLI and web server and restart the server.
 
 Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card still says **Hello, Ada!** because the template uses `api().query_name("greetings.card", "name")` for the input’s name. The plain-text route still uses `?name=Ada`. Each operation owns its query keys.
 
