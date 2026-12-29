@@ -47,7 +47,7 @@ export BLOOD_OFFLINE=1
 ./build/bakery-trial dropdown grade "$work/b"
 ```
 
-The grader copies each submission into an empty directory and runs frozen check, lint and test with extra assertions. The [dropdown checks](dropdown.blood) exercise checkout and sold out times. An independent [HTML parser](controls.py) checks four [rendered menus](capture.blood) with different counts. The [retry checks](retry.blood) read the stored orders and remaining stock after the last pickup, last bun, collection and cutoff.
+The grader copies each submission into an empty directory. It runs frozen check, lint and test first with the worker’s regression test, then with the independent checks in its place. The [dropdown checks](dropdown.blood) exercise checkout and sold out times. An independent [HTML parser](controls.py) checks four [rendered menus](capture.blood) with different counts. The [retry checks](retry.blood) read the receipt and compare the ledger before and after an immediate retry. They also cover the last bun, collection and cutoff.
 
 Compare the diff with the original project. Require a new HTTP regression test that passes on the edited project and fails on the original. Reject changed dependency files, modified fixtures, edited existing tests and unrelated behavior changes.
 

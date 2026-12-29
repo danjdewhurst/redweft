@@ -16,6 +16,14 @@ test "a retry after the last place keeps the original receipt, even after collec
         let first = submit(ORDER)
         let url = first.header("Location") ?? ""
         assert first.status == 303 && url.starts_with("/orders/") && !url.contains(KEY)
+        let initial = orders(DB)?
+        let remaining = Shop.menu()?
+        assert initial.len() == 1 && !initial[0].collected && remaining.places == [0, 0, 3]
+        let immediate = submit(ORDER)
+        assert immediate.status == 303 && immediate.header("Location") == .Some(url.clone())
+        let receipt = http.call(.Get, url)
+        assert receipt.status == 200 && text(receipt) == "Order #1 · 09:00 · 1245p"
+        assert orders(DB)? == initial && Shop.menu()? == remaining
         assert collect(DB, 1)?
         let saved = orders(DB)?
         for _ in 0..2 {

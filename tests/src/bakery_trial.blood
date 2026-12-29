@@ -66,6 +66,11 @@ priv fn grade(root: str, task: str)
     defer std.r#test.TempDir.close(move dir)?
     let check = dir.path()
     integration.project(root, check)?
+    let regression = "$check/src/change_tests.blood"
+    integration.require(std.sys.Fs.exists(regression)?, "Add the HTTP regression in src/change_tests.blood.")?
+    integration.verify(check)?
+    // Test helpers can share names with our private fixtures. Run the two suites separately.
+    std.sys.Fs.remove(regression)?
     let path = "$check/src/acceptance_tests.blood"
     integration.require(!std.sys.Fs.exists(path)?, "Reserve acceptance_tests.blood for grading.")?
     std.sys.Fs.write(path, std.sys.Fs.read("$SOURCE/$task.blood")?)?

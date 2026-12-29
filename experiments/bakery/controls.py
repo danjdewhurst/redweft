@@ -15,43 +15,54 @@ class Checkout(HTMLParser):
         self.selects = []
         self.options = []
         self.buttons = []
-        self.form = self.select = self.option = False
+        self.ids = set()
+        self.form = self.select = False
+        self.text = None
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         assert len(a) == len(attrs), "duplicate attribute"
+        if "id" in a:
+            assert a["id"] and a["id"] not in self.ids
+            self.ids.add(a["id"])
+        if tag in ("fieldset", "optgroup"):
+            assert "disabled" not in a, "disabled group"
         if tag == "form":
             assert not self.form
             self.form = True
             self.forms.append(a)
         if tag in ("input", "select", "button", "label", "option"):
             assert self.form
+            if "form" in a:
+                assert a["form"] and a["form"] == self.forms[0].get("id")
         if tag == "input":
             self.inputs.append(a)
-        elif tag == "label":
-            self.labels.append(a)
         elif tag == "select":
+            assert not self.select
             self.select = True
             self.selects.append(a)
-        elif tag == "option":
-            assert self.select
-            self.option = True
-            self.options.append((a, []))
-        elif tag == "button":
-            self.buttons.append(a)
+        elif tag in ("option", "button", "label"):
+            assert (tag == "option") == self.select
+            self.text = []
+            target = {"option": self.options, "button": self.buttons, "label": self.labels}
+            target[tag].append((a, self.text))
 
     def handle_endtag(self, tag):
-        if tag == "option":
-            self.option = False
-        elif tag == "select":
-            self.option = self.select = False
+        if tag in ("option", "button", "label", "select"):
+            self.text = None
+        if tag == "select":
+            self.select = False
         elif tag == "form":
             assert not self.select
             self.form = False
 
     def handle_data(self, data):
-        if self.option:
-            self.options[-1][1].append(data)
+        if self.text is not None:
+            self.text.append(data)
+
+
+def words(content):
+    return " ".join("".join(content).split())
 
 
 def check(page, counts):
@@ -59,10 +70,16 @@ def check(page, counts):
     form.feed(page)
     form.close()
     assert not form.form and len(form.forms) == 1
-    assert form.forms[0]["method"].lower() == "post" and form.forms[0]["action"] == "/orders"
-    assert len(form.buttons) == 1 and "disabled" not in form.buttons[0]
-    assert form.buttons[0].get("type", "submit").lower() == "submit"
-    assert any(label.get("for") == "pickup" for label in form.labels)
+    owner, = form.forms
+    assert owner["method"].lower() == "post" and owner["action"] == "/orders"
+    assert "novalidate" not in owner
+    (button, title), = form.buttons
+    assert words(title) == "Confirm preorder" and "disabled" not in button
+    assert button.get("type", "submit").lower() == "submit" and "formnovalidate" not in button
+    assert button.get("formmethod", "post").lower() == "post" and button.get("formaction", "/orders") == "/orders"
+    encoding = "application/x-www-form-urlencoded"
+    assert button.get("formenctype", owner.get("enctype", encoding)).lower() == encoding
+    assert any(a.get("for") == "pickup" and words(t) == "Pickup time" for a, t in form.labels)
     assert len(form.inputs) == 4
     assert all(i["type"].lower() == "hidden" and "disabled" not in i for i in form.inputs)
     assert {i["name"]: i["value"] for i in form.inputs} == {
@@ -75,7 +92,7 @@ def check(page, counts):
     for hour, count in zip(("09:00", "10:00", "11:00"), counts, strict=True):
         label = "Full" if not count else "1 place left" if count == 1 else f"{count} places left"
         expected.append((hour, f"{hour} · {label}", count == 0, False))
-    actual = [(a["value"], " ".join("".join(content).split()), "disabled" in a, "selected" in a)
+    actual = [(a["value"], a.get("label", words(content)), "disabled" in a, "selected" in a)
               for a, content in form.options]
     assert actual == expected, (actual, expected)
 
