@@ -61,20 +61,63 @@ priv fn mount_prefix(prefix: str, path: str, operation: str) -> str fails { std.
     }
 }
 
-priv fn binding_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
-    let info = std.meta.def_info(s, s.target)
-    let .Service { ops, attrs, .. } = info.shape else {
-        fail std.meta.Refused { field: "", reason: "Apply Bindings to a service." }
+// Both derives read the table and path from the HTTP declaration.
+priv struct MountSite {
+    operation: str,
+    service: str,
+    base: str,
+    table: std.meta.Ty,
+    attrs: Vec<std.meta.Attr>,
+}
+
+priv fn mount_sites(s: std.meta.Schema, mounts_only: bool) -> Vec<MountSite> fails { std.meta.Refused } {
+    let .Service { ops, attrs, .. } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "Apply the mount derive to a service." }
     }
     let api = std.meta.declared_use(s, "http.Api")?
     let mount = std.meta.declared_use(s, "http.mount")?
-    let result = std.meta.declared_use(s, "redweft.Mount")?
-    let callee = std.meta.declared_use(s, "redweft.child_binding")?
     let prefix = "/"
     for attr in attrs {
         if attr.by.id == api.id { prefix = std.meta.attr_str(attr.args, "prefix", "/")? }
     }
     if prefix.is_empty() { prefix = "/" }
+    let sites: Vec<MountSite> = []
+    for op in ops {
+        let name = op.sig.name
+        let attr = op.attrs.find({ a => a.by.id == mount.id }) ?? {
+            if mounts_only {
+                fail std.meta.Refused { field: name.clone(), reason: "Use Bindings with a handwritten layer for local routes." }
+            }
+            continue
+        }
+        if op.sig.params.len() != 1 {
+            fail std.meta.Refused { field: name.clone(), reason: "Use a static path on this mount." }
+        }
+        let table = std.meta.instance_item(s, op.sig.params[0].ty, "http.At") ??
+            fail std.meta.Refused { field: name.clone(), reason: "Use a generated HTTP mount cursor." }
+        let path = std.meta.attr_str(attr.args, "path", "")?
+        sites.push(MountSite {
+            operation: name.clone(), service: child_name(s, table, name)?, base: mount_prefix(prefix, path, name)?,
+            table, attrs: op.attrs.clone(),
+        })
+    }
+    sites
+}
+
+priv fn bind_site(mut b: std.meta.Builder, callee: std.meta.Def, site: MountSite, metadata: std.meta.Expr) -> std.meta.ListItem {
+    let label = std.meta.str_lit(mut b, site.service)
+    let url = std.meta.str_lit(mut b, site.base)
+    let body = std.meta.push_expr(mut b, .Call {
+        callee, type_args: [site.table], has_member: false, member: "",
+        args: [std.meta.read_arg(label), std.meta.read_arg(url), std.meta.read_arg(metadata)],
+    })
+    .Value { expr: body }
+}
+
+priv fn binding_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let result = std.meta.declared_use(s, "redweft.Mount")?
+    let callee = std.meta.declared_use(s, "redweft.child_binding")?
     let b = std.meta.builder(s)
     let mount_type = std.meta.push_ty(mut b, .Named { def: result, args: [] })
     let list = std.meta.declared_use(s, "std.Vec")?
@@ -85,29 +128,11 @@ priv fn binding_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta
     let self_type = std.meta.push_ty(mut b, .Named { def: std.meta.emitted_def(0), args: [] })
     let fields: Vec<std.meta.StructField> = []
     let values: Vec<std.meta.ListItem> = []
-    for op in ops {
-        for attr in op.attrs {
-            if attr.by.id != mount.id { continue }
-            let name = op.sig.name
-            if op.sig.params.len() != 1 {
-                fail std.meta.Refused { field: name.clone(), reason: "Use a static path on this mount." }
-            }
-            let table = std.meta.instance_item(s, op.sig.params[0].ty, "http.At") ??
-                fail std.meta.Refused { field: name.clone(), reason: "Use a generated HTTP mount cursor." }
-            let service = child_name(s, table, name)?
-            let path = std.meta.attr_str(attr.args, "path", "")?
-            let base = mount_prefix(prefix, path, name)?
-            let label = std.meta.str_lit(mut b, service)
-            let url = std.meta.str_lit(mut b, base)
-            fields.push(std.meta.StructField { name: name.clone(), ty: field_type })
-            let receiver = std.meta.param(mut b, 0)
-            let metadata = std.meta.push_expr(mut b, .Field { field: name.clone(), base: receiver })
-            let body = std.meta.push_expr(mut b, .Call {
-                callee, type_args: [table], has_member: false, member: "",
-                args: [std.meta.read_arg(label), std.meta.read_arg(url), std.meta.read_arg(metadata)],
-            })
-            values.push(.Value { expr: body })
-        }
+    for site in mount_sites(s, false)? {
+        fields.push(std.meta.StructField { name: site.operation.clone(), ty: field_type })
+        let receiver = std.meta.param(mut b, 0)
+        let metadata = std.meta.push_expr(mut b, .Field { field: site.operation.clone(), base: receiver })
+        values.push(bind_site(mut b, callee, site, metadata))
     }
     let param = std.meta.ParamSig { name: "children", ty: self_type, convention: .Read, attrs: [], refined: .None }
     let body = std.meta.push_expr(mut b, .List { items: values, clause: .None })
