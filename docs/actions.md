@@ -149,7 +149,8 @@ Add `public: true` to the GET for `/api/products`. Keep the HTML page private
 to discovery. Grant only `products.list`.
 
 ```blood
-let visible = products().catalog(["products.list"])?
+let api = products()
+let visible = api.catalog(["products.list"])?
 let spec = visible.openapi("Products", "1")
 ```
 
@@ -158,27 +159,30 @@ same keys in one object. A call with `{"q":"lamp","available":false}` requests
 unavailable lamps. Omit `available` to search both states. An explicit `null`
 or a string in place of a Boolean gives `invalid_arguments`.
 
-For MCP, [decode the call](#add-mcp-to-an-application) against the caller’s current
-catalog. In the `products.list` branch, pass the supplied values to Blood’s
-query decoder. They are already decoded. A plus sign in a search term stays
-a plus sign.
+For MCP, change the derive on `ProductFilter` to
+`@derive(http.Query, redweft.QueryFields)`. Prepare the decoder once at startup.
 
 ```blood
-priv fn product_filter(call: redweft.mcp.Invocation)
-    -> ProductFilter fails { http.QueryError } {
-    let pairs: Vec<(str, str)> = []
-    for arg in call.action.arguments {
-        if call.arguments.get_cloned(arg.name) is .Some(value) {
-            pairs.push((arg.name.clone(), value))
-        }
-    }
-    http.Query.from_query_pairs<ProductFilter>(pairs)?
-}
+let filters = redweft.mcp.query_decoder<ProductFilter>(api, "products.list")?
 ```
 
-Use the same `ProductFilter` as the route. Both HTTP and MCP must call the
-same operation and check permission there. Keep [query checks](cli.md#reject-stale-query-keys)
-on HTTP if you want to reject stale keys after a rename.
+The decoder checks the local record name, members, URL keys, types and
+required fields. A mismatch gives `unsupported_input` at startup. This catches
+a stale alias even if no one supplies that optional field. Use the same
+record as the HTTP handler and rebuild the decoder when the service changes.
+
+On a `CallTool` event, pass the caller’s **current** catalog.
+
+```blood
+let input = filters.decode(visible, call)?
+```
+
+The decoder checks the grant on every call. A missing grant or a different
+operation gives `unknown_operation`. A changed path or argument list gives
+`unsupported_tool`. Text goes directly to Blood’s query decoder, so
+`A+B` stays `A+B`. Pass `input` to the same operation as HTTP and check
+permission there. Keep [query checks](cli.md#reject-stale-query-keys) on
+HTTP to reject old keys after a rename.
 
 Publish a GET with one `@http.query_struct` parameter. Derive `QueryRecords`
 on the service that declares it. A POST, an extra parameter or a raw request

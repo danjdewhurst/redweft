@@ -27,6 +27,29 @@ pub trait FormBodies {}
 )
 pub trait QueryRecords {}
 
+/// Derive on the input record itself to check the decoder against a service's QueryRecords.
+@deriver(derive_query_fields, attr_owner: http.Query, uses: [JsonField])
+pub trait QueryFields {
+    fn query_record_name() -> str
+    fn query_fields() -> Vec<JsonField>
+}
+
+pub fn derive_query_fields(s: std.meta.Schema) -> std.meta.DerivePlan {
+    let model = std.meta.def_info(s, s.target)
+    if !model.type_args.is_empty() {
+        return .Refuse { field: model.name.clone(), reason: "Use a non-generic query record." }
+    }
+    let b = std.meta.builder(s)
+    let name = std.meta.str_lit(mut b, model.name)
+    let fields = try { record_fields(s, mut b, s.target, .Query)? } catch {
+        std.meta.Refused { field, reason } => return .Refuse { field, reason },
+    }
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "query_record_name", overflow: .Default, body: name },
+        std.meta.ImplFn { name: "query_fields", overflow: .Default, body: fields },
+    ])
+}
+
 /// The record is one parameter in the contract. Only its members are URL keys.
 pub struct QueryRecord {
     pub operation: str,
@@ -38,7 +61,7 @@ pub struct QueryRecord {
 }
 
 /// A string or Boolean in a JSON, form or query record. Clients see the wire name.
-@derive(std.Json)
+@derive(std.Json, Eq)
 pub struct JsonField {
     pub name: str,
     pub member: str,

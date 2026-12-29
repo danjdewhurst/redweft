@@ -1,0 +1,158 @@
+namespace redweft.mcp
+
+@derive(http.Query, redweft.QueryFields)
+priv struct BookFilter {
+    @http.Query(name: "q")
+    pub text: Option<str>,
+    pub available: Option<bool>,
+}
+
+@derive(http.Api, redweft.QueryRecords)
+priv service Books {
+    @http.get(path: "/books", public: true)
+    @http.query_struct(filter)
+    fn list(filter: BookFilter) -> Vec<str>
+}
+
+priv fn books() -> redweft.Api {
+    redweft.Api {
+        contract: Books.Http.contract(), handler: "library.Catalog",
+        query_records: Books.query_records(),
+    }
+}
+
+test "typed query calls keep aliases, literal text, false and missing values distinct" {
+    let api = books()
+    let decoder = query_decoder<BookFilter>(api, "books.list")?
+    let visible = api.catalog(["books.list"])?
+    let action = visible.actions[0]
+    let request = call_for(action, r#"{"q":"A+B%20","available":false}"#)?
+    let filter = decoder.decode(visible, request)?
+    assert filter.text == .Some("A+B%20") && filter.available == .Some(false)
+    let empty = decoder.decode(visible, call_for(action, "{}")?)?
+    assert empty.text is .None && empty.available is .None
+    let blank = decoder.decode(visible, call_for(action, r#"{"q":""}"#)?)?
+    assert blank.text == .Some("")
+    let .Err(revoked) = try decoder.decode(api.catalog([])?, request) else { fail std.NotFound {} }
+    assert revoked.code == "unknown_operation"
+}
+
+@derive(http.Query, redweft.QueryFields)
+priv struct AuthorFilter {
+    @http.Query(name: "first")
+    pub given: str,
+    @http.Query(name: "last")
+    pub family: str,
+    pub exact: bool,
+}
+
+@derive(http.Api, redweft.QueryRecords)
+priv service Authors {
+    @http.get(path: "/authors", public: true)
+    @http.query_struct(names)
+    fn search(names: AuthorFilter) -> str
+
+    @http.get(path: "/scalars", public: true)
+    @http.query_params(text: "q")
+    fn scalars(text: Option<str>, available: Option<bool>) -> str
+
+    @http.get(path: "/private")
+    @http.query_struct(names)
+    fn hidden(names: AuthorFilter) -> str
+}
+
+priv fn authors() -> redweft.Api {
+    redweft.Api {
+        contract: Authors.Http.contract(), handler: "library.Authors",
+        query_records: Authors.query_records(),
+    }
+}
+
+test "typed query setup checks the local record even when the public keys look right" {
+    let api = authors()
+    let visible = api.catalog(["authors.search"])?
+    let action = visible.actions[0]
+    let decoder = query_decoder<AuthorFilter>(api, action.id)?
+    let call = call_for(action, r#"{"last":"Lovelace","first":"Ada","exact":true}"#)?
+    let names = decoder.decode(visible, call)?
+    assert names.given == "Ada" && names.family == "Lovelace" && names.exact
+    // Swap aliases on two strings. A check of the JSON schema alone misses this.
+    let swapped = authors()
+    swapped.query_records[0].fields[0].name = "last"
+    swapped.query_records[0].fields[1].name = "first"
+    let same_keys = swapped.catalog([action.id.clone()])?
+    let properties = same_keys.actions[0].input_schema().get("properties")?
+    assert properties.get("first")? == properties.get("last")?
+    assert (try query_decoder<AuthorFilter>(swapped, action.id)) is .Err
+    assert (try query_decoder<BookFilter>(api, "authors.scalars")) is .Err
+    assert (try query_decoder<AuthorFilter>(api, "authors.hidden")) is .Err
+    assert (try query_decoder<BookFilter>(api, action.id)) is .Err
+    let stale = books()
+    stale.query_records[0].fields[0].name = "search"
+    let .Err(error) = try query_decoder<BookFilter>(stale, "books.list") else { fail std.NotFound {} }
+    assert error.code == "unsupported_input"
+    for args in [
+        r#"{"first":"Ada","exact":true}"#, r#"{"first":"Ada","last":"L","exact":"false"}"#,
+        r#"{"first":null,"last":"L","exact":false}"#, r#"{"first":"Ada","first":"Bo","last":"L","exact":false}"#,
+    ] {
+        let .Err(error) = try decoder.decode(visible, call_for(action, args)?) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("Ada")
+    }
+}
+
+test "typed query calls refuse changed declarations even for omitted fields" {
+    let api = books()
+    let decoder = query_decoder<BookFilter>(api, "books.list")?
+    let visible = api.catalog(["books.list"])?
+    let action = visible.actions[0]
+    let call = call_for(action, "{}")?
+    for change in ["rename", "missing", "added", "duplicate", "type", "required", "location", "method", "path"] {
+        let changed = visible.clone()
+        match change {
+            "rename" => changed.actions[0].arguments[0].name = "search",
+            "missing" => changed.actions[0].arguments = [action.arguments[0].clone()],
+            "added" => changed.actions[0].arguments.push(redweft.Argument { name: "page", location: "query", required: false }),
+            "duplicate" => changed.actions[0].arguments[1] = action.arguments[0].clone(),
+            "type" => changed.actions[0].arguments[1].kind = .Text,
+            "required" => changed.actions[0].arguments[0].required = true,
+            "location" => changed.actions[0].arguments[0].location = "path",
+            "method" => changed.actions[0].method = "POST",
+            _ => changed.actions[0].path = "/moved",
+        }
+        let .Err(error) = try decoder.decode(changed, call) else { fail std.NotFound {} }
+        assert error.code == "unsupported_tool"
+    }
+    for args in [r#"{"q":null}"#, r#"{"text":"private"}"#, r#"{"available":"true"}"#] {
+        let .Err(error) = try decoder.decode(visible, call_for(action, args)?) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments" && !error.message.contains("private")
+    }
+}
+
+@derive(http.Api, redweft.Bindings)
+priv service Libraries {
+    @http.mount(path: "/west")
+    fn west(mut r: http.At<Books.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/east")
+    fn east(mut r: http.At<Books.Http.Routes>) -> http.Response
+}
+
+test "typed query decoding checks the mount and the current grant on each call" {
+    let api = redweft.Api {
+        contract: Libraries.Http.contract(), handler: "library.Site",
+        mounts: Libraries.Mounts {
+            west: redweft.Binding { scope: .Some("west"), handler: "library.West", query_records: Books.query_records() },
+            east: redweft.Binding { scope: .Some("east"), handler: "library.East", query_records: Books.query_records() },
+        }.bind(),
+    }
+    let decoder = query_decoder<BookFilter>(api, "east.list")?
+    let all = api.catalog(["west.list", "east.list"])?
+    let west = api.catalog(["west.list"])?
+    let request = call_for(all.actions[1], r#"{"q":"History"}"#)?
+    assert decoder.decode(all, request)?.text == .Some("History")
+    let .Err(error) = try decoder.decode(west, request) else { fail std.NotFound {} }
+    assert error.code == "unknown_operation" && !error.message.contains("east")
+    let .Err(other) = try decoder.decode(all, call_for(west.actions[0], "{}")?) else { fail std.NotFound {} }
+    assert other.code == "unknown_operation"
+    assert (try query_decoder<BookFilter>(api, "books.list")) is .Err
+}
