@@ -122,7 +122,7 @@ An edit compares and updates the title in one transaction. It preserves the crea
 
 After the [quick start](../README.md#quick-start), run `./build/redweft verify --scenario create-retry` to check a [JSON create and form retry](cli.md#retry-a-json-create-through-a-form). Run `./build/redweft verify --scenario edit-conflict` to [check a competing title edit](cli.md#check-a-competing-title-edit). Both scenarios check the final rows in memory without opening SQLite.
 
-To see the form the second editor opened, run `./build/redweft scenario edit-conflict --step editor --json` in the alpha.39 development checkout. The HTML in `result.body` includes the original title in a hidden field. Replay `stale-form` to see the draft after the conflict.
+To see the form the second editor opened, run `./build/redweft scenario edit-conflict --step editor --json` with the tracker from alpha.39 or later. The HTML in `result.body` includes the original title in a hidden field. Replay `stale-form` to see the draft after the conflict.
 
 Run `./build/redweft verify --scenario create-edit` to [edit a newly created issue](cli.md#use-the-preceding-response). The scenario takes the ID from each receipt, reopens the form and checks the saved title and both original issues.
 

@@ -64,8 +64,8 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Filter two issues](../starter/inbox.md) and [retry a write](../starter/retry.md) in a standalone starter | alpha.37 |
 | [Test draft recovery](../examples/postcards/README.md#retry-a-draft) and [check the plain text reply after retrying the starter form](../starter/README.md#submit-the-rendered-form-offline) | alpha.38 |
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
-| [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 (development) |
-| [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 (development) |
+| [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 |
+| [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 |
 
 ## Upgrade a standalone application
 
@@ -114,7 +114,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
-| A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture) for the CLI. In the alpha.39 development checkout, you can also [set `example_fixture`](cli.md#choose-a-fixture-for-one-example) on the named request example. The `request` command still needs `body_fixture` for stdin. |
+| A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture) for the CLI. From alpha.39, you can also [set `example_fixture`](cli.md#choose-a-fixture-for-one-example) on the named request example. The `request` command still needs `body_fixture` for stdin. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A failed named check has no `observed_count` | Use alpha.22 or later. Check that the failed expectation [supplies a counter](cli.md#report-a-count) and that it returned `.Some`. A missing count does not mean zero. |
 | A failed check shows a count but no IDs | With alpha.28 or later, supply [`fixture_ids`](cli.md#report-fixture-ids) in place of `observed_count`. Use only synthetic IDs that are safe to print. |
@@ -126,6 +126,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
 | `routes --require-checks` returns `usage` | Use alpha.36 or later and rebuild. Run [`routes --unchecked`](cli.md#find-routes-without-checks) to list gaps. Pass one `--exclude ID` for each gap you intend to keep. |
 | `routes --require-checks` returns `invalid_exclusion` | Use each ID only once. Remove exclusions for deleted routes and routes that now have a registered check. Use the full ID from the parent for mounted routes. |
+| Blood cannot find `example_fixture` or `from_step` on a scenario step | Rebuild with alpha.39 or later. Use [`example_fixture`](cli.md#choose-a-fixture-for-one-example) on a registered request example. Use [`from_step`](cli.md#use-an-earlier-response) inside a scenario. |
 | Blood cannot find `submit_button`, `redweft.FormEdit` or `PostForm.additional` | Use alpha.38 or later and rebuild. Choose [a button](cli.md#submit-a-button-with-no-fields) for a form with no fields. Use [additional controls](cli.md#keep-a-field-on-retry) to edit or keep a draft. |
 | Blood cannot find `get_form` or `follow_link` on a scenario step | Use alpha.37 or later for [GET form steps](cli.md#submit-a-rendered-get-form) and [link steps](cli.md#follow-a-rendered-link). The [standalone readers](cli.md#read-the-controls-directly) have been available since alpha.34. |
 | Blood cannot find `redweft.StaticMounts` or `on_invalid` | Upgrade to alpha.36 or later. See [the mount example](cli.md#generate-a-mount-layer) and [the query error example](cli.md#choose-an-error-page). |
@@ -171,4 +172,6 @@ The [starter in alpha.37](../starter/README.md#make-a-copy) and [installation gu
 
 The [starter in alpha.38](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.37. The starter declares UTF-8 on plain text replies so browsers display names such as `Zoë` correctly. This fix is in the [application](../starter/src/page.blood). Updating the dependency alone leaves an older starter’s response headers unchanged.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.38 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.39](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.38. To try the [seven filter checks](cli.md#check-one-operation) or [submit an older form](cli.md#check-a-competing-title-edit), build the tracker from the alpha.39 checkout. Upgrading a dependency alone leaves the application’s checks unchanged.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.39 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
