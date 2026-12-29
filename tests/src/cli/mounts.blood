@@ -27,7 +27,7 @@ priv fn locate_follows_a_file_move_without_rebuilding(root: str)
     let location = checked_output(root, "app", ["locate", "GET", "/api/projects/7", "--json"], 0, "@mounts-locate-get-api-projects-7")?
     check(root, "app", ["locate", "--operation", "projects.show", "--json"], 0, "@mounts-locate-get-api-projects-7")?
     let args = returned_args(location, "verify_args")?
-    check(root, "app", args.clone(), 0, "@mounts-verify-project")?
+    check(root, "app", args, 0, "@mounts-verify-project")?
     check(root, "app", ["verify", "--all", "--handler", "desk.ProjectsLive", "--json"], 0, "@mounts-verify-project")?
     check(root, "app", ["locate", "GET", "/api/projects/7"], 0, "@mounts-locate-get-api-projects-7-2")?
     check(root, "app", ["match", "GET", "/api/issues/7", "--json"], 0, "@mounts-match-get-api-issues-7")?
@@ -218,7 +218,7 @@ priv fn check_project_edit(root: str, args: Vec<str>)
     let handler = "examples/desk/src/projects.blood"
     integration.replace(root, handler, "project-", "issue-")?
     integration.build(root, "desk.main", "wrong-project")?
-    let failure = checked_output(root, "wrong-project", args.clone(), 1, "@mounts-wrong-project")?
+    let failure = checked_output(root, "wrong-project", args, 1, "@mounts-wrong-project")?
     check(root, "wrong-project", returned_args(failure, "next_args")?, 0,
         r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"issue-7"}}"#)?
     restore(root, handler)?
