@@ -1,0 +1,12 @@
+namespace bakery
+
+priv fn commands() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Use preview or sample.\n")?
+    2
+}
+
+priv fn pickup_field(_batch: Batch) -> Option<html.Html> {
+    .Some(html"""
+    <input id="pickup" type="text" name="pickup-time" required>
+    """)
+}

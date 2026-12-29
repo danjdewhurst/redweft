@@ -1,0 +1,107 @@
+namespace integration.bakery_trial
+
+priv const SOURCE: str = "experiments/bakery"
+
+priv fn seed(ledger: str) -> str fails { integration.Failure } {
+    // Both retry projects check today's availability too early. Keep every other line intact.
+    let comment = "    // A retry can arrive after the last pickup sells out or orders close.\n"
+    let quote = "    let total_pence = book.menu.quote(input, std.sys.Clock.wall())?\n"
+    integration.require(std.text.count(ledger, comment) == 1 && std.text.count(ledger, quote) == 1,
+        "The reservation path changed. Check the retry fixture.")?
+    ledger.replace(quote, "").replace(comment, quote)
+}
+
+priv fn prepare(root: str, retry: bool, tool: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.create_dir_mode(root, 0o700)?
+    std.sys.Fs.make_dir_all("$root/src")?
+    std.sys.Fs.write("$root/src/preorder.blood", std.sys.Fs.read("examples/bakery/src/preorder.blood")?)?
+    let ledger = std.sys.Fs.read_text("examples/bakery/src/ledger.blood")?
+    std.sys.write_text("$root/src/ledger.blood", if retry { seed(ledger)? } else { ledger })?
+    std.sys.Fs.write("$root/src/shop_tests.blood", std.sys.Fs.read("$SOURCE/shop_tests.blood")?)?
+    let view = if tool { "redweft" } else { "plain" }
+    std.sys.Fs.write("$root/src/field.blood", std.sys.Fs.read("$SOURCE/$view.blood")?)?
+
+    let service = std.sys.Fs.read_text("$SOURCE/app.blood")?
+    let guide = std.sys.Fs.read_text("$SOURCE/guide.md")?
+    let dep = ""
+    if tool {
+        service = service.replace("@derive(http.Api)", "@derive(http.Api, redweft.FormBodies)")
+        guide.push("\n")
+        guide.push(std.sys.Fs.read_text("$SOURCE/commands.md")?)
+        dep = r#"        Dep {
+            name: "redweft"
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.42", path: "redweft" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+"#
+    }
+    std.sys.write_text("$root/src/app.blood", service)?
+    std.sys.write_text("$root/README.md", guide)?
+    std.sys.write_text("$root/package.blood", r#"Package {
+    name: "bakery"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+EXTRA    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+"#.replace("EXTRA", dep))?
+    let _ = integration.run(root, "blood", ["pkg", "lock"], 0)?
+    integration.verify(root)?
+    integration.build(root, "bakery.main", "build/shop")?
+    let _ = integration.run(root, "./build/shop", ["preview"], 0)?
+    let _ = integration.run(root, "./build/shop", ["sample"], 0)?
+}
+
+priv fn grade(root: str, task: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close(move dir)?
+    let check = dir.path()
+    integration.project(root, check)?
+    let regression = "$check/src/change_tests.blood"
+    integration.require(std.sys.Fs.exists(regression)?, "Add the HTTP regression in src/change_tests.blood.")?
+    integration.verify(check)?
+    // Test helpers can share names with our private fixtures. Run the two suites separately.
+    std.sys.Fs.remove(regression)?
+    let path = "$check/src/acceptance_tests.blood"
+    integration.require(!std.sys.Fs.exists(path)?, "Reserve acceptance_tests.blood for grading.")?
+    std.sys.Fs.write(path, std.sys.Fs.read("$SOURCE/$task.blood")?)?
+    integration.verify(check)?
+    if task == "dropdown" {
+        let capture = "$check/src/capture.blood"
+        integration.require(!std.sys.Fs.exists(capture)?, "Reserve capture.blood for grading.")?
+        std.sys.Fs.write(capture, std.sys.Fs.read("$SOURCE/capture.blood")?)?
+        integration.build(check, "bakery.capture.main", "build/capture")?
+        let pages = integration.run(check, "./build/capture", [], 0)?
+        std.sys.write_text("$check/pages.jsonl", pages.stdout)?
+        let _ = integration.run(".", "python3", ["-I", "-B", "$SOURCE/controls.py", "$check/pages.jsonl"], 0)?
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            integration.require(args.len() == 3 && (args[0] == "dropdown" || args[0] == "retry") &&
+                (args[1] == "blood" || args[1] == "redweft" || args[1] == "grade"),
+                "Expected dropdown|retry blood|redweft|grade DIRECTORY")?
+            if args[1] == "grade" { grade(args[2], args[0])? }
+            else { prepare(args[2], args[0] == "retry", args[1] == "redweft")? }
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

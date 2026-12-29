@@ -1,0 +1,36 @@
+namespace bakery
+
+priv fn text(reply: http.Response) -> str {
+    std.text.from_utf8_slice(reply.body.as_bytes()) ?? ""
+}
+
+test "review keeps the basket ready for the checkout route" {
+    let page = request(.Get, "/review", "", "")
+    assert page.status == 200
+    let body = text(page)
+    assert body.contains("Confirm preorder") && body.contains("pickup-time") && body.contains(KEY)
+}
+
+test "a confirmed order has one private receipt and reserves one pickup" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, demo())?
+        let reply = submit(ORDER)
+        assert reply.status == 303
+        let target = reply.header("Location") ?? ""
+        assert target.starts_with("/orders/") && !target.contains(KEY)
+        let receipt = http.call(.Get, target)
+        assert receipt.status == 200 && text(receipt).contains("1245p")
+        assert Shop.menu()?.places == [0, 0, 3]
+        assert orders(DB)?.len() == 1
+    }
+}
+
+test "a full time cannot take another order" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, demo())?
+        assert submit(ORDER.replace("09%3A00", "10%3A00")).status == 422
+        assert orders(DB)?.is_empty() && Shop.menu()? == demo()
+    }
+}

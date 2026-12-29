@@ -1,0 +1,19 @@
+namespace bakery.capture
+
+// Render through the same HTTP handler as the customer. Only test data crosses this boundary.
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let fixtures: Vec<Vec<i64>> = [[1, 0, 3], [0, 12, 1], [4, 6, 4], [0, 1, 0]]
+        for places in fixtures {
+            let reply = provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+                std.sys.Clock.Fixed, bakery.Persistent(bakery.DB), bakery.Handlers, bakery.Storefront.Http.App } {
+                bakery.init(bakery.DB, bakery.Batch { places: places.clone(), ..bakery.saturday(bakery.DAY) }) ?? return 1
+                http.call(.Get, "/review")
+            }
+            if reply.status != 200 || !reply.content_type.starts_with("text/html") { return 1 }
+            let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return 1
+            std.sys.Stdio.write_out("${std.json.encode(body)}\n")?
+        }
+        0
+    }
+}

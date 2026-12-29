@@ -1,0 +1,1 @@
+This project also uses Redweft. Inspect the route with `./build/shop match POST /orders`, or try `./build/shop request GET /review`. Each invocation starts fresh. The form helpers include `redweft.FormControl.select` and `redweft.SelectOption`.

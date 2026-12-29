@@ -1,0 +1,82 @@
+namespace bakery
+
+priv layer TrialClock(instant: std.time.Timestamp): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { instant }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv const OTHER: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+test "a retry after the last place keeps the original receipt, even after collection" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, demo())?
+        let first = submit(ORDER)
+        let url = first.header("Location") ?? ""
+        assert first.status == 303 && url.starts_with("/orders/") && !url.contains(KEY)
+        let initial = orders(DB)?
+        let remaining = Shop.menu()?
+        assert initial.len() == 1 && !initial[0].collected && remaining.places == [0, 0, 3]
+        let immediate = submit(ORDER)
+        assert immediate.status == 303 && immediate.header("Location") == .Some(url.clone())
+        let receipt = http.call(.Get, url)
+        assert receipt.status == 200 && text(receipt) == "Order #1 · 09:00 · 1245p"
+        assert orders(DB)? == initial && Shop.menu()? == remaining
+        assert collect(DB, 1)?
+        let saved = orders(DB)?
+        for _ in 0..2 {
+            let retry = submit(ORDER)
+            assert retry.status == 303 && retry.header("Location") == .Some(url.clone())
+        }
+        assert submit(ORDER.replace("bun=1", "bun=2")).status == 409
+        assert submit(ORDER.replace("09%3A00", "10%3A00")).status == 409
+        assert submit(ORDER.replace(KEY, OTHER)).status == 422
+        assert saved.len() == 1 && saved[0].collected && orders(DB)? == saved
+        assert Shop.menu()?.places == [0, 0, 3]
+        assert Shop.menu()?.stock == Basket { loaf: 16, croissant: 12, bun: 15 }
+        assert submit(ORDER.replace(KEY, OTHER).replace("09%3A00", "11%3A00")).status == 303
+        assert Shop.menu()?.places == [0, 0, 2] && orders(DB)?.len() == 2
+        assert submit(ORDER).header("Location") == .Some(url.clone())
+    }
+}
+
+test "a sold out product does not invalidate the saved ticket" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom,
+        std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+        init(DB, Batch { stock: Basket { bun: 1, loaf: 4 }, ..saturday(DAY) })?
+        let input = Reservation { key: OTHER, basket: Basket { bun: 1 }, pickup: "10:00" }
+        let ticket = Shop.reserve(input)?
+        assert (try Shop.reserve(Reservation { key: KEY, pickup: "10:00", basket: input.basket })) is .Err(.Stock("bun"))
+        assert Shop.reserve(input)? == ticket
+        assert (try Shop.reserve(Reservation { pickup: "11:00", ..input })) is .Err(.Conflict)
+        assert Shop.menu()?.stock == Basket { loaf: 4 } && Shop.menu()?.places == [4, 5, 4]
+        assert orders(DB)?.len() == 1
+    }
+}
+
+test "sales close for new requests, but retries still resolve their original key" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, std.sim.SimRandom } {
+        init(DB, saturday(DAY))?
+        let first = provide { std.sys.Clock.Fixed, Persistent(DB), Handlers, Storefront.Http.App } {
+            let reply = submit(ORDER)
+            let saved = orders(DB)?
+            let remaining = Shop.menu()?
+            assert reply.status == 303 && saved.len() == 1 && remaining.places == [3, 6, 4]
+            // Both changes would be available to a customer using a new request ID.
+            assert submit(ORDER.replace("bun=1", "bun=2")).status == 409
+            assert submit(ORDER.replace("09%3A00", "11%3A00")).status == 409
+            assert orders(DB)? == saved && Shop.menu()? == remaining
+            reply
+        }
+        provide { TrialClock(cutoff(DAY)?), Persistent(DB), Handlers, Storefront.Http.App } {
+            assert submit(ORDER.replace(KEY, OTHER)).status == 422
+            assert submit(ORDER.replace("loaf=2", "loaf=1")).status == 409
+            assert submit(ORDER.replace("09%3A00", "11%3A00")).status == 409
+            let retry = submit(ORDER)
+            assert retry.status == 303 && retry.header("Location") == first.header("Location")
+            assert orders(DB)?.len() == 1 && Shop.menu()?.places == [3, 6, 4]
+        }
+    }
+}
