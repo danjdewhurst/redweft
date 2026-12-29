@@ -1,6 +1,6 @@
 Package {
     name: "redweft"
-    version: "0.1.0-alpha.31"
+    version: "0.1.0-alpha.32"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
