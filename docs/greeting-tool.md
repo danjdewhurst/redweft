@@ -11,7 +11,7 @@ Insert these entries in the `deps` list of `package.blood`. Keep the existing de
 ```blood
         Dep {
             name: "redweft.mcp"
-            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-alpha.42", path: "redweft-mcp" }
+            source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-beta.1", path: "redweft-mcp" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "mcp", source: .Blood, caps: [] }
