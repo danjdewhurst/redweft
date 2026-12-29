@@ -366,6 +366,32 @@ priv fn fixture_writes_do_not_persist(root: str)
     check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
 }
 
+priv fn query_key_follows_the_renamed_record_member(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let path = "redweft/src/query_records_tests.blood"
+    integration.replace(root, path, r#"@http.Query(name: "q")"#, r#"@http.Query(name: "search")"#)?
+    let source = std.sys.Fs.read_text("$root/$path")?
+    source.push(r#"
+test "rebuilt query record uses the new URL key" {
+    let api = products_api()
+    let checks = api.query_checks(["products.count"])?
+    assert api.query_member_name("products.count", "filter", "term")? == "search"
+    let filter = ProductFilter { term: .Some("lamp"), available: .None }
+    let target = Products.Http.Url {}.count(filter)
+    assert target == "/count?search=lamp"
+    provide { ProductHandlers, Products.Http.App, CheckedQueries(checks) } {
+        assert http.call(.Get, target).body is .Text("lamp")
+        assert http.call(.Get, "/count?q=lamp").status == 400
+    }
+}
+"#)
+    std.sys.write_text("$root/$path", source)?
+    compiler(root, ["test", "--frozen", "-k", "rebuilt query record uses the new URL key"], 0,
+        ["picked=1 executed=1 passed=1"])?
+    restore(root, path)?
+}
+
 priv fn record_derivation_rejects_unsupported_fields(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError } {
@@ -1264,6 +1290,7 @@ priv fn tracker(root: str)
     example_uses_the_moved_route(root)?
     fixture_writes_do_not_persist(root)?
     record_derivation_rejects_unsupported_fields(root)?
+    query_key_follows_the_renamed_record_member(root)?
     inspect(root)?
     inspect_response(root)?
     inspection_reports_the_body_limit(root)?

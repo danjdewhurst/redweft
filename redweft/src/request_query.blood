@@ -8,8 +8,9 @@ priv fn invalid_query_record(operation: str, parameter: str) -> Diagnostic {
 }
 
 priv fn bind_query(endpoint: http.EndpointContract, mut op: Operation, query: QueryRecord) fails { Diagnostic } {
-    let index = endpoint.params.find_index({ p => p.name == query.parameter }) ??
-        fail invalid_query_record(op.id, query.parameter)
+    let indices = [i for i in 0..endpoint.params.len() if endpoint.params[i].name == query.parameter]
+    if indices.len() != 1 { fail invalid_query_record(op.id, query.parameter) }
+    let index = indices[0]
     let param = endpoint.params[index]
     if param.location != .Query || direct_query(param) || param.wildcard || param.wire_name != param.name ||
         query.parameter.is_empty() || query.record.is_empty() || param.type_name != query.record ||

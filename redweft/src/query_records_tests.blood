@@ -166,6 +166,19 @@ test "query records distinguish required members from optional values and reject
     assert error.code == "invalid_query_record"
 }
 
+test "a query record cannot share a parameter name with a direct input in either order" {
+    let params = Products.Http.contract().endpoints[0].params
+    let record = params[0].clone()
+    let direct = http.ParamContract { name: record.name.clone(), ..params[1].clone() }
+    let orders: Vec<Vec<http.ParamContract>> = [[record.clone(), direct.clone()], [direct.clone(), record.clone()]]
+    for pair in orders {
+        let api = products_api()
+        api.contract.endpoints[0].params = pair.clone()
+        let .Err(error) = try api.routes() else { fail std.NotFound {} }
+        assert error.code == "invalid_query_record" && error.message.contains("filter")
+    }
+}
+
 test "query records reject stale or ambiguous bindings before inspection" {
     let record = Products.query_records()[0]
     let term = record.fields[0]

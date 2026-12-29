@@ -134,6 +134,7 @@ priv fn valid_record_fields(fields: Vec<JsonField>) -> bool {
     true
 }
 
+@derive(Copy)
 priv enum RecordSource { Json, Form, Query }
 
 priv fn record_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta.Def, source: RecordSource)

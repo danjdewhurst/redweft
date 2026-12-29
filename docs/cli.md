@@ -994,7 +994,9 @@ Change `name: "q"` to `name: "search"` and rebuild. The form, `Products.Http.Url
 
 Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without defaults. Only `@http.Query(name: ...)` can modify a field. Each key must be unique across the route, including direct parameters. For a mounted service, put `query_records` on its [child binding](#inspect-a-mounted-body).
 
-A stale binding or duplicate key in a described record returns `invalid_query_record`. An unknown parameter or member returns `unknown_input`. These details are for local inspection and key checks. Publishing a query record in the action catalog still returns `unsupported_input`.
+Derive the records and contract from the same service. Redweft checks the operation, parameter and short record name. A mismatch, an ambiguous parameter or overlapping keys in a described record returns `invalid_query_record`. Blood 0.0.25 omits member names and aliases from the HTTP contract. Redweft cannot detect an old alias in hand-written metadata.
+
+Member lookup returns `unknown_input` for an unknown parameter or member. These details are for local inspection and key checks. Publishing a query record in the action catalog still returns `unsupported_input`.
 
 ### Reject stale query keys
 
