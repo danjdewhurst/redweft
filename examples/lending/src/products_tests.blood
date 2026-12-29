@@ -28,6 +28,11 @@ test "every item has a drawing on its filtered shelf" {
         assert cards.len() == 2
         assert cards[1].contains(item.name)
         assert cards[1].contains("<svg ") && cards[1].contains("<path ")
+        let detail = request(.Get, redweft.read_local_link(page, "details")?)
+        assert detail.status == 200
+        let body = std.text.from_utf8_slice(detail.body.as_bytes())?
+        assert body.contains("<h1>${item.name}</h1>") && body.contains("<dt>Included</dt>")
+        assert redweft.read_local_link(body, "back")? == target
     }
 }
 
@@ -40,10 +45,12 @@ test "search keeps the selected stock state and escapes the search term" {
     assert page.contains("No matching equipment") && !page.contains("<li>")
 }
 
-test "unknown, repeated and invalid catalog filters fail on both routes" {
+test "unknown, repeated and invalid catalog filters fail on every filtered route" {
     let key = products().query_member_name("products.list", "filter", "term")?
     let availability = products().query_member_name("products.list", "filter", "available")?
-    for path in ["/", "/api/products"] {
+    let urls = Products.Http.Url {}
+    let blank = ProductFilter { term: .None, available: .None }
+    for path in [urls.page(blank), urls.list(blank), urls.item("camp-lamp", blank)] {
         for query in ["term=lamp", "$key=lamp&$key=radio", "$availability=unknown", "$availability=true&$availability=false"] {
             assert request(.Get, "$path?$query").status == 400
         }
@@ -58,6 +65,7 @@ test "catalog clients can discover only the JSON list" {
     assert spec.get("paths")?.len() == 1
     assert spec.get("paths")?.get("/api/products")?.get("get")?.get("parameters")?.len() == 2
     assert (try products().catalog(["products.page"])) is .Err
+    assert (try products().catalog(["products.item"])) is .Err
 }
 
 test "a stale shelf link offers a fresh search and leaves API errors in JSON" {
@@ -97,6 +105,7 @@ test "an equipment card keeps the selected filters through the detail page" {
     let start = urls.page(filter)
     let page = std.text.from_utf8_slice(request(.Get, start).body.as_bytes())?
     let target = redweft.read_local_link(page, "details")?
+    assert target == urls.item("camp-lamp", filter)
     let item = request(.Get, target)
     assert item.status == 200 && item.content_type.starts_with("text/html")
     let detail = std.text.from_utf8_slice(item.body.as_bytes())?
@@ -104,4 +113,16 @@ test "an equipment card keeps the selected filters through the detail page" {
     let back = redweft.read_local_link(detail, "back")?
     assert back == start
     assert filtered_shelf(request(.Get, back))
+}
+
+test "an item code selects the equipment and the query only sets the way back" {
+    let urls = Products.Http.Url {}
+    let filter = ProductFilter { term: .Some("a + & é"), available: .Some(false) }
+    for (code, status, heading) in [("desk-lamp", 200, "Desk lamp"), ("missing", 404, "Item not found")] {
+        let reply = request(.Get, urls.item(code, filter))
+        assert reply.status == status && reply.content_type.starts_with("text/html")
+        let body = std.text.from_utf8_slice(reply.body.as_bytes())?
+        assert body.contains("<h1>$heading</h1>")
+        assert redweft.read_local_link(body, "back")? == urls.page(filter)
+    }
 }
