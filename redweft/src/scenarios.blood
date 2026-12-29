@@ -145,10 +145,15 @@ priv struct ResolvedStep {
     body: Option<ScenarioBody> = .None,
 }
 
+// Only checked dynamic requests have a source. They always follow another step.
+priv fn source_name(steps: Vec<ScenarioStep>, index: u64) -> str {
+    steps[index].from_step.clone() ?? steps[index - 1].name.clone()
+}
+
 // Resolution precedes dispatch. There is no status or response for the failed step.
 priv fn unresolved(plan: ScenarioPlan, index: u64, code: str, field: str) -> CliError {
     let step = plan.steps[index]
-    let previous = step.from_step ?? plan.steps[index - 1].name.clone()
+    let previous = source_name(plan.steps, index)
     let description = if step.from_step is .Some { "source" } else { "preceding" }
     let label = "${plan.name} step ${step.name} (${step.operation})"
     CliError {
@@ -421,8 +426,10 @@ priv fn run_scenario(cli: Cli, table: RouteTable, selected: CheckedScenario, jso
     fixture(plan).outcome.clone()
 }
 
-priv fn scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, replay: Option<str>, json: bool) -> Output {
-    let listing = !(selection is .Named)
+priv enum ScenarioCommand { List, Plan, Replay(str), Verify }
+
+priv fn scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, command: ScenarioCommand, json: bool) -> Output {
+    let listing = command is .List
     let selected = try { checked_scenarios(cli, table, selection, listing)? } catch {
         error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
     }
@@ -444,7 +451,8 @@ priv fn scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, replay
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() { return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.") }
-    let step: Option<u64> = if replay is .Some(name) {
+    if command is .Plan { return describe_plan(cli, table, selected[0], json) }
+    let step: Option<u64> = if command is .Replay(name) {
         let steps = cli.scenarios[selected[0].index].steps
         let index = steps.find_index({ s => s.name == name }) ??
             return failure(json, 2, "unknown_step", "Use the same executable with `scenarios` to find a step in this scenario.")

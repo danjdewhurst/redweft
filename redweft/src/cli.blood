@@ -95,7 +95,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  routes --require-checks [--exclude ID]... [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID | --handler SYMBOL] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID | --handler SYMBOL] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  routes --require-checks [--exclude ID]... [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID | --handler SYMBOL] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID | --handler SYMBOL] [--json]\n  scenario NAME --plan [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -535,16 +535,19 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
             else if words.len() == 3 { check_scope(words[1], words[2]) ?? return failure(json, 2, "usage", help) }
             else { return failure(json, 2, "usage", help) }
         let selection = select_checks(table, scope)
-        if words[0] == "scenarios" { return scenarios(cli, table, selection, .None, json) }
+        if words[0] == "scenarios" { return scenarios(cli, table, selection, .List, json) }
         let command: ExampleCommand = if listing { .List } else { .Verify }
         return examples(cli, table, command, selection, json)
     }
+    if words.len() == 3 && words[0] == "scenario" && words[2] == "--plan" && !words[1].starts_with("-") {
+        return scenarios(cli, table, .Named(words[1].clone()), .Plan, json)
+    }
     if words.len() == 4 && words[0] == "scenario" && words[2] == "--step" &&
         !words[1].starts_with("-") && !words[3].starts_with("-") {
-        return scenarios(cli, table, .Named(words[1].clone()), .Some(words[3].clone()), json)
+        return scenarios(cli, table, .Named(words[1].clone()), .Replay(words[3].clone()), json)
     }
     if words.len() == 3 && words[0] == "verify" && words[1] == "--scenario" && selector_value(words[2]) {
-        return scenarios(cli, table, .Named(words[2].clone()), .None, json)
+        return scenarios(cli, table, .Named(words[2].clone()), .Verify, json)
     }
     if words.len() == 2 && words[0] == "example" {
         return examples(cli, table, .Run, .Named(words[1].clone()), json)

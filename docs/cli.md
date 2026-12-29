@@ -706,6 +706,43 @@ Both form submissions belong to the same scenario. The list shows it once, inclu
 
 Use `scenarios --operation issues.list --json` to find the close, create and edit scenarios by their last step. The list also includes [the board’s JSON link](#check-the-boards-json-link). A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
 
+## Preview a scenario
+
+Which editor page supplied the form in `stale-form`? Build the tracker from this checkout and ask for the plan.
+
+```sh
+./build/redweft scenario edit-conflict --plan
+./build/redweft scenario edit-conflict --plan --json
+```
+
+```text
+edit-conflict
+  editor  issues.editor  GET /board/{id}/edit  expect 200  status only
+  edit-json  issues.edit  POST /issues/{id}/title  expect 200  status and response
+  retry-form  issues.rename  POST /board/{id}/edit  expect 303  status and response
+  stale-form  issues.rename  POST /board/{id}/edit  expect 409  status and response  from editor via post_form
+  read  issues.list  GET /issues  expect 200  status and response
+```
+
+Both form submissions go to the same route. The second one reads the original `editor` page, even though two writes intervene. It expects a conflict. To see what the handler actually returns, run the arguments in that step’s `replay_args` with the same executable.
+
+```sh
+./build/redweft scenario edit-conflict --step stale-form --json
+```
+
+The plan validates all scenario declarations without starting a fixture or calling a response function. It shows route templates. It omits request URLs, headers, input values, selectors and response bodies. A plan cannot tell whether the page will contain the form. [Verify the scenario](#check-a-competing-title-edit) to check that.
+
+In JSON, `from_step` names the earlier reply, including the default of the preceding step. The `sources` array lists how the request uses that reply.
+
+| Source | What the step reads |
+| --- | --- |
+| `target_from`, `body_from` | A callback builds the target, the body or both. When both apply, the target comes first. |
+| `get_form`, `post_form` | A rendered form supplies the action and controls. |
+| `submit_button` | A button identifies the form to submit. |
+| `follow_link` | A link supplies the GET target. |
+
+A fixed request has an empty `sources` array and omits `from_step`. The optional `same_key` names a comparison across steps. The compared value stays in the fixture.
+
 ## Verify a retry
 
 Use alpha.17 or later. Build the tracker from this checkout. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
@@ -716,7 +753,7 @@ Use alpha.17 or later. Build the tracker from this checkout. Running `example cl
 ./build/redweft verify --scenario close-retry --json
 ```
 
-The first command lists the scenario names, step names and operation IDs without calling a fixture. Each verification starts with issue 1 open and issue 2 closed.
+The first command lists the scenario names, step names and operation IDs without calling a fixture. To see the expected statuses, [preview the plan](#preview-a-scenario) with `scenario close-retry --plan`. Each verification starts with issue 1 open and issue 2 closed.
 
 | Step | Operation | Expected response |
 | --- | --- | --- |
@@ -1282,6 +1319,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `verify [NAME]` | Array of `name`, `operation`, `status` and `response_checked` in declaration order, even for one example. |
 | `verify --operation ID` | Same array for the selected operation. |
 | `scenarios`, `scenarios --operation ID`, `scenarios --handler SYMBOL` | Array of `name` and `steps` in declaration order. Each step has `name` and `operation`. A match includes all steps in the scenario. |
+| `scenario NAME --plan` | Object with `name` and ordered `steps`. Each step has `name`, `operation`, `method`, `path`, `expected_status`, `checks_response`, `sources` and `replay_args`. Optional `from_step` and `same_key` identify a source reply and a shared comparison. `checks_response` includes a predicate, named expectation or shared key. |
 | `scenario NAME --step STEP` | Same HTTP result as `request` for the selected step. |
 | `verify --scenario NAME` | One object with `name` and `steps`. Each step has `name`, `operation`, `status` and `response_checked`. |
 | `verify --all` | One object with `examples` and `scenarios` arrays. The first matches `verify`. Each entry in the second matches `verify --scenario NAME`. |

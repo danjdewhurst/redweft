@@ -69,6 +69,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Check the media type and read an HTML response](cli.md#check-an-html-response) with `html_body` | alpha.40 |
 | [List examples and scenarios by handler](cli.md#check-a-handler-across-routes) without running fixtures | alpha.40 |
 | [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 |
+| [Preview a scenario](cli.md#preview-a-scenario) with `scenario NAME --plan` | This checkout |
 
 ## Upgrade a standalone application
 
@@ -116,6 +117,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify --all` returns `unknown_example` or `usage` and exits 2 | Alpha.18 treats `--all` as an example name. Rebuild with alpha.19 or later. |
 | `verify --all --operation ID` returns `usage` and exits 2 | Use alpha.21 or later to [check examples and scenarios by ID](cli.md#check-an-operation-and-its-scenarios). With alpha.19 or alpha.20, use `verify --all` for every operation. |
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
+| `scenario NAME --plan` returns `usage` | Check the executable’s `--help`. Rebuild with this checkout for a step-by-step plan. Older builds list step names and operations with `scenarios --json`. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
 | A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture) for the CLI. From alpha.39, you can also [set `example_fixture`](cli.md#choose-a-fixture-for-one-example) on the named request example. The `request` command still needs `body_fixture` for stdin. |
