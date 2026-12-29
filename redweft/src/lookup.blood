@@ -29,6 +29,15 @@ priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http
     builder.compile()?
 }
 
+// URL clients remove both literal and escaped dot segments before dispatch.
+priv fn has_dot_segment(path: str) -> bool {
+    for part in path.split("/") {
+        let normalized = part.replace("%2e", ".").replace("%2E", ".")
+        if normalized == "." || normalized == ".." { return true }
+    }
+    false
+}
+
 priv fn local_target(target: str) -> bool {
     target.starts_with("/") && !target.starts_with("//") && !target.contains("#")
 }

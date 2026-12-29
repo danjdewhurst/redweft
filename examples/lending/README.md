@@ -31,7 +31,7 @@ The [scenario](src/scenarios.blood) opens **On loan**, enters `lamp` and follows
 
 If the form loses the hidden filter, a direct API request can still pass. Replay the page that supplied the controls with `./build/lending scenario search-on-loan --step shelf`. Check that the hidden input is inside the form. Use `--step search` to inspect the result and its JSON link.
 
-The [test helper](src/submission.blood) reads the quoted attributes in this shelf’s single GET form and local JSON link. It keeps the field order, including repeated keys. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
+The [callbacks](src/submission.blood) use [Redweft’s form and link helpers](../../docs/cli.md#submit-a-rendered-get-form). They read the input by ID and the link by class. Change the field name and the test submits the new name. An unsupported form or a missing link stops the scenario with `unresolved_target`. Use a browser to check layout and keyboard interaction.
 
 ## Browse the shelf
 

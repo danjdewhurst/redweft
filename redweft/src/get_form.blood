@@ -47,6 +47,7 @@ priv fn rendered_tag(s: str) -> Option<RenderedTag> {
 }
 
 priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
+    if page.contains("\x00") { return .None }
     let tags: Vec<RenderedTag> = []
     let raw = ""
     let relevant: Vec<str> = ["form", "/form", "input", "button", "/button", "a", "/a"]
@@ -79,11 +80,14 @@ priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
 }
 
 priv fn local_destination(target: str) -> bool {
-    !target.contains("\\") && valid_target(.Get, target) && (try html.Url.parse_local(target)) is .Ok
+    if !valid_target(.Get, target) { return false }
+    let end = target.find("?") ?? target.len()
+    // HTTP(S) URLs escape a literal apostrophe in the query.
+    !has_dot_segment(target[0..end].clone()) && !target[end..].contains("'")
 }
 
 priv fn single_line(value: str) -> bool {
-    !value.contains("\n") && !value.contains("\r")
+    !value.contains("\x00") && !value.contains("\n") && !value.contains("\r")
 }
 
 /// A local GET form with one editable text or search input and zero or more hidden inputs.
