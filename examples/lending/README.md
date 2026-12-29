@@ -18,6 +18,8 @@ blood build lending.main --dev --frozen -o ./build/lending
 
 Look for `Camp lamp` in the JSON body. Omit `available` to include the desk lamp. The search trims spaces and ignores ASCII case. A repeated key, unknown key or invalid boolean gives HTTP 400.
 
+Try an old bookmark with `./build/lending request GET '/?term=lamp&available=false'`. The shelf expects `q`. When it sees an unknown key, it [offers a fresh search](../../docs/cli.md#choose-an-error-page) and clears both filters. Search for `lamp` to find both lamps or choose **Browse all equipment** to see all six items. The same query on `/api/products` returns the JSON error `invalid_query`.
+
 The four examples check the two lamps, the loan filter, the page and the icon. The final three steps check a search from the form through to the API. No listener or model is required.
 
 ## Follow a search offline
