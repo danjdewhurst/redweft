@@ -16,26 +16,32 @@ site after a power loss.
 
 ## Build
 
-Use Blood 0.0.25 with its matching `std-store`, Git and OpenSSL 3 on Linux.
-Run from the repository root with `origin` pointing to Redweft. For authenticated requests,
-set `GH_TOKEN` or `GITHUB_TOKEN` in the environment. Without a token, the
-generator reads public releases under GitHub’s anonymous rate limit.
+Use Blood 0.0.25 with its matching `std-store`, Git, jq and OpenSSL 3 on
+Linux. Run from the repository root with `origin` pointing to Redweft.
+Set `GH_TOKEN` or `GITHUB_TOKEN` for authenticated API requests. Otherwise
+the generator reads public releases under GitHub’s anonymous rate limit.
 
 ```sh
 blood pkg fetch
 blood test --frozen sitegen
 blood build sitegen.main --dev --frozen -o ./build/sitegen
 releases=$(mktemp)
-./build/sitegen --releases > "$releases" &&
-  git fetch --atomic --no-tags --no-recurse-submodules origin 'refs/tags/v*:refs/tags/v*' &&
-  ./build/sitegen "$releases" &&
+(
+  set -e
+  ./build/sitegen --releases > "$releases"
+  jq -r '.[].tag_name | "refs/tags/\(.):refs/tags/\(.)"' "$releases" > "$releases.refs"
+  if [ -s "$releases.refs" ]; then
+    git fetch --atomic --no-tags --no-recurse-submodules origin --stdin < "$releases.refs"
+  fi
+  ./build/sitegen "$releases"
   printf '%s\n' "$releases"
+)
 ```
 
-Save the release list **before** fetching tags. A new release can appear
-while the tools compile. Fetching tags after the snapshot supplies the
-sources for that list. Later releases wait for the next build. If a tag
-moved, Git stops the fetch so you can check the change.
+A release can appear while the tools compile. Save the list first, then
+ask Git for the tags in that snapshot. A missing or moved tag stops the
+fetch even if you have a local copy. Check the tag on GitHub before you
+retry. Other local tags stay in place.
 
 The output in `site/dist/` is ready to serve at the domain root. The Latin
 variable font comes from `@fontsource-variable/inter` 6.0.1. Its

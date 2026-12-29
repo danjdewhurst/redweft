@@ -50,8 +50,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - name: Build and validate the release site
         run: |
-          git fetch --atomic --no-tags --no-recurse-submodules origin 'refs/tags/v*:refs/tags/v*'
-          ./build/sitegen "$RUNNER_TEMP/releases.json"
+          releases="$RUNNER_TEMP/releases.json"
+          jq -r '.[].tag_name | "refs/tags/\(.):refs/tags/\(.)"' "$releases" > "$releases.refs"
+          if [ -s "$releases.refs" ]; then
+            git fetch --atomic --no-tags --no-recurse-submodules origin --stdin < "$releases.refs"
+          fi
+          ./build/sitegen "$releases"
       - name: Publish to Cloudflare Pages
         if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
         env:
