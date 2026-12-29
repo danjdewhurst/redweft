@@ -107,6 +107,19 @@ test "from_step uses the method of the source page for rendered forms and links"
     assert links.execute(["scenario", "browse", "--step", "open"]).stdout == "HTTP 200\n7/A+B/open\n"
 }
 
+test "from_step submits the button on the named page and reports ambiguity there" {
+    let cli = button_cli("first")
+    cli.scenarios[0].steps = [
+        button_page("first"), ScenarioStep { name: "later", ..button_page("duplicate") },
+        ScenarioStep { from_step: .Some("list"), ..archive_three() },
+    ]
+    assert cli.execute(["scenario", "tasks", "--step", "archive"]).stdout == "HTTP 200\n3/open/A+B\n"
+    cli.scenarios[0].steps[0] = button_page("duplicate")
+    cli.scenarios[0].steps[1] = ScenarioStep { name: "later", ..button_page("first") }
+    let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unresolved_target" && error.next_args == ["scenario", "tasks", "--step", "list", "--json"]
+}
+
 test "from_step must reference a prior step of the same scenario and supply a dynamic request" {
     let next = ScenarioStep { from_step: .Some("save"), ..follow_note() }
     let invalid: Vec<Vec<ScenarioStep>> = [
