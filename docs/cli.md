@@ -30,9 +30,12 @@ blood build desk.main --dev --frozen -o ./build/desk
 blood show desk.IssuesLive
 ./build/desk request GET /api/issues/7
 ./build/desk request GET /api/projects/7
+./build/desk routes --unchecked
 ```
 
-The first request returns `issue-7`. The second returns `project-7`. Move the issues mount to `/tickets` and rebuild. The operation is still `issues.show` and the handler is still `desk.IssuesLive`. Only its path changes.
+The first request returns `issue-7`. The second returns `project-7`. In this checkout, `routes --unchecked` lists only `issues.show`. The [project check](#locate-a-layer-in-the-current-checkout) exercises `projects.show` through its mount.
+
+Move the issues mount to `/tickets` and rebuild. The operation is still `issues.show` and the handler is still `desk.IssuesLive`. Only its path changes.
 
 Blood combines the child endpoints in the root contract. It keeps the operation name but omits the child service name. Derive `redweft.Bindings` alongside `http.Api` on the parent to preserve that name. The compiler generates a `Mounts` record with one required field per `@http.mount` operation. Pass the result of `bind()` to the API.
 
@@ -254,16 +257,26 @@ For a [mounted child](actions.md#choose-a-response-schema-per-mount), put its re
 
 ### Locate a layer in the current checkout
 
-Build the desk or tracker from alpha.23 or later. Run `locate` from the workspace root to find the file and the command to check an edit.
+Build the [desk CLI](#inspect-mounted-services) from this checkout. Run `locate` from the workspace root to find the file and the command to check an edit. The command is available from alpha.23.
 
 ```sh
 ./build/desk locate GET /api/projects/7
 ./build/desk locate --operation projects.show --json
 ```
 
-Both commands point to `desk.ProjectsLive` in `examples/desk/src/projects.blood`. The JSON result includes the same `operation` as `match` or `inspect`, a workspace-relative `file` and a `verify_args` array. Pass those arguments to the same executable after rebuilding. The desk has no checks for this operation, so verification returns `no_checks`.
+Both commands point to `desk.ProjectsLive` in [projects.blood](../examples/desk/src/projects.blood). The JSON result includes the same `operation` as `match` or `inspect`, a workspace-relative `file` and a `verify_args` array. Pass those arguments to the same executable after rebuilding.
 
-Try an operation with checks after the [quick start](../README.md#quick-start).
+```sh
+./build/desk verify --all --operation projects.show --json
+```
+
+The `project-seven` example expects HTTP 200 and the text `project-7`. Its target comes from the generated URLs for both the mount and the child. Move the mount from `/projects` to `/plans` and rebuild. The same command now checks `/api/plans/7`.
+
+To try a failing edit, change the prefix in `ProjectsLive.show` from `project-` to `issue-`. Rebuild and repeat the check. The status is still 200, but `project-label` fails with `unexpected_response`. Run `./build/desk example project-seven` to see `issue-7`. Restore the prefix, rebuild and verify again.
+
+The other mount, `issues.show`, has no registered checks. Its verification command exits with `no_checks`. Desk builds through alpha.37 also report `no_checks` for `projects.show`.
+
+For an operation with several checks, try the tracker after the [quick start](../README.md#quick-start).
 
 ```sh
 ./build/redweft locate GET '/issues?state=closed'
