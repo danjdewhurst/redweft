@@ -1,0 +1,124 @@
+namespace bakery
+
+priv fn complete_order(path: str, request: Reservation, ticket: Ticket) -> bool needs { std.sys.Fs, Shop } {
+    let total: i64 = if request.key == alice().key { 1245 } else { 1065 }
+    let expected = Order {
+        number: 1, day: SATURDAY, pickup: request.pickup.clone(), basket: request.basket,
+        total_pence: total, collected: false,
+    }
+    let remaining = Batch {
+        day: SATURDAY, places: [0, 2, 3],
+        stock: Basket { loaf: 4 - request.basket.loaf, croissant: 4, bun: 4 - request.basket.bun },
+    }
+    ticket.number == 1 && ticket.total_pence == total &&
+        (Shop.receipt(ticket.code) ?? return false) == expected &&
+        (orders(path) ?? return false) == [expected] &&
+        (Shop.menu() ?? return false) == remaining
+}
+
+priv layer ReservationCrash: std.sim.CutSweepTarget needs { std.sys.Fs, Shop } {
+    fn setup() fails { std.sys.IoError } {
+        init("/bake.db", last_place()) ?? fail std.sys.io(.Invalid, "init")
+    }
+
+    fn run() fails { std.sys.IoError } {
+        let _ = Shop.reserve(alice()) ?? fail std.sys.io(.Invalid, "reserve")
+    }
+
+    fn verify() -> bool {
+        let path = "/bake.db"
+        // Inspect the recovered key and receipt before a retry can write anything.
+        let book = snapshot(path) ?? return false
+        if book.entries.is_empty() {
+            if book.menu != last_place() { return false }
+        } else {
+            let entry = book.entries[0]
+            let prior = Ticket { number: 1, code: entry.code.clone(), total_pence: 1245 }
+            if entry.key != alice().key || !complete_order(path, alice(), prior) { return false }
+        }
+        let first = Shop.reserve(alice()) ?? return false
+        if !book.entries.is_empty() && first.code != book.entries[0].code { return false }
+        complete_order(path, alice(), first) &&
+            (Shop.reserve(alice()) ?? return false) == first &&
+            complete_order(path, alice(), first)
+    }
+}
+
+test "reservation survives simulated power loss and two retries" {
+    let sweep = provide {
+        std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Random.Fixed,
+        Persistent("/bake.db"), ReservationCrash,
+    } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}
+
+test "reservation blocked by a writer can retry the original key" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("busy.db")?
+        init(path, last_place())?
+        let other = bsqlite.Database.open_writer(path, "")?
+        defer bsqlite.Database.close(move other)
+        let before = std.sys.Fs.read(path)?
+        let _ = other.exec("BEGIN IMMEDIATE")?
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert (try Shop.reserve(alice())) is .Err(.Unavailable)
+        }
+        let _ = other.exec("ROLLBACK")?
+        assert std.sys.Fs.read(path)? == before
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert orders(path)?.is_empty()
+            assert Shop.menu()? == last_place()
+            let ticket = Shop.reserve(alice())?
+            assert complete_order(path, alice(), ticket)
+            assert Shop.reserve(alice())? == ticket
+            assert complete_order(path, alice(), ticket)
+        }
+    }
+}
+
+priv fn stable_winner(path: str, winner: Reservation, loser: Reservation, ticket: Ticket) -> bool needs { std.sys.Fs, Shop } {
+    complete_order(path, winner, ticket) &&
+        (Shop.reserve(winner) ?? return false) == ticket &&
+        (try Shop.reserve(loser)) is .Err(.Full) &&
+        complete_order(path, winner, ticket)
+}
+
+test "concurrent reservations award the last pickup to exactly one customer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("race.db")?
+        init(path, last_place())?
+        scope {
+            let a = fork {
+                provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+                    try Shop.reserve(alice())
+                }
+            }
+            let b = fork {
+                provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+                    try Shop.reserve(bob())
+                }
+            }
+            let first = std.tasks.Task.join_ok(move a)
+            let second = std.tasks.Task.join_ok(move b)
+            provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+                if first is .Err(.Unavailable) { first = try Shop.reserve(alice()) }
+                if second is .Err(.Unavailable) { second = try Shop.reserve(bob()) }
+                if first is .Ok(ticket) {
+                    assert second is .Err(.Full)
+                    assert stable_winner(path, alice(), bob(), ticket)
+                } else if second is .Ok(ticket) {
+                    assert first is .Err(.Full)
+                    assert stable_winner(path, bob(), alice(), ticket)
+                } else { assert false }
+            }
+        }
+    }
+}
