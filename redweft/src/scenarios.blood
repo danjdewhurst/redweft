@@ -128,7 +128,7 @@ priv fn check_step_target(plan: ScenarioPlan, call: CheckedCall, target: str) fa
 priv fn following_step(plan: ScenarioPlan, call: CheckedCall, response: http.Response) -> ResolvedStep fails { CliError } {
     let step = plan.steps[call.index]
     if step.post_form is .Some(post) {
-        let form = rendered_post_form(response, post.input_id) ??
+        let form = rendered_post_form(plan.calls[call.index - 1].method, response, post.input_id) ??
             fail unresolved(plan, call.index, "unresolved_target", "POST form target")
         check_step_target(plan, call, form.action)?
         let body = encode_rendered_fields(form.controls, post.value) ?? fail unresolved(plan, call.index, "unresolved_body", "form body")

@@ -5,6 +5,9 @@ priv service Edits {
     @http.get(path: "/editor/{mode}")
     fn show(mode: str) -> http.Response
 
+    @http.head(path: "/headers", status: 200)
+    fn headers() -> http.Response
+
     @http.post(path: "/moved/{id}")
     @http.query_params(state: "state", page: "page")
     @http.form(input)
@@ -26,6 +29,9 @@ priv layer EditHandlers: Edits {
     fn show(mode: str) -> http.Response {
         let page = edit_markup()
         if mode == "text" { return http.Response.text(200, move page) }
+        if mode == "legacy" {
+            return http.Response { status: 200, content_type: "text/html; charset=windows-1252", headers: "", body: .Text(page) }
+        }
         let content = match mode {
             "disabled" => page.replace(" required", " required disabled"),
             "other" => page.replace("/moved/1", "/other"),
@@ -33,6 +39,10 @@ priv layer EditHandlers: Edits {
         }
         let status = if mode == "retry" { 400u16 } else { 200u16 }
         http.Response { status, content_type: "Text/HTML; charset=UTF-8", headers: "", body: .Text(content) }
+    }
+
+    fn headers() -> http.Response {
+        http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(edit_markup()) }
     }
 
     fn save(id: str, state: str, page: str, input: Submission) -> str {
@@ -95,12 +105,18 @@ test "a rendered POST form rejects ambiguous controls, overrides and unsupported
         assert parse_form(page.replace(old, new), "draft", "post") is .None
     }
     let bytes = http.Response { status: 200, headers: "", content_type: "text/html", body: .Bytes([255]) }
-    assert rendered_post_form(bytes, "draft") is .None
+    assert rendered_post_form(.Get, bytes, "draft") is .None
+    let markup = http.Response { content_type: "text/html; charset=\"UTF-8\"", body: .Text(page), ..bytes }
+    assert rendered_post_form(.Get, markup, "draft") is .Some
+    for code in [103u16, 204u16, 205u16, 303u16, 304u16] {
+        assert rendered_post_form(.Get, http.Response { status: code, ..markup.clone() }, "draft") is .None
+    }
 }
 
 test "a rendered POST form must resolve before the operation runs" {
     for (mode, value, code) in [
         ("disabled", "private", "unresolved_target"), ("text", "private", "unresolved_target"),
+        ("legacy", "private café", "unresolved_target"),
         ("other", "private", "unexpected_target"), ("edit", "", "unresolved_body"),
         ("edit", "private\n", "unresolved_body"),
     ] {
@@ -117,6 +133,13 @@ test "a rendered POST form must resolve before the operation runs" {
         assert std.json.Value.parse(doc.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
         assert cli.execute(["scenario", "edit", "--step", "save", "--json"]).stdout == doc.stdout
     }
+}
+
+test "a rendered POST form cannot use an HTML body hidden by HEAD" {
+    let head = ScenarioStep { name: "editor", operation: "edits.headers", target: "/headers" }
+    let cli = edit_cli([head, post_draft()])
+    assert cli.execute(["scenario", "edit", "--step", "editor"]).stdout == "HTTP 200\n\n"
+    assert cli.execute(["verify", "--all"]).stderr.contains("unresolved_target")
 }
 
 test "a rendered POST form is the only source for the later POST request" {
