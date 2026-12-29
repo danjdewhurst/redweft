@@ -1,0 +1,108 @@
+namespace bakery
+
+priv const FORM_HEADER: str = "Content-Type: application/x-www-form-urlencoded\r\n"
+priv const CHOSEN: str = "request-id=$ALICE&loaf=2&croissant=0&bun=1"
+priv const EARLY: str = "$CHOSEN&pickup-time=09%3A00"
+
+priv fn post_order(body: str) -> http.Response needs { http.App } {
+    http.call(.Post, "/orders", FORM_HEADER, body)
+}
+
+test "the form boundary rejects changed prices, missing fields and malformed quantities before a write" {
+    let bodies = api().body_checks()?
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App,
+        redweft.CheckedBodies(bodies) } {
+        init(DEMO_DB, last_place())?
+        for edited in [
+            "$EARLY&total_pence=1", "$EARLY&bun=0", CHOSEN.clone(), EARLY.replace("09%3A00", "09%3A30"),
+            EARLY.replace("loaf=2", "loaf=02"), EARLY.replace("loaf=2", "loaf=-1"),
+            EARLY.replace("loaf=2", "loaf=7"), EARLY.replace(ALICE, "short"),
+        ] {
+            assert post_order(edited).status == 400
+        }
+        assert http.call(.Post, "/basket", FORM_HEADER, "$CHOSEN&bun=2").status == 400
+        assert http.call(.Post, "/basket", FORM_HEADER, CHOSEN.replace("bun=1", "bun=7")).status == 400
+        assert http.call(.Post, "/basket", FORM_HEADER, CHOSEN.replace(ALICE, "short")).status == 400
+        assert http.call(.Get, "/orders/$ALICE").status == 404
+        let empty = http.call(.Post, "/review", FORM_HEADER, "request-id=$ALICE&loaf=0&croissant=0&bun=0")
+        assert empty.status == 422 && (redweft.html_body(empty) ?? "").contains("Choose at least one bake")
+        let review = http.call(.Post, "/review", FORM_HEADER, CHOSEN)
+        assert review.status == 200 && shows_total(review)
+        assert (redweft.html_body(review) ?? "").contains("name=\"referrer\" content=\"same-origin\"")
+        assert Shop.menu()? == last_place() && orders(DEMO_DB)?.is_empty()
+    }
+}
+
+test "a stale pickup can move to another time without losing the basket or reserving twice" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App } {
+        init(DEMO_DB, last_place())?
+        let first = redweft.see_other_target(post_order(EARLY)) ?? fail std.NotFound {}
+        assert !first.contains(ALICE)
+        let next = EARLY.replace(ALICE, BOB)
+        let full = post_order(next)
+        let page = redweft.html_body(full) ?? fail std.NotFound {}
+        assert full.status == 409 && page.contains("That time just filled up.")
+        assert page.contains("aria-invalid=\"true\"") && page.contains("aria-describedby=\"pickup-error\"")
+        assert page.contains("£12.45") && page.contains(BOB) && !page.contains(ALICE)
+        assert Shop.menu()?.places == [0, 2, 3] && orders(DEMO_DB)?.len() == 1
+        let late = next.replace("09%3A00", "10%3A00")
+        let second = redweft.see_other_target(post_order(late)) ?? fail std.NotFound {}
+        assert second != first && redweft.see_other_target(post_order(late)) == .Some(second)
+        assert post_order(next).status == 409
+        assert orders(DEMO_DB)?.len() == 2 && Shop.menu()?.places == [0, 1, 3]
+        assert Shop.menu()?.stock == Basket { loaf: 0, croissant: 4, bun: 2 }
+        let changed = http.call(.Post, "/review", FORM_HEADER, CHOSEN)
+        assert changed.status == 409 && (redweft.html_body(changed) ?? "").contains("You chose 2. We have 0 left.")
+        assert redweft.see_other_target(post_order(EARLY)) == .Some(first.clone())
+        assert collect(DEMO_DB, 1)?
+        let collected = redweft.html_body(http.call(.Get, first)) ?? fail std.NotFound {}
+        assert collected.contains("name=\"referrer\" content=\"no-referrer\"")
+        assert collected.contains("Order collected") && collected.contains("Nothing is left to pay.")
+    }
+}
+
+test "after cutoff the menu closes and receipts remain available on retry" {
+    let deadline = cutoff(SATURDAY)?
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed } {
+        init(DEMO_DB, last_place())?
+        let first = provide { std.sys.Clock.Fixed, Persistent(DEMO_DB), Handlers, Storefront.Http.App } {
+            redweft.see_other_target(post_order(EARLY)) ?? fail std.NotFound {}
+        }
+        provide { SalesClock(deadline), Persistent(DEMO_DB), Handlers, Storefront.Http.App } {
+            let page = redweft.html_body(http.call(.Get, "/")) ?? fail std.NotFound {}
+            assert page.contains("closed for preorders") && !page.contains("<form")
+            let listing = http.call(.Get, "/api/menu")
+            assert !std.json.decode_bytes<Menu>(listing.body.as_bytes())?.open
+            assert post_order(EARLY.replace(ALICE, BOB)).status == 409
+            assert redweft.see_other_target(post_order(EARLY)) == .Some(first.clone())
+            assert shows_receipt(http.call(.Get, first))
+            assert orders(DEMO_DB)?.len() == 1
+        }
+    }
+}
+
+test "a failed checkout returns only the original choices for a safe retry" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App } {
+        let busy = post_order(EARLY)
+        let page = redweft.html_body(busy) ?? fail std.NotFound {}
+        assert busy.status == 503 && page.contains("Retry this order")
+        assert page.contains("name=\"request-id\" value=\"$ALICE\"")
+        assert page.contains("name=\"pickup-time\" value=\"09:00\"")
+        assert page.contains("name=\"loaf\" value=\"2\"") && !page.contains(DEMO_DB)
+        assert http.call(.Get, "/api/menu").status == 503
+    }
+}
+
+test "a full slot and the last available items report a sold out bake" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App } {
+        init(DEMO_DB, Batch { day: SATURDAY, stock: alice().basket, places: [1, 1, 1] })?
+        assert post_order(EARLY).status == 303
+        for time in ["09%3A00", "10%3A00"] {
+            let second = post_order(EARLY.replace(ALICE, BOB).replace("09%3A00", time))
+            let page = redweft.html_body(second) ?? fail std.NotFound {}
+            assert second.status == 409 && page.contains("sold out")
+            assert !page.contains("All pickups are full") && !page.contains("<form")
+        }
+        assert Shop.menu()?.places == [0, 1, 1] && orders(DEMO_DB)?.len() == 1
+    }
+}

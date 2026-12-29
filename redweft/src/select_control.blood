@@ -1,0 +1,55 @@
+namespace redweft
+
+pub struct SelectOption {
+    pub value: str,
+    pub label: str,
+    pub disabled: bool = false,
+    pub selected: bool = false,
+}
+
+/// Render a POST single-select. The caller supplies the label and any error description.
+pub fn FormControl.select(control: FormControl, options: Vec<SelectOption>, required: bool = false)
+    -> html.Html fails { Diagnostic } {
+    let seen = Set.new<str>()
+    let selected = false
+    let enabled = false
+    for option in options {
+        if !single_line(option.value) || (option.value.is_empty() && !seen.is_empty()) || !seen.insert(option.value.clone()) {
+            fail Diagnostic {
+                code: "invalid_select_options",
+                message: "Use distinct single-line option values without NUL. Only the first value may be empty.",
+            }
+        }
+        if selected && option.selected {
+            fail Diagnostic { code: "invalid_select_options", message: "Select at most one option." }
+        }
+        selected = selected || option.selected
+        enabled = enabled || (!option.disabled && (!required || !option.value.is_empty()))
+    }
+    if !enabled {
+        fail Diagnostic { code: "invalid_select_options", message: "Enable at least one option. A required menu needs a nonempty choice." }
+    }
+
+    let buffer = html.Buffer.new()
+    buffer.element_with("select", { tag =>
+        tag.attr("id", control.id)
+        tag.attr("name", control.name)
+        tag.flag("required", required)
+        if control.aria_invalid == "true" {
+            tag.attr("aria-invalid", "true")
+            tag.attr("aria-describedby", control.error_id)
+        }
+    }) { body =>
+        for option in options {
+            body.element_with("option", { tag =>
+                tag.attr("value", option.value)
+                tag.flag("disabled", option.disabled)
+                tag.flag("selected", option.selected)
+            }) { text => text.text(option.label) }
+        }
+    }
+    let .Ok(markup) = try buffer.finish_strict() else {
+        fail Diagnostic { code: "invalid_select_control", message: "Check the select and option attributes." }
+    }
+    markup
+}

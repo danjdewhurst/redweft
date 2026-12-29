@@ -1,0 +1,111 @@
+namespace bakery
+
+priv fn order_lines(basket: Basket, total: i64) -> html.Html {
+    let lines: Vec<html.Html> = []
+    for item in items() {
+        let count = amount(basket, item.code)
+        if count == 0 { continue }
+        lines.push(html"""
+        <li>
+          ${illustration(item.code)}
+          <div><strong>${item.name}</strong><span>$count × ${price_text(item.price_pence)}</span></div>
+          <b>${price_text(count * item.price_pence)}</b>
+        </li>
+        """)
+    }
+    html"""
+    <ul class="lines">$lines</ul>
+    <p class="total"><span>Total</span><strong>${price_text(total)}</strong></p>
+    """
+}
+
+priv fn hidden_order(op: redweft.Operation, key: str, basket: Basket) -> html.Html fails { redweft.Diagnostic } {
+    let id = op.form_name("key")?
+    let loaf = op.form_name("loaf")?
+    let croissant = op.form_name("croissant")?
+    let bun = op.form_name("bun")?
+    html"""
+    <input type="hidden" name="$id" value="$key">
+    <input type="hidden" name="$loaf" value="${basket.loaf}">
+    <input type="hidden" name="$croissant" value="${basket.croissant}">
+    <input type="hidden" name="$bun" value="${basket.bun}">
+    """
+}
+
+priv fn review_page(menu: Menu, basket: Basket, key: str, total: i64, full: bool = false)
+    -> http.Response fails { redweft.Diagnostic } {
+    let url = Storefront.Http.Url {}
+    let edit = api().operation("storefront.edit")?
+    let op = api().operation("storefront.place")?
+    let issue: Option<redweft.InvalidMember> = if full {
+        .Some(redweft.InvalidMember { member: "pickup", message: "That time just filled up. Pick another time." })
+    } else { .None }
+    let field = op.form_control("pickup", "pickup", issue)?
+    let options: Vec<redweft.SelectOption> = [redweft.SelectOption { value: "", label: "Choose a time", disabled: true, selected: true }]
+    for slot in menu.pickups {
+        let label = if slot.remaining == 0 { "Full" }
+            else if slot.remaining == 1 { "1 place left" } else { "${slot.remaining} places left" }
+        options.push(redweft.SelectOption {
+            value: slot.time.clone(), label: "${slot.time} · $label", disabled: slot.remaining == 0,
+        })
+    }
+    let page = html"""
+    <div class="heading">
+      <div><p class="eyebrow">Almost there</p><h1>Your basket</h1></div>
+      <form id="edit-basket" class="edit" method="post" action="${url.edit()}">
+        ${hidden_order(edit, key, basket)?}
+        <button type="submit">Edit basket</button>
+      </form>
+    </div>
+    <div class="panels">
+      <section class="bill" aria-label="Order summary">${order_lines(basket, total)}</section>
+      <form id="confirm-order" class="pickup" method="post" action="${url.place()}">
+        ${hidden_order(op, key, basket)?}
+        <h2>${display_date(menu.day)}</h2>
+        <p>Collect at the bakery within one hour of your chosen time. Pay when you arrive.</p>
+        <label for="${field.id}">Pickup time (UTC)</label>
+        ${field.select(options, true)?}
+        <p role="alert" id="${field.error_id}">${field.message}</p>
+        <button type="submit">Confirm preorder <span aria-hidden="true">→</span></button>
+      </form>
+    </div>
+    """
+    document(if full { 409 } else { 200 }, "Your basket", page)
+}
+
+priv fn retry_page(order: Reservation) -> http.Response fails { redweft.Diagnostic } {
+    let op = api().operation("storefront.place")?
+    let field = op.form_name("pickup")?
+    let page = html"""
+    <section class="message">
+      <h1>Check your order</h1>
+      <p>We couldn’t confirm your ${order.pickup} pickup. Retry this same basket to recover the receipt or finish placing the order.</p>
+      <form method="post" action="${Storefront.Http.Url {}.place()}">
+        ${hidden_order(op, order.key, order.basket)?}
+        <input type="hidden" name="$field" value="${order.pickup}">
+        <button type="submit">Retry this order</button>
+      </form>
+    </section>
+    """
+    document(503, "Check your order", page)
+}
+
+priv fn receipt_page(order: Order) -> http.Response {
+    let title = if order.collected { "Order collected" } else { "Order confirmed" }
+    let instructions = if order.collected {
+        "Thank you for collecting your order. Nothing is left to pay."
+    } else {
+        "Save this link. Show your order number and pay at the counter within one hour of your pickup time."
+    }
+    let page = html"""
+    <section class="receipt">
+      <div class="stamp">${mark()}<strong>Order #${order.number}</strong></div>
+      <h1>$title</h1>
+      <p class="when">${display_date(order.day)} · ${order.pickup} UTC</p>
+      ${order_lines(order.basket, order.total_pence)}
+      <p>$instructions</p>
+      <a class="edit" href="${home()}">Back to the bakery</a>
+    </section>
+    """
+    document(200, title, page, "no-referrer")
+}

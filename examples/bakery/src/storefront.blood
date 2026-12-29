@@ -1,0 +1,204 @@
+namespace bakery
+
+@derive(http.Query)
+pub struct Choices {
+    @http.Query(name: "request-id")
+    pub key: str,
+    pub loaf: str,
+    pub croissant: str,
+    pub bun: str,
+}
+
+@derive(http.Query)
+pub struct Checkout {
+    @http.Query(name: "request-id")
+    pub key: str,
+    pub loaf: str,
+    pub croissant: str,
+    pub bun: str,
+    @http.Query(name: "pickup-time")
+    pub pickup: str,
+}
+
+@derive(std.Json, std.JsonSchema)
+pub struct Item {
+    pub code: str,
+    pub name: str,
+    pub note: str,
+    pub price_pence: i64,
+    pub remaining: i64,
+}
+
+@derive(std.Json, std.JsonSchema)
+pub struct Pickup { pub time: str, pub remaining: i64 }
+
+@derive(std.Json, std.JsonSchema)
+pub struct Menu {
+    pub day: str,
+    pub closes_at: str,
+    pub open: bool,
+    pub max_each: i64,
+    pub items: Vec<Item>,
+    pub pickups: Vec<Pickup>,
+}
+
+@derive(http.Api, redweft.FormBodies, redweft.JsonResponses)
+pub service Storefront {
+    /// Start a fresh basket for the Saturday bake.
+    @http.get(path: "/")
+    fn browse() -> http.Response
+
+    /// Change the quantities while keeping this basket's request ID.
+    @http.post(path: "/basket", max_body: 1024)
+    @http.form(input)
+    fn edit(input: Choices) -> http.Response
+
+    /// See the total and choose a pickup. This does not reserve stock.
+    @http.post(path: "/review", max_body: 1024)
+    @http.form(input)
+    fn review(input: Choices) -> http.Response
+
+    /// Reserve a single pickup and redirect to the receipt. Retry with the same form.
+    @http.post(path: "/orders", status: 303, max_body: 1024)
+    @http.form(input)
+    fn place(input: Checkout) -> http.Response
+
+    /// Read the order and its current collection status.
+    @http.get(path: "/orders/{code}")
+    fn receipt(code: str) -> http.Response
+
+    /// Read the current prices, stock and pickup places.
+    @http.get(path: "/api/menu", public: true)
+    fn menu() -> Menu fails { http.Answered }
+}
+
+pub fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Storefront.Http.contract(), handler: "bakery.Handlers",
+        effects: .Some(["bakery.Shop"]),
+        form_bodies: Storefront.form_bodies(),
+    }
+}
+
+priv fn items(stock: Basket = Basket {}) -> Vec<Item> {
+    [
+        Item { code: "loaf", name: "Country sourdough", note: "Stoneground wheat, rye & sea salt", price_pence: LOAF_PENCE, remaining: stock.loaf },
+        Item { code: "croissant", name: "Almond croissant", note: "Almond cream & toasted flakes", price_pence: CROISSANT_PENCE, remaining: stock.croissant },
+        Item { code: "bun", name: "Cardamom bun", note: "Crushed cardamom & pearl sugar", price_pence: BUN_PENCE, remaining: stock.bun },
+    ]
+}
+
+priv fn describe(batch: Batch, now: std.time.Timestamp) -> Menu fails { ShopError } {
+    let closes = cutoff(batch.day) ?? fail .Unavailable
+    let times = pickup_times()
+    if batch.places.len() != times.len() { fail .Unavailable }
+    let pickups: Vec<Pickup> = []
+    for i in 0..times.len() { pickups.push(Pickup { time: times[i].clone(), remaining: batch.places[i] }) }
+    let open = now < closes && batch.places.any({ count => count > 0 }) && batch.stock != (Basket {})
+    Menu {
+        day: batch.day.clone(), closes_at: std.time.format_rfc3339(closes), open,
+        items: items(batch.stock), max_each: MAX_EACH, pickups,
+    }
+}
+
+priv fn quantity(raw: str) -> i64 fails { ShopError } {
+    let value = std.num.parse_i64(raw) ?? fail .Invalid
+    if value < 0 || value > MAX_EACH || "$value" != raw { fail .Invalid }
+    value
+}
+
+priv fn basket_of(loaf: str, croissant: str, bun: str) -> Basket fails { ShopError } {
+    Basket { loaf: quantity(loaf)?, croissant: quantity(croissant)?, bun: quantity(bun)? }
+}
+
+priv fn bad_basket() -> http.Response {
+    notice(400, "Check your basket", "Choose whole quantities from the bakery menu.")
+}
+
+priv fn unavailable() -> http.Response {
+    notice(503, "The bakery is busy", "We couldn’t read the bake. Try again in a moment.")
+}
+
+priv fn rejection(batch: Batch, basket: Basket, key: str, issue: ShopError) -> http.Response needs { Shop } {
+    let now = Shop.now()
+    let listing = describe(batch, now) ?? return unavailable()
+    if !listing.open {
+        let closes = cutoff(batch.day) ?? return unavailable()
+        let title = if now >= closes { "Orders have closed" }
+            else if batch.stock == (Basket {}) { "This bake has sold out" } else { "All pickups are full" }
+        return notice(409, title, "We haven’t placed your order. Please check the next bake.")
+    }
+    match issue {
+        .Stock(_) => storefront(listing, basket, key, 409, "Stock changed. Check the quantities before continuing.") ?? return unavailable(),
+        .Invalid => storefront(listing, basket, key, 422, "Choose at least one bake to continue.") ?? return unavailable(),
+        .Full => {
+            // Another customer can take the last stock as well as this pickup.
+            let .Ok(total) = try batch.review(basket, now) else {
+                return storefront(listing, basket, key, 409, "Availability changed. Check your basket.") ?? return unavailable()
+            }
+            review_page(listing, basket, key, total, true) ?? return unavailable()
+        },
+        .Closed => notice(409, "Orders have closed", "We haven’t placed your order. Please check the next bake."),
+        _ => unavailable(),
+    }
+}
+
+priv fn show_basket(basket: Basket, key: str) -> http.Response needs { Shop } {
+    let batch = Shop.menu() ?? return unavailable()
+    let listing = describe(batch, Shop.now()) ?? return unavailable()
+    storefront(listing, basket, key) ?? return unavailable()
+}
+
+pub layer Handlers: Storefront needs { Shop } {
+    fn browse() -> http.Response {
+        show_basket(Basket {}, Shop.basket_key() ?? return unavailable())
+    }
+
+    fn edit(input: Choices) -> http.Response {
+        if !valid_key(input.key) { return bad_basket() }
+        let basket = basket_of(input.loaf, input.croissant, input.bun) ?? return bad_basket()
+        show_basket(basket, input.key)
+    }
+
+    fn review(input: Choices) -> http.Response {
+        if !valid_key(input.key) { return bad_basket() }
+        let basket = basket_of(input.loaf, input.croissant, input.bun) ?? return bad_basket()
+        let batch = Shop.menu() ?? return unavailable()
+        let now = Shop.now()
+        let total = try { batch.review(basket, now)? } catch {
+            issue => return rejection(batch, basket, input.key, issue),
+        }
+        let listing = describe(batch, now) ?? return unavailable()
+        review_page(listing, basket, input.key, total) ?? return unavailable()
+    }
+
+    fn place(input: Checkout) -> http.Response {
+        if !valid_key(input.key) || (try pickup_index(input.pickup)) is .Err { return bad_basket() }
+        let basket = basket_of(input.loaf, input.croissant, input.bun) ?? return bad_basket()
+        let order = Reservation { key: input.key.clone(), pickup: input.pickup.clone(), basket }
+        let ticket = try { Shop.reserve(order)? } catch {
+            ShopError.Conflict => return notice(409, "This basket already has an order", "We kept the original order. Check your receipt before starting another."),
+            ShopError.Unavailable => return retry_page(order) ?? return unavailable(),
+            issue => {
+                let batch = Shop.menu() ?? return unavailable()
+                return rejection(batch, basket, input.key, issue)
+            },
+        }
+        let url = Storefront.Http.Url {}.receipt(ticket.code)
+        http.Response.status(303).with_header("Location", url)
+    }
+
+    fn receipt(code: str) -> http.Response {
+        match try Shop.receipt(code) {
+            .Ok(order) => receipt_page(order),
+            .Err(.Missing) => notice(404, "Receipt not found", "Check the link you saved after ordering."),
+            .Err(_) => unavailable(),
+        }
+    }
+
+    fn menu() -> Menu fails { http.Answered } {
+        let busy = http.Answered { answer: http.Response.error_json(503, "store_unavailable", "Try the menu again.") }
+        let batch = Shop.menu() ?? fail busy
+        describe(batch, Shop.now()) ?? fail busy
+    }
+}

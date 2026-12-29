@@ -1,0 +1,82 @@
+namespace bakery
+
+test "staff prices keep two decimal places" {
+    assert price_text(0) == "£0.00"
+    assert price_text(5) == "£0.05"
+    assert price_text(320) == "£3.20"
+    assert price_text(475) == "£4.75"
+}
+
+test "default bake advances exactly at Friday 18 UTC" {
+    assert next_bake(std.time.parse_rfc3339("2027-01-15T17:59:59.999999999Z")?)? == "2027-01-16"
+    assert next_bake(std.time.parse_rfc3339("2027-01-15T18:00:00Z")?)? == "2027-01-23"
+    assert next_bake(std.time.parse_rfc3339("2027-01-16T00:00:00Z")?)? == "2027-01-23"
+    assert next_bake(std.time.parse_rfc3339("2026-12-31T23:59:59Z")?)? == "2027-01-02"
+}
+
+test "packing sheet lists collected orders but counts only unpaid baskets" {
+    let paid = Order {
+        number: 2, day: SATURDAY, pickup: "09:00", basket: Basket { bun: 1 },
+        total_pence: 295, collected: true,
+    }
+    let open = Order {
+        number: 1, day: SATURDAY, pickup: "11:00", basket: Basket { loaf: 1, croissant: 2 },
+        total_pence: 1115, collected: false,
+    }
+    let excessive = Order { total_pence: std.i64.MAX, ..open.clone() }
+    assert (try packing_sheet([excessive, open.clone()])) is .Err(.Unavailable)
+    let sheet = packing_sheet([paid, open])?
+    assert sheet.starts_with("Packing sheet\nSaturday 2027-01-16\n09:00 #2  loaf 0  croissant 0  bun 1  due £0.00  collected\n")
+    assert sheet.contains("11:00 #1  loaf 1  croissant 2  bun 0  due £11.15  outstanding\n")
+    assert sheet.ends_with("Outstanding: 1  loaf 1  croissant 2  bun 0  due £11.15\n")
+    assert packing_sheet([])?.contains("Outstanding: 0  loaf 0  croissant 0  bun 0  due £0.00")
+}
+
+test "staff diagnostics separate usage from store failures and omit paths" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("private.db")?
+        provide { std.sys.Stdio.Capture } {
+            assert staff(["init", path.clone(), "2000-01-01"])? == 0
+            assert std.sys.Stdio.Capture.stdout_text()?.contains("2000-01-01")
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert staff([])? == 2
+            assert staff(["pack", path.clone(), "extra"])? == 2
+            assert staff(["init", path.clone(), "2027-01-15"])? == 2
+            assert staff(["collect", path.clone(), "0"])? == 2
+            assert staff(["init", path.clone()])? == 1
+            assert staff(["collect", path, "1"])? == 1
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            let errors = std.sys.Stdio.Capture.stderr_text()?
+            assert errors.contains("invalid_usage") && errors.contains("invalid_date")
+            assert errors.contains("invalid_number") && errors.contains("init_failed")
+            assert errors.contains("order_missing") && !errors.contains("private.db")
+        }
+    }
+}
+
+test "staff can repeat collection and pack from the same ledger" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("batch.db")?
+        init(path, last_place())?
+        let ticket = provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            Shop.reserve(alice())?
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert staff(["collect", path.clone(), "1"])? == 0
+            assert staff(["collect", path.clone(), "1"])? == 0
+            assert staff(["pack", path])? == 0
+            let output = std.sys.Stdio.Capture.stdout_text()?
+            assert output.starts_with("Order #1 collected.\nOrder #1 already collected.\n")
+            assert output.contains("09:00 #1  loaf 2  croissant 0  bun 1  due £0.00  collected")
+            assert output.contains("Outstanding: 0")
+            assert !output.contains(ticket.code) && !output.contains(ALICE)
+            assert std.sys.Stdio.Capture.stderr_text()? == ""
+        }
+    }
+}

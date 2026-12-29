@@ -41,7 +41,7 @@ jobs:
           blood pkg fetch
           git diff --exit-code -- package.lock
           BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
-      - name: Check the workspace and tracker integrations offline
+      - name: Check the workspace, tracker and bakery offline
         if: matrix.suite == 'workspace'
         env:
           BLOOD_OFFLINE: "1"
@@ -56,6 +56,9 @@ jobs:
           blood run integration.tracker.main --dev --frozen -- ./build/tracker
           blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
           blood run integration.agent.main --dev --frozen -- ./build/tracker-agent ./build/tracker
+          blood build bakery.main --dev --frozen -o ./build/bakery
+          ./build/bakery verify --all --json
+          blood run integration.bakery.main --dev --frozen -- ./build/bakery
       - name: Run CLI integration tests offline
         if: matrix.apps
         env:

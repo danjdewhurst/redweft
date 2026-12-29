@@ -1,0 +1,79 @@
+namespace bakery
+
+priv fn home() -> str {
+    Storefront.Http.Url {}.browse()
+}
+
+priv fn display_date(day: str, friday: bool = false) -> str {
+    let cutoff_at = cutoff(day) ?? return day.clone()
+    let date = std.time.utc(cutoff_at)
+    if !friday { date.date = std.time.add_days(date.date, 1) }
+    std.time.format_civil(date, "%A %e %B").replace("  ", " ")
+}
+
+priv fn mark() -> html.Html {
+    html"""
+    <svg viewBox="0 0 66 50" width="58" height="44" aria-hidden="true">
+      <g stroke="currentColor" stroke-width="3.2" stroke-linecap="round" fill="none">
+        <path d="M33 3v7M16 7l4 6M4 18l7 3M50 7l-4 6M62 18l-7 3"/>
+        <path d="M5 38C7 17 38 7 55 24C61 30 62 37 61 41Q34 49 6 41Z" fill="#ffb534"/>
+        <path d="M26 18Q16 24 17 35M39 18Q29 23 29 35M50 22Q41 27 42 35"/>
+      </g>
+    </svg>
+    """
+}
+
+// Chrome sends Origin: null on form POSTs from a no-referrer page.
+// Suppress the private receipt path only on the receipt itself.
+priv fn document(status: u16, title: str, content: html.Html, referrer: str = "same-origin") -> http.Response {
+    let url = home()
+    let page = html"""
+    <!doctype html>
+    <html lang="en-GB">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <meta name="referrer" content="$referrer">
+      <title>$title · Rise &amp; Fold</title>
+      <link rel="icon" href="data:,">
+      ${styles()}
+    </head>
+    <body>
+      <header class="wrap">
+        <a class="brand" href="$url">${mark()}Rise &amp; Fold</a>
+        <details>
+          <summary>Pickup info</summary>
+          <div class="info">
+            <strong>Saturday collection</strong>
+            <p>Pick up at the bakery counter during your one-hour window. All times are UTC.</p>
+            <p>Show your order number and pay at the counter. Save your receipt link before closing the page.</p>
+            <small>This is a local demo. No real orders or payments.</small>
+          </div>
+        </details>
+      </header>
+      <main class="wrap">$content</main>
+      <footer class="wrap">
+        <span>Rise &amp; Fold · Saturday bakery</span>
+        <span>Local demo · No real payments</span>
+      </footer>
+    </body>
+    </html>
+    """
+    http.Response.html(status, move page)
+}
+
+priv fn notice(status: u16, title: str, detail: str) -> http.Response {
+    document(status, title, html"""
+        <section class="message">
+          ${mark()}
+          <h1>$title</h1>
+          <p>$detail</p>
+          <a class="action" href="${home()}">Back to the bakery</a>
+        </section>
+    """)
+}
+
+priv fn alert(message: str) -> html.Html {
+    if message.is_empty() { return html"" }
+    html"<p class=\"alert\" role=\"alert\">$message</p>"
+}

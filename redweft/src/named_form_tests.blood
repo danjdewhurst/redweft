@@ -1,0 +1,164 @@
+namespace redweft
+
+priv fn edit_basket() -> str {
+    r#"<form id="edit" method="post" action="/edit">
+      <input type="hidden" name="ticket" value="edit &amp; retry">
+      <button type="submit">Edit</button>
+    </form>"#
+}
+
+priv fn confirm_basket() -> str {
+    r#"<form id="confirm" method="post" action="/confirm?state=open&amp;page=2">
+      <input type="hidden" name="ticket" value="confirm+">
+      <select id="slot" name="slot" required>
+        <option value="">Choose</option>
+        <option value="9&amp;10">Early</option>
+        <option value="12" disabled>Full</option>
+      </select>
+      <button type="submit">Confirm</button>
+    </form>"#
+}
+
+@derive(http.Query)
+priv struct BasketEdit { pub ticket: str }
+
+@derive(http.Query)
+priv struct BasketConfirm { pub ticket: str, pub slot: str }
+
+@derive(http.Api, FormBodies)
+priv service Basket {
+    @http.get(path: "/review")
+    fn review() -> http.Response
+
+    @http.post(path: "/edit")
+    @http.form(input)
+    fn edit(input: BasketEdit) -> str
+
+    @http.post(path: "/confirm")
+    @http.query_params(state: "state", page: "page")
+    @http.form(input)
+    fn confirm(state: str, page: str, input: BasketConfirm) -> str
+}
+
+priv layer BasketHandlers: Basket {
+    fn review() -> http.Response {
+        let page = "${edit_basket()}${confirm_basket()}"
+        http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(page) }
+    }
+
+    fn edit(input: BasketEdit) -> str { input.ticket.clone() }
+
+    fn confirm(state: str, page: str, input: BasketConfirm) -> str {
+        "$state/$page/${input.ticket}/${input.slot}"
+    }
+}
+
+priv fn basket_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { BasketHandlers, Basket.Http.App } { plan.run() }
+}
+
+priv fn basket_cli(post: PostForm, operation: str) -> Cli {
+    let review = ScenarioStep { name: "review", operation: "basket.review", target: "/review" }
+    let step = ScenarioStep { name: "submit", operation: operation.clone(), post_form: .Some(post.clone()) }
+    Cli {
+        api: Api { contract: Basket.Http.contract(), handler: "redweft.BasketHandlers", form_bodies: Basket.form_bodies() },
+        scenarios: [Scenario { name: "review", steps: [review, step], fixture: basket_session }],
+    }
+}
+
+test "named POST forms resolve the checked operation and preserve select errors" {
+    let args: Vec<str> = ["scenario", "review", "--step", "submit"]
+    let edit = PostForm.hidden("edit")
+    assert basket_cli(edit, "basket.edit").execute(args).stdout == "HTTP 200\nedit & retry\n"
+    assert basket_cli(edit, "basket.confirm").execute(args).stderr.contains("unexpected_target")
+    let confirm = PostForm { form_id: "confirm", input_id: "slot", value: "9&10" }
+    assert basket_cli(confirm, "basket.confirm").execute(args).stdout == "HTTP 200\nopen/2/confirm+/9&10\n"
+    for value in ["", "12", "unknown"] {
+        let bad = PostForm { value: value.clone(), ..confirm.clone() }
+        assert basket_cli(bad, "basket.confirm").execute(args).stderr.contains("unresolved_body")
+    }
+    for id in ["", "missing", "edit"] {
+        let bad = PostForm { form_id: id.clone(), ..confirm.clone() }
+        assert basket_cli(bad, "basket.confirm").execute(args).stderr.contains("unresolved_target")
+    }
+}
+
+test "named POST forms isolate hidden values in either order" {
+    for page in ["${edit_basket()}${confirm_basket()}", "${confirm_basket()}${edit_basket()}"] {
+        let edit = parse_form(page, "", "post", [], "edit") ?? fail std.NotFound {}
+        assert edit.action == "/edit"
+        assert encode_rendered_fields(edit.controls, "") == .Some("ticket=edit+%26+retry")
+        let confirm = parse_form(page, "slot", "post", [], "confirm") ?? fail std.NotFound {}
+        assert confirm.action == "/confirm?state=open&page=2"
+        assert encode_rendered_fields(confirm.controls, "9&10") == .Some("ticket=confirm%2B&slot=9%2610")
+        assert parse_form(page, "slot", "post") is .None
+    }
+    let post = edit_markup()
+    assert parse_form(post, "draft", "post", [], "") is .Some
+    assert parse_form("$post$post", "draft", "post", [], "") is .None
+    let get = post.replace("POST", "GET").replace("?state=open&amp;page=2", "")
+    assert (try read_get_form(get, "draft")).is_ok()
+    assert (try read_get_form("$get$get", "draft")).is_err()
+    assert (try read_get_form(get.replace("<form", "<form id='edit'"), "draft")).is_err()
+}
+
+test "named POST forms reject ambiguous IDs, cross-form edits and broken boundaries" {
+    let edit = edit_basket()
+    let confirm = confirm_basket()
+    for page in [
+        "$confirm$confirm", "<div id='confirm'></div>$confirm", "$confirm<span id='con&#102;irm'></span>",
+        "$confirm<input id='confirm'>", "<form>$confirm</form>", "$confirm<form>", "</form>$confirm",
+        "${edit.replace("</form>", "")}$confirm", "$confirm${edit.replace("</form>", "")}",
+        "${edit.replace("<input", "<input id='slot'")}$confirm",
+        "${edit.replace("<input", "<input form='confirm'")}$confirm",
+        confirm.replace("post", "get"), confirm.replace("/confirm", "//edit"),
+    ] {
+        assert parse_form(page, "slot", "post", [], "confirm") is .None
+    }
+    let sibling = edit.replace("<button", "<input id='guest' name='guest'><button")
+    assert parse_form("$sibling$confirm", "slot", "post", [FormEdit { input_id: "guest" }], "confirm") is .None
+}
+
+test "named POST hidden actions require hidden values and one unnamed submit" {
+    let page = edit_basket()
+    for bad in [
+        "$page$page", "$page<span id='edit'></span>", confirm_basket().replace("confirm", "edit"),
+        page.replace("hidden", "text"), page.replace("ticket", "_charset_"),
+        page.replace("<button", "<input name='extra'><button"), page.replace("<button", "<button name='intent'"),
+        page.replace("<button", "<button type='submit'>Again</button><button"),
+        page.replace("<button type=\"submit\">Edit</button>", ""),
+        "<form id='edit' method='post' action='/edit'><button type='submit'>Edit</button></form>",
+    ] {
+        assert parse_form(bad, "", "post", [], "edit") is .None
+    }
+}
+
+test "named POST selectors are checked before dispatch" {
+    for bad in [
+        PostForm.hidden(""), PostForm.hidden("bad id"),
+        PostForm { value: "ignored", ..PostForm.hidden("edit") },
+        PostForm { additional: [FormEdit { input_id: "slot" }], ..PostForm.hidden("edit") },
+        PostForm { form_id: "confirm", input_id: "confirm", value: "a" },
+        PostForm { form_id: "confirm", input_id: "slot", value: "a", additional: [FormEdit { input_id: "confirm" }] },
+    ] {
+        let result = basket_cli(bad, "basket.confirm").execute(["scenarios"])
+        assert result.exit == 1 && result.stderr.contains("invalid_scenario") && result.stderr.contains("post_form")
+    }
+}
+
+test "an adjacent draft with a textarea does not change named form validation" {
+    let draft = draft_form()
+    let actions = "${edit_basket()}${confirm_basket()}"
+    for page in ["$draft$actions", "$actions$draft"] {
+        let edit = parse_form(page, "", "post", [], "edit") ?? fail std.NotFound {}
+        assert encode_rendered_fields(edit.controls, "") == .Some("ticket=edit+%26+retry")
+        let confirm = parse_form(page, "slot", "post", [], "confirm") ?? fail std.NotFound {}
+        assert encode_rendered_fields(confirm.controls, "9&10") == .Some("ticket=confirm%2B&slot=9%2610")
+        assert encode_rendered_fields(confirm.controls, "") is .None
+    }
+    let text = r#"<form method="post" id="save" action="/save">
+      <textarea id="note" name="note">North</textarea>
+      <button type="submit">Send</button></form>"#
+    assert parse_form(text, "note", "post", [], "save") is .None
+    assert parse_form(confirm_basket().replace("<form ", "<form novalidate "), "slot", "post", [], "confirm") is .None
+}

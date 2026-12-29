@@ -1,0 +1,80 @@
+namespace bakery
+
+pub fn price_text(pence: i64) -> str {
+    let pennies = pence % 100
+    let pad = if pennies < 10 { "0" } else { "" }
+    "£${pence / 100}.$pad$pennies"
+}
+
+priv fn next_bake(now: std.time.Timestamp) -> str fails { std.Malformed } {
+    let date = std.time.utc(now).date
+    while std.time.weekday(date) != .Sat { date = std.time.add_days(date, 1) }
+    let day = std.time.format_date(date)
+    if now < cutoff(day)? { return day }
+    std.time.format_date(std.time.add_days(date, 7))
+}
+
+priv fn quantities(items: Basket) -> str {
+    "loaf ${items.loaf}  croissant ${items.croissant}  bun ${items.bun}"
+}
+
+priv fn packing_sheet(rows: Vec<Order>) -> str fails { ShopError } {
+    let sheet = "Packing sheet\n"
+    if !rows.is_empty() { sheet.push("Saturday ${rows[0].day}\n") }
+    let count = 0i64
+    let items = Basket {}
+    let balance = 0i64
+    for row in rows {
+        let basket = row.basket
+        let status = if row.collected { "collected" } else { "outstanding" }
+        let due = if row.collected { 0i64 } else { row.total_pence }
+        sheet.push("${row.pickup} #${row.number}  ${quantities(basket)}  due ${price_text(due)}  $status\n")
+        if row.collected { continue }
+        count += 1
+        items.loaf += basket.loaf
+        items.croissant += basket.croissant
+        items.bun += basket.bun
+        if due > std.i64.MAX - balance { fail .Unavailable }
+        balance += due
+    }
+    sheet.push("Outstanding: $count  ${quantities(items)}  due ${price_text(balance)}\n")
+    sheet
+}
+
+priv fn staff_error(status: u8, message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    status
+}
+
+priv const STAFF_USAGE: str = "invalid_usage  Use init FILE [YYYY-MM-DD], pack FILE or collect FILE NUMBER."
+priv const STORE_ERROR: str = "store_unavailable  Check the bakery database and file permissions, then retry."
+
+pub fn staff(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.len() < 2 || args[1].is_empty() || args[1].starts_with("-") { return staff_error(2, STAFF_USAGE) }
+    let path = args[1]
+    if args[0] == "init" && args.len() <= 3 {
+        let day = if args.len() == 3 { args[2].clone() } else {
+            next_bake(std.sys.Clock.wall()) ?? return staff_error(1, "clock_error  Check the system clock or specify a Saturday.")
+        }
+        let _ = cutoff(day) ?? return staff_error(2, "invalid_date  Use a Saturday in YYYY-MM-DD format.")
+        init(path, saturday(day)) ?? return staff_error(1, "init_failed  Choose a new file in a writable directory.")
+        std.sys.Stdio.write_out("Created batch for Saturday $day.\n")?
+    } else if args[0] == "pack" && args.len() == 2 {
+        let rows = orders(path) ?? return staff_error(1, STORE_ERROR)
+        let sheet = packing_sheet(rows) ?? return staff_error(1, STORE_ERROR)
+        std.sys.Stdio.write_out(sheet)?
+    } else if args[0] == "collect" && args.len() == 3 {
+        let number = std.num.parse_i64(args[2]) ?? 0
+        if number <= 0 || "$number" != args[2] {
+            return staff_error(2, "invalid_number  Use a positive order number from pack without the #.")
+        }
+        let result = try collect(path, number)
+        match result {
+            .Ok(true) => std.sys.Stdio.write_out("Order #$number collected.\n")?,
+            .Ok(false) => std.sys.Stdio.write_out("Order #$number already collected.\n")?,
+            .Err(.Missing) => return staff_error(1, "order_missing  Run pack and check the order number."),
+            .Err(_) => return staff_error(1, STORE_ERROR),
+        }
+    } else { return staff_error(2, STAFF_USAGE) }
+    0
+}
