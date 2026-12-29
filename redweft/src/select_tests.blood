@@ -46,6 +46,7 @@ test "single POST selects distinguish a placeholder from an empty choice" {
         <option value="">Skip</option><option value="1">One</option>
         </select><button type="submit">Order</button></form>"#
     let optional = parse_form(page, "count", "post") ?? fail std.NotFound {}
+    assert (try read_get_form(page.replace("post", "get"), "count")).is_err()
     assert encode_rendered_fields(optional.controls, "") == .Some("n=")
     let required = parse_form(page.replace("<select", "<select required"), "count", "post") ?? fail std.NotFound {}
     assert encode_rendered_fields(required.controls, "") is .None
@@ -68,5 +69,4 @@ test "POST select parsing refuses ambiguous or unsupported markup" {
         assert parse_form(page.replace(old, new), "slot", "post", [FormEdit { input_id: "bread" }]) is .None
     }
     assert parse_form(page, "slot", "post") is .None
-    assert parse_form(page.replace("post", "get"), "slot", "get") is .None
 }
