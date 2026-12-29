@@ -57,6 +57,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Build a target from the previous reply](cli.md#use-the-preceding-response), [compare values across replies](cli.md#compare-a-value-across-steps) and [export a static site](static-sites.md) | alpha.31 |
 | [Build a JSON or form body from the previous reply](cli.md#build-the-next-request-body), [share a query filter across routes](cli.md#share-a-filter-between-two-routes) and [save a greeting card](../starter/README.md#export-a-card) | alpha.32 |
 | [Publish a query record and decode it in MCP](actions.md#publish-a-query-record), [try the equipment library](../examples/lending/README.md) and [download the starter](../starter/README.md#make-a-copy) | alpha.33 |
+| [Submit a rendered GET form](cli.md#submit-a-rendered-get-form), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
 
 ## Upgrade a standalone application
 
@@ -119,6 +120,8 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `inspect` shows a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
 | A grant for a query record returns `unsupported_input` | Use alpha.33 or later. Check that the public GET takes only that record. [Derive `QueryRecords`](actions.md#publish-a-query-record) on the service and rebuild. |
 | A typed query decoder fails at startup | Derive `QueryFields` on the handler’s filter. Check the member names, aliases, types and optional fields against the route. Rebuild the decoder after a change. |
+| An example reports `unexpected_response` without a JSON pointer | Use [`expect_json`](cli.md#find-the-first-json-difference) in alpha.34 or later. Check the status and media type first. A pointer of `""` refers to the whole body. |
+| A scenario reports `fixture_unavailable` | Inspect the [fixture setup](cli.md#share-a-fixture-across-steps) for the named scenario. No step ran. Use `scenarios --json` to list the steps without running the fixture. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
 | A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |
 | A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. |
@@ -144,4 +147,6 @@ The [starter in alpha.32](../starter/README.md#export-a-card) and the installati
 
 The [standalone starter](../starter/README.md#make-a-copy) and installation guide in alpha.33 pin Redweft to alpha.32. You can share a filter between an HTML page and a JSON endpoint with that version. To publish the record as a tool, upgrade both packages to alpha.33 and rebuild.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.33 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter](../starter/README.md#run-the-app) and [installation guide](start.md) in alpha.34 pin Redweft to alpha.33. For `read_get_form`, `read_local_link`, `expect_json` or `plan.unavailable()`, upgrade the package to alpha.34 or later and rebuild.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.34 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
