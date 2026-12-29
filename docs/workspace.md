@@ -127,10 +127,12 @@ For a shorter check, choose the part you changed.
 | Command | What it checks |
 | --- | --- |
 | `make unit` | The full workspace check, lint and unit tests. |
-| `make cli-tracker` | [Rename a route](../tests/src/cli/tracker.blood), introduce a duplicate and check the diagnostics in a disposable copy. |
+| `make -j2 cli-tracker` | [Test the tracker CLI](../tests/src/cli/tracker.blood) in two temporary projects. Use `make cli-tracker-edits` for broken board links or `make cli-tracker-commands` for route renames and duplicate routes. |
 | `make -j2 examples` | Mounts, notes, desk, postcards and lending. Run just one with `make cli-mounts` or `make cli-lending`. |
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
+
+[Compare test times](../experiments/test-time/README.md) for a fresh checkout, a warm build and the five required GitHub checks.
 
 ### Check a clean installation and rollback
 
