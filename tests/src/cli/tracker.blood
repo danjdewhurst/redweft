@@ -134,8 +134,8 @@ priv fn close_form_detects_a_missing_write_despite_the_redirect(root: str)
         r#"                    item.state = "closed""#,
         "                    ")?
     integration.build(root, "tracker.main", "missing-close")?
-    check(root, "missing-close", ["verify", "--all", "--operation", "issues.resolve", "--json"], 1, "@tracker-missing-close-verify-all-operation-issues-resolve")?
-    check(root, "missing-close", ["scenario", "close-form", "--step", "read-open", "--json"], 0, "@tracker-missing-close-scenario-close-form-step-read-open")?
+    let failure = checked_output(root, "missing-close", ["verify", "--all", "--operation", "issues.resolve", "--json"], 1, "@tracker-missing-close-verify-all-operation-issues-resolve")?
+    check(root, "missing-close", returned_args(failure, "replay_args")?, 0, "@tracker-missing-close-scenario-close-form-step-read-open")?
     restore(root, "examples/tracker/src/store.blood")?
 }
 
@@ -156,11 +156,11 @@ priv fn close_retry_rejects_an_incorrect_receipt_at_http_200(root: str)
     integration.build(root, "tracker.main", "incorrect-retry")?
     check(root, "incorrect-retry", ["verify", "close-first", "--json"], 0,
         r#"{"version":1,"result":[{"name":"close-first","operation":"issues.close","status":200,"response_checked":true}]}"#)?
-    check(root, "incorrect-retry", ["verify", "--scenario", "close-retry", "--json"], 1, "@tracker-incorrect-retry-verify-scenario-close-retry")?
+    let failure = checked_output(root, "incorrect-retry", ["verify", "--scenario", "close-retry", "--json"], 1, "@tracker-incorrect-retry-verify-scenario-close-retry")?
     check(root, "incorrect-retry", ["verify", "--scenario", "close-retry"], 1, "@tracker-incorrect-retry-verify-scenario-close-retry-2")?
+    check(root, "incorrect-retry", returned_args(failure, "next_args")?, 0, "@tracker-incorrect-retry-inspect-issues-close")?
     check(root, "incorrect-retry", ["inspect", "issues.close", "--json"], 0, "@tracker-incorrect-retry-inspect-issues-close")?
-    check(root, "incorrect-retry", ["inspect", "issues.close", "--json"], 0, "@tracker-incorrect-retry-inspect-issues-close")?
-    check(root, "incorrect-retry", ["scenario", "close-retry", "--step", "retry", "--json"], 0,
+    check(root, "incorrect-retry", returned_args(failure, "replay_args")?, 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":true}}}"#)?
     check(root, "incorrect-retry", ["scenario", "close-retry", "--step", "read", "--json"], 1, "@tracker-incorrect-retry-verify-scenario-close-retry")?
     restore(root, "examples/tracker/src/issues.blood")?
@@ -175,8 +175,8 @@ priv fn create_edit_detects_an_unrelated_write_after_a_successful_edit(root: str
     integration.build(root, "tracker.main", "unrelated-edit")?
     check(root, "unrelated-edit", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":3,"changed":true}}}"#)?
-    check(root, "unrelated-edit", ["verify", "--all", "--operation", "issues.editor", "--json"], 1, "@tracker-unrelated-edit-verify-all-operation-issues-editor")?
-    check(root, "unrelated-edit", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-unrelated-edit-scenario-create-edit-step-read")?
+    let failure = checked_output(root, "unrelated-edit", ["verify", "--all", "--operation", "issues.editor", "--json"], 1, "@tracker-unrelated-edit-verify-all-operation-issues-editor")?
+    check(root, "unrelated-edit", returned_args(failure, "replay_args")?, 0, "@tracker-unrelated-edit-scenario-create-edit-step-read")?
     restore(root, "examples/tracker/src/store.blood")?
 }
 
@@ -195,8 +195,8 @@ priv fn create_edit_uses_an_assigned_id_after_an_allocation_change(root: str)
     check(root, "new-ids", ["scenario", "create-edit", "--step", "reopen", "--json"], 0, "@tracker-new-ids-scenario-create-edit-step-reopen")?
     check(root, "new-ids", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-new-ids-scenario-create-edit-step-read")?
     check(root, "new-ids", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
-    check(root, "new-ids", ["locate", "GET", "/board/41/edit", "--json"], 0, "@tracker-new-ids-locate-get-board-41-edit")?
-    check(root, "new-ids", ["verify", "--all", "--operation", "issues.editor", "--json"], 0, "@tracker-new-ids-verify-all-operation-issues-editor")?
+    let location = checked_output(root, "new-ids", ["locate", "GET", "/board/41/edit", "--json"], 0, "@tracker-new-ids-locate-get-board-41-edit")?
+    check(root, "new-ids", returned_args(location, "verify_args")?, 0, "@tracker-new-ids-verify-all-operation-issues-editor")?
     check(root, "new-ids", ["verify", "--scenario", "create-edit", "--json"], 0, "@tracker-moved-editor-verify-scenario-create-edit")?
     restore(root, "examples/tracker/src/store.blood")?
     integration.replace(root, "examples/tracker/src/store.blood",
@@ -210,8 +210,8 @@ priv fn create_edit_uses_an_assigned_id_after_an_allocation_change(root: str)
         r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":41}}}"#)?
     check(root, "different-id", ["scenario", "create-edit", "--step", "edit", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":41,"changed":true}}}"#)?
-    check(root, "different-id", ["verify", "--scenario", "create-edit", "--json"], 1, "@tracker-different-id-verify-scenario-create-edit")?
-    check(root, "different-id", ["scenario", "create-edit", "--step", "read", "--json"], 0, "@tracker-different-id-scenario-create-edit-step-read")?
+    let failure = checked_output(root, "different-id", ["verify", "--scenario", "create-edit", "--json"], 1, "@tracker-different-id-verify-scenario-create-edit")?
+    check(root, "different-id", returned_args(failure, "replay_args")?, 0, "@tracker-different-id-scenario-create-edit-step-read")?
     restore(root, "examples/tracker/src/store.blood")?
 }
 
@@ -226,12 +226,13 @@ priv fn create_retry_detects_a_duplicate_even_when_receipts_match(root: str)
         r#"{"version":1,"result":[{"name":"create-issue","operation":"issues.create","status":201,"response_checked":true}]}"#)?
     check(root, "duplicate-create", ["verify", "submit-issue", "--json"], 0,
         r#"{"version":1,"result":[{"name":"submit-issue","operation":"issues.submit","status":303,"response_checked":true}]}"#)?
-    check(root, "duplicate-create", ["verify", "--scenario", "create-retry", "--json"], 1, "@tracker-duplicate-create-verify-scenario-create-retry")?
+    let failure = checked_output(root, "duplicate-create", ["verify", "--scenario", "create-retry", "--json"], 1, "@tracker-duplicate-create-verify-scenario-create-retry")?
     check(root, "duplicate-create", ["verify", "--all", "--json"], 1, "@tracker-duplicate-create-verify-scenario-create-retry")?
     check(root, "duplicate-create", ["verify", "--all", "--operation", "issues.submit", "--json"], 1, "@tracker-duplicate-create-verify-scenario-create-retry")?
     check(root, "duplicate-create", ["verify", "--all", "--operation", "issues.close", "--json"], 0, "@tracker-duplicate-create-verify-all-operation-issues-close")?
-    check(root, "duplicate-create", ["scenario", "create-retry", "--step", "read", "--json"], 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
-    check(root, "duplicate-create", ["scenario", "create-retry", "--step", "read", "--json"], 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
+    let replay = returned_args(failure, "replay_args")?
+    check(root, "duplicate-create", replay, 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
+    check(root, "duplicate-create", replay, 0, "@tracker-duplicate-create-scenario-create-retry-step-read")?
     check(root, "duplicate-create", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
     restore(root, "examples/tracker/src/store.blood")?
 }
@@ -245,10 +246,10 @@ priv fn edit_conflict_detects_a_write_despite_the_409(root: str)
     integration.build(root, "tracker.main", "stale-write")?
     check(root, "stale-write", ["verify", "edit-title", "--json"], 0,
         r#"{"version":1,"result":[{"name":"edit-title","operation":"issues.edit","status":200,"response_checked":true}]}"#)?
-    check(root, "stale-write", ["verify", "--all", "--operation", "issues.edit", "--json"], 1, "@tracker-stale-write-verify-all-operation-issues-edit")?
-    check(root, "stale-write", ["scenario", "edit-conflict", "--step", "read", "--json"], 0, "@tracker-stale-write-scenario-edit-conflict-step-read")?
-    check(root, "stale-write", ["verify", "--all", "--operation", "issues.rename", "--json"], 1, "@tracker-stale-write-verify-all-operation-issues-edit")?
-    check(root, "stale-write", ["scenario", "edit-conflict", "--step", "read", "--json"], 0, "@tracker-stale-write-scenario-edit-conflict-step-read")?
+    let failure = checked_output(root, "stale-write", ["verify", "--all", "--operation", "issues.edit", "--json"], 1, "@tracker-stale-write-verify-all-operation-issues-edit")?
+    check(root, "stale-write", returned_args(failure, "replay_args")?, 0, "@tracker-stale-write-scenario-edit-conflict-step-read")?
+    failure = checked_output(root, "stale-write", ["verify", "--all", "--operation", "issues.rename", "--json"], 1, "@tracker-stale-write-verify-all-operation-issues-edit")?
+    check(root, "stale-write", returned_args(failure, "replay_args")?, 0, "@tracker-stale-write-scenario-edit-conflict-step-read")?
     check(root, "stale-write", ["scenario", "edit-conflict", "--step", "stale-form", "--json"], 0, "@tracker-stale-write-scenario-edit-conflict-step-stale-form")?
     restore(root, "examples/tracker/src/store.blood")?
 }
@@ -320,11 +321,11 @@ priv fn example_target_must_match_its_operation_after_a_rebuild(root: str)
     check(root, "wrong-example", ["routes", "--unchecked"], 1, "invalid_example  The target of example 1 does not match its operation. Use `inspect issues.close` to check the route.\n")?
     check(root, "wrong-example", ["examples", "--operation", "issues.list", "--json"], 1, "@tracker-wrong-example-examples")?
     check(root, "wrong-example", ["examples", "--operation", "issues.list"], 1, "invalid_example  The target of example 1 does not match its operation. Use `inspect issues.close` to check the route.\n")?
-    check(root, "wrong-example", ["verify", "--operation", "issues.list", "--json"], 1, "@tracker-wrong-example-examples")?
+    let failure = checked_output(root, "wrong-example", ["verify", "--operation", "issues.list", "--json"], 1, "@tracker-wrong-example-examples")?
     check(root, "wrong-example", ["verify", "--operation", "issues.list"], 1, "invalid_example  The target of example 1 does not match its operation. Use `inspect issues.close` to check the route.\n")?
-    check(root, "wrong-example", ["inspect", "issues.close", "--json"], 0, "@tracker-incorrect-retry-inspect-issues-close")?
-    check(root, "wrong-example", ["locate", "--operation", "issues.close", "--json"], 0, "@tracker-wrong-example-locate-operation-issues-close")?
-    check(root, "wrong-example", ["verify", "--all", "--operation", "issues.close", "--json"], 1, "@tracker-wrong-example-examples")?
+    check(root, "wrong-example", returned_args(failure, "next_args")?, 0, "@tracker-incorrect-retry-inspect-issues-close")?
+    let location = checked_output(root, "wrong-example", ["locate", "--operation", "issues.close", "--json"], 0, "@tracker-wrong-example-locate-operation-issues-close")?
+    check(root, "wrong-example", returned_args(location, "verify_args")?, 1, "@tracker-wrong-example-examples")?
     restore(root, "examples/tracker/src/main.blood")?
 }
 
@@ -480,9 +481,9 @@ priv fn inspect_response(root: str)
     check(root, "app", ["inspect", "issues.close", "--response"], 0, "@tracker-inspect-issues-close-response-2")?
     check(root, "app", ["inspect", "issues.edit", "--response", "--json"], 0, "@tracker-inspect-issues-edit-response", "", 0, "pipe")?
     check(root, "app", ["inspect", "issues.edit", "--response"], 0, "@tracker-inspect-issues-edit-response-2")?
-    check(root, "app", ["inspect", "issues.board", "--response", "--json"], 1,
+    let denied = checked_output(root, "app", ["inspect", "issues.board", "--response", "--json"], 1,
         r#"{"version":1,"error":{"code":"unpublished_action","message":"This catalog does not publish issues.board.","next_args":["inspect","issues.board","--json"]}}"#)?
-    check(root, "app", ["inspect", "issues.board", "--json"], 0, "@tracker-inspect-issues-board")?
+    check(root, "app", returned_args(denied, "next_args")?, 0, "@tracker-inspect-issues-board")?
     check(root, "app", ["inspect", "issues.gone", "--response", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["inspect", "--response", "--json"], 2, "@tracker-verify-close-first-create-issue")?
@@ -570,9 +571,9 @@ priv fn locate_check_rejects_the_wrong_open_issue(root: str)
         "    issues.filter { issue => matches(issue, state) }",
         r#"    issues.filter { issue => matches(issue, .Some("closed")) }"#)?
     integration.build(root, "tracker.main", "broken filter")?
-    check(root, "broken filter", ["locate", "GET", "/issues?state=open", "--json"], 0, "@tracker-broken-filter-locate-get-issues-state-open")?
-    check(root, "broken filter", ["verify", "--all", "--operation", "issues.list", "--json"], 1, "@tracker-broken-filter-verify-all-operation-issues-list")?
-    check(root, "broken filter", ["example", "open-only", "--json"], 0,
+    let location = checked_output(root, "broken filter", ["locate", "GET", "/issues?state=open", "--json"], 0, "@tracker-broken-filter-locate-get-issues-state-open")?
+    let failure = checked_output(root, "broken filter", returned_args(location, "verify_args")?, 1, "@tracker-broken-filter-verify-all-operation-issues-list")?
+    check(root, "broken filter", returned_args(failure, "next_args")?, 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":2,"title":"Update the handbook","state":"closed"}]}}"#)?
     check(root, "broken filter", ["request", "GET", "/issues?state=open", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":2,"title":"Update the handbook","state":"closed"}]}}"#)?
@@ -581,7 +582,7 @@ priv fn locate_check_rejects_the_wrong_open_issue(root: str)
         r#"        Issue { id: 1, title: "Fix keyboard navigation", state: "open" },"#,
         r#"        Issue { id: 7, title: "Fix keyboard navigation", state: "open" },"#)?
     integration.build(root, "tracker.main", "broken filter")?
-    check(root, "broken filter", ["verify", "--all", "--operation", "issues.list", "--json"], 1, "@tracker-broken-filter-verify-all-operation-issues-list-2")?
+    check(root, "broken filter", returned_args(location, "verify_args")?, 1, "@tracker-broken-filter-verify-all-operation-issues-list-2")?
     restore(root, "examples/tracker/src/issues.blood")?
 }
 
@@ -629,9 +630,9 @@ priv fn locate_names_a_scenario_once_for_two_matching_steps(root: str)
 priv fn locate_returns_the_declared_get_and_replayable_check(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
-    check(root, "app", ["--json", "locate", "HEAD", "/issues?state=closed"], 0, "@tracker-broken-filter-locate-get-issues-state-open")?
+    let location = checked_output(root, "app", ["--json", "locate", "HEAD", "/issues?state=closed"], 0, "@tracker-broken-filter-locate-get-issues-state-open")?
     check(root, "app", ["inspect", "issues.list", "--json"], 0, "@tracker-inspect-issues-list-3")?
-    check(root, "app", ["verify", "--all", "--operation", "issues.list", "--json"], 0, "@tracker-verify-all-operation-issues-list")?
+    check(root, "app", returned_args(location, "verify_args")?, 0, "@tracker-verify-all-operation-issues-list")?
 }
 
 priv fn locate_validates_the_request_before_lookup(root: str)
@@ -850,65 +851,65 @@ priv fn recovery_arguments_use_the_same_executable(root: str)
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     check(root, "app", ["--help"], 0, "@tracker-help")?
     check(root, "app", ["--help", "--json"], 0, "@tracker-help-2")?
-    check(root, "app", ["inspect", "absent", "--json"], 2,
+    let failure = checked_output(root, "app", ["inspect", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["inspect", "absent"], 2, "unknown_operation  Use the same executable with `routes` to find an operation ID.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["scenarios", "--operation", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["scenarios", "--operation", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["scenarios", "--operation", "absent"], 2, "unknown_operation  Use the same executable with `routes` to find an operation ID.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["examples", "--operation", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["examples", "--operation", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["examples", "--operation", "absent"], 2, "unknown_operation  Use the same executable with `routes` to find an operation ID.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["verify", "--operation", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["verify", "--operation", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["verify", "--operation", "absent"], 2, "unknown_operation  Use the same executable with `routes` to find an operation ID.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["verify", "--all", "--operation", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["verify", "--all", "--operation", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_operation","message":"Use the same executable with `routes` to find an operation ID.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["verify", "--all", "--operation", "absent"], 2, "unknown_operation  Use the same executable with `routes` to find an operation ID.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["verify", "--all", "--handler", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["verify", "--all", "--handler", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_handler","message":"Use `routes --json` to find the exact handler symbol.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["verify", "--all", "--handler", "absent"], 2, "unknown_handler  Use `routes --json` to find the exact handler symbol.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["match", "GET", "/absent?state=closed", "--json"], 2,
+    failure = checked_output(root, "app", ["match", "GET", "/absent?state=closed", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_route","message":"Use the same executable with `routes` to find a declared path.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["match", "GET", "/absent?state=closed"], 2, "unknown_route  Use the same executable with `routes` to find a declared path.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["routes", "--json"], 0, "@tracker-routes-2")?
-    check(root, "app", ["example", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["example", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_example","message":"Use the same executable with `examples` to find an example name.","next_args":["examples","--json"]}}"#)?
     check(root, "app", ["example", "absent"], 2, "unknown_example  Use the same executable with `examples` to find an example name.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-examples")?
     check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
-    check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
-    check(root, "app", ["verify", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["verify", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_example","message":"Use the same executable with `examples` to find an example name.","next_args":["examples","--json"]}}"#)?
     check(root, "app", ["verify", "absent"], 2, "unknown_example  Use the same executable with `examples` to find an example name.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-examples")?
     check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
-    check(root, "app", ["examples", "--json"], 0, "@tracker-examples")?
-    check(root, "app", ["verify", "--scenario", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["verify", "--scenario", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_scenario","message":"Use the same executable with `scenarios` to find a scenario name.","next_args":["scenarios","--json"]}}"#)?
     check(root, "app", ["verify", "--scenario", "absent"], 2, "unknown_scenario  Use the same executable with `scenarios` to find a scenario name.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-scenarios")?
     check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
-    check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
-    check(root, "app", ["scenario", "absent", "--step", "read", "--json"], 2,
+    failure = checked_output(root, "app", ["scenario", "absent", "--step", "read", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_scenario","message":"Use the same executable with `scenarios` to find a scenario name.","next_args":["scenarios","--json"]}}"#)?
     check(root, "app", ["scenario", "absent", "--step", "read"], 2, "unknown_scenario  Use the same executable with `scenarios` to find a scenario name.\n")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-scenarios")?
     check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
-    check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
-    check(root, "app", ["scenario", "create-retry", "--step", "absent", "--json"], 2,
+    failure = checked_output(root, "app", ["scenario", "create-retry", "--step", "absent", "--json"], 2,
         r#"{"version":1,"error":{"code":"unknown_step","message":"Use the same executable with `scenarios` to find a step in this scenario.","next_args":["scenarios","--json"]}}"#)?
     check(root, "app", ["scenario", "create-retry", "--step", "absent"], 2, "unknown_step  Use the same executable with `scenarios` to find a step in this scenario.\n")?
-    check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
+    check(root, "app", returned_args(failure, "next_args")?, 0, "@tracker-scenarios")?
     check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
 }
 
@@ -1118,9 +1119,9 @@ priv fn unknown_scenario_operation_suggests_routes_after_a_rebuild(root: str)
     check(root, "wrong-scenario", ["routes", "--unchecked"], 1, "invalid_scenario  Use the same executable with `routes` to check the operation ID of scenario 2 step 2.\n")?
     check(root, "wrong-scenario", ["verify", "--scenario", "create-retry", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
     check(root, "wrong-scenario", ["verify", "--scenario", "create-retry"], 1, "invalid_scenario  Use the same executable with `routes` to check the operation ID of scenario 2 step 2.\n")?
-    check(root, "wrong-scenario", ["verify", "--all", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
+    let failure = checked_output(root, "wrong-scenario", ["verify", "--all", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
     check(root, "wrong-scenario", ["verify", "--all"], 1, "invalid_scenario  Use the same executable with `routes` to check the operation ID of scenario 2 step 2.\n")?
-    check(root, "wrong-scenario", ["routes", "--json"], 0, "@tracker-routes-2")?
+    check(root, "wrong-scenario", returned_args(failure, "next_args")?, 0, "@tracker-routes-2")?
     restore(root, "examples/tracker/src/scenarios.blood")?
 }
 
@@ -1240,7 +1241,7 @@ priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
         "    if state is .Some(value) { return issue.state == value }",
         r#"    if state is .Some(value) { return value == "closed" || issue.state == value }"#)?
     check(root, "app", ["verify", "--all", "--operation", "issues.list", "--json"], 0, "@tracker-verify-all-operation-issues-list")?
-    compiler(root, ["--frozen", "run", "--dev", "tracker.main", "--", "verify", "--all", "--operation", "issues.list", "--json"], 1, ["unexpected_response", "only-closed-issues"])?
+    let current = integration.run(root, "blood", ["--frozen", "run", "--dev", "tracker.main", "--", "verify", "--all", "--operation", "issues.list", "--json"], 1)?
     check(root, "app", ["verify", "--all", "--operation", "issues.list", "--json"], 0, "@tracker-verify-all-operation-issues-list")?
     integration.build(root, "tracker.main", "issue tracker")?
     check(root, "issue tracker", ["request", "GET", "/issues?state=closed", "--json"], 0, "@tracker-new-ids-request-get-issues")?
@@ -1248,10 +1249,12 @@ priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
     check(root, "issue tracker", ["verify", "invalid-state", "--json"], 0,
         r#"{"version":1,"result":[{"name":"invalid-state","operation":"issues.list","status":400,"response_checked":true}]}"#)?
     check(root, "issue tracker", ["verify", "--json"], 1, "@tracker-issue-tracker-verify")?
+    let failure = checked_output(root, "issue tracker", ["verify", "--all", "--operation", "issues.list", "--json"], 1, "@tracker-issue-tracker-verify")?
+    integration.require(current.stdout == failure, "blood run and the rebuilt tracker returned different JSON")?
     check(root, "issue tracker", ["verify", "--operation", "issues.list", "--json"], 1, "@tracker-issue-tracker-verify")?
     check(root, "issue tracker", ["verify", "--operation", "issues.create", "--json"], 0,
         r#"{"version":1,"result":[{"name":"create-issue","operation":"issues.create","status":201,"response_checked":true}]}"#)?
-    check(root, "issue tracker", ["example", "closed-only", "--json"], 0, "@tracker-new-ids-request-get-issues")?
+    check(root, "issue tracker", returned_args(failure, "next_args")?, 0, "@tracker-new-ids-request-get-issues")?
     check(root, "issue tracker", ["verify", "closed-only"], 1, "@tracker-issue-tracker-verify-closed-only")?
     compiler(root, ["test", "--frozen", "-k", "run registered checks for the issue list"], 1, ["unexpected_response  closed-only (issues.list) returned HTTP 200. Expectation `only-closed-issues` failed. Observed 2 items. Expected IDs [2]. Observed IDs [1,2]. Run `example closed-only` in the application CLI to see the response."])?
     restore(root, "examples/tracker/src/issues.blood")?
