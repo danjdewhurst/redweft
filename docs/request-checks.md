@@ -51,7 +51,7 @@ Check permissions in the operation on every call. `CheckedBodies` has no role in
 
 ### Name a field in a JSON error
 
-In this checkout, a custom layer can call `body.json_problem_field(reply)` after `http.App.handle(mut req)`. Use the record that `checks.select(req)` returned for this request. If the client sends only `{"title":"Tea"}` to `/api`, Blood reports a missing field. The helper returns `.Some("request-id")`, the declared JSON key. A rename in `@std.Json` changes that result.
+With alpha.42 or later, a custom layer can call `body.json_problem_field(reply)` after `http.App.handle(mut req)`. Use the record that `checks.select(req)` returned for this request. If the client sends only `{"title":"Tea"}` to `/api`, Blood reports a missing field. The helper returns `.Some("request-id")`, the declared JSON key. A rename in `@std.Json` changes that result.
 
 The helper accepts a Blood `http.JsonBodyProblem` with media type `application/problem+json` and status 422 in both the response and the problem. It returns `.None` for an unknown key, a form record or a different response shape. Send a generic message in those cases. Keep the original detail private. A handler can produce the same response shape, so the field alone cannot tell you where the error came from.
 
