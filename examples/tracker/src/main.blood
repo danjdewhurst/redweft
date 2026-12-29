@@ -40,7 +40,7 @@ priv fn created_issue(reply: http.Response) -> bool {
 
 priv fn redirected_to_issue(reply: http.Response) -> bool {
     let board = Issues.Http.Url {}.board(.None, .None)
-    reply.header("Location") == .Some("$board#issue-3")
+    redweft.see_other_location(reply) == .Some("$board#issue-3")
 }
 
 priv fn only_closed_issues(reply: http.Response) -> bool {

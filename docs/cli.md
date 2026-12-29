@@ -1011,7 +1011,18 @@ A different operation gives `unexpected_target` before dispatch. Two buttons can
 
 ### Follow a 303 redirect
 
-A save can update the right record and still send the editor to the wrong page. In alpha.35 or later, the [tracker scenario](../examples/tracker/src/scenarios.blood) checks the complete `Location` header, including `#issue-1`. The next step reads the page that the browser would request.
+A save can update the right record and still send the editor to the wrong row. The browser uses `#issue-1` to scroll to issue 1. It leaves that fragment out of the GET request. Checking the page alone cannot tell you which row the browser selected.
+
+In this checkout, the [tracker](../examples/tracker/src/scenarios.blood) checks the full destination on the save step. Use `see_other_location` to read one local `Location` from an HTTP 303 response. The comparison includes the encoded query and the fragment.
+
+```blood
+priv fn returned_to_edited_issue(reply: http.Response) -> bool {
+    let board = Issues.Http.Url {}.board(.Some("open"), .Some("1"))
+    redweft.see_other_location(reply) == .Some("$board#issue-1")
+}
+```
+
+For the next step, use `see_other_target` from alpha.35 or later. It returns the GET target for the same response.
 
 ```blood
 redweft.ScenarioStep {
@@ -1025,7 +1036,7 @@ redweft.ScenarioStep {
 
 Use this callback on a GET step after a checked 303. It keeps the path and query from one root-relative `Location` and omits the fragment. For example, `/?state=open&focus=1#issue-1` becomes `/?state=open&focus=1`. The helper only returns a target. The scenario checks that the target matches the declared operation and calls the handler in the same fixture.
 
-The callback returns `.None` if it receives a different status or the header is missing, repeated or unsupported. The step reports `unresolved_target` before dispatch. A target for another operation gives `unexpected_target`.
+Both helpers return `.None` for a different status, a missing or repeated `Location`, or an unsupported GET target. If two headers name different rows, the tracker fails `back-to-open-issue` on the save step. If you use only `target_from`, a missing target gives `unresolved_target` before dispatch. A target for another operation gives `unexpected_target`.
 
 ```sh
 ./build/redweft verify --all --operation issues.board

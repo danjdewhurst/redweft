@@ -76,7 +76,7 @@ priv const STALE_DRAFT: str = "Review shortcuts"
 
 priv fn redirected_to_first(reply: http.Response) -> bool {
     let board = Issues.Http.Url {}.board(.None, .None)
-    reply.header("Location") == .Some("$board#issue-1")
+    redweft.see_other_location(reply) == .Some("$board#issue-1")
 }
 
 priv fn kept_draft(reply: http.Response) -> bool {
@@ -126,7 +126,7 @@ priv fn edit_conflict() -> redweft.Scenario {
 
 priv fn returned_to_edited_issue(reply: http.Response) -> bool {
     let board = Issues.Http.Url {}.board(.Some("open"), .Some("1"))
-    reply.header("Location") == .Some("$board#issue-1")
+    redweft.see_other_location(reply) == .Some("$board#issue-1")
 }
 
 priv const FORM_TITLE: str = "Review A & B + café"
@@ -181,7 +181,7 @@ priv fn shows_close_form(reply: http.Response) -> bool {
 }
 
 priv fn redirected_to_open(reply: http.Response) -> bool {
-    reply.header("Location") == .Some(Issues.Http.Url {}.board(.Some("open"), .None))
+    redweft.see_other_location(reply) == .Some(Issues.Http.Url {}.board(.Some("open"), .None))
 }
 
 priv fn empty_open_board(reply: http.Response) -> bool {
