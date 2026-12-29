@@ -10,7 +10,7 @@ The role applies to the **whole process**. Use private test data on a trusted ma
 
 ## Read the tracker’s OpenAPI document
 
-Build the [offline CLI](../README.md#quick-start). Run the following from the checkout.
+Build the [offline CLI](workspace.md#run-the-issue-tracker). Run the following from the checkout.
 
 ```sh
 ./build/redweft request GET /openapi.json --json

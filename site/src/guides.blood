@@ -6,6 +6,7 @@ priv fn guides() -> Vec<Guide> {
     [
         Guide { file: "README.md", title: "Overview" },
         Guide { file: "docs/start.md", title: "Getting started" },
+        Guide { file: "docs/workspace.md", title: "Workspace and tests" },
         Guide { file: "starter/README.md", title: "Starter app" },
         Guide { file: "starter/inbox.md", title: "Filter two issues" },
         Guide { file: "starter/retry.md", title: "Close an issue twice" },
@@ -51,6 +52,12 @@ priv fn pages(files: Vec<str>) -> Vec<Guide> {
 priv fn guide_text(tag: str, file: str, text: str) -> str {
     let source = text.replace("git clone $REPO.git", "git clone --branch $tag $REPO.git")
     if file != "README.md" { return source }
+    // The docs site supplies its own heading and navigation. Keep the demo image.
+    if source.starts_with("<p align=\"center\">") {
+        if (try source.split_once("\n<!-- End GitHub header -->\n")) is .Ok(parts) {
+            return "# Documentation\n\n${parts.after.trim()}"
+        }
+    }
     let first = source.find("\n") ?? source.len()
     if source.starts_with("![") && source[0..first].ends_with("](docs/redweft.svg)") {
         return "# Documentation\n\n${source[first..source.len()].trim()}"

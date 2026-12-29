@@ -1,6 +1,6 @@
 # Run the tracker locally
 
-The [quick start](../README.md#quick-start) uses two in-memory fixtures. Every `redweft request` starts fresh. Use the separate `tracker` executable to keep changes between requests.
+The [quick start](workspace.md#run-the-issue-tracker) uses two in-memory fixtures. Every `redweft request` starts fresh. Use the separate `tracker` executable to keep changes between requests.
 
 ## Start with a temporary database
 
@@ -34,7 +34,7 @@ Start the upgraded programs together. The old tracker cannot use a version 2 fil
 
 Open the printed URL. Choose **Open**, then **Close issue** on issue 1. The form redirects back to the open filter. Select **Closed** to find both issues. **View JSON** follows the same filter. All links and buttons work from the keyboard with JavaScript disabled.
 
-To check the close and redirect without a database, build the [quick start](../README.md#quick-start) executable and run [`./build/redweft verify --scenario close-form`](cli.md#check-the-close-form). With the tracker from alpha.41 or later, check **View JSON** on a board with both open and closed issues. Run [`./build/redweft verify --scenario closed-board`](cli.md#check-the-boards-json-link).
+To check the close and redirect without a database, build the [quick start](workspace.md#run-the-issue-tracker) executable and run [`./build/redweft verify --scenario close-form`](cli.md#check-the-close-form). With the tracker from alpha.41 or later, check **View JSON** on a board with both open and closed issues. Run [`./build/redweft verify --scenario closed-board`](cli.md#check-the-boards-json-link).
 
 The [board](../examples/tracker/src/board.blood) uses Blood’s HTML templates to escape titles. It builds links and form actions from `Issues.Http.Url`. Readers can filter and inspect issues. Only editors see the write controls. Every write checks the role even on a direct call.
 
@@ -120,7 +120,7 @@ The [store](../examples/tracker/src/store.blood) writes each new issue and its r
 
 An edit compares and updates the title in one transaction. It preserves the create receipt, state and close events. A busy database can block a write. An interrupted commit may have succeeded. Retry with the same inputs, including the original `expected_title` for an edit.
 
-After the [quick start](../README.md#quick-start), run `./build/redweft verify --scenario create-retry` to check a [JSON create and form retry](cli.md#retry-a-json-create-through-a-form). Run `./build/redweft verify --scenario edit-conflict` to [check a competing title edit](cli.md#check-a-competing-title-edit). Both scenarios check the final rows in memory without opening SQLite.
+After the [quick start](workspace.md#run-the-issue-tracker), run `./build/redweft verify --scenario create-retry` to check a [JSON create and form retry](cli.md#retry-a-json-create-through-a-form). Run `./build/redweft verify --scenario edit-conflict` to [check a competing title edit](cli.md#check-a-competing-title-edit). Both scenarios check the final rows in memory without opening SQLite.
 
 To see the form the second editor opened, run `./build/redweft scenario edit-conflict --step editor --json` with the tracker from alpha.39 or later. The HTML in `result.body` includes the original title in a hidden field. Run `./build/redweft scenario edit-conflict --step stale-form --json` to see the draft after the conflict.
 

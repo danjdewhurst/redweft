@@ -8,24 +8,14 @@ This is a standalone Blood package. Its [manifest](package.blood) and [lock file
 
 ## Make a copy
 
-To [practise upgrading](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.1/docs/versions.md#upgrade-a-standalone-application), start from the [copy in the beta.1 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/starter). It still pins alpha.42.
-
-If a [Redweft release](https://github.com/danjdewhurst/redweft/releases) lists `redweft-starter.tar.gz`, download it and `redweft-starter.tar.gz.sha256` from that release to an empty directory. Verify the download before unpacking it.
-
-```sh
-sha256sum -c redweft-starter.tar.gz.sha256 &&
-  tar -xzf redweft-starter.tar.gz &&
-  cd redweft-starter
-```
-
-If you already have a checkout, copy its starter to an unused directory beside the checkout instead.
+From the root of the Redweft checkout, copy the starter to an unused directory beside it.
 
 ```sh
 cp -R starter ../greet
 cd ../greet
 ```
 
-If you have an existing project, go straight to the version check below.
+If you already have a project, [check its version](#run-the-app). If you prefer a download, [use a release archive](#use-a-release-archive).
 
 ## Run the app
 
@@ -36,11 +26,11 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-Read `source.tag` to see which Redweft version your copy uses. For example, the archive attached to alpha.42 pins alpha.41.
+Read `source.tag` to see which Redweft version your copy uses. Keep the lock file in your project.
 
 For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.1/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
 
-Keep the lock file in your project. You can now build and test offline.
+You can now build and test offline.
 
 ```sh
 export BLOOD_OFFLINE=1
@@ -54,6 +44,20 @@ blood build greet.web.main --dev --frozen -o ./build/web
 Open the printed URL. Enter `Ada` and choose **Say hello**. Select **Plain text** to see `Hello, Ada!` at `/hello?name=Ada`. Go back and select **Redweft** to reset the card. Press Ctrl+C in the terminal to stop the server.
 
 Use a sample name. It appears in the URL. The server listens on a free loopback port. Any program on your computer can use it.
+
+## Use a release archive
+
+If a [Redweft release](https://github.com/danjdewhurst/redweft/releases) lists `redweft-starter.tar.gz`, download it and `redweft-starter.tar.gz.sha256` from that release to an empty directory. Verify the download before unpacking it.
+
+```sh
+sha256sum -c redweft-starter.tar.gz.sha256 &&
+  tar -xzf redweft-starter.tar.gz &&
+  cd redweft-starter
+```
+
+Now [run the app](#run-the-app) in the unpacked directory. The archive attached to alpha.42 pins alpha.41.
+
+To [practise upgrading](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.1/docs/versions.md#upgrade-a-standalone-application), start from the [copy in the beta.1 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/starter). It still pins alpha.42.
 
 ## Export a card
 

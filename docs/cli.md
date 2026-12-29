@@ -277,7 +277,7 @@ To try a failing edit, change the prefix in `ProjectsLive.show` from `project-` 
 
 The other mount, `issues.show`, has no registered checks. Its verification command exits with `no_checks`. Desk builds through alpha.37 also report `no_checks` for `projects.show`.
 
-For an operation with several checks, try the tracker after the [quick start](../README.md#quick-start).
+For an operation with several checks, try the tracker after the [quick start](workspace.md#run-the-issue-tracker).
 
 ```sh
 ./build/redweft locate GET '/issues?state=closed'
@@ -308,7 +308,7 @@ This shows the handler symbol from the compiled application. A rename in the cur
 
 Use a named example to repeat a request with known inputs. The application supplies a local target and a fixture. The CLI takes the HTTP method from the declared operation. No request body goes into your shell history. To vary the input without rebuilding, [send a request body from stdin](#send-json-or-a-form-from-stdin).
 
-After the [quick start](../README.md#quick-start), try the tracker’s editor fixture.
+After the [quick start](workspace.md#run-the-issue-tracker), try the tracker’s editor fixture.
 
 ```sh
 ./build/redweft examples
@@ -406,7 +406,7 @@ Remove `example_fixture` before reusing the step in [a scenario](#share-a-fixtur
 
 ## Send JSON or a form from stdin
 
-Use alpha.15 or later for `--body-stdin`. Build the tracker from this checkout with the [quick start](../README.md#quick-start). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
+Use alpha.15 or later for `--body-stdin`. Build the tracker from this checkout with the [quick start](workspace.md#run-the-issue-tracker). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
 
 ```sh
 ./build/redweft request POST /issues --body-stdin json --json \
@@ -448,7 +448,7 @@ In Blood tests, use `cli.execute_with_input(args, bytes)` to supply the same byt
 
 ## Verify examples
 
-Build `tracker.main` from this checkout using the [quick start](../README.md#quick-start). Packages through alpha.10 lack `verify` and the `check` and `expected_status` fields.
+Build `tracker.main` from this checkout using the [quick start](workspace.md#run-the-issue-tracker). Packages through alpha.10 lack `verify` and the `check` and `expected_status` fields.
 
 Run `verify` after rebuilding an edited application or in CI. The tracker checks that a closed-issue filter returns just issue 2. It also expects an invalid filter to produce HTTP 400 with the correct field name.
 
@@ -672,7 +672,7 @@ Use the exact ID, including case. Choose either a name or `--operation ID` for `
 
 ### Check the board’s JSON link
 
-Build the [tracker](../README.md#quick-start) from alpha.41 or later. Run the check, then replay the second step to see the rows behind **View JSON**.
+Build the [tracker](workspace.md#run-the-issue-tracker) from alpha.41 or later. Run the check, then replay the second step to see the rows behind **View JSON**.
 
 ```sh
 ./build/redweft verify --scenario closed-board --json
@@ -710,7 +710,7 @@ Use `scenarios --operation issues.list --json` to find the close, create and edi
 
 ## Preview a scenario
 
-Which editor page supplied the form in `stale-form`? Build the [tracker](../README.md#quick-start) from alpha.41 or later and ask for the plan.
+Which editor page supplied the form in `stale-form`? Build the [tracker](workspace.md#run-the-issue-tracker) from alpha.41 or later and ask for the plan.
 
 ```sh
 ./build/redweft scenario edit-conflict --plan
@@ -935,7 +935,7 @@ If Redweft cannot find one matching local link, `unresolved_target` points to th
 
 ### Submit a rendered POST form
 
-A hand-written request can pass even when the save button sends the wrong field. With alpha.35 or later, follow the [quick start](../README.md#quick-start) and try the [edit-form scenario](../examples/tracker/src/scenarios.blood).
+A hand-written request can pass even when the save button sends the wrong field. With alpha.35 or later, follow the [quick start](workspace.md#run-the-issue-tracker) and try the [edit-form scenario](../examples/tracker/src/scenarios.blood).
 
 ```sh
 ./build/redweft verify --scenario edit-form
@@ -1285,7 +1285,7 @@ The command keeps route declaration order. A registration counts even if it chec
 
 ### Require a check for each route
 
-With alpha.36 or later, put `routes --require-checks` before `verify --all` in CI. The tracker from the [quick start](../README.md#quick-start) passes both commands. The first succeeds silently. The second runs the fixtures.
+With alpha.36 or later, put `routes --require-checks` before `verify --all` in CI. The tracker from the [quick start](workspace.md#run-the-issue-tracker) passes both commands. The first succeeds silently. The second runs the fixtures.
 
 ```sh
 ./build/redweft routes --require-checks && ./build/redweft verify --all
@@ -1471,7 +1471,7 @@ With alpha.24 or later, a scenario mismatch also includes `error.replay_args`. I
 
 If an earlier step fails during replay, its error points to the step that failed. Example failures and invalid declarations omit `replay_args`.
 
-For example, build the [tracker](../README.md#quick-start) and try a missing operation. The [Blood example](../tests/src/suggestion.blood) checks the exit status, error code and suggested arguments before passing them to the same binary. It prints the available IDs.
+For example, build the [tracker](workspace.md#run-the-issue-tracker) and try a missing operation. The [Blood example](../tests/src/suggestion.blood) checks the exit status, error code and suggested arguments before passing them to the same binary. It prints the available IDs.
 
 ```sh
 blood run integration.suggestion.main --dev --frozen
