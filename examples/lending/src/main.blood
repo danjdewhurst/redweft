@@ -81,9 +81,5 @@ pub fn request(method: http.Method, target: str) -> http.Response {
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
-    provide { std.sys.Host } {
-        redweft.Cli {
-            api: products(), fixture: .Some(request), response_catalog: .Some(descriptions),
-        }.run_in_project()?
-    }
+    provide { std.sys.Host } { app().run_in_project()? }
 }
