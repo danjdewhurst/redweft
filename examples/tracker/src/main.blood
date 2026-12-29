@@ -120,7 +120,7 @@ priv fn checks() -> redweft.Cli {
     redweft.Cli {
         api: api(), fixture: .Some(request), body_fixture: .Some(fixture),
         response_catalog: .Some(response_catalog),
-        scenarios: [close_retry(), create_retry(), edit_conflict(), close_form(), create_edit(), edit_form()],
+        scenarios: [close_retry(), create_retry(), edit_conflict(), close_form(), create_edit(), edit_form(), closed_board_link()],
         request_examples: [
             redweft.ScenarioStep {
                 name: "close-first", operation: "issues.close",
@@ -167,12 +167,11 @@ priv fn checks() -> redweft.Cli {
                 target: Issues.Http.Url {}.list(.Some("pending")),
                 expected_status: .Some(400), check: .Some(invalid_state),
             },
-            filter_example("closed-many", "closed", mixed_fixture, closed_sample(),
-                           { reply => issue_ids(reply, closed_sample().map { row => row.id }) }),
-            filter_example("open-many", "open", mixed_fixture, open_sample(),
-                           { reply => issue_ids(reply, open_sample().map { row => row.id }) }),
-            filter_example("closed-empty", "closed", open_fixture, [], { reply => issue_ids(reply, []) }),
-            filter_example("open-empty", "open", closed_fixture, [], { reply => issue_ids(reply, []) }),
+            filter_example("closed-many", "closed", mixed_fixture, closed_matches()),
+            filter_example("open-many", "open", mixed_fixture,
+                           matching_rows(open_sample(), { reply => issue_ids(reply, open_sample().map { row => row.id }) })),
+            filter_example("closed-empty", "closed", open_fixture, matching_rows([], { reply => issue_ids(reply, []) })),
+            filter_example("open-empty", "open", closed_fixture, matching_rows([], { reply => issue_ids(reply, []) })),
             redweft.ScenarioStep {
                 name: "editor-actions", operation: "issues.openapi", target: Issues.Http.Url {}.openapi(),
                 expectations: [redweft.Expectation { name: "published-editor-routes", check: editor_actions }],

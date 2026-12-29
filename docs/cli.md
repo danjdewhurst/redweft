@@ -284,7 +284,7 @@ For an operation with several checks, try the tracker after the [quick start](..
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the six scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 With alpha.40 or later, look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a GET form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias and use `Api.query_member_name` for a GET form input. These tips appear only in human-readable `locate` output.
 
@@ -670,6 +670,21 @@ If both filters return issue 2, the status and count still look correct. The `op
 
 Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1. To include multi-step checks, [add `--all`](#check-an-operation-and-its-scenarios).
 
+### Check the board’s JSON link
+
+Build the [tracker](../README.md#quick-start) from this checkout. Run the check, then replay the second step to see the rows behind **View JSON**.
+
+```sh
+./build/redweft verify --scenario closed-board
+./build/redweft scenario closed-board --step json --json
+```
+
+The [first step](../examples/tracker/src/filter.blood) opens the **Closed** board with four issues in a read-only store. It checks the selected filter and the two rows, including their titles and order. The next step [follows the rendered link](#follow-a-rendered-link) for **View JSON**. Look for IDs `83` and `14` in the replay.
+
+If the link drops `state=closed`, the board can still look right. The JSON request returns HTTP 200 with IDs `83, 2, 14, 7`. Verification exits 1 and names step `json`. If the board shows an extra issue, the check stops at step `board`. Run `./build/redweft scenario closed-board --step board --json` to see the HTML.
+
+Both `verify --all --operation issues.board` and `verify --all --operation issues.list` include this scenario. The [seven examples](#check-one-operation) for `issues.list` alone call the endpoint directly and can miss a broken link.
+
 ### Find scenarios for a handler
 
 Use alpha.18 or later for the operation filter. Alpha.17 supports `scenarios` without a filter. Build the tracker from this checkout and find every scenario that uses the issue form.
@@ -689,7 +704,7 @@ create-retry
 
 Both form submissions belong to the same scenario. The list shows it once, including the JSON setup and final read. Listing runs no fixtures. Use `./build/redweft verify --scenario create-retry` to [run the full sequence](#retry-a-json-create-through-a-form). Use [`verify --all --operation issues.submit`](#check-an-operation-and-its-scenarios) to include the individual example too.
 
-Use `scenarios --operation issues.list --json` to find the close, create and edit scenarios by their last step. A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
+Use `scenarios --operation issues.list --json` to find the close, create and edit scenarios by their last step. The list also includes [the board’s JSON link](#check-the-boards-json-link). A known ID with no matching scenarios gives an empty list. An unknown ID gives `unknown_operation` and exit 2. All scenarios must be valid, including those outside the result.
 
 ## Verify a retry
 
@@ -980,7 +995,7 @@ The callback returns `.None` if it receives a different status or the header is 
 ./build/redweft scenario edit-form --step board --json
 ```
 
-The first command checks both [closing an issue](#check-the-close-form) and saving a title. The second shows the HTML after the save. If `saved-title-on-board` fails, look for one open row with ID `issue-1` and the heading `Review A &amp; B + café` in `result.body`.
+The first command checks [closing an issue](#check-the-close-form), saving a title and [viewing filtered JSON](#check-the-boards-json-link). The second shows the HTML after the save. If `saved-title-on-board` fails, look for one open row with ID `issue-1` and the heading `Review A &amp; B + café` in `result.body`.
 
 ### Use the preceding response
 
@@ -1119,7 +1134,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker in this checkout runs thirteen examples and six scenarios. Use `verify editor-actions` to check that OpenAPI publishes all four editor operations at the declared methods and paths. Use `verify tab-icon` to check the SVG response. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker in this checkout runs thirteen examples and seven scenarios. Use `verify editor-actions` to check that OpenAPI publishes all four editor operations at the declared methods and paths. Use `verify tab-icon` to check the SVG response. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -1232,7 +1247,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all thirteen examples and six scenarios in this checkout.
+All tracker operations use this layer. The result contains all thirteen examples and seven scenarios in this checkout.
 
 With alpha.40 or later, preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
 

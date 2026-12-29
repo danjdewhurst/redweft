@@ -190,9 +190,12 @@ priv fn empty_open_board(reply: http.Response) -> bool {
 }
 
 priv fn closed_board(reply: http.Response) -> bool {
+    closed_rows(reply, fixtures())
+}
+
+priv fn closed_rows(reply: http.Response, issues: Vec<Issue>) -> bool {
     let page = filtered_board(reply, "closed") ?? return false
     let rows = page.split("<li ")
-    let issues = fixtures()
     if rows.len() != issues.len() + 1 { return false }
     for index in 0..issues.len() {
         let issue = issues[index]

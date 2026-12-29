@@ -153,6 +153,23 @@ priv fn close_form_detects_a_missing_write_despite_the_redirect(root: str)
     restore(root, "examples/tracker/src/store.blood")?
 }
 
+priv fn board_link_keeps_the_filter(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let view = "examples/tracker/src/board.blood"
+    integration.replace(root, view, "url.list(state)", "url.list(.None)")?
+    integration.build(root, "tracker.main", "unfiltered-link")?
+    restore(root, view)?
+    // The endpoint still filters correctly when called directly.
+    check(root, "unfiltered-link", ["verify", "--operation", "issues.list", "--json"], 0,
+        "@tracker-verify-operation-issues-list")?
+    for id in ["issues.board", "issues.list"] {
+        let mismatch = checked_output(root, "unfiltered-link", ["verify", "--all", "--operation", id.clone(), "--json"],
+            1, "@tracker-unfiltered-link")?
+        check(root, "unfiltered-link", returned_args(mismatch, "replay_args")?, 0, "@tracker-unfiltered-link-replay")?
+    }
+}
+
 priv fn close_form_replays_filtered_boards(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1392,6 +1409,7 @@ priv fn tracker(root: str)
     body_rename_updates_inspection_example_schema_calls_and_errors(root)?
     close_form_requires_an_enabled_button(root)?
     close_form_detects_a_missing_write_despite_the_redirect(root)?
+    board_link_keeps_the_filter(root)?
     close_form_replays_filtered_boards(root)?
     close_retry_rejects_an_incorrect_receipt_at_http_200(root)?
     create_edit_detects_an_unrelated_write_after_a_successful_edit(root)?

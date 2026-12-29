@@ -65,6 +65,16 @@ test "open-only rejects a different open issue and an empty result" {
     assert !only_open_issues(closed) && issue_one_only(closed)
 }
 
+test "the closed board shows only the matching issues in store order" {
+    let path = Issues.Http.Url {}.board(.Some("closed"), .None)
+    let rows = closed_sample()
+    assert closed_rows(query(mixed_issues(), path), rows)
+    assert !closed_rows(query([rows[1].clone(), rows[0].clone()], path), rows)
+    assert !closed_rows(query([rows[0].clone()], path), rows)
+    let unfiltered = query(mixed_issues(), Issues.Http.Url {}.board(.None, .None))
+    assert !closed_rows(unfiltered, rows)
+}
+
 test "the board uses the same state constraint" {
     let rows: Vec<Issue> = [
         Issue { id: 10, title: "A note", state: "closed" },

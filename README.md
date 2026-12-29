@@ -43,7 +43,7 @@ To test an edit, choose the path you want to check.
 - `./build/redweft verify --scenario edit-conflict` [submits an older form](docs/cli.md#check-a-competing-title-edit) and checks that the latest title and the second editor’s draft both survive.
 - `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and [follows the redirect](docs/cli.md#follow-a-303-redirect) to check the board and both saved issues.
 
-Run `./build/redweft verify --all` to [check thirteen examples and six scenarios](docs/cli.md#run-all-checks). All eleven tracker routes have a check. When you add a route, use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find gaps or [`routes --require-checks`](docs/cli.md#require-a-check-for-each-route) to catch them in CI.
+Run `./build/redweft verify --all` to [check thirteen examples and seven scenarios](docs/cli.md#run-all-checks). All eleven tracker routes have a check. When you add a route, use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find gaps or [`routes --require-checks`](docs/cli.md#require-a-check-for-each-route) to catch them in CI.
 
 You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
@@ -53,7 +53,9 @@ After editing the list handler, use `blood run` to build the current source and 
 blood run --dev --frozen tracker.main -- verify --all --operation issues.list
 ```
 
-This leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
+The checks include [following **View JSON** from the closed board](docs/cli.md#check-the-boards-json-link). A direct request can return the right rows even if the link drops the filter.
+
+`blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
 To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) to the starter and check it offline.
 
