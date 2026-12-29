@@ -1,5 +1,26 @@
 namespace sitegen
 
+test "the release overview drops GitHub navigation but keeps the demo and pins setup" {
+    let header = "<p align=\"center\">Menu</p>\n\n<!-- End GitHub header -->\n"
+    let demo = "![Bakery](docs/bakery.png)"
+    let guide = guide_text("v1", "README.md", "$header\n$demo\n\ngit clone $REPO.git")
+    assert guide == "# Documentation\n\n$demo\n\ngit clone --branch v1 $REPO.git"
+    assert guide_text("v1", "docs/cli.md", header) == header
+    let incomplete = "<p align=\"center\">Keep this</p>\n"
+    assert guide_text("v1", "README.md", incomplete).contains(incomplete)
+    let prior = "![Redweft](docs/redweft.svg)\n\n## Quick start"
+    assert guide_text("v1", "README.md", prior) == "# Documentation\n\n## Quick start"
+}
+
+test "the filter example points to the tracker instructions in each release" {
+    let older = home("v1", ["README.md"]).as_str()
+    assert older.contains("href=\"/docs/v1/#quick-start\"")
+    assert !older.contains("workspace/")
+    let newer = home("v2", ["README.md", "docs/workspace.md"]).as_str()
+    assert newer.contains("href=\"/docs/v2/workspace/#run-the-issue-tracker\"")
+    assert newer.contains("href=\"/docs/v2/#quick-start\"")
+}
+
 test "Markdown links resolve against the tagged file and preserve fragments" {
     let docs: Vec<str> = ["README.md", "docs/start.md", "starter/README.md"]
     let text = "[home](../README.md#quick-start) [app]($REPO/blob/v1/starter/README.md) [local](#here) [source](../LICENSE) ![view](view.png)"

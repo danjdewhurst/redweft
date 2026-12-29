@@ -60,7 +60,7 @@ We compiled the menu examples from [the help](redweft/src/select_control.blood) 
 
 ## Local runtime checks
 
-We ran the candidate release builds in a Linux network namespace with only loopback. The [tracker tests](tests/src/tracker_main.blood) and [stdio tests](tests/src/agent_store.blood) passed. Run the [integration commands](README.md#tests) from a matching checkout.
+We ran the candidate release builds in a Linux network namespace with only loopback. The [tracker tests](tests/src/tracker_main.blood) and [stdio tests](tests/src/agent_store.blood) passed. Run the [integration commands](docs/workspace.md#tests) from a matching checkout.
 
 - A system call trace of `inspect` and `match` showed no socket or SQLite open. Serving without a migrated store failed before the listener started.
 - For three launches the process owned one listening socket. Its address in the kernel was `127.0.0.1` and its port matched stdout. We also checked a live GET, refused hosts and origins, and shutdown on SIGINT and SIGTERM.
@@ -68,7 +68,7 @@ We ran the candidate release builds in a Linux network namespace with only loopb
 
 ## Upgrade rehearsal
 
-From a checkout with the alpha.42 commit, run `blood run integration.upgrade.main --dev --frozen` as described in the [test instructions](README.md#tests). The test uses the [published tracker source](https://github.com/danjdewhurst/redweft/tree/v0.1.0-alpha.42/examples/tracker/src) and a [standalone lock](tests/upgrade/package.lock). It does not use the current example or change application code.
+From a checkout with the alpha.42 commit, run `blood run integration.upgrade.main --dev --frozen` as described in the [test instructions](docs/workspace.md#tests). The test uses the [published tracker source](https://github.com/danjdewhurst/redweft/tree/v0.1.0-alpha.42/examples/tracker/src) and a [standalone lock](tests/upgrade/package.lock). It does not use the current example or change application code.
 
 We used a shallow clone in a directory with spaces and an empty package cache. The test checked the tag or revision, commit, version and package path for both dependencies. The original tracker created issue 3 and saved its request ID. The frozen check refused the changed manifest with the original lock. We regenerated the lock and rebuilt offline.
 
@@ -86,7 +86,7 @@ At `688d838`, both development and release builds passed all five HTTP tests and
 
 We tested `7d17878` with Blood 0.0.25 on Linux x86-64. Both packages reported `0.1.0-beta.1`. The Git tree IDs for `redweft` and `redweft-mcp` start with `721a95663d39` and `bd66c61cee4f`. The packaging instructions and checklist changed at `688d838`. Both package trees stayed the same.
 
-- We ran the [workspace checks](README.md#tests) with a fresh toolchain and locked dependencies. `blood check --frozen` passed. `blood lint --frozen` reported no findings. All 485 tests passed in development and again with `blood test --release --frozen`. All six CLI suites, the tracker, MCP and bakery integrations, the standalone guide and the starter passed.
+- We ran the [workspace checks](docs/workspace.md#tests) with a fresh toolchain and locked dependencies. `blood check --frozen` passed. `blood lint --frozen` reported no findings. All 485 tests passed in development and again with `blood test --release --frozen`. All six CLI suites, the tracker, MCP and bakery integrations, the standalone guide and the starter passed.
 - Additional local tests passed for 46 application suites and 35 tracker database upgrades. Alpha.8 needed an explicit migration. Alpha.9 through alpha.42 kept schema 2. This release test harness runs outside the repository. These were synthetic tests. No external users took part.
 - We tested the release commands, the rain gauge and a starter built with a temporary beta tag at `688d838`. Two starter builds produced identical archives. The checksum verified the original and rejected a changed copy before extraction. The unpacked service passed the lessons in both build profiles, including a retry after a forced stop.
 - The [site build](site/README.md#build) with simulated release metadata passed its link checks. We tested keyboard navigation and scrolling down to 320 pixels. The [public download checks](#public-downloads) used the published files.

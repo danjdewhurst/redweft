@@ -59,8 +59,9 @@ priv fn render(path: str, title: str, content: html.Html, layout: Layout) -> htt
 priv fn home(tag: str, docs: Vec<str>) -> html.Html {
     let examples: Vec<html.Html> = []
     let base = "/docs/$tag/"
+    let tracker = if docs.contains("docs/workspace.md") { "workspace/#run-the-issue-tracker" } else { "#quick-start" }
     for (file, path, label, title, summary) in [
-        ("README.md", "#quick-start", "GET /issues", "Filter issues", "Send a request from the terminal and check which issues come back."),
+        ("README.md", tracker, "GET /issues", "Filter issues", "Send a request from the terminal and check which issues come back."),
         ("starter/README.md", "starter/", "GET /hello", "Build a greeting card", "Take a name from an HTML form and return a personalised greeting."),
         ("examples/postcards/README.md", "examples/postcards/", "POST /preview", "Preview a postcard", "Correct a draft one field at a time. Use the same validator for HTML and JSON."),
         ("docs/actions.md", "actions/", "MCP", "Connect an agent", "Give a reader access to one tool and try it with two sample issues."),
