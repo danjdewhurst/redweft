@@ -422,7 +422,7 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 
 ### Find the first JSON difference
 
-Use `redweft.expect_json` when a check should compare the entire body. In the [equipment library](../examples/lending/src/cli.blood) the list must contain exactly one camp lamp on loan. Both the example and the [search scenario](../examples/lending/src/scenarios.blood) use this expectation.
+With alpha.34 or later, use `redweft.expect_json` to compare the entire body. In the [equipment library](../examples/lending/src/cli.blood) the list must contain exactly one camp lamp on loan. Both the example and the [search scenario](../examples/lending/src/scenarios.blood) use this expectation.
 
 ```blood
 priv fn camp_only() -> redweft.Expectation {
@@ -668,7 +668,7 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 ```
 
-If setup fails, return `plan.unavailable()` before calling `plan.run()`. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
+If setup fails, return `plan.unavailable()` before calling `plan.run()`. This method requires alpha.34 or later. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
 
 Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
@@ -682,7 +682,7 @@ Run a scenario by name to preserve the order of its steps. Plain `verify`, `veri
 
 ### Submit a rendered GET form
 
-A direct request to the API can pass even when the search form loses a hidden filter. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout. Run the search and follow the link on the result page.
+A direct request to the API can pass even when the search form loses a hidden filter. With alpha.34 or later you can test the rendered controls offline. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout. Run the search and follow the link on the result page.
 
 ```sh
 ./build/lending verify --scenario search-on-loan
