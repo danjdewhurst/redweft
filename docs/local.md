@@ -16,7 +16,7 @@ Use a trusted Linux x86-64 machine and disposable data. **Keep the application o
 Start at the repository root with Git, [Blood 0.0.25 and its matching standard library](../README.md#quick-start). The first fetch needs network access. The remaining commands run offline.
 
 ```sh
-blood pkg fetch --frozen
+blood pkg fetch
 export BLOOD_OFFLINE=1
 blood build tracker.main --dev --frozen -o ./build/redweft
 ./build/redweft inspect issues.close --json

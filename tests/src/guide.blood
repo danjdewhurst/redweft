@@ -190,7 +190,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFou
             let path_input = snippets[1].replace("path: \"/hello\"", "path: \"/hello/{name}\"")
             std.sys.write_text("${p.path}/src/main.blood", path_input)?
             let _ = p.run(build)?
-            assert p.run(["./greet-agent"], 1, samples[0], "unsupported_tool  ")?.is_empty()
+            // Startup rejects the binding before reading stdin. Sending a call here
+            // can race the process exit and hide the diagnostic behind a broken pipe.
+            assert p.run(["./greet-agent"], 1, "", "unsupported_tool  ")?.is_empty()
             assert std.sys.Fs.read_text("${p.path}/package.lock")? == updated.locked
         } catch {
             integration.Failure { message } => {

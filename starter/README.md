@@ -4,7 +4,7 @@ Enter a name in the browser. The server draws a card and generates a link to the
 
 Once the card works, [filter two issues](inbox.md) in the same package. Add a second executable, catch a broken filter that returns HTTP 200 and move its route without editing the checks. Then [close an issue twice](retry.md) to check what happens when a caller misses the first reply. To repeat that check across two server processes, [keep the inbox in SQLite](sqlite.md).
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.41](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.41). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.42](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.42). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
@@ -34,9 +34,9 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-Read `source.tag` to see which Redweft version your copy uses. For example, the archive attached to alpha.41 pins alpha.40.
+Read `source.tag` to see which Redweft version your copy uses. For example, the archive attached to alpha.42 pins alpha.41.
 
-For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.41/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
+For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.42/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -73,7 +73,7 @@ the command reports `static_output_exists`, exits 1 and keeps the first card.
 For scripts, put `--json` before the directory. The version 1 response gives
 the index path in `result` or a diagnostic in `error`. Usage errors exit 2.
 
-The [static site builder](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.41/docs/static-sites.md) requires Redweft alpha.31 or later.
+The [static site builder](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.42/docs/static-sites.md) requires Redweft alpha.31 or later.
 For an older starter, copy the current example to a new directory.
 Updating the package alone leaves your application code unchanged.
 
@@ -169,7 +169,7 @@ blood build greet.main --dev --frozen -o ./build/greet
 | `retry` | HTTP 200 with the same greeting and name after submitting that form. |
 | `plain` | HTTP 200 with `Hello, Ada + é & "Lin"!` as UTF-8 plain text. |
 
-The scenario checks the field name against the service declaration. Both submissions use [`get_form`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.41/docs/cli.md#submit-a-rendered-get-form) to fill the text input with ID `name`. The final step uses [`follow_link`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.41/docs/cli.md#follow-a-rendered-link) to open the link on the card returned by `retry`. To compare the field name with the compiled CLI’s `match` output too, run `blood run greet.check_card.main --frozen`.
+The scenario checks the field name against the service declaration. Both submissions use [`get_form`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.42/docs/cli.md#submit-a-rendered-get-form) to fill the text input with ID `name`. The final step uses [`follow_link`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.42/docs/cli.md#follow-a-rendered-link) to open the link on the card returned by `retry`. To compare the field name with the compiled CLI’s `match` output too, run `blood run greet.check_card.main --frozen`.
 
 Try replacing `url.hello(display)` with `url.hello(display.replace("+", "-"))` in [the template](src/page.blood). Rebuild the CLI. The three examples still pass because their name has no `+`. Run `./build/greet verify --all --operation greetings.hello --json`. The `plain-greeting` check fails at `plain` even though the reply is HTTP 200. Use `error.replay_args` to see the changed name. Undo the edit and rebuild.
 

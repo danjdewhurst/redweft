@@ -54,7 +54,7 @@ Both projects start with three passing tests, a fixed clock and an installed dep
 Use Blood 0.0.25, the [workspace prerequisites](../../README.md#quick-start) and Python 3.10 or newer for the independent HTML check. Run from the repository root. Preparation fetches the dependencies.
 
 ```sh
-blood pkg fetch --frozen
+blood pkg fetch
 blood build integration.bakery_trial.main --dev --frozen -o ./build/bakery-trial
 work=$(mktemp -d)
 ./build/bakery-trial dropdown blood "$work/baseline-a"
