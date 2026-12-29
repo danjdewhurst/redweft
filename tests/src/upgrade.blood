@@ -98,7 +98,9 @@ pub fn upgrade(published: bool)
     std.sys.write_text("$app/package.blood", upgraded)?
     p.local_git = !published
     let stale = p.output(["blood", "check", "--frozen"], 1)?
-    integration.require(stale.stderr.contains("package.lock") && std.sys.Fs.read_text("$app/package.lock")? == lock, "Stale lock")?
+    let mismatch = if published { "ref pin" } else { "url" }
+    integration.require(stale.stderr.contains("package.lock: `redweft` exceeds its package.blood edge: the $mismatch")
+        && std.sys.Fs.read_text("$app/package.lock")? == lock, "Expected a stale $mismatch in the original lock")?
     p.offline = false
     let _ = p.run(["blood", "pkg", "lock"])?
     p.offline = true
