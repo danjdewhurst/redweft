@@ -17,17 +17,25 @@ site after a power loss.
 ## Build
 
 Use Blood 0.0.25 with its matching `std-store`, Git and OpenSSL 3 on Linux.
-Run these commands from the repository root. For authenticated requests,
+Run from the repository root with `origin` pointing to Redweft. For authenticated requests,
 set `GH_TOKEN` or `GITHUB_TOKEN` in the environment. Without a token, the
 generator reads public releases under GitHub’s anonymous rate limit.
 
 ```sh
-git fetch origin --tags
 blood pkg fetch
 blood test --frozen sitegen
 blood build sitegen.main --dev --frozen -o ./build/sitegen
-./build/sitegen
+releases=$(mktemp)
+./build/sitegen --releases > "$releases" &&
+  git fetch --atomic --no-tags --no-recurse-submodules origin 'refs/tags/v*:refs/tags/v*' &&
+  ./build/sitegen "$releases" &&
+  printf '%s\n' "$releases"
 ```
+
+Save the release list **before** fetching tags. A new release can appear
+while the tools compile. Fetching tags after the snapshot supplies the
+sources for that list. Later releases wait for the next build. If a tag
+moved, Git stops the fetch so you can check the change.
 
 The output in `site/dist/` is ready to serve at the domain root. The Latin
 variable font comes from `@fontsource-variable/inter` 6.0.1. Its
@@ -35,17 +43,12 @@ variable font comes from `@fontsource-variable/inter` 6.0.1. Its
 
 ## Rebuild offline
 
-Save a release list while connected. The generator fetches all pages, skips
-drafts and writes a JSON snapshot of published versions to standard output.
-It also accepts existing paginated and flat release lists.
+Keep the file named by `$releases` from the build above. The `--releases`
+command reads all pages, skips drafts and writes a JSON list to standard
+output. The generator also accepts paginated and flat GitHub release lists.
 
-```sh
-releases=$(mktemp)
-./build/sitegen --releases > "$releases"
-```
-
-Once you have the tags, dependencies and release list, you can compile and
-build offline. The executable only needs Git and the local files in this mode.
+With the tags, dependencies and saved list in place, rebuild without network
+access. Set `releases` to the saved path if you open a new shell.
 
 ```sh
 BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
