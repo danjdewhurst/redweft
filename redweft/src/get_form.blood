@@ -1,6 +1,6 @@
 namespace redweft
 
-priv struct RenderedTag { name: str, attrs: Map<str, str>, text: str = "" }
+priv struct RenderedTag { name: str, attrs: Map<str, str>, text: str = "", choices: Vec<str> = [] }
 
 priv fn line_feeds(value: str) -> str {
     value.replace("\r\n", "\n").replace("\r", "\n")
@@ -39,7 +39,9 @@ priv fn rendered_tag(s: str, multiple: bool) -> Option<RenderedTag> {
         if i == s.len() || s.byte(i) != '=' {
             let input = name == "input" && (key == "required" || key == "disabled" || key == "readonly")
             let extra = multiple && ((name == "form" && key == "novalidate") || (name == "textarea" && key == "required"))
-            if !input && !extra { return .None }
+            let option = name == "option" && (key == "selected" || key == "disabled")
+            let menu = name == "select" && key == "required"
+            if !input && !extra && !option && !menu { return .None }
             attrs.insert(move key, "")
             i = after_key
             continue
@@ -59,15 +61,57 @@ priv fn rendered_tag(s: str, multiple: bool) -> Option<RenderedTag> {
     .Some(RenderedTag { name, attrs })
 }
 
+// Only single-choice menus with explicit values and end tags. Keep the
+// set of enabled values so a scenario cannot post a choice the UI withheld.
+priv struct MenuOptions { enabled: Vec<str>, current: str, end: u64 }
+
+priv fn read_options(pieces: Vec<str>, first: u64) -> Option<MenuOptions> {
+    let seen = Set.new<str>()
+    let enabled: Vec<str> = []
+    let selected: Option<str> = .None
+    let in_option = false
+    for i in first..pieces.len() {
+        let piece = pieces[i]
+        let end = piece.find(">") ?? return .None
+        let element = piece[0..end].clone()
+        if in_option {
+            if !std.text.eq_ignore_ascii_case(element, "/option") || !piece[end + 1..].trim().is_empty() { return .None }
+            in_option = false
+            continue
+        }
+        if std.text.eq_ignore_ascii_case(element, "/select") {
+            if enabled.is_empty() { return .None }
+            let current = selected ?? enabled[0].clone()
+            return .Some(MenuOptions { enabled, current, end: i })
+        }
+        let tag = rendered_tag(element, true) ?? return .None
+        if tag.name != "option" || element.ends_with("/") { return .None }
+        for key in tag.attrs.keys() {
+            if key != "value" && key != "selected" && key != "disabled" { return .None }
+        }
+        let value = tag.attrs.get("value") ?? return .None
+        if !single_line(value) || (value.is_empty() && i != first) || !seen.insert(value.clone()) { return .None }
+        if tag.attrs.contains("selected") {
+            if selected is .Some { return .None }
+            selected = .Some(value.clone())
+        }
+        if !tag.attrs.contains("disabled") { enabled.push(move value) }
+        in_option = true
+    }
+    .None
+}
+
 priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
-    edits: Map<str, u64> = Map.new<str, u64>()) -> Option<Vec<RenderedTag>> {
+    edits: Map<str, u64> = Map.new<str, u64>(), post: bool = false) -> Option<Vec<RenderedTag>> {
     if page.contains("\x00") { return .None }
     let tags: Vec<RenderedTag> = []
     let raw = ""
     let foreign_end = ""
-    let relevant: Vec<str> = ["form", "/form", "input", "textarea", "button", "/button", "a", "/a"]
+    let relevant: Vec<str> = ["form", "/form", "input", "textarea", "select", "button", "/button", "a", "/a"]
     let pieces = page.split("<")
+    let menu_end = 0u64
     for index in 1..pieces.len() {
+        if index <= menu_end { continue }
         let piece = pieces[index]
         let end = piece.find(">") ?? return .None
         let element = piece[0..end].clone()
@@ -85,17 +129,24 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
             raw = "/textarea"
             tag.text = textarea_text(piece[end + 1..].clone())
         }
-        if tag.name != "input" && tag.name != "textarea" && edits.contains(tag.attrs.get("id") ?? "") {
+        if tag.name == "select" {
+            if !post || element.ends_with("/") || !piece[end + 1..].trim().is_empty() { return .None }
+            let menu = read_options(pieces, index + 1) ?? return .None
+            menu_end = menu.end
+            tag.text = menu.current
+            tag.choices = menu.enabled
+        }
+        if tag.name != "input" && tag.name != "textarea" && tag.name != "select" && edits.contains(tag.attrs.get("id") ?? "") {
             return .None
         }
         if tag.name == "style" || tag.name == "title" { raw = "/${tag.name}" }
-        for unsupported in ["base", "script", "template", "noscript", "select", "fieldset",
+        for unsupported in ["base", "script", "template", "noscript", "/select", "option", "/option", "optgroup", "/optgroup", "fieldset",
             "datalist", "object", "iframe", "plaintext", "xmp", "noembed", "noframes", "frameset"] {
             if tag.name == unsupported { return .None }
         }
         if tag.name.is_empty() || tag.name.starts_with("!") || tag.attrs.contains("form") ||
             tag.attrs.contains("inert") || (tag.name.starts_with("/") && !tag.attrs.is_empty()) ||
-            (!field.is_empty() && tag.name != field_tag && (tag.attrs.get("id") ?? "") == field) { return .None }
+            (!field.is_empty() && tag.name != field_tag && tag.name != "select" && (tag.attrs.get("id") ?? "") == field) { return .None }
         // Allow decorative graphics, but don't treat foreign elements as HTML controls.
         if tag.name == "svg" || tag.name == "math" {
             if !foreign_end.is_empty() { return .None }
@@ -138,6 +189,7 @@ priv struct RenderedControl {
     value: Option<str>,
     required: bool = false,
     multiline: bool = false,
+    choices: Vec<str> = [],
 }
 
 priv struct RenderedForm {
@@ -155,6 +207,7 @@ priv fn encode_rendered_fields(controls: Vec<RenderedControl>, replacement: str)
     for field in controls {
         let value = field.value ?? replacement
         if (field.required && value.is_empty()) || value.contains("\x00") { return .None }
+        if !field.choices.is_empty() && !field.choices.contains(value) { return .None }
         if !data.is_empty() { data.push("&") }
         std.url.encode_form(mut data, field.key)
         data.push("=")
@@ -195,7 +248,7 @@ priv fn supported_control(tag: RenderedTag, editable: bool) -> bool {
     let multiline = tag.name == "textarea"
     for attr in tag.attrs.keys() {
         if attr == "id" || attr == "name" { continue }
-        if !multiline && (attr == "type" || attr == "value") { continue }
+        if tag.name == "input" && (attr == "type" || attr == "value") { continue }
         if !editable { return false }
         if multiline && attr == "rows" { continue }
         if attr != "placeholder" && attr != "autocomplete" && attr != "required" &&
@@ -208,7 +261,7 @@ priv fn parse_form(page: str, input_id: str, method: str, additional: Vec<FormEd
     if !control_id(input_id) || (method != "post" && !additional.is_empty()) { return .None }
     let edits = Map.new<str, u64>()
     for i in 0..additional.len() { edits.insert(additional[i].input_id.clone(), i) }
-    let tags = rendered_tags(page, input_id, "input", edits) ?? return .None
+    let tags = rendered_tags(page, input_id, "input", edits, method == "post") ?? return .None
     let form = RenderedForm {}
     let seen = Set.new<str>()
     let names = Set.new<str>()
@@ -241,10 +294,11 @@ priv fn parse_form(page: str, input_id: str, method: str, additional: Vec<FormEd
             if !button { return .None }
             button = false
             submitted = true
-        } else if tag.name == "input" || tag.name == "textarea" {
+        } else if tag.name == "input" || tag.name == "textarea" || tag.name == "select" {
             if !inside || button || anchor { return .None }
             let multiline = tag.name == "textarea"
-            let kind = std.text.ascii_lower_str(attrs.get("type") ?? "text")
+            let menu = tag.name == "select"
+            let kind = if menu { "select" } else { std.text.ascii_lower_str(attrs.get("type") ?? "text") }
             let key = attrs.get("name") ?? return .None
             if key.is_empty() || !single_line(key) { return .None }
             let id = attrs.get("id") ?? ""
@@ -258,8 +312,8 @@ priv fn parse_form(page: str, input_id: str, method: str, additional: Vec<FormEd
                 form.controls.push(RenderedControl { key, value: .Some(move value) })
                 continue
             }
-            if (kind != "search" && kind != "text") || !names.insert(key.clone()) { return .None }
-            let original = if multiline { tag.text.clone() } else { attrs.get("value") ?? "" }
+            if (!menu && kind != "search" && kind != "text") || !names.insert(key.clone()) { return .None }
+            let original = if multiline || menu { tag.text.clone() } else { attrs.get("value") ?? "" }
             if !multiline && !single_line(original) { return .None }
             let value: Option<str> = .None
             if extra is .Some(index) {
@@ -271,7 +325,9 @@ priv fn parse_form(page: str, input_id: str, method: str, additional: Vec<FormEd
                 form.input_type = move kind
                 form.value = move original
             }
-            form.controls.push(RenderedControl { key, value, multiline, required: validate && attrs.contains("required") })
+            form.controls.push(RenderedControl {
+                key, value, multiline, choices: tag.choices.clone(), required: validate && attrs.contains("required"),
+            })
         }
     }
     if inside || anchor || form.key.is_empty() || seen.len() != additional.len() { return .None }

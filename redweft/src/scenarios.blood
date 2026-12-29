@@ -34,7 +34,7 @@ pub struct FormEdit {
     pub value: Option<str> = .None,
 }
 
-/// Replace one text or search input. Identify any other editable controls by ID.
+/// Replace one text input, search input or single select. Identify other editable controls by ID.
 pub struct PostForm {
     pub input_id: str,
     pub value: str,
