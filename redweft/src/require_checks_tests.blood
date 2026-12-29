@@ -18,6 +18,7 @@ test "routes require checks reports the first gap in declaration order and accep
     assert json.exit == 1 && json.stderr.is_empty()
     assert std.json.Value.parse(json.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(next))?
     cli.require_checks(["--audio.list", "tasks.about"])?
+    cli.assert_route_checks(["--audio.list", "tasks.about"])
     let args: Vec<str> = ["routes", "--require-checks", "--exclude", "--audio.list", "--exclude", "tasks.about"]
     let ok = cli.execute(args)
     assert ok.exit == 0 && ok.stdout.is_empty() && ok.stderr.is_empty()
@@ -40,6 +41,7 @@ test "routes require checks counts request examples and scenario setup without r
         ])],
     }
     cli.require_checks()?
+    cli.assert_route_checks()
     let result = cli.execute(["routes", "--require-checks", "--json"])
     assert result.exit == 0 && result.stderr.is_empty()
     assert result.stdout == cli.execute(["routes", "--unchecked", "--json"]).stdout

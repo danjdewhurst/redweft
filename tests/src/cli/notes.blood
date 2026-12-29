@@ -91,5 +91,10 @@ priv fn mounted_examples_follow_route_and_wire_names(root: str)
 priv fn notes(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let tests = "examples/desk/src/mounted_bodies_tests.blood"
+    integration.replace(root, tests, r#"["notes.context", "drafts.context"]"#, r#"["drafts.context"]"#)?
+    compiler(root, ["test", "--frozen", "-k", "only the notebook header routes"], 1,
+        ["unchecked_operation  Register an example or scenario step for notes.context. Use `routes --unchecked` to list all gaps."])?
+    restore(root, tests)?
     mounted_examples_follow_route_and_wire_names(root)?
 }

@@ -473,6 +473,13 @@ pub fn Cli.require_checks(cli: Cli, exclude: Vec<str> = []) fails { CliError } {
     require_registered(cli, cli_routes(cli)?, exclude)?
 }
 
+/// Fail a Blood test with the same code and message as routes --require-checks.
+/// This checks registration only. Use assert_verified to run the fixtures.
+pub fn Cli.assert_route_checks(cli: Cli, exclude: Vec<str> = []) needs { std.test.Asserts } {
+    let .Err(error) = try cli.require_checks(exclude) else { return }
+    std.test.fail_msg("${error.code}  ${error.message}")
+}
+
 priv fn route_checks(cli: Cli, table: RouteTable, words: Vec<str>, json: bool, help: str) -> Output {
     let gaps: Vec<Operation> = []
     if words[1] == "--unchecked" && words.len() == 2 {

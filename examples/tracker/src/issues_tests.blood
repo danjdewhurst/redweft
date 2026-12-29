@@ -20,7 +20,7 @@ test "the application declares a navigable list operation" {
 
 test "every tracker route has a registered check" {
     let cli = checks()
-    cli.require_checks()?
+    cli.assert_route_checks()
     cli.assert_verified(.Operation("issues.openapi"))
     cli.assert_verified(.Operation("issues.icon"))
 }
