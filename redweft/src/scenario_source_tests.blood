@@ -1,0 +1,134 @@
+namespace redweft
+
+priv fn intervening_note() -> ScenarioStep {
+    ScenarioStep { name: "other", check: .None, ..note_step() }
+        .with_json(Draft { request_id: "other", title: "unrelated" })
+}
+
+test "from_step can reuse one checked response for targets and bodies more than once" {
+    let both = ScenarioStep {
+        name: "both", operation: "notes.edit", from_step: .Some("create"),
+        target_from: .Some(edit_target), body_from: .Some(update_draft),
+    }
+    let fixed = ScenarioStep {
+        name: "fixed", operation: "notes.edit", from_step: .Some("create"),
+        target: "/notes/fixed", body_from: .Some(update_draft),
+    }
+    let earlier = ScenarioStep { name: "earlier", from_step: .Some("other"), ..follow_note() }
+    let last = ScenarioStep { name: "last", ..follow_note() }
+    let cli = note_cli([note_step(), intervening_note(), both, fixed, earlier, last])
+    let args: Vec<Vec<str>> = [
+        ["verify", "--scenario", "demo", "--json"], ["verify", "--all", "--operation", "notes.edit", "--json"],
+        ["verify", "--all", "--handler", "redweft.NoteHandlers", "--json"],
+    ]
+    for words in args {
+        let output = cli.execute(words)
+        assert output.exit == 0 && output.stderr.is_empty() && !output.stdout.contains("private")
+    }
+    assert cli.verify()?.scenarios[0].steps.len() == 6
+    for (name, body) in [
+        ("both", "demo/edit demo/private"), ("fixed", "fixed/edit demo/private"),
+        ("earlier", "other/updated"), ("last", "other/updated"),
+    ] {
+        let replay = cli.execute(["scenario", "demo", "--step", name.clone(), "--json"])
+        assert replay.exit == 0 && replay.stderr.is_empty()
+        assert std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() == .Some(body.clone())
+    }
+}
+
+test "from_step resolves after intervening checks and replay can stop before its callbacks" {
+    let late = ScenarioStep {
+        name: "late", operation: "notes.edit", from_step: .Some("create"),
+        target_from: .Some(forbidden_target), body_from: .Some(forbidden_body),
+    }
+    let bad = ScenarioStep { check: .Some(reject_response), ..intervening_note() }
+    let cli = note_cli([note_step(), bad, late.clone()])
+    assert cli.execute(["scenarios"]).exit == 0
+    let failed = cli.execute(["verify", "--all", "--json"])
+    assert failed.exit == 1 && !failed.stdout.contains("private")
+    assert std.json.Value.parse(failed.stdout)?.get("error")?.get("name")?.as_str() == .Some("other")
+    let replay = note_cli([note_step(), intervening_note(), late])
+    assert replay.execute(["scenario", "demo", "--step", "other"]).exit == 0
+}
+
+test "from_step replays the named response for a missing target or body" {
+    let edit = ScenarioStep {
+        name: "edit", operation: "notes.edit", from_step: .Some("create"),
+        target_from: .Some(no_target), body_from: .Some(forbidden_body),
+    }
+    let body = ScenarioStep { target_from: .Some(edit_target), body_from: .Some(missing_body), ..edit.clone() }
+    for (step, code) in [(edit, "unresolved_target"), (body, "unresolved_body")] {
+        let cli = note_cli([note_step(), intervening_note(), step.clone()])
+        let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+        assert error.code == code && error.name == .Some("edit")
+        assert error.next_args == ["scenario", "demo", "--step", "create", "--json"]
+        let result = cli.execute(["scenario", "demo", "--step", "edit", "--json"])
+        assert result.exit == 1 && result.stderr.is_empty() && !result.stdout.contains("private")
+        let detail = std.json.Value.parse(result.stdout)?.get("error")?
+        assert detail.get("code")?.as_str() == .Some(code.clone())
+        assert detail.get("next_args")? == std.json.Value.parse(std.json.encode(error.next_args))?
+        assert cli.execute(error.next_args).stdout.contains("demo/private")
+    }
+}
+
+test "from_step submits the older rendered page and validates the selected operation" {
+    let input = GetFormInput { input_id: "filter", value: "A+B & café" }
+    let step = ScenarioStep { from_step: .Some("page"), ..submit_search(input) }
+    let plain = ScenarioStep { name: "plain", ..search_page("plain") }
+    let cli = Cli {
+        api: search_api(),
+        scenarios: [Scenario { name: "search", steps: [search_page(), plain, step], fixture: search_session }],
+    }
+    let output = cli.execute(["scenario", "search", "--step", "find", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    assert std.json.Value.parse(output.stdout)?.get("result")?.get("body")?.as_str() == .Some("private & open+/A+B & café")
+    cli.scenarios[0].steps[0] = search_page("wrong")
+    let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unexpected_target" && error.next_args == ["inspect", "searches.results", "--json"]
+}
+
+test "from_step uses the method of the source page for rendered forms and links" {
+    let headers = ScenarioStep { name: "headers", operation: "edits.headers", target: "/headers" }
+    let save = ScenarioStep { from_step: .Some("editor"), ..post_draft() }
+    let allowed = edit_cli([show_form(), headers.clone(), save])
+    assert allowed.execute(["scenario", "edit", "--step", "save"]).stdout ==
+        "HTTP 200\n1/open/2/private & old+/Review A & B + café\n"
+
+    // A HEAD response can contain buffered HTML in http.call, but supplies no page to a browser.
+    let denied = edit_cli([headers, show_form(), ScenarioStep { from_step: .Some("headers"), ..post_draft() }])
+    let .Err(.Invalid(error)) = try denied.verify() else { fail std.NotFound {} }
+    assert error.code == "unresolved_target" && error.next_args == ["scenario", "edit", "--step", "headers", "--json"]
+
+    let links = link_cli(link_page())
+    links.scenarios[0].steps = [
+        link_page(), ScenarioStep { name: "head", operation: "links.headers", target: "/headers" },
+        ScenarioStep { from_step: .Some("page"), ..linked_item() },
+    ]
+    assert links.execute(["scenario", "browse", "--step", "open"]).stdout == "HTTP 200\n7/A+B/open\n"
+}
+
+test "from_step must reference a prior step of the same scenario and supply a dynamic request" {
+    let next = ScenarioStep { from_step: .Some("save"), ..follow_note() }
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [next.clone()],
+        [save_step(), ScenarioStep { from_step: .Some("private"), ..next.clone() }],
+        [save_step(), ScenarioStep { from_step: .Some("edit"), ..next.clone() }],
+        [save_step(), ScenarioStep { from_step: .Some("later"), ..next.clone() }, ScenarioStep { name: "later", ..save_step() }],
+        [save_step(), ScenarioStep { name: "fixed", from_step: .Some("save"), ..save_step() }],
+    ]
+    for steps in invalid {
+        let cli = Cli { api: notes(), scenarios: [unused_scenario("good", [save_step()]), unused_scenario("bad", steps)] }
+        let listing = cli.execute(["scenarios", "--json"])
+        assert listing.exit == 1 && listing.stderr.is_empty() && !listing.stdout.contains("private")
+        let error = std.json.Value.parse(listing.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some("invalid_scenario")
+        assert (error.get("message")?.as_str() ?? "").contains("scenario 2 step")
+        assert cli.execute(["verify", "--scenario", "good", "--json"]).stdout == listing.stdout
+        assert cli.execute(["scenario", "good", "--step", "save", "--json"]).stdout == listing.stdout
+    }
+    let example = ScenarioStep { from_step: .Some("private"), ..save_step() }
+    let cli = Cli { api: notes(), request_examples: [example] }
+    let output = cli.execute(["examples", "--json"])
+    assert output.exit == 1 && !output.stdout.contains("private")
+    assert std.json.Value.parse(output.stdout)?.get("error")?.get("code")?.as_str() == .Some("invalid_example")
+}
