@@ -363,7 +363,7 @@ The CLI lists and verifies `examples` first, then `request_examples`. Names must
 
 ### Choose a fixture for one example
 
-In the development checkout for alpha.39, use `example_fixture` to send the same request with different data or permissions. For example, an editor can close an issue. A reader should get HTTP 403.
+From alpha.39, use `example_fixture` to send the same request with different data or permissions. For example, an editor can close an issue. A reader should get HTTP 403.
 
 In [the tracker](../examples/tracker/src/main.blood), add this function above `checks`. It installs the reader’s providers and forwards the request to the application.
 
@@ -642,7 +642,7 @@ The second command lists the examples without calling a fixture. The last comman
 | `closed-empty` | `?state=closed` | HTTP 200 with `[]` when all issues are open |
 | `open-empty` | `?state=open` | HTTP 200 with `[]` when all issues are closed |
 
-The last four checks use [read-only fixtures](../examples/tracker/src/filter.blood) in the alpha.39 development checkout. The tracker in alpha.38 has the first three checks. A normal `request` still uses the original two issues.
+The last four checks arrived in alpha.39. They use [read-only fixtures](../examples/tracker/src/filter.blood). The tracker in alpha.38 has the first three checks. A normal `request` still uses the original two issues.
 
 A filter that stops at the first match can pass `closed-only`. Run `./build/redweft verify closed-many --json` to check every field and the order. If only issue 83 comes back, verification exits 1. It reports `expected_ids: [83,14]` and `observed_ids: [83]`. Run `./build/redweft example closed-many --json` to see the response from the same [example fixture](#choose-a-fixture-for-one-example).
 
@@ -712,7 +712,7 @@ The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood r
 
 Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits a different title from the page they opened before the change.
 
-The alpha.39 development checkout [uses the original page](#use-an-earlier-response) to build the second editor’s request. In alpha.24 through alpha.38 the tracker constructs that request from fixture values. Those versions omit the `editor` step and its replay command.
+The tracker in alpha.39 [uses the original page](#use-an-earlier-response) to build the second editor’s request. In alpha.24 through alpha.38 the tracker constructs that request from fixture values. Those versions omit the `editor` step and its replay command.
 
 ```sh
 ./build/redweft verify --all --operation issues.rename
@@ -1007,7 +1007,7 @@ Listing checks the declarations without calling the fixture or callback. Replayi
 
 An editor opens a form. A colleague saves a change before the editor submits it. To test the conflict, submit the original form with its old hidden fields.
 
-In the alpha.39 development checkout, set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
+From alpha.39, set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
 
 The [tracker’s `edit-conflict` scenario](../examples/tracker/src/scenarios.blood) opens issue 1 in a step named `editor`. Two requests later, `stale-form` submits the original form.
 
