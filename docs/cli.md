@@ -701,6 +701,25 @@ Use synthetic HTML from a template with quoted attribute values. Give one form a
 
 The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_link`. An empty required value, a line break or an oversized target gives `invalid_form_value`. Keep controls and links outside SVG and MathML. Use a browser for scripts, other control types and keyboard interaction.
 
+### Submit a rendered POST form
+
+A hand-written request can pass even when the save button sends the wrong field. On the development branch, use `post_form` to submit the form from the preceding checked HTML response. For example, put this step after opening the [tracker editor](../examples/tracker/src/editor.blood).
+
+```blood
+redweft.ScenarioStep {
+    name: "save", operation: "issues.rename",
+    post_form: .Some(redweft.PostForm {
+        input_id: "issue-title", value: "Review A & B + café",
+    }),
+}
+```
+
+Redweft finds the input by ID and replaces its value. It keeps the action query, reads the field names from the page and sends the hidden values in document order. The tracker uses one hidden value to check that the original title still matches. Check the redirect and read back the saved rows in the same fixture.
+
+Use the [same controls as the GET example](#submit-a-rendered-get-form) with an explicit POST method and the default URL encoding. Return UTF-8 `text/html` with no parameters or with `charset=utf-8`. The response must include a page. HEAD responses and redirects do not supply one. Omit `target`, `target_from`, `headers`, `body` and `body_from`. Keep data synthetic. The scenario runs locally through `http.call`.
+
+A missing form or disabled input gives `unresolved_target`. A different operation gives `unexpected_target`. Empty required text or a line break gives `unresolved_body`. Each error stops the step before dispatch. Follow `error.next_args` to [replay the previous page](#replay-one-step) or inspect the route.
+
 ### Use the preceding response
 
 When a create request assigns an ID, use that ID to edit the new record. Build the tracker from this checkout and run the [create-edit scenario](../examples/tracker/src/create_edit.blood).

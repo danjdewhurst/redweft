@@ -1,0 +1,165 @@
+namespace redweft
+
+@derive(http.Api, FormBodies)
+priv service Edits {
+    @http.get(path: "/editor/{mode}")
+    fn show(mode: str) -> http.Response
+
+    @http.head(path: "/headers", status: 200)
+    fn headers() -> http.Response
+
+    @http.post(path: "/moved/{id}")
+    @http.query_params(state: "state", page: "page")
+    @http.form(input)
+    fn save(id: str, state: str, page: str, input: Submission) -> str
+
+    @http.post(path: "/other")
+    fn other() -> str
+}
+
+priv fn edit_markup() -> str {
+    r#"<form method="POST" action="/moved/1?state=open&amp;page=2" class="editor" aria-label="Title">
+      <input type="hidden" name="ticket" value="private &amp; old+">
+      <input type="text" id="draft" name="title" value="private" required aria-invalid="false" aria-describedby="error">
+      <button type="submit">Save</button>
+    </form>"#
+}
+
+priv layer EditHandlers: Edits {
+    fn show(mode: str) -> http.Response {
+        let page = edit_markup()
+        if mode == "text" { return http.Response.text(200, move page) }
+        if mode == "legacy" {
+            return http.Response { status: 200, content_type: "text/html; charset=windows-1252", headers: "", body: .Text(page) }
+        }
+        let content = match mode {
+            "disabled" => page.replace(" required", " required disabled"),
+            "other" => page.replace("/moved/1", "/other"),
+            _ => page.clone(),
+        }
+        let status = if mode == "retry" { 400u16 } else { 200u16 }
+        http.Response { status, content_type: "Text/HTML; charset=UTF-8", headers: "", body: .Text(content) }
+    }
+
+    fn headers() -> http.Response {
+        http.Response { status: 200, content_type: "text/html", headers: "", body: .Text(edit_markup()) }
+    }
+
+    fn save(id: str, state: str, page: str, input: Submission) -> str {
+        "$id/$state/$page/${input.request_id}/${input.title}"
+    }
+
+    fn other() -> str { assert false; "" }
+}
+
+priv fn edit_session(plan: ScenarioPlan) -> ScenarioReport {
+    provide { EditHandlers, Edits.Http.App } { plan.run() }
+}
+
+priv fn edit_api() -> Api {
+    Api { contract: Edits.Http.contract(), handler: "redweft.EditHandlers", form_bodies: Edits.form_bodies() }
+}
+
+priv fn show_form(mode: str = "edit") -> ScenarioStep {
+    ScenarioStep { name: "editor", operation: "edits.show", target: "/editor/$mode" }
+}
+
+priv fn post_draft(value: str = "Review A & B + café") -> ScenarioStep {
+    ScenarioStep { name: "save", operation: "edits.save", post_form: .Some(PostForm { input_id: "draft", value: value.clone() }) }
+}
+
+priv fn edit_cli(steps: Vec<ScenarioStep>) -> Cli {
+    Cli {
+        api: edit_api(), scenarios: [Scenario { name: "edit", steps: steps.clone(), fixture: edit_session }],
+    }
+}
+
+test "a rendered POST form uses the action query, aliased hidden field and new text" {
+    let first = ScenarioStep { expected_status: .Some(400), ..show_form("retry") }
+    let cli = edit_cli([first, post_draft(), ScenarioStep { name: "again", ..show_form() }])
+    assert cli.execute(["scenario", "edit", "--step", "save"]).stdout ==
+        "HTTP 200\n1/open/2/private & old+/Review A & B + café\n"
+    let verified = cli.execute(["verify", "--all", "--operation", "edits.save", "--json"])
+    assert verified.exit == 0 && verified.stderr.is_empty() && verified.stdout.contains("edits.save")
+    assert !verified.stdout.contains("private") && !verified.stdout.contains("Review")
+}
+
+test "a rendered POST form preserves repeated names and puts only the controls in the body" {
+    let page = edit_markup().replace("name=\"title\"", "name=\"new&amp;title\"")
+        .replace("</form>", "<input type='hidden' name='ticket' value='last'></form>")
+    let form = parse_form(page, "draft", "post") ?? fail std.NotFound {}
+    assert form.action == "/moved/1?state=open&page=2"
+    assert encode_rendered_fields(form.controls, " A + B ") ==
+        .Some("ticket=private+%26+old%2B&new%26title=+A+%2B+B+&ticket=last")
+}
+
+test "a rendered POST form rejects ambiguous controls, overrides and unsupported destinations" {
+    let page = edit_markup()
+    for (old, new) in [
+        ("POST", "get"), ("POST\"", "post\" enctype='multipart/form-data'"),
+        ("required", "readonly"), ("required", "required disabled"), ("ticket", "_charset_"),
+        ("<button", "<button formaction='/other'"), ("<button", "<button disabled"),
+        ("</form>", "<input name='extra'></form>"), ("</form>", "</form>$page"),
+        ("/moved/1", "//example.test"), ("/moved/1", "/a/../moved/1"), ("page=2", "page=2#more"),
+    ] {
+        assert parse_form(page.replace(old, new), "draft", "post") is .None
+    }
+    let bytes = http.Response { status: 200, headers: "", content_type: "text/html", body: .Bytes([255]) }
+    assert rendered_post_form(.Get, bytes, "draft") is .None
+    let markup = http.Response { content_type: "text/html; charset=\"UTF-8\"", body: .Text(page), ..bytes }
+    assert rendered_post_form(.Get, markup, "draft") is .Some
+    for code in [103u16, 204u16, 205u16, 303u16, 304u16] {
+        assert rendered_post_form(.Get, http.Response { status: code, ..markup.clone() }, "draft") is .None
+    }
+}
+
+test "a rendered POST form must resolve before the operation runs" {
+    for (mode, value, code) in [
+        ("disabled", "private", "unresolved_target"), ("text", "private", "unresolved_target"),
+        ("legacy", "private café", "unresolved_target"),
+        ("other", "private", "unexpected_target"), ("edit", "", "unresolved_body"),
+        ("edit", "private\n", "unresolved_body"),
+    ] {
+        let cli = edit_cli([show_form(mode), post_draft(value)])
+        assert cli.execute(["scenarios", "--json"]).exit == 0
+        let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+        assert error.code == code && error.name == .Some("save")
+        assert error.operation == .Some("edits.save") && error.scenario == .Some("edit")
+        if code == "unexpected_target" { assert error.next_args == ["inspect", "edits.save", "--json"] }
+        else { assert error.next_args == ["scenario", "edit", "--step", "editor", "--json"] }
+        assert cli.execute(error.next_args).exit == 0
+        let doc = cli.execute(["verify", "--all", "--json"])
+        assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private") && !doc.stdout.contains("status")
+        assert std.json.Value.parse(doc.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+        assert cli.execute(["scenario", "edit", "--step", "save", "--json"]).stdout == doc.stdout
+    }
+}
+
+test "a rendered POST form cannot use an HTML body hidden by HEAD" {
+    let head = ScenarioStep { name: "editor", operation: "edits.headers", target: "/headers" }
+    let cli = edit_cli([head, post_draft()])
+    assert cli.execute(["scenario", "edit", "--step", "editor"]).stdout == "HTTP 200\n\n"
+    assert cli.execute(["verify", "--all"]).stderr.contains("unresolved_target")
+}
+
+test "a rendered POST form is the only source for the later POST request" {
+    let step = post_draft()
+    let invalid: Vec<Vec<ScenarioStep>> = [
+        [step.clone()],
+        [show_form(), ScenarioStep { target: "/moved/1", ..step.clone() }],
+        [show_form(), ScenarioStep { operation: "edits.show", ..step.clone() }],
+        [show_form(), ScenarioStep { target_from: .Some(wrong_target), ..step.clone() }],
+        [show_form(), ScenarioStep { body_from: .Some(forbidden_body), ..step.clone() }],
+        [show_form(), ScenarioStep { headers: FORM_HEADER, ..step.clone() }],
+        [show_form(), ScenarioStep { body: "private", ..step.clone() }],
+        [show_form(), ScenarioStep { post_form: .Some(PostForm { input_id: "bad id", value: "private" }), ..step.clone() }],
+    ]
+    for steps in invalid {
+        let cli = Cli { api: edit_api(), scenarios: [unused_scenario("bad", steps)] }
+        let output = cli.execute(["scenarios"])
+        assert output.exit == 1 && output.stderr.contains("invalid_scenario") && output.stderr.contains("post_form")
+        assert !output.stderr.contains("private") && cli.execute(["verify", "--all"]).stderr == output.stderr
+    }
+    let fixed = Cli { api: edit_api(), request_examples: [step] }
+    assert fixed.execute(["verify"]).stderr.contains("invalid_example")
+}

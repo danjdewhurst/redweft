@@ -319,7 +319,7 @@ priv fn checked_examples(cli: Cli, table: RouteTable, command: ExampleCommand, s
     }
     for i in 0..cli.request_examples.len() {
         let item = cli.request_examples[i]
-        if item.target_from is .Some {
+        if item.target_from is .Some || item.post_form is .Some {
             fail InvalidCall { message: "Use a fixed target for example ${cli.examples.len() + i + 1}. Only scenarios have a preceding response." }
         }
         if item.body_from is .Some {

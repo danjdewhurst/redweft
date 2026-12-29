@@ -21,6 +21,12 @@ pub fn ScenarioBody.form<T: http.Query>(input: T) -> ScenarioBody {
     ScenarioBody { headers: FORM_HEADER, body: http.format_query(input) }
 }
 
+/// Replace one text or search input in a POST form from the preceding HTML response.
+pub struct PostForm {
+    pub input_id: str,
+    pub value: str,
+}
+
 /// A synthetic request. Its operation supplies the method and default success status.
 pub struct ScenarioStep {
     pub name: str,
@@ -31,6 +37,8 @@ pub struct ScenarioStep {
     pub target_from: Option<fn(http.Response) -> Option<str>> = .None,
     /// Encode a request from the preceding checked response. Omit static headers and body.
     pub body_from: Option<fn(http.Response) -> Option<ScenarioBody>> = .None,
+    /// Use the rendered action, names and hidden values. Omit other request fields.
+    pub post_form: Option<PostForm> = .None,
     pub headers: str = "",
     pub body: str = "",
     pub expected_status: Option<u16> = .None,
@@ -105,22 +113,32 @@ priv fn unresolved(plan: ScenarioPlan, index: u64, code: str, field: str) -> Cli
     }
 }
 
+priv fn check_step_target(plan: ScenarioPlan, call: CheckedCall, target: str) fails { CliError } {
+    if plan.router is .Some(router) && matches_target(call, router, target) { return }
+    let step = plan.steps[call.index]
+    let label = "${plan.name} step ${step.name} (${step.operation})"
+    fail CliError {
+        code: "unexpected_target",
+        message: "$label needs a local target for its operation. Run `inspect ${step.operation}` to check the route.",
+        scenario: .Some(plan.name.clone()), name: .Some(step.name.clone()), operation: .Some(step.operation.clone()),
+        next_args: ["inspect", step.operation.clone(), "--json"],
+    }
+}
+
 priv fn following_step(plan: ScenarioPlan, call: CheckedCall, response: http.Response) -> ResolvedStep fails { CliError } {
     let step = plan.steps[call.index]
+    if step.post_form is .Some(post) {
+        let form = rendered_post_form(plan.calls[call.index - 1].method, response, post.input_id) ??
+            fail unresolved(plan, call.index, "unresolved_target", "POST form target")
+        check_step_target(plan, call, form.action)?
+        let body = encode_rendered_fields(form.controls, post.value) ?? fail unresolved(plan, call.index, "unresolved_body", "form body")
+        return ResolvedStep { target: form.action, body: .Some(ScenarioBody { headers: FORM_HEADER, body }) }
+    }
     let next = ResolvedStep {}
     if step.target_from is .Some(resolve) {
         let target = resolve(response) ?? fail unresolved(plan, call.index, "unresolved_target", "target")
-        if plan.router is .Some(router) && matches_target(call, router, target) {
-            next.target = target.clone()
-        } else {
-            let label = "${plan.name} step ${step.name} (${step.operation})"
-            fail CliError {
-                code: "unexpected_target",
-                message: "$label needs a local target for its operation. Run `inspect ${step.operation}` to check the route.",
-                scenario: .Some(plan.name.clone()), name: .Some(step.name.clone()), operation: .Some(step.operation.clone()),
-                next_args: ["inspect", step.operation.clone(), "--json"],
-            }
-        }
+        check_step_target(plan, call, target)?
+        next.target = target.clone()
     }
     if step.body_from is .Some(encode) {
         let input = encode(response) ?? fail unresolved(plan, call.index, "unresolved_body", "request body")
@@ -156,7 +174,7 @@ pub fn ScenarioPlan.run(plan: ScenarioPlan) -> ScenarioReport needs { http.App }
     let resolved = ResolvedStep {}
     for call in plan.calls {
         let step = plan.steps[call.index]
-        let target = if step.target_from is .Some { resolved.target } else { step.target }
+        let target = if !resolved.target.is_empty() { resolved.target } else { step.target }
         let response = if resolved.body is .Some(input) {
             http.call(call.method, target, input.headers, input.body)
         } else {
@@ -230,7 +248,19 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
             if step.body_from is .Some && (j == 0 || !step.headers.is_empty() || !step.body.is_empty()) {
                 fail InvalidCall { message: "Use body_from only after a preceding step and omit headers and body for $location." }
             }
-            let call = if step.target_from is .Some {
+            let call = if step.post_form is .Some(post) {
+                if j == 0 || !control_id(post.input_id) || !step.target.is_empty() || step.target_from is .Some ||
+                    step.body_from is .Some || !step.headers.is_empty() || !step.body.is_empty() {
+                    fail InvalidCall {
+                        message: "Use post_form after a preceding step with a valid input ID. Omit other request fields for $location.",
+                    }
+                }
+                let post_call = checked_operation(cli.api, table, j, step.operation, step.expected_status, location)?
+                if post_call.method != .Post {
+                    fail InvalidCall { message: "Choose a POST operation for post_form in $location." }
+                }
+                post_call
+            } else if step.target_from is .Some {
                 if j == 0 || !step.target.is_empty() {
                     fail InvalidCall { message: "Use target_from only after a preceding step and omit target for $location." }
                 }
@@ -256,9 +286,10 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
 priv fn run_scenario(cli: Cli, table: RouteTable, selected: CheckedScenario, json: bool, replay: Option<u64> = .None) -> ScenarioOutcome {
     let item = cli.scenarios[selected.index]
     let fixture = item.fixture
+    let dynamic_target = item.steps.any({ step => step.target_from is .Some || step.post_form is .Some })
     let plan = ScenarioPlan {
         name: item.name.clone(), steps: item.steps.clone(), calls: selected.calls.clone(), replay, json,
-        router: if item.steps.any({ step => step.target_from is .Some }) { .Some(table.router.clone()) } else { .None },
+        router: if dynamic_target { .Some(table.router.clone()) } else { .None },
     }
     fixture(plan).outcome.clone()
 }
