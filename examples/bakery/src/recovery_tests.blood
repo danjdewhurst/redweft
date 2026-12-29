@@ -89,35 +89,48 @@ priv fn stable_winner(path: str, winner: Reservation, loser: Reservation, ticket
         complete_order(path, winner, ticket)
 }
 
-test "concurrent reservations award the last pickup to exactly one customer" {
+// Each attempt must be able to insert a different ticket. A collision on
+// the unique receipt code could otherwise mask a missing capacity check.
+priv layer ReceiptRandom(seed: u64): std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> { std.rand.stream_bytes(seed, n) }
+}
+
+test "concurrent submissions recover one receipt for a retry or fill the last pickup" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.new()?
-        defer std.r#test.TempDir.close(move dir)?
-        let path = dir.join("race.db")?
-        init(path, last_place())?
-        scope {
-            let a = fork {
-                provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
-                    try Shop.reserve(alice())
+        for other in [alice(), bob()] {
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close(move dir)?
+            let path = dir.join("race.db")?
+            init(path, last_place())?
+            scope {
+                let a = fork {
+                    provide { std.sys.Clock.Fixed, ReceiptRandom(1), Persistent(path) } {
+                        try Shop.reserve(alice())
+                    }
                 }
-            }
-            let b = fork {
-                provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
-                    try Shop.reserve(bob())
+                let b = fork {
+                    provide { std.sys.Clock.Fixed, ReceiptRandom(2), Persistent(path) } {
+                        try Shop.reserve(other)
+                    }
                 }
-            }
-            let first = std.tasks.Task.join_ok(move a)
-            let second = std.tasks.Task.join_ok(move b)
-            provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
-                if first is .Err(.Unavailable) { first = try Shop.reserve(alice()) }
-                if second is .Err(.Unavailable) { second = try Shop.reserve(bob()) }
-                if first is .Ok(ticket) {
-                    assert second is .Err(.Full)
-                    assert stable_winner(path, alice(), bob(), ticket)
-                } else if second is .Ok(ticket) {
-                    assert first is .Err(.Full)
-                    assert stable_winner(path, bob(), alice(), ticket)
-                } else { assert false }
+                let first = std.tasks.Task.join_ok(move a)
+                let second = std.tasks.Task.join_ok(move b)
+                // Retry a nonblocking writer after both connections have closed.
+                provide { std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, Persistent(path) } {
+                    if first is .Err(.Unavailable) { first = try Shop.reserve(alice()) }
+                    if second is .Err(.Unavailable) { second = try Shop.reserve(other) }
+                    if other.key == ALICE {
+                        let ticket = first?
+                        assert second? == ticket
+                        assert complete_order(path, alice(), ticket)
+                    } else if first is .Ok(ticket) {
+                        assert second is .Err(.Full)
+                        assert stable_winner(path, alice(), other, ticket)
+                    } else if second is .Ok(ticket) {
+                        assert first is .Err(.Full)
+                        assert stable_winner(path, other, alice(), ticket)
+                    } else { assert false }
+                }
             }
         }
     }

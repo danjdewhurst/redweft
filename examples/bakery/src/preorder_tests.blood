@@ -127,9 +127,7 @@ test "a receipt code collision rolls back and allows a retry" {
             assert orders(path)?.len() == 1
             ticket
         }
-        provide { std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, Persistent(path) } {
-            // First draw can repeat the fixed stream. Advance to a fresh code.
-            let _ = std.sys.Random.bytes(16)?
+        provide { std.sys.Clock.Fixed, ReceiptRandom(1), Persistent(path) } {
             let next = Shop.reserve(bob())?
             assert next.code != first.code && next.number == 2
             assert Shop.reserve(alice())? == first
