@@ -680,6 +680,27 @@ Each scenario needs at least one step. Names follow the [example rules](#run-a-n
 
 Run a scenario by name to preserve the order of its steps. Plain `verify`, `verify NAME` and `verify --operation ID` select examples only.
 
+### Submit a rendered GET form
+
+A direct request to the API can pass even when the search form loses a hidden filter. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout. Run the search and follow the link on the result page.
+
+```sh
+./build/lending verify --scenario search-on-loan
+./build/lending scenario search-on-loan --step json --json
+```
+
+The [scenario](../examples/lending/src/scenarios.blood) starts on the **On loan** shelf. Each [callback](../examples/lending/src/submission.blood) takes its target from the previous HTML response.
+
+1. Call `redweft.read_get_form(page, "term")` to find the input by ID. Read its `key`, `value` and `input_type` and the form’s `action`.
+2. Call `form.target("lamp")` to replace the search text. The query keeps the hidden fields and repeated names in document order.
+3. Call `redweft.read_local_link(results, "json")` to get the decoded `href` of the one anchor with the class token `json`.
+
+These calls return data. The scenario sends each request through `http.call`. If the hidden field moves outside the form, the callback returns `.None` and the step reports `unresolved_target`. [Replay the shelf](#replay-one-step) to inspect the input.
+
+Use synthetic HTML from a template with quoted attribute values. Give one form an explicit GET method, a local action without a query, one named text or search input and a single `<button type="submit">`. The input can omit `type` and can be `required`. Give hidden inputs a name and value. A matching link needs just `class` and `href`. Use root-relative paths without fragments or dot segments.
+
+The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_link`. An empty required value, a line break or an oversized target gives `invalid_form_value`. Keep controls and links outside SVG and MathML. Use a browser for scripts, other control types and keyboard interaction.
+
 ### Use the preceding response
 
 When a create request assigns an ID, use that ID to edit the new record. Build the tracker from this checkout and run the [create-edit scenario](../examples/tracker/src/create_edit.blood).

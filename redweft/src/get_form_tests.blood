@@ -1,0 +1,107 @@
+namespace redweft
+
+priv fn greeting_form(field: str) -> str {
+    let label = r#"<label for="name">Your name</label>"#
+    let button = r#"<button type="submit">Say hello <span aria-hidden="true">→</span></button>"#
+    "<form method=\"get\" action=\"/\">$label$field$button</form>"
+}
+
+test "the starter submits the rendered query name even after a rename" {
+    let field = r#"<input id="name" name="name" value="Ada &amp; Lin" placeholder="Ada" autocomplete="off" required>"#
+    let original = read_get_form(greeting_form(field), "name")?
+    assert original.action == "/" && original.input_type == "text"
+    assert original.key == "name" && original.value == "Ada & Lin"
+    assert original.target("A + B")? == "/?name=A+%2B+B"
+
+    let renamed = field.replace("name=\"name\"", "name=\"guest-label\"")
+    let form = read_get_form(greeting_form(renamed), "name")?
+    assert form.key == "guest-label"
+    assert form.target("Ada & Lin")? == "/?guest-label=Ada+%26+Lin"
+}
+
+test "an ordinary optional text field preserves spaces and submits an empty value" {
+    let field = r#"<input type="text" id="title" name="caption"/>"#
+    let page = "<form method=\"GET\" action=\"/notes\">$field<button type=\"submit\">Open</button></form>"
+    let form = read_get_form(page, "title")?
+    assert form.action == "/notes" && form.input_type == "text"
+    assert form.value.is_empty()
+    assert form.target("")? == "/notes?caption="
+    assert form.target(" A&B ")? == "/notes?caption=+A%26B+"
+}
+
+test "required before a closing slash rejects empty input and line breaks" {
+    let field = r#"<input id="name" name="private-key" value="private-original" required/>"#
+    let form = read_get_form(greeting_form(field), "name")?
+    for value in ["", "private-new\nline", "private-new\rline"] {
+        let .Err(error) = try form.target(value) else { fail std.NotFound {} }
+        assert error.code == "invalid_form_value"
+        assert !error.message.contains("private-")
+    }
+}
+
+test "a closing slash does not hide disabled or readonly flags" {
+    for flag in ["disabled", "readonly"] {
+        let field = "<input id=\"name\" name=\"private-key\" value=\"private-original\" $flag/>"
+        let .Err(error) = try read_get_form(greeting_form(field), "name") else { fail std.NotFound {} }
+        assert error.code == "invalid_get_form"
+        assert !error.message.contains("private-")
+    }
+}
+
+test "rendered destinations keep the browser path and query" {
+    let field = r#"<input type="search" id="name" name="private-name">"#
+    let page = greeting_form(field)
+    for path in ["/./find", "/find/..", "/private-a/%2E", "/a/%2e./b", "/.%2e/x",
+        "/%2E%2e", "/a\\b", "/private-\x00key"] {
+        let .Err(form) = try read_get_form(page.replace("action=\"/\"", "action=\"$path\""), "name")
+            else { fail std.NotFound {} }
+        assert form.code == "invalid_get_form" && !form.message.contains("private-")
+        let link = "<a href=\"$path\" class='result'>Next</a>"
+        let .Err(error) = try read_local_link(link, "result") else { fail std.NotFound {} }
+        assert error.code == "invalid_local_link" && !error.message.contains("private-")
+    }
+    let next = "<a class='item next' href='/a/%2e.txt/.../b?next=/../x&amp;tag=%27'>Next</a>"
+    assert read_local_link(next, "next")? == "/a/%2e.txt/.../b?next=/../x&tag=%27"
+    assert (try read_local_link(next.replace("%27", "&#39;"), "next")).is_err()
+}
+
+test "rendered destinations refuse an ambiguous control or class" {
+    let field = r#"<input id="name" name="private-key">"#
+    let page = greeting_form(field)
+    let link = "<a class='item next' href='/private-value'>Next</a>"
+    for selector in ["", "bad id", "missing"] {
+        assert (try read_get_form(page, selector)).is_err()
+        assert (try read_local_link(link, selector)).is_err()
+    }
+    assert (try read_get_form("<p id='name'>Wrong</p>$page", "name")).is_err()
+    assert (try read_get_form(page.replace("private-key", "private-\x00key"), "name")).is_err()
+    assert (try read_local_link("$link$link", "item")).is_err()
+    assert (try read_local_link(link, "ext")).is_err()
+}
+
+test "rendered destinations retain hidden fields around the editable field" {
+    let form = read_get_form(greeting_form("""
+        <input type="hidden" name="tags" value="a&amp;b">
+        <input id="name" name="q" type="search" value="Old&#43;name">
+        <input name="tags" type="hidden" value="last">
+        """), "name")?
+    assert form.value == "Old+name" && form.input_type == "search"
+    assert form.target("café + tea")? == "/?tags=a%26b&q=caf%C3%A9+%2B+tea&tags=last"
+    let .Err(err) = try form.target("private-\x00data") else { fail std.NotFound {} }
+    assert err.code == "invalid_form_value" && !err.message.contains("private-")
+}
+
+test "rendered helpers reject controls and links in raw text and foreign content" {
+    let field = r#"<input id="name" name="name">"#
+    let hidden = r#"<input type="hidden" name="stock" value="1"/>"#
+    let link = r#"<a class="json" href="/items">Open</a>"#
+    for tag in ["noembed", "noframes", "svg", "math"] {
+        let controls = "<$tag>$hidden</$tag>$field"
+        assert (try read_get_form(greeting_form(controls), "name")).is_err()
+        assert (try read_local_link("<$tag>$link</$tag>", "json")).is_err()
+    }
+    let icon = r#"<svg aria-hidden="true"><path d="M0 0L1 1"/></svg>"#
+    let form = read_get_form(greeting_form("$icon$field"), "name")?
+    assert form.target("lamp")? == "/?name=lamp"
+    assert read_local_link(link.replace("Open", "Open $icon"), "json")? == "/items"
+}

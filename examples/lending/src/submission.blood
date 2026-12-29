@@ -1,159 +1,18 @@
 namespace lending
 
-priv struct ShelfTag { name: str, attrs: Map<str, str> }
-
-priv fn skip_space(s: str, mut i: u64) {
-    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
-}
-
-// shelf.blood emits quoted attributes and escapes angle brackets in values.
-// Reject other syntax (including bare flags) and duplicate attributes.
-priv fn shelf_tag(s: str) -> Option<ShelfTag> {
-    let i = 0u64
-    while i < s.len() && !std.text.is_ascii_space(s.byte(i)) { i += 1 }
-    let name = std.text.ascii_lower_str(s[0..i].clone())
-    if name.contains("/") && !name.starts_with("/") { return .None }
-    let attrs = Map.new<str, str>()
-    while i < s.len() {
-        if s.byte(i) == '/' && i + 1 == s.len() { break }
-        if !std.text.is_ascii_space(s.byte(i)) { return .None }
-        skip_space(s, mut i)
-        if i == s.len() || (s.byte(i) == '/' && i + 1 == s.len()) { break }
-        let start = i
-        while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != '=' { i += 1 }
-        let key = std.text.ascii_lower_str(s[start..i].clone())
-        if !html.is_valid_attr_name(key) || attrs.contains(key) { return .None }
-        skip_space(s, mut i)
-        if i == s.len() || s.byte(i) != '=' { return .None }
-        i += 1
-        skip_space(s, mut i)
-        if i == s.len() { return .None }
-        let quote = s.byte(i)
-        if quote != '"' && quote != 39 { return .None }
-        i += 1
-        let value = i
-        while i < s.len() && s.byte(i) != quote { i += 1 }
-        if i == s.len() { return .None }
-        attrs.insert(move key, html.decode_entities_in(s[value..i].clone(), .Attribute))
-        i += 1
-    }
-    .Some(ShelfTag { name, attrs })
-}
-
-priv fn shelf_tags(reply: http.Response) -> Option<Vec<ShelfTag>> {
+priv fn shelf_page(reply: http.Response) -> Option<str> {
     if reply.status != 200 || reply.content_type.split(";")[0] != "text/html" { return .None }
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None
-    let tags: Vec<ShelfTag> = []
-    let raw = ""
-    let relevant: Vec<str> = ["form", "/form", "input", "button", "/button", "a", "/a"]
-    let pieces = page.split("<")
-    for index in 1..pieces.len() {
-        let piece = pieces[index]
-        let end = piece.find(">") ?? return .None
-        let element = piece[0..end].clone()
-        if !raw.is_empty() {
-            if element != raw { return .None }
-            raw = ""
-            continue
-        }
-        if std.text.eq_ignore_ascii_case(element, "!doctype html") { continue }
-        let tag = shelf_tag(element) ?? return .None
-        if tag.name == "style" || tag.name == "title" { raw = "/${tag.name}" }
-        for unsupported in ["base", "script", "template", "noscript", "textarea", "select", "fieldset",
-            "datalist", "object", "iframe", "plaintext", "xmp"] {
-            if tag.name == unsupported { return .None }
-        }
-        if tag.name.is_empty() || tag.name.starts_with("!") || tag.attrs.contains("form") ||
-            tag.attrs.contains("inert") || (tag.name.starts_with("/") && !tag.attrs.is_empty()) ||
-            (tag.name != "input" && (tag.attrs.get("id") ?? "") == "term") { return .None }
-        if relevant.contains(tag.name) {
-            tags.push(move tag)
-        }
-    }
-    if !raw.is_empty() { return .None }
-    .Some(move tags)
-}
-
-priv fn local_destination(target: str) -> bool {
-    if (try html.Url.parse_local(target)) is .Err || target.contains("#") || target.contains("\\") { return false }
-    let head = "GET $target HTTP/1.1\r\nHost: localhost\r\n\r\n"
-    (try http.parse_head(head, head.len())) is .Ok(_)
+    .Some(std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None)
 }
 
 priv fn submitted_search(reply: http.Response, term: str) -> Option<str> {
-    let tags = shelf_tags(reply) ?? return .None
-    let target = ""
-    let separator = "?"
-    let inside = false
-    let search = false
-    let button = false
-    let submitted = false
-    for tag in tags {
-        let attrs = tag.attrs
-        let kind = std.text.ascii_lower_str(attrs.get("type") ?? "")
-        if tag.name == "form" {
-            if !target.is_empty() || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", "get") { return .None }
-            for key in attrs.keys() {
-                if key != "action" && key != "method" && key != "role" { return .None }
-            }
-            target = attrs.get("action") ?? return .None
-            if target.contains("?") || !local_destination(target) { return .None }
-            inside = true
-        } else if tag.name == "/form" {
-            if !inside || !submitted { return .None }
-            inside = false
-        } else if tag.name == "button" {
-            if !inside || button || submitted || kind != "submit" || attrs.len() != 1 { return .None }
-            button = true
-        } else if tag.name == "/button" {
-            if !button { return .None }
-            button = false
-            submitted = true
-        } else if tag.name == "input" {
-            if !inside || button { return .None }
-            let allowed: Vec<str> = ["type", "id", "value", "name", "placeholder"]
-            for key in attrs.keys() {
-                if !allowed.contains(key) { return .None }
-            }
-            let key = attrs.get("name") ?? return .None
-            if key.is_empty() { return .None }
-            target.push(separator)
-            separator = "&"
-            std.url.encode_form(mut target, key)
-            target.push("=")
-            if (attrs.get("id") ?? "") == "term" {
-                if search || kind != "search" { return .None }
-                search = true
-                std.url.encode_form(mut target, term)
-            } else {
-                if kind != "hidden" || std.text.eq_ignore_ascii_case(key, "_charset_") { return .None }
-                let value = attrs.get("value") ?? return .None
-                std.url.encode_form(mut target, value)
-            }
-        }
-    }
-    if inside || !search || !local_destination(target) { return .None }
-    .Some(move target)
+    let page = shelf_page(reply) ?? return .None
+    let form = redweft.read_get_form(page, "term") ?? return .None
+    if form.input_type != "search" { return .None }
+    .Some(form.target(term) ?? return .None)
 }
 
 priv fn rendered_list(reply: http.Response) -> Option<str> {
-    let tags = shelf_tags(reply) ?? return .None
-    let link: Option<str> = .None
-    let inside = false
-    for tag in tags {
-        if tag.name == "a" {
-            if inside { return .None }
-            inside = true
-            if std.text.split_whitespace(tag.attrs.get("class") ?? "").contains("json") {
-                let href = tag.attrs.get("href") ?? return .None
-                if link is .Some || tag.attrs.len() != 2 || !local_destination(href) { return .None }
-                link = .Some(move href)
-            }
-        } else if tag.name == "/a" {
-            if !inside { return .None }
-            inside = false
-        }
-    }
-    if inside { return .None }
-    link
+    let page = shelf_page(reply) ?? return .None
+    .Some(redweft.read_local_link(page, "json") ?? return .None)
 }

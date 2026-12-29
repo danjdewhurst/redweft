@@ -43,11 +43,7 @@ priv fn path_captures(endpoint: http.EndpointContract, router: http.Router, inde
         if !std.text.is_ascii_alnum(b) &&
             std.bytes.find_byte(punctuation, 0, punctuation.len(), b) == punctuation.len() { fail invalid }
     }
-    // URL clients remove both literal and escaped dot segments before dispatch.
-    for part in path.split("/") {
-        let normalized = part.replace("%2e", ".").replace("%2E", ".")
-        if normalized == "." || normalized == ".." { fail invalid }
-    }
+    if has_dot_segment(path) { fail invalid }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     let .Found { index: found, param_count, has_query: false, .. } =
         router.match_target_bytes(endpoint.method, path, mut spans) else { fail invalid }
