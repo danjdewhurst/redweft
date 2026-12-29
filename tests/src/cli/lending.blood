@@ -72,11 +72,30 @@ priv fn displaced_filter(root: str)
     integration.require(tail.len() == 2 && tail[1].contains("name=\"available\""), "Replay shows the misplaced input")?
 }
 
+priv fn wrong_availability(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    // Only change the JSON result. The same one lamp still renders on the shelf.
+    let file = "examples/lending/src/main.blood"
+    integration.replace(root, file, "        select_products(filter)\n",
+        "        let rows = select_products(filter)\n        if rows.len() == 1 { rows[0].available = true }\n        rows\n")?
+    integration.build(root, "lending.main", "wrong-availability")?
+    let result = r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"name":"Camp lamp","available":true}]}}"#
+    let example = checked_output(root, "wrong-availability", ["verify", "on-loan", "--json"], 1,
+        "@lending-wrong-availability")?
+    check(root, "wrong-availability", returned_args(example, "next_args")?, 0, result)?
+    let scenario = checked_output(root, "wrong-availability", ["verify", "--scenario", "search-on-loan", "--json"], 1,
+        "@lending-wrong-availability-scenario")?
+    check(root, "wrong-availability", returned_args(scenario, "replay_args")?, 0, result)?
+    restore(root, file)?
+}
+
 priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.NotFound, integration.Failure, std.json.Bad } {
     let sample = std.sys.Fs.read_text("examples/lending/session.jsonl")?
     integration.build(root, "lending.agent.main", "agent")?
     check_shelf(root, "q", sample, false)?
+    wrong_availability(root)?
 
     integration.replace(root, "examples/lending/src/main.blood", r#"@http.Query(name: "q")"#, r#"@http.Query(name: "search")"#)?
     integration.build(root, "lending.main", "app")?
