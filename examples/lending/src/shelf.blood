@@ -45,26 +45,35 @@ priv fn results(rows: Vec<Product>, home: str) -> html.Html {
     """
 }
 
-priv fn shelf(filter: ProductFilter, rows: Vec<Product>) -> http.Response fails { redweft.Diagnostic } {
+priv fn search_form(filter: ProductFilter, home: str) -> html.Html fails { redweft.Diagnostic } {
     let op = products().operation("products.page")?
     let key = op.query_member_name("filter", "term")?
     let term = filter.term ?? ""
-    let url = Products.Http.Url {}
-    let home = url.page(ProductFilter { term: .None, available: .None })
     let stock = if filter.available is .Some(value) {
         let name = op.query_member_name("filter", "available")?
         html"""
         <input type="hidden" name="$name" value="$value">
         """
     } else { html.Html.empty() }
-    let count = if rows.len() == 1 { "1 item" } else { "${rows.len()} items" }
+    html"""
+    <form method="get" action="$home" role="search">
+      <label for="term">Search equipment</label>
+      <input id="term" type="search" name="$key" value="$term" placeholder="Find equipment">
+      $stock
+      <button type="submit">Search</button>
+    </form>
+    """
+}
+
+priv fn document(status: u16, title: str, home: str, action: html.Html, content: html.Html) -> http.Response {
+    let url = Products.Http.Url {}
     let page = html"""
     <!doctype html>
     <html lang="en">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
-      <title>Equipment library · Common Shelf</title>
+      <title>$title · Common Shelf</title>
       <link rel="icon" href="${url.icon()}" type="image/svg+xml">
       ${styles()}
     </head>
@@ -74,34 +83,61 @@ priv fn shelf(filter: ProductFilter, rows: Vec<Product>) -> http.Response fails 
           <img src="${url.icon()}" width="34" height="30" alt="">
           Common Shelf
         </a>
-        <a class="json" href="${url.list(filter)}">View JSON
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M2 14 14 2M4 2H14V12" stroke="currentColor" stroke-width="1.8" fill="none"/>
-          </svg>
-        </a>
+        $action
       </header>
-      <main>
-        <div class="intro">
-          <h1>Equipment library</h1>
-          <form method="get" action="$home" role="search">
-            <label for="term">Search equipment</label>
-            <input id="term" type="search" name="$key" value="$term" placeholder="Find equipment">
-            $stock
-            <button type="submit">Search</button>
-          </form>
-        </div>
-        <div class="bar">
-          <nav aria-label="Availability">
-            ${tab(filter, .None, "All items")}
-            ${tab(filter, .Some(true), "Available")}
-            ${tab(filter, .Some(false), "On loan")}
-          </nav>
-          <span>$count</span>
-        </div>
-        ${results(rows, home)}
-      </main>
+      <main>$content</main>
     </body>
     </html>
     """
-    http.Response.html(200, move page)
+    http.Response.html(status, move page)
+}
+
+priv fn search_error(move error: redweft.InvalidQuery) -> http.Response {
+    if error.operation != "products.page" { return error.json_response() }
+    let blank = ProductFilter { term: .None, available: .None }
+    let home = Products.Http.Url {}.page(blank)
+    let form = search_form(blank, home) ?? return http.Response.status(500)
+    let content = html"""
+    <div class="recovery">
+      <div>
+        <span>Invalid search link</span>
+        <h1>Try a new search</h1>
+        <p>We couldn’t read the filters in this link. Enter an equipment name to start over.</p>
+        $form
+        <a class="browse" href="$home">Browse all equipment</a>
+      </div>
+      ${illustration("Binoculars")}
+    </div>
+    """
+    document(400, "Try a new search", home, html.Html.empty(), content)
+}
+
+priv fn shelf(filter: ProductFilter, rows: Vec<Product>) -> http.Response fails { redweft.Diagnostic } {
+    let url = Products.Http.Url {}
+    let home = url.page(ProductFilter { term: .None, available: .None })
+    let form = search_form(filter, home)?
+    let count = if rows.len() == 1 { "1 item" } else { "${rows.len()} items" }
+    let action = html"""
+    <a class="json" href="${url.list(filter)}">View JSON
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M2 14 14 2M4 2H14V12" stroke="currentColor" stroke-width="1.8" fill="none"/>
+      </svg>
+    </a>
+    """
+    let content = html"""
+    <div class="intro">
+      <h1>Equipment library</h1>
+      $form
+    </div>
+    <div class="bar">
+      <nav aria-label="Availability">
+        ${tab(filter, .None, "All items")}
+        ${tab(filter, .Some(true), "Available")}
+        ${tab(filter, .Some(false), "On loan")}
+      </nav>
+      <span>$count</span>
+    </div>
+    ${results(rows, home)}
+    """
+    document(200, "Equipment library", home, action, content)
 }
