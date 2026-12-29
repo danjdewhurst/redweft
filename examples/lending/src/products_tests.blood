@@ -118,7 +118,8 @@ test "an equipment card keeps the selected filters through the detail page" {
 test "an item code selects the equipment and the query only sets the way back" {
     let urls = Products.Http.Url {}
     let filter = ProductFilter { term: .Some("a + & é"), available: .Some(false) }
-    for (code, status, heading) in [("desk-lamp", 200, "Desk lamp"), ("missing", 404, "Item not found")] {
+    let cases: Vec<(str, u16, str)> = [("desk-lamp", 200, "Desk lamp"), ("missing", 404, "Item not found")]
+    for (code, status, heading) in cases {
         let reply = request(.Get, urls.item(code, filter))
         assert reply.status == status && reply.content_type.starts_with("text/html")
         let body = std.text.from_utf8_slice(reply.body.as_bytes())?
