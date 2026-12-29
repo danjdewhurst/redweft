@@ -157,6 +157,46 @@ priv fn renamed_mount_requires_its_new_binding_name(root: str)
     restore(root, "examples/desk/src/main.blood")?
 }
 
+priv fn check_static_mount(root: str, id: str, path: str, handler: str, file: str, body: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let detail = "$id  GET $path\n\nHandler  desk.$handler\nReturns  200 str\nServices  unknown\n"
+    check(root, "shelf", ["inspect", id.clone()], 0, detail)?
+    check(root, "shelf", ["locate", "--operation", id.clone()], 0,
+        "${detail}File  examples/desk/src/$file\nChecks  none registered\n")?
+    check(root, "shelf", ["request", "GET", path.clone(), "--json"], 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"BODY"}}"#.replace("BODY", body))?
+}
+
+priv fn changing_one_static_provider_preserves_both_ids(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let main = "examples/desk/src/main.blood"
+    // Blood excludes test files from application builds.
+    let src = "$root/examples/desk/src"
+    let shelf = "examples/desk/src/static.blood"
+    std.sys.Fs.rename("$src/bindings_tests.blood", "$src/bindings.blood")?
+    std.sys.Fs.rename("$src/static_tests.blood", "$src/static.blood")?
+    integration.replace(root, main, "RootLive, Root.Http.App", "Shelf.Dispatch, Shelf.Http.App")?
+    integration.replace(root, main, "api: api()", "api: Shelf.mounted(Shelf.Http.contract())")?
+    integration.build(root, "desk.main", "shelf")?
+    check_static_mount(root, "current.list", "/shelf/current/entries", "Now", "bindings.blood", "new")?
+    check_static_mount(root, "history.list", "/shelf/archive/entries", "Yesterday", "static.blood", "yesterday")?
+
+    integration.replace(root, shelf, "handler: Yesterday", "handler: Now")?
+    integration.build(root, "desk.main", "shelf")?
+    check_static_mount(root, "current.list", "/shelf/current/entries", "Now", "bindings.blood", "new")?
+    check_static_mount(root, "history.list", "/shelf/archive/entries", "Now", "bindings.blood", "new")?
+
+    integration.replace(root, shelf, "dispatch: Current.Http.handle, scope:", "dispatch: Archive.Http.handle, scope:")?
+    compiler(root, ["--frozen", "check", "--json"], 1,
+        ["[expand] rejected derive_attr: archive: Use desk.Current.Http.handle to dispatch this mount."])?
+    std.sys.Fs.rename("$src/bindings.blood", "$src/bindings_tests.blood")?
+    std.sys.Fs.rename("$src/static.blood", "$src/static_tests.blood")?
+    restore(root, "examples/desk/src/static_tests.blood")?
+    restore(root, main)?
+}
+
 priv fn verify_requires_examples(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -171,6 +211,7 @@ priv fn verify_requires_examples(root: str)
 priv fn mounts(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    changing_one_static_provider_preserves_both_ids(root)?
     body_requires_an_opted_in_fixture_before_reading(root)?
     handler_symbol_follows_a_file_move(root)?
     locate_follows_a_file_move_without_rebuilding(root)?
