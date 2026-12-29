@@ -24,13 +24,15 @@ The [HTTP tests](tests/src/tracker_main.blood) create temporary databases, submi
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. A competing edit keeps the draft available for review.
 
-## 4. Measure the development workflow · seven comparisons complete
+## 4. Measure the development workflow · eight comparisons complete
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
 The [inbox experiment](experiments/inbox/README.md) used two mounted services with the same operation name. All eight submissions passed. The agents with Blood alone finished sooner in every pair. Each Redweft session used `match` to find the handler and also rebuilt the CLI to test requests. The [CLI guide](docs/cli.md#use-a-different-name-in-the-url) now demonstrates the query alias that all eight agents looked up.
 
 The [discovery experiment](experiments/discovery/README.md) timed lookup and editing separately and required the same checks from both groups. All eight sessions found the right handler and passed independent grading. Neither group was consistently faster. Each session with Redweft used `match` and then searched for the file. The [CLI guide](docs/cli.md#find-a-handler-from-a-url) shows how to resolve that file with `blood map`, even after a move.
+
+In the [follow-up with moved files](experiments/discovery/locate.md), all eight sessions identified the file and operation. Each `match` session also searched the source. Each `locate` session got the file with one command. Running Blood's mapper took longer than a scripted search for a unique layer name in this small project.
 
 In the [form experiment](experiments/rename/README.md), all eight edits survived a second query key change. The grader submitted the rendered form and checked the handler and validation error. A hardcoded control passed the first edit and failed the second. Sessions with a short tip about field helpers finished first in all four pairs. The sessions ran different numbers of checks, so the timing result needs a larger test.
 
