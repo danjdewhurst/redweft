@@ -6,7 +6,9 @@ Finish [moving the inbox to `/tickets`](inbox.md#move-the-route) first. Make all
 
 ## Keep the two issues in memory
 
-Append this code. `Store.close` returns `.Some(true)` when it changes a row, `.Some(false)` when the issue is already closed and `.None` when the ID is missing. The layer holds the lock while it checks and changes the row.
+Append this code. The memory layer holds the lock while it checks and changes a row. `Store.close` returns `.Some(true)` on the first change, `.Some(false)` on a retry and `.None` for a missing issue.
+
+A store that cannot read or save a row fails with `StoreUnavailable`. This keeps a failed read distinct from an empty inbox and a failed write distinct from a missing issue.
 
 ```blood
 @derive(Copy, std.Json)
@@ -15,9 +17,22 @@ pub struct Closed {
     pub changed: bool,
 }
 
+@derive(Copy)
+pub struct StoreUnavailable {}
+
 pub service Store {
-    fn list() -> Vec<Issue>
-    fn close(id: i64) -> Option<bool>
+    fn list() -> Vec<Issue> fails { StoreUnavailable }
+    fn close(id: i64) -> Option<bool> fails { StoreUnavailable }
+}
+
+priv fn unavailable() -> http.Answered {
+    http.Answered {
+        answer: http.Response.error_json(503, "store_unavailable", "Try again later."),
+    }
+}
+
+priv fn stored_issues() -> Vec<Issue> needs { Store } fails { http.Answered } {
+    Store.list() ?? fail unavailable()
 }
 
 priv layer Memory: Store {
@@ -61,7 +76,8 @@ Change the start of the layer to `pub layer Handlers: Issues needs { Store } {`.
         if number <= 0 || "$number" != id {
             fail api().invalid_field("issues.close", "id", "Expected a positive decimal ID.")
         }
-        let changed = Store.close(number) ?? fail http.Answered {
+        let result = Store.close(number) ?? fail unavailable()
+        let changed = result ?? fail http.Answered {
             answer: http.Response.error_json(404, "missing_issue", "Check the issue ID."),
         }
         Closed { id: number, changed }
@@ -72,7 +88,7 @@ The ID must be a positive decimal integer in the range of `i64`. The handler rej
 
 Make three more edits.
 
-1. In `Handlers.list`, replace both calls to `issues()` with `Store.list()`. Leave `issues()` in the fixture and in the checks. This keeps the expected rows independent of the stored rows.
+1. In `Handlers.list`, replace both calls to `issues()` with `stored_issues()?`. Leave `issues()` in the fixture and in the checks. This keeps the expected rows independent of the stored rows.
 2. In `request`, change the provider list to `provide { Memory, Handlers, Issues.Http.App }`. Keep the call to `http.call`.
 3. In `api`, change `effects: .Some([])` to `effects: .Some(["greet.inbox.Store"])`. Both operations now use the store.
 
@@ -124,8 +140,44 @@ test "invalid and missing IDs leave the inbox alone" {
         assert http.call(.Post, url.close("0")).status == 400
         assert http.call(.Post, url.close("01")).status == 400
         assert http.call(.Post, url.close("abc")).status == 400
-        assert http.call(.Post, url.close("99")).status == 404
-        assert std.json.encode(Store.list()) == std.json.encode(issues())
+        let missing = http.call(.Post, url.close("99"))
+        assert missing.status == 404
+        let error = std.json.decode_bytes<http.ErrorEnvelope>(missing.body.as_bytes())?
+        assert error.code == "missing_issue"
+        assert std.json.encode(Store.list()?) == std.json.encode(issues())
+    }
+}
+```
+
+## When the store is offline
+
+Append a layer that always fails. Check that a read and a write both return HTTP 503 with the code `store_unavailable`. A bad filter or ID still gets HTTP 400 because the handler checks its input before it calls the store.
+
+```blood
+priv layer Offline: Store {
+    fn list() -> Vec<Issue> fails { StoreUnavailable } {
+        fail StoreUnavailable {}
+    }
+
+    fn close(id: i64) -> Option<bool> fails { StoreUnavailable } {
+        fail StoreUnavailable {}
+    }
+}
+
+test "keep store failures separate from input errors" {
+    let url = Issues.Http.Url {}
+    provide { Offline, Handlers, Issues.Http.App } {
+        for reply in [
+            http.call(.Get, url.list(.None)),
+            http.call(.Get, url.list(.Some("closed"))),
+            http.call(.Post, url.close("1")),
+        ] {
+            assert reply.status == 503
+            let error = std.json.decode_bytes<http.ErrorEnvelope>(reply.body.as_bytes())?
+            assert error.code == "store_unavailable"
+        }
+        assert http.call(.Get, url.list(.Some("pending"))).status == 400
+        assert http.call(.Post, url.close("01")).status == 400
     }
 }
 ```

@@ -54,17 +54,17 @@ priv fn retry(p: Project, source: str, entry: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
     let parts = blocks(std.sys.Fs.read_text("${p.path}/retry.md")?, "blood")?
-    assert parts.len() == 5
+    assert parts.len() == 6
     let list = "    fn list(state: Option<str>) -> Vec<Issue> fails { http.Answered }"
     let app = std.sys.Fs.read_text(source)?
         .replace("$list\n}", "$list\n\n${parts[1]}}")
         .replace("pub layer Handlers: Issues {", "pub layer Handlers: Issues needs { Store } {\n${parts[2]}")
-        .replace("return issues()", "return Store.list()")
-        .replace("for issue in issues()", "for issue in Store.list()")
+        .replace("return issues()", "return stored_issues()?")
+        .replace("for issue in issues()", "for issue in stored_issues()?")
         .replace("provide { Handlers,", "provide { Memory, Handlers,")
         .replace("effects: .Some([])", "effects: .Some([\"greet.inbox.Store\"])")
         .replace("        examples: [", "        scenarios: [close_retry()],\n        examples: [")
-    let complete = "$app\n${parts[0]}\n${parts[3]}\n${parts[4]}"
+    let complete = "$app\n${parts[0]}\n${parts[3]}\n${parts[4]}\n${parts[5]}"
     std.sys.write_text(source, complete)?
     p.build(entry)?
     let _ = p.run(["blood", "test", "--frozen"])?
