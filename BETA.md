@@ -8,7 +8,7 @@ Every item under **Before tagging** must pass. A missing result, a failing check
 
 ## Before tagging
 
-- [x] **Report developer time and failure modes.** The [bakery study](experiments/bakery/README.md) kept all 16 attempts. Every change passed independent checks. Neither task showed consistent time savings. All four Redweft menu edits hit the same [two compiler errors](experiments/bakery/results.csv). The interface check below must cover both.
+- [x] **Report developer time and failure modes.** The [bakery study](experiments/bakery/README.md) at `afb42d6` kept all 16 attempts. Every change passed independent checks. Neither task showed consistent time savings. All four Redweft menu edits hit the same [two compiler errors](experiments/bakery/results.csv). The interface check below must cover both.
 - [x] **Define the supported interfaces.** The [compatibility policy](docs/versions.md#beta-compatibility) covers both packages, CLI version 1 and data upgrades. The [standalone guide check](tests/src/guide.blood) moves a route and checks the old path and exit code. With Blood 0.0.25, the [menu example](docs/cli.md#render-a-dropdown-from-a-form-field) and the snippet from `blood show redweft.FormControl.select` passed in development and release builds.
 - [ ] **Prove the local operating limits.** Document prerequisites, setup, readiness, shutdown and recovery. Verify the actual loopback binding, permitted and refused writes, persistence after restart and stdio permissions. Check that inspection works without a listener or database. Record the limits of each transport.
 - [ ] **Upgrade a locked application.** Start with an empty cache. Install `redweft` and `redweft.mcp`. Upgrade a standalone alpha.42 project to the candidate without editing application source. Check package identities and rebuild offline. Compare successful and failing CLI requests, HTTP behavior and MCP results. Verify rollback with the old lock and data backup.
@@ -20,9 +20,13 @@ Every item under **Before tagging** must pass. A missing result, a failing check
 - [ ] **Verify the tag before release.** Resolve both Git dependencies from the public tag with an empty cache. Check the commit and versions. Rebuild and run the independent application, starter and upgrade checks. Stop publication on any discrepancy.
 - [ ] **Verify the published files.** Fetch the release and starter archives again. Compare checksums and sources, run the downloaded starter, and open the versioned guides. Record any failure here and mark the affected release unusable until resolved.
 
+## Interface checks
+
+Run `blood run integration.guide.main --dev --frozen` for the route edit. The standalone guide passed against its alpha.41 pin. For the menu checks we used the alpha.42 workspace at `30bbd98` with [the updated help](redweft/src/select_control.blood) and [CLI guide](docs/cli.md). Their Git blob IDs start with `3f9f743e` and `0398c90f`. We compiled the snippets in the bakery package and checked the wire name, required flag and options. Neither public package changed any signature reported by `blood map --sig --all`.
+
 ## Standalone results
 
-A fresh Codex session built a rain gauge service outside the repository using the published alpha.42 package and guide text. It used two synthetic stations and an in-memory provider. This was a controlled trial, with no outside users. With a fresh cache, `blood test --frozen` passed its three tests. Two independent HTTP tests checked the returned totals, repeated readings, invalid input and the 512-byte boundary. After a move from `/gauges/hill` to `/meters/hill`, the ID stayed `rainfall.gauge`. The old path returned 404 and `match` exited 2 with `unknown_route`.
+A fresh Codex session built a rain gauge service outside the repository using the published alpha.42 package and guide text at `440bd12`. It used two synthetic stations and an in-memory provider. This was a controlled trial, with no outside users. With a fresh cache, `blood test --frozen` passed its three tests. Two independent HTTP tests checked the returned totals, repeated readings, invalid input and the 512-byte boundary. After a move from `/gauges/hill` to `/meters/hill`, the ID stayed `rainfall.gauge`. The old path returned 404 and `match` exited 2 with `unknown_route`.
 
 The service uses Blood to decode an integer rainfall measurement. Redweft reports the body and byte limit but cannot derive the field list. The application checks media type and size itself. These runs do not test `CheckedBodies`. The candidate run and publication of the standalone test project are still open.
 

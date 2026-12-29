@@ -48,6 +48,8 @@ For the full list in a release checkout, run `blood map redweft/src redweft-mcp/
 
 Within the beta series, a compatible change must let an existing supported application rebuild with the same source and keep its documented behavior. New methods and optional inputs are possible if existing callers keep working. A new required field, a new case that breaks an exhaustive match, a different default or a wider capability grant requires a migration. Hold such changes for a new series with a migration guide. Document any urgent correctness fix that changes behavior, the affected inputs and the recovery steps in the release notes.
 
+For a planned removal, mark the name as deprecated in its API documentation and the release notes. Name the replacement and show how to migrate. Keep the old name for the rest of the beta series. Publish at least one release with both forms before removing it in a new series. There is no fixed notice period in days.
+
 The [CLI output contract](cli.md#output-contract) has its own version. Keep the version 1 document, operation IDs, error codes, field meanings and exit statuses compatible. Consumers must ignore additional JSON fields. Human messages, help text and HTML spelling can change. A route move keeps its ID when the service, operation and mount scope stay the same. Applications control their own endpoints and grants.
 
 Keep the previous manifest, lock file and a backup of application data before an [upgrade](#upgrade-a-standalone-application). A library update does not change your schema. If the upgrade fails, stop the new clients, restore both files and rebuild. If a migration changed the schema, restore a compatible backup before starting the old clients. Verify the recovered data before accepting writes.
