@@ -1,6 +1,6 @@
 Package {
     name: "redweft.mcp"
-    version: "0.1.0-alpha.40"
+    version: "0.1.0-alpha.41"
     deps: [
         // A downloaded Redweft package also needs Env and Stdio for Cli.run.
         Dep { name: "redweft", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }

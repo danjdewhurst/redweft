@@ -672,7 +672,7 @@ Use the exact ID, including case. Choose either a name or `--operation ID` for `
 
 ### Check the board’s JSON link
 
-Build the [tracker](../README.md#quick-start) from this checkout. Run the check, then replay the second step to see the rows behind **View JSON**.
+Build the [tracker](../README.md#quick-start) from alpha.41 or later. Run the check, then replay the second step to see the rows behind **View JSON**.
 
 ```sh
 ./build/redweft verify --scenario closed-board
@@ -708,7 +708,7 @@ Use `scenarios --operation issues.list --json` to find the close, create and edi
 
 ## Preview a scenario
 
-Which editor page supplied the form in `stale-form`? Build the tracker from this checkout and ask for the plan.
+Which editor page supplied the form in `stale-form`? Build the [tracker](../README.md#quick-start) from alpha.41 or later and ask for the plan.
 
 ```sh
 ./build/redweft scenario edit-conflict --plan

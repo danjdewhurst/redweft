@@ -2,7 +2,7 @@
 
 Close issue 1, stop the server and send the same request to a new process. The second reply should say `"changed":false`. A GET should show both closed issues.
 
-Finish [Close an issue twice](retry.md) first. Restore the working retry and keep its `src/inbox.blood`. This optional exercise adds a provider and a separate executable. The handlers stay the same. The original `inbox` commands still run in memory.
+Use the starter from alpha.41 or later. Finish [Close an issue twice](retry.md) first. Restore the working retry and keep its `src/inbox.blood`. This optional exercise adds a provider and a separate executable. The handlers stay the same. The original `inbox` commands still run in memory.
 
 ## Add SQLite
 
