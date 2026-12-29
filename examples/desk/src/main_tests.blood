@@ -1,5 +1,9 @@
 namespace desk
 
+test "verify the mounted project by operation" {
+    checks().assert_verified(.Operation("projects.show"))
+}
+
 test "same leaf name reaches each child" {
     let root = Root.Http.Url {}
     let issues = Issues.Http.Url {}

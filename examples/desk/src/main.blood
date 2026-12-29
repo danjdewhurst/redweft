@@ -33,9 +33,25 @@ pub fn request(method: http.Method, target: str) -> http.Response {
     provide { RootLive, Root.Http.App } { http.call(method, target) }
 }
 
+priv fn project_label(reply: http.Response) -> bool {
+    let label = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    reply.content_type == "text/plain" && label == "project-7"
+}
+
+priv fn checks() -> redweft.Cli {
+    redweft.Cli {
+        api: api(), fixture: .Some(request),
+        examples: [redweft.Example {
+            name: "project-seven", operation: "projects.show",
+            target: Root.Http.Url {}.projects(Projects.Http.Url {}.show(7u64)),
+            fixture: request,
+            expectations: [redweft.Expectation { name: "project-label", check: project_label }],
+        }],
+    }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let cli = redweft.Cli { api: api(), fixture: .Some(request) }
-        cli.run_in_project()?
+        checks().run_in_project()?
     }
 }
