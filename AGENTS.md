@@ -36,6 +36,14 @@ Trace one request through all affected callers. Check the route, handler, test p
 
 Prefer Blood's existing HTTP, JSON and test facilities. Introduce a framework abstraction when the example demonstrates a repeated problem. Keep the example honest by using the same public entry points as an application would. Avoid a second parser for Blood source.
 
+## Blood-first dependencies
+
+Write framework and application logic in native Blood wherever practical. Prefer the standard library and official Blood packages. Isolate necessary OS, hardware and platform calls behind small interfaces. Keep independent test and comparison tools when they help verify behaviour. Keep build and test dependencies out of shipped runtimes.
+
+For each new non-Blood runtime dependency, name it in the PR. Explain where the Blood alternatives fall short, list the affected targets and describe how you test the interface.
+
+Review existing exceptions when you change the code that uses them. Keep OpenSSL for HTTPS publication while Blood's TLS implementation is unsuitable for that use. Avoid wholesale rewrites. Preserve safety, correctness, compatibility and performance.
+
 ## Working here
 
 Start with the smallest case that can disprove the change. For the first prototype use Blood 0.0.25. Check `blood --version` and consult `blood guide` for the installed release. Once a workspace exists, follow its toolchain pin and keep runnable setup instructions in the README.
