@@ -65,6 +65,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Test draft recovery](../examples/postcards/README.md#retry-a-draft) and [check the plain text reply after retrying the starter form](../starter/README.md#submit-the-rendered-form-offline) | alpha.38 |
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
 | [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 (development) |
+| [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 (development) |
 
 ## Upgrade a standalone application
 
@@ -121,7 +122,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `inspect ID --response` returns `missing_catalog` | Set [`Cli.response_catalog`](cli.md#inspect-a-json-response) and rebuild with alpha.29 or later. Use plain `inspect ID` to read the local declaration. |
 | A published operation shows `"schema":null` | Check the [supported response types](actions.md#describe-a-json-response) and pass the service’s JSON response bindings to the catalog. A null schema leaves the body unspecified. |
 | A mounted route has no input fields or response schema | With alpha.30 or later, put the child’s records on its [binding](cli.md#inspect-a-mounted-body). Use the service’s original IDs in those records and the scoped IDs in grants. Check the [notebook example](cli.md#try-the-notebook). |
-| A scenario reports `unresolved_target` or `unexpected_target` | Follow [the suggested command](cli.md#follow-a-command-error) to check the previous reply or the declared route. The failing step did not run. Earlier steps may have written to the fixture. |
+| A scenario reports `unresolved_target` or `unexpected_target` | Follow [the suggested command](cli.md#follow-a-command-error) to check the source reply or the declared route. The failing step did not run. Earlier steps may have written to the fixture. |
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
 | `routes --require-checks` returns `usage` | Use alpha.36 or later and rebuild. Run [`routes --unchecked`](cli.md#find-routes-without-checks) to list gaps. Pass one `--exclude ID` for each gap you intend to keep. |
 | `routes --require-checks` returns `invalid_exclusion` | Use each ID only once. Remove exclusions for deleted routes and routes that now have a registered check. Use the full ID from the parent for mounted routes. |
@@ -129,7 +130,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Blood cannot find `get_form` or `follow_link` on a scenario step | Use alpha.37 or later for [GET form steps](cli.md#submit-a-rendered-get-form) and [link steps](cli.md#follow-a-rendered-link). The [standalone readers](cli.md#read-the-controls-directly) have been available since alpha.34. |
 | Blood cannot find `redweft.StaticMounts` or `on_invalid` | Upgrade to alpha.36 or later. See [the mount example](cli.md#generate-a-mount-layer) and [the query error example](cli.md#choose-an-error-page). |
 | Blood cannot find `redweft.PostForm` or `redweft.see_other_target` | Upgrade to alpha.35 or later. Rebuild the CLI. Use [`post_form`](cli.md#submit-a-rendered-post-form) on the POST step and [`target_from`](cli.md#follow-a-303-redirect) on the next GET. |
-| A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the preceding step. Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
+| A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the source step. This is the preceding step unless you [set `from_step`](cli.md#use-an-earlier-response). Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
 | `inspect` shows a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
 | A grant for a query record returns `unsupported_input` | Use alpha.33 or later. Check that the public GET takes only that record. [Derive `QueryRecords`](actions.md#publish-a-query-record) on the service and rebuild. |
 | A typed query decoder fails at startup | Derive `QueryFields` on the handler’s filter. Check the member names, aliases, types and optional fields against the route. Rebuild the decoder after a change. |
