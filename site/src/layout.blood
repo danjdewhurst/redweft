@@ -143,9 +143,34 @@ priv fn contents(headings: Vec<Section>) -> html.Html {
     """
 }
 
-priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: Markdown) -> html.Html {
+priv fn guide_versions(tag: str, file: str, all: Vec<Edition>) -> html.Html {
     let links: Vec<html.Html> = []
-    for entry in entries {
+    for edition in all {
+        if !(edition.entries.any { entry => entry.file == file }) { continue }
+        let version = edition.release.tag_name
+        let href = route(version, file)
+        let latest = if version == all[0].release.tag_name { html"<small>Latest</small>" } else { html"" }
+        links.push(if version == tag {
+            html"<a href=\"$href\" aria-current=\"page\">$version$latest</a>"
+        } else { html"<a href=\"$href\">$version$latest</a>" })
+    }
+    let releases = html"<a href=\"/releases/\">All versions ↗</a>"
+    if links.len() < 2 {
+        return html"<div class=\"edition\"><strong>$tag</strong>$releases</div>"
+    }
+    html"""
+    <details class="versions" name="navigation">
+      <summary><span>Version <strong>$tag</strong></span></summary>
+      <nav aria-label="Versions of this guide">$links</nav>
+      $releases
+    </details>
+    """
+}
+
+priv fn guide(current: Edition, all: Vec<Edition>, file: str, body: Markdown) -> html.Html {
+    let tag = current.release.tag_name
+    let links: Vec<html.Html> = []
+    for entry in current.entries {
         let href = route(tag, entry.file)
         let title = entry.title
         links.push(if file == entry.file {
@@ -160,7 +185,7 @@ priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: Markdown) -> html.
     html"""
     <div class="guide">
     <aside>
-      <div class="edition"><strong>$tag</strong><a href="/releases/">All versions ↗</a></div>
+      ${guide_versions(tag, file, all)}
       <details class="browse" name="navigation"><summary>Browse guides</summary>$navigation</details>
       ${contents(body.headings)}
       $navigation
