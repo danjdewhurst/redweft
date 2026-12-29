@@ -40,7 +40,7 @@ Give each worker one directory, the matching task and the common instructions be
 
 ### Dropdown task
 
-Replace the free text pickup time on GET /review with one required single select. Keep the label, id, wire name, form action, hidden basket fields and submit button. Start with a disabled, selected "Choose a time" option with value "". Then show every pickup in pickup_times() order, with its time as the value. Use current availability, including zero. For example, label options "09:00 · 1 place left", "10:00 · Full" and "11:00 · 3 places left". Disable full times. Keep the existing 409 when all times are full. Preserve checkout validation and behavior. Add a regression test through the HTTP app.
+Replace the free text pickup time on GET /review with one required single select. Keep the label, id, wire name, form action, hidden basket fields and submit button. Start with a disabled, selected "Choose a time" option with value "". Then show every pickup in pickup_times() order, with its time as the value. Use current availability, including zero. Use exactly "TIME · Full" for zero, "TIME · 1 place left" for one and "TIME · N places left" for larger counts. Substitute the offered time for TIME and the count for N. Disable full times. Keep the existing 409 when all times are full. Preserve checkout validation and behavior. Add a regression test through the HTTP app.
 
 ### Retry task
 
