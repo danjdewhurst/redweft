@@ -56,9 +56,9 @@ Keep the previous manifest, lock file and a backup of application data before an
 
 ## Find a feature
 
-These are the first 0.1.0 alphas with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/releases) before changing a Git dependency. The current guides show the APIs in this checkout.
+These are the first 0.1.0 releases with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/releases) before changing a Git dependency. The current guides show the APIs in this checkout.
 
-| Feature | First alpha |
+| Feature | First release |
 | --- | --- |
 | [OpenAPI from granted actions](actions.md) | alpha.3 |
 | [Find a handler by method and URL](cli.md#find-a-handler-from-a-url) | alpha.4 |
@@ -110,8 +110,11 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Choose a dropdown value](cli.md#choose-an-offered-value) in a POST scenario | alpha.42 |
 | [Render a dropdown](cli.md#render-a-dropdown-from-a-form-field) with `FormControl.select` | alpha.42 |
 | [Choose a POST form](cli.md#choose-a-form-by-id) with `PostForm.form_id` or `PostForm.hidden` | alpha.42 |
+| [Describe integer fields in a form](cli.md#inspect-a-post-form) with `FormBodies` | beta.1 |
 
 ## Upgrade a standalone application
+
+**From alpha.42 to beta.1.** Check that `v0.1.0-beta.1` appears in the [release list](https://github.com/danjdewhurst/redweft/releases). Use that tag for both packages if you use MCP. The [standalone upgrade test](../tests/src/upgrade.blood) uses the alpha.42 tracker without editing its source. It checks a saved request, a new write and recovery from a backup.
 
 **Source change in alpha.18.** If you match every variant of `redweft.ArgumentKind`, add a `.Boolean` branch when you upgrade. Use a JSON Boolean in tool calls. The [argument map](actions.md#supported-shape) stores `"true"` or `"false"` after validation. An omitted optional query parameter has no entry.
 
@@ -226,4 +229,6 @@ The [starter in alpha.41](../starter/README.md#make-a-copy) and [installation gu
 
 The [starter in alpha.42](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.41. Upgrade to alpha.42 and rebuild to use the new [form controls](cli.md#render-a-dropdown-from-a-form-field). To run the [Saturday bakery](../examples/bakery/README.md), use the alpha.42 workspace checkout.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.42 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrading. The attached `redweft-starter.tar.gz` for beta.1 uses the beta tag. Check `source.commit` against the lock file to tell which package you built.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.1 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

@@ -8,6 +8,8 @@ This is a standalone Blood package. Its [manifest](package.blood) and [lock file
 
 ## Make a copy
 
+For beta.1, choose the attached starter to use the beta package. The starter in the beta.1 source tree pins alpha.42 for the upgrade exercise. Check `source.tag` after fetching the dependencies.
+
 If a [Redweft release](https://github.com/danjdewhurst/redweft/releases) lists `redweft-starter.tar.gz`, download it and `redweft-starter.tar.gz.sha256` from that release to an empty directory. Verify the download before unpacking it.
 
 ```sh

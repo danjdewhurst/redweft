@@ -6,11 +6,11 @@ Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A de
 
 <https://redweft.ddewhurst.com/> · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-> **Early development.** The quick start needs no account, model or running database. The local tracker and [Saturday bakery](examples/bakery/README.md) save changes in SQLite. The API is experimental.
+> **Local development only.** The [first beta](BETA.md) targets Linux x86-64 with Blood 0.0.25. See the [supported APIs](docs/versions.md#beta-compatibility) and [local operating limits](docs/local.md). Keep HTTP on loopback. The examples do not authenticate users.
 
 ## Quick start
 
-Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
+The quick start needs no account, model or running database. Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
 
 ```sh
 git clone https://github.com/danjdewhurst/redweft.git
@@ -57,7 +57,7 @@ The checks include [following **View JSON** from the closed board](docs/cli.md#c
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) and [check a retry in memory](starter/retry.md). The optional [SQLite exercise](starter/sqlite.md) repeats the request after a server restart.
+To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Check the [release list](https://github.com/danjdewhurst/redweft/releases) for available tags. The starter in the beta.1 source tree pins alpha.42 so you can [try the upgrade](docs/versions.md#upgrade-a-standalone-application). The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) and [check a retry in memory](starter/retry.md). The optional [SQLite exercise](starter/sqlite.md) repeats the request after a server restart.
 
 ## Issue tracker
 
