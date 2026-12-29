@@ -86,7 +86,7 @@ test "local query inspection describes a record without publishing it" {
     assert !item.stdout.contains("q=red")
     assert api.catalog([])?.actions.is_empty()
     let .Err(problem) = try api.catalog(["products.list"]) else { fail std.NotFound {} }
-    assert problem.code == "unsupported_input"
+    assert problem.code == "unsupported_input" && problem.message.contains("direct query parameters")
 }
 
 @derive(http.Api, Bindings)
@@ -164,6 +164,18 @@ test "query records distinguish required members from optional values and reject
     let invalid = Api { query_records: [records[0].clone(), repeated], ..api }
     let .Err(error) = try invalid.routes() else { fail std.NotFound {} }
     assert error.code == "invalid_query_record"
+}
+
+test "a query record cannot replace a scalar in inspection, key checks or published actions" {
+    for name in ["str", "bool", "u64", "i32"] {
+        let api = products_api()
+        api.contract.endpoints[0].params[0].type_name = name.clone()
+        api.query_records[0].record = name.clone()
+        let .Err(binding) = try api.routes() else { fail std.NotFound {} }
+        assert binding.code == "invalid_query_record"
+        assert (try api.query_checks(["products.list"])) is .Err
+        assert (try api.catalog(["products.list"])) is .Err
+    }
 }
 
 test "a query record cannot share a parameter name with a direct input in either order" {
