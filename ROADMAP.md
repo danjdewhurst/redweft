@@ -22,7 +22,7 @@ The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views
 
 The [HTTP tests](tests/src/tracker_main.blood) create temporary databases, submit the form, restart and check both views against the saved rows. They cover repeated submissions, competing edits, invalid input, denied writes and lost replies. The [storage tests](examples/tracker/src/sqlite_tests.blood) simulate power loss during an upgrade, a create, an edit and a close. Browser checks covered keyboard navigation and screens as narrow as 320 pixels.
 
-Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. A competing edit keeps the draft available for review.
+Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. The [competing edit check](docs/cli.md#check-a-competing-title-edit) opens the editor before a second writer saves a change. It submits the old form and checks both the draft and the final rows.
 
 ## 4. Measure the development workflow · eight comparisons complete
 

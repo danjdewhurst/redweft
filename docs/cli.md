@@ -710,23 +710,29 @@ The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood r
 
 ### Check a competing title edit
 
-Use the tracker from alpha.24 or later. Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits an older copy of the form with a different title.
+Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits a different title from the page they opened before the change.
+
+The alpha.39 development checkout [uses the original page](#use-an-earlier-response) to build the second editor’s request. In alpha.24 through alpha.38 the tracker constructs that request from fixture values. Those versions omit the `editor` step and its replay command.
 
 ```sh
 ./build/redweft verify --all --operation issues.rename
+./build/redweft scenario edit-conflict --step editor --json
 ./build/redweft scenario edit-conflict --step read --json
 ```
 
-The first command runs `edit-conflict` once. In this checkout it also [submits the rendered editor](#submit-a-rendered-post-form) in a fresh fixture. The form handler has no separate example. Select `issues.edit` to include the `edit-title` JSON example and [an edit that follows a create](#use-the-preceding-response).
+The first command runs `edit-conflict` and [edit-form](#submit-a-rendered-post-form) in separate fixtures. Select `issues.edit` to include the `edit-title` JSON example and [an edit that follows a create](#use-the-preceding-response).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
+| `editor` | 200 | The second editor opens issue 1. The status is checked here. The form is used below. |
 | `edit-json` | 200 | Issue 1 reports `changed: true`. |
 | `retry-form` | 303 | The same edit redirects to issue 1. |
 | `stale-form` | 409 | The second editor can copy the draft `Review shortcuts` from a read-only field. |
 | `read` | 200 | Issue 1 keeps `Fix tab order`. Both issues are otherwise unchanged. |
 
-A handler could return 409 and still overwrite the title. The final `saved-title` check catches that mistake. The second command replays the requests in a fresh store and shows the rows. To try the conflict in a browser, [edit in two tabs](tracker.md#edit-in-two-tabs).
+If `stale-form` returns 400, replay `editor` and check the hidden `expected-title` field in `result.body`. It should still say `Fix keyboard navigation`.
+
+A handler could return 409 and still overwrite the title. The final `saved-title` check catches that mistake. Replay `read` to see the rows in a fresh run. To try the conflict in a browser, [edit in two tabs](tracker.md#edit-in-two-tabs).
 
 ### Check the close form
 
@@ -973,7 +979,7 @@ When a create request assigns an ID, use that ID to edit the new record. Build t
 | `reopen` | The ID from the edit response opens the editor. The text field and hidden comparison field both contain `Add state filters`. |
 | `read` | The original issues are unchanged. The only new issue is open and has the saved title and the ID from both receipts. |
 
-Run `./build/redweft verify --all --operation issues.editor` to select every scenario that opens the form. In this checkout that includes `create-edit` and [edit-form](#submit-a-rendered-post-form). A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
+Run `./build/redweft verify --all --operation issues.editor` to select every scenario that opens the form. In this checkout that includes [edit-conflict](#check-a-competing-title-edit), `create-edit` and [edit-form](#submit-a-rendered-post-form). A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
 
 In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
@@ -1003,7 +1009,7 @@ An editor opens a form. A colleague saves a change before the editor submits it.
 
 In the alpha.39 development checkout, set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
 
-For example, in the [tracker](../examples/tracker/src/scenarios.blood), open the editor for issue 1 in a step named `editor`. After a competing edit, submit the form from that page.
+The [tracker’s `edit-conflict` scenario](../examples/tracker/src/scenarios.blood) opens issue 1 in a step named `editor`. Two requests later, `stale-form` submits the original form.
 
 ```blood
 redweft.ScenarioStep {
