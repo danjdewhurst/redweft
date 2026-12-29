@@ -887,7 +887,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
 | `missing_catalog`, `unpublished_action`, `invalid_json_response` during response inspection | `["inspect","ID","--json"]` for the requested operation |
 | `unknown_example` | `["examples","--json"]` |
-| `unknown_scenario`, `unknown_step` | `["scenarios","--json"]` |
+| `unknown_scenario`, `unknown_step`, `fixture_unavailable` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
 | `unresolved_target`, `unresolved_body` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |
 | `unexpected_target` | Inspect the intended operation with `["inspect","ID","--json"]`. |
