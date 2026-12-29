@@ -196,7 +196,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.json.Bad, NotFound, std.Malform
             defer std.r#test.TempDir.close(move dir)?
             let root = dir.join("greet")?
             integration.copy_tree("starter/src", "$root/src")?
-            for file in ["package.blood", "package.lock", "README.md", "inbox.md"] {
+            for file in ["package.blood", "package.lock", "README.md", "inbox.md", "retry.md"] {
                 let _ = std.sys.Fs.copy_file("starter/$file", "$root/$file")?
             }
             let p = integration.guide.Project { path: root.clone(), binary: "./build/greet" }

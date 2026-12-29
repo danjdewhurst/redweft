@@ -136,3 +136,5 @@ blood build greet.inbox.main --dev --frozen -o ./build/inbox
 ```
 
 The old path returns HTTP 404. The new one returns issue 2. The operation ID stays `issues.list` and `Issues.Http.Url` builds every example target from the edited declaration.
+
+Next, [close an issue twice](retry.md). Keep this file and the new `/tickets` path. You will check a retry and read both issues back in one fixture.
