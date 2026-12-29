@@ -12,6 +12,8 @@ pub struct Api {
     pub json_bodies: Vec<JsonBody> = [],
     /// Optional local field names from Service.form_bodies().
     pub form_bodies: Vec<FormBody> = [],
+    /// Optional local URL keys from the service's query_records().
+    pub query_records: Vec<QueryRecord> = [],
 }
 
 @derive(std.Json)
@@ -25,7 +27,7 @@ pub struct Input {
     @std.Json(omit_empty: true) pub parameter: Option<str> = .None,
     /// Explicit byte limit for the whole request body. None leaves the server default unknown.
     @std.Json(omit_empty: true) pub max_bytes: Option<u64> = .None,
-    /// Present only for a body described by JsonBodies or FormBodies.
+    /// Present only for a record described by JsonBodies, FormBodies or QueryRecords.
     @std.Json(omit_empty: true) pub fields: Vec<JsonField> = [],
 }
 
@@ -154,10 +156,10 @@ priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
         })
     }
     let table = RouteTable { router, operations: routes, rows: ids, owners, json_bodies: Map.new<u64, u64>() }
-    bind_records(api, mut table, .None, api.json_bodies, api.form_bodies)?
+    bind_records(api, mut table, .None, api.json_bodies, api.form_bodies, api.query_records)?
     for index in 0..api.mounts.len() {
         let mount = api.mounts[index]
-        bind_records(api, mut table, .Some(index), mount.json_bodies, mount.form_bodies)?
+        bind_records(api, mut table, .Some(index), mount.json_bodies, mount.form_bodies, mount.query_records)?
     }
     table
 }

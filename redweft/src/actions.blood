@@ -73,6 +73,12 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
     let names = Set.new<str>()
     let arguments: Vec<Argument> = []
     for value in op.inputs {
+        if value.location == "query" && !value.fields.is_empty() {
+            fail Diagnostic {
+                code: "unsupported_input",
+                message: "Use direct query parameters to publish ${op.id}. Query records are for local inspection.",
+            }
+        }
         if value.location == "form" {
             fail Diagnostic {
                 code: "unsupported_input",

@@ -366,10 +366,36 @@ priv fn fixture_writes_do_not_persist(root: str)
     check(root, "app", ["request", "GET", "/issues", "--json"], 0, "@tracker-new-ids-request-get-issues")?
 }
 
-priv fn form_derivation_rejects_unsupported_optional_fields(root: str)
+priv fn query_key_follows_the_renamed_record_member(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let path = "redweft/src/query_records_tests.blood"
+    integration.replace(root, path, r#"@http.Query(name: "q")"#, r#"@http.Query(name: "search")"#)?
+    let source = std.sys.Fs.read_text("$root/$path")?
+    source.push(r#"
+test "rebuilt query record uses the new URL key" {
+    let api = products_api()
+    let checks = api.query_checks(["products.count"])?
+    assert api.query_member_name("products.count", "filter", "term")? == "search"
+    let filter = ProductFilter { term: .Some("lamp"), available: .None }
+    let target = Products.Http.Url {}.count(filter)
+    assert target == "/count?search=lamp"
+    provide { ProductHandlers, Products.Http.App, CheckedQueries(checks) } {
+        assert http.call(.Get, target).body is .Text("lamp")
+        assert http.call(.Get, "/count?q=lamp").status == 400
+    }
+}
+"#)
+    std.sys.write_text("$root/$path", source)?
+    compiler(root, ["test", "--frozen", "-k", "rebuilt query record uses the new URL key"], 0,
+        ["picked=1 executed=1 passed=1"])?
+    restore(root, path)?
+}
+
+priv fn record_derivation_rejects_unsupported_fields(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError } {
-    std.sys.write_text("$root/redweft/src/body_refusals.blood", r#"namespace redweft
+    std.sys.write_text("$root/redweft/src/record_refusals.blood", r#"namespace redweft
 
 @derive(http.Query)
 priv struct NumericComment { pub title: str, pub comment: Option<u64>, }
@@ -389,9 +415,45 @@ priv service DefaultCommentApi {
     @http.form(input)
     fn submit(input: DefaultComment) -> str
 }
+
+// Each deriver stops at its first invalid field. Keep the cases in separate services.
+@derive(http.Query)
+priv struct RepeatedTerm { pub term: Vec<str>, }
+@derive(http.Query)
+priv struct DefaultTerm { pub term: str = "all", }
+@derive(http.Query)
+priv struct LastTerm { @http.Query(last_wins: true) pub term: Option<str>, }
+
+@derive(http.Api, QueryRecords)
+priv service RepeatedTermApi {
+    @http.get(path: "/search")
+    @http.query_struct(input)
+    fn search(input: RepeatedTerm) -> str
+}
+
+@derive(http.Api, QueryRecords)
+priv service DefaultTermApi {
+    @http.get(path: "/search")
+    @http.query_struct(input)
+    fn search(input: DefaultTerm) -> str
+}
+
+@derive(http.Api, QueryRecords)
+priv service LastTermApi {
+    @http.get(path: "/search")
+    @http.query_struct(input)
+    fn search(input: LastTerm) -> str
+}
 "#)?
-    compiler(root, ["--frozen", "check", "redweft/src/body_refusals.blood", "--all-errors", "--json"], 1, ["[expand] rejected derive_attr: comment: Use a public str, bool, Option<str> or Option<bool> field without a default. Only @http.Query(name: ...) is supported. (FormBodies_for_NumericCommentApi)", "[expand] rejected derive_attr: comment: Use a public str, bool, Option<str> or Option<bool> field without a default. Only @http.Query(name: ...) is supported. (FormBodies_for_DefaultCommentApi)"])?
-    std.sys.Fs.remove("$root/redweft/src/body_refusals.blood")?
+    let reason = "Use a public str, bool, Option<str> or Option<bool> field without a default. Only @http.Query(name: ...) is supported."
+    compiler(root, ["--frozen", "check", "redweft/src/record_refusals.blood", "--all-errors", "--json"], 1, [
+        "[expand] rejected derive_attr: comment: $reason (FormBodies_for_NumericCommentApi)",
+        "[expand] rejected derive_attr: comment: $reason (FormBodies_for_DefaultCommentApi)",
+        "[expand] rejected derive_attr: term: $reason (QueryRecords_for_RepeatedTermApi)",
+        "[expand] rejected derive_attr: term: $reason (QueryRecords_for_DefaultTermApi)",
+        "[expand] rejected derive_attr: term: $reason (QueryRecords_for_LastTermApi)",
+    ])?
+    std.sys.Fs.remove("$root/redweft/src/record_refusals.blood")?
 }
 
 priv fn inspect(root: str)
@@ -1227,7 +1289,8 @@ priv fn tracker(root: str)
     example_target_must_match_its_operation_after_a_rebuild(root)?
     example_uses_the_moved_route(root)?
     fixture_writes_do_not_persist(root)?
-    form_derivation_rejects_unsupported_optional_fields(root)?
+    record_derivation_rejects_unsupported_fields(root)?
+    query_key_follows_the_renamed_record_member(root)?
     inspect(root)?
     inspect_response(root)?
     inspection_reports_the_body_limit(root)?

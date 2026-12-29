@@ -1,5 +1,71 @@
 namespace redweft
 
+priv fn invalid_query_record(operation: str, parameter: str) -> Diagnostic {
+    Diagnostic {
+        code: "invalid_query_record",
+        message: "Check $parameter on $operation. Use distinct query keys and the same service for query_records() and Http.contract().",
+    }
+}
+
+priv fn bind_query(endpoint: http.EndpointContract, mut op: Operation, query: QueryRecord) fails { Diagnostic } {
+    let indices = [i for i in 0..endpoint.params.len() if endpoint.params[i].name == query.parameter]
+    if indices.len() != 1 { fail invalid_query_record(op.id, query.parameter) }
+    let index = indices[0]
+    let param = endpoint.params[index]
+    // A hand-built contract can mark a plain ParamValue as non-required.
+    let scalar = match param.type_name {
+        "str" | "bool" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" => true,
+        _ => false,
+    }
+    if param.location != .Query || direct_query(param) || scalar || param.wildcard || param.wire_name != param.name ||
+        query.parameter.is_empty() || query.record.is_empty() || param.type_name != query.record ||
+        !op.inputs[index].fields.is_empty() || !valid_record_fields(query.fields) {
+        fail invalid_query_record(op.id, query.parameter)
+    }
+    op.inputs[index].fields = query.fields.clone()
+    // Other record bindings may follow. Check again at preparation to require all of them.
+    if query_keys(endpoint, op, true) is .None { fail invalid_query_record(op.id, query.parameter) }
+}
+
+priv fn query_keys(endpoint: http.EndpointContract, op: Operation, allow_unbound: bool = false) -> Option<Set<str>> {
+    let names = Set.new<str>()
+    for i in 0..endpoint.params.len() {
+        let param = endpoint.params[i]
+        if param.location != .Query { continue }
+        if direct_query(param) {
+            if param.wire_name.is_empty() || !names.insert(param.wire_name.clone()) { return .None }
+        } else {
+            let record = op.inputs[i]
+            if record.fields.is_empty() && !allow_unbound { return .None }
+            for field in record.fields {
+                if !names.insert(field.name.clone()) { return .None }
+            }
+        }
+    }
+    .Some(names)
+}
+
+/// Find the URL key for a member of an explicitly described query record.
+pub fn Api.query_member_name(api: Api, id: str, parameter: str, member: str) -> str fails { Diagnostic } {
+    let op = find_operation(validated_routes(api)?, id) ?? fail missing_query_member(id, parameter, member)
+    op.query_member_name(parameter, member)?
+}
+
+priv fn missing_query_member(id: str, parameter: str, member: str) -> Diagnostic {
+    Diagnostic { code: "unknown_input", message: "Check the query member $parameter.$member on $id." }
+}
+
+/// Resolve a record member on this operation without looking up the route again.
+pub fn Operation.query_member_name(op: Operation, parameter: str, member: str) -> str fails { Diagnostic } {
+    for input in op.inputs {
+        if input.location != "query" || input.name != parameter { continue }
+        for field in input.fields {
+            if field.member == member { return field.name.clone() }
+        }
+    }
+    fail missing_query_member(op.id, parameter, member)
+}
+
 priv struct QueryRule {
     operation: str,
     methods: http.MethodSet,
@@ -27,15 +93,9 @@ pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { D
         let row = table.rows.get_cloned(id) ??
             fail Diagnostic { code: "unknown_operation", message: "Check the operation ID $id in query_checks." }
         let endpoint = api.contract.endpoints[row]
-        let names = Set.new<str>()
-        for param in endpoint.params {
-            if param.location != .Query { continue }
-            if !direct_query(param) || param.wire_name.is_empty() || !names.insert(param.wire_name.clone()) {
-                fail Diagnostic {
-                    code: "unsupported_input",
-                    message: "Use direct query parameters with distinct names on $id.",
-                }
-            }
+        let names = query_keys(endpoint, table.operations[row]) ?? fail Diagnostic {
+            code: "unsupported_input",
+            message: "Use distinct query keys on $id. Supply query_records() for record parameters.",
         }
         rules.push(QueryRule {
             operation: id.clone(),

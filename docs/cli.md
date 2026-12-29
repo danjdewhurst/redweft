@@ -844,16 +844,16 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 
 Each operation contains `id`, `method`, `path`, `summary`, `handler`, `inputs`, `status`, `response_type`, `errors` and `effects`. The success status and typed errors come from Blood. An explicit `http.Answered` response or a parser refusal can produce other statuses. The effects list is declared by the application. A null value means unknown. An empty array means no declared service dependencies.
 
-Inputs carry `name`, `location`, `type_name` and `required`. Use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
+Inputs carry `name`, `location`, `type_name` and `required`. For a direct query parameter, use `name` in HTTP requests. When Blood reports a different parameter name, local inspection also includes `parameter`. This optional field helps you find the argument in the handler. Published action schemas and field errors use the HTTP name.
 
 For `body`, `form` and `raw_body` inputs, `max_bytes` gives the smaller of the explicit limits on the route and its body plan. If only one sets a limit, that value applies. Zero allows only an empty body. If the field is absent, inspection has no explicit limit to report. A server or fixture can still impose one. See [request checks](request-checks.md) for enforcing a limit in memory.
 
-A [described JSON body](actions.md#describe-a-json-request-body) or [form](#inspect-a-post-form) also has a `fields` array. Each entry gives the wire key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
+A [described JSON body](actions.md#describe-a-json-request-body), [form](#inspect-a-post-form) or [query record](#share-a-filter-between-two-routes) also has a `fields` array. For a query record, the input names the parameter. Use the individual field names and required flags to build the URL. Each entry gives the wire key in `name`, its Blood identifier in `member`, the `type_name` and the `required` flag. A missing `fields` array means no details are available. The CLI never reads a request body during inspection.
 
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed. A request, example or replay can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
-| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `binary_response`, `invalid_json` |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `invalid_query_record`, `binary_response`, `invalid_json` |
 | 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | A scenario could not prepare its next target or body. | `unresolved_target`, `unexpected_target`, `unresolved_body` |
@@ -944,7 +944,59 @@ Add `@http.query_params(name: "display-name")` to `card` and rebuild. The input 
 api().invalid_field("greetings.card", "name", "Enter a name.")
 ```
 
-`query_name` looks up a direct query parameter, including an optional or repeated value. Blood 0.0.25 reports a query record as one input and omits its individual keys. Use direct parameters for these forms. A missing or ambiguous declaration, a record or a non-query input returns an `unknown_input` diagnostic. Handle that as a configuration error. Form rendering does not require a public action or grant.
+`query_name` looks up a direct query parameter, including an optional or repeated value. A missing or ambiguous declaration, a record or a non-query input returns `unknown_input`. Handle that as a configuration error. Form rendering does not require a public action or grant.
+
+### Share a filter between two routes
+
+Suppose a product page and a JSON endpoint accept the same search term and stock filter. Use one `@http.query_struct` parameter on each route. Derive `redweft.QueryRecords` on the service so local tools can see the URL keys. Packages through alpha.31 lack this derive.
+
+```blood
+@derive(http.Query)
+pub struct ProductFilter {
+    @http.Query(name: "q")
+    pub term: Option<str>,
+    pub available: Option<bool>,
+}
+
+@derive(http.Api, redweft.QueryRecords)
+pub service Products {
+    @http.get(path: "/products")
+    @http.query_struct(filter)
+    fn page(filter: ProductFilter) -> http.Response
+
+    @http.get(path: "/api/products")
+    @http.query_struct(filter)
+    fn list(filter: ProductFilter) -> Vec<str>
+}
+
+pub fn products() -> redweft.Api {
+    redweft.Api {
+        contract: Products.Http.contract(), handler: "greet.ProductHandlers",
+        query_records: Products.query_records(),
+    }
+}
+```
+
+In the page handler, get the key from the operation that receives the form. The second argument names the parameter. The third names the Blood member. This form sends `/products?q=lamp` when a reader types `lamp`.
+
+```blood
+let key = products().query_member_name("products.page", "filter", "term") ??
+    return http.Response.error_json(500, "unknown_input", "Check the product filter.")
+let search = html"""
+<form method="get" action="/products">
+  <label>Search <input name="$key"></label>
+  <button>Search</button>
+</form>
+"""
+```
+
+Change `name: "q"` to `name: "search"` and rebuild. The form, `Products.Http.Url` and `inspect products.list` now use `search`. To reject old links on both routes, pass `products.page` and `products.list` to [`query_checks`](#reject-stale-query-keys) and install the layer. If you already have an operation, use `op.query_member_name("filter", "term")`.
+
+Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without defaults. Only `@http.Query(name: ...)` can modify a field. Each key must be unique across the route, including direct parameters. For a mounted service, put `query_records` on its [child binding](#inspect-a-mounted-body).
+
+Derive the records and contract from the same service. Redweft checks the operation, parameter and short record name. A mismatch, an ambiguous parameter or overlapping keys in a described record returns `invalid_query_record`. Blood 0.0.25 omits member names and aliases from the HTTP contract. Redweft cannot detect an old alias in hand-written metadata.
+
+Member lookup returns `unknown_input` for an unknown parameter or member. These details are for local inspection and key checks. Publishing a query record in the action catalog still returns `unsupported_input`.
 
 ### Reject stale query keys
 
@@ -964,7 +1016,7 @@ test "the card rejects stale bookmarks" {
 }
 ```
 
-Prepare the checks once from the same service you serve. A stale ID fails with `unknown_operation`. A selected query record or ambiguous key fails with `unsupported_input`. Leave routes that accept arbitrary query keys out of the list.
+Prepare the checks once from the same service you serve. A stale ID fails with `unknown_operation`. A selected query record without `query_records` or an ambiguous direct key fails with `unsupported_input`. Leave routes that accept arbitrary query keys out of the list.
 
 The layer compares decoded keys with the current HTTP names, including aliases. It returns HTTP 400 with code `invalid_query` for unknown keys or a query it cannot decode. Blood still handles required values, types, repeated keys and `@http.last_wins`. A nonempty query on a selected route is parsed again during dispatch.
 
