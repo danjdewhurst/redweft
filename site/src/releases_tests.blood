@@ -203,3 +203,12 @@ test "GitHub release pages keep credentials on the configured origin" {
         assert release_list(std.bytes.of_str(std.json.encode(items)))?.len() == 2
     }
 }
+
+test "the bakery guide belongs only to tags that include the example" {
+    let bakery = "examples/bakery/README.md"
+    let earlier = pages(["README.md", "examples/lending/README.md", "docs/cli.md"])
+    assert !(earlier.any { page => page.file == bakery })
+    let current = pages(["README.md", bakery, "docs/cli.md"])
+    assert current.len() == 3 && current[1].title == "Saturday bakery"
+    assert route("v1", current[1].file) == "/docs/v1/examples/bakery/"
+}

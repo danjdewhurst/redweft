@@ -73,6 +73,8 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Check a 303 destination](cli.md#follow-a-303-redirect) including the fragment with `see_other_location` | This checkout |
 | [Name a declared JSON field](request-checks.md#name-a-field-in-a-json-error) in a 422 response with `json_problem_field` | This checkout |
 | [Choose a dropdown value](cli.md#choose-an-offered-value) in a POST scenario | This checkout |
+| [Render a dropdown](cli.md#render-a-dropdown-from-a-form-field) with `FormControl.select` | This checkout |
+| [Choose a POST form](cli.md#choose-a-form-by-id) with `PostForm.form_id` or `PostForm.hidden` | This checkout |
 
 ## Upgrade a standalone application
 
