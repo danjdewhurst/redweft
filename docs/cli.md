@@ -283,7 +283,7 @@ For an operation with several checks, try the tracker after the [quick start](..
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
@@ -637,6 +637,14 @@ The second command lists the examples without calling a fixture. The last comman
 | `closed-only` | `?state=closed` | HTTP 200 with only issue 2, closed |
 | `open-only` | `?state=open` | HTTP 200 with only issue 1, open |
 | `invalid-state` | `?state=pending` | HTTP 400 with an `invalid_field` problem for the state field |
+| `closed-many` | `?state=closed` | HTTP 200 with issues 83 and 14 in store order |
+| `open-many` | `?state=open` | HTTP 200 with issues 2 and 7 in store order |
+| `closed-empty` | `?state=closed` | HTTP 200 with `[]` when all issues are open |
+| `open-empty` | `?state=open` | HTTP 200 with `[]` when all issues are closed |
+
+The last four checks use [read-only fixtures](../examples/tracker/src/filter.blood) in the alpha.39 development checkout. The tracker in alpha.38 has the first three checks. A normal `request` still uses the original two issues.
+
+A filter that stops at the first match can pass `closed-only`. Run `./build/redweft verify closed-many --json` to check every field and the order. If only issue 83 comes back, verification exits 1. It reports `expected_ids: [83,14]` and `observed_ids: [83]`. Run `./build/redweft example closed-many --json` to see the response from the same [example fixture](#choose-a-fixture-for-one-example).
 
 If both filters return issue 2, the status and count still look correct. The `open-only` check exits 1 and [reports the wrong ID](#report-fixture-ids). Run `./build/redweft example open-only` to see the response. The tracker through alpha.29 has only the closed and invalid cases.
 
@@ -1061,7 +1069,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs nine examples and six scenarios. Use `verify editor-actions` to check that OpenAPI publishes all four editor operations at the declared methods and paths. Use `verify tab-icon` to check the SVG response. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker in this checkout runs thirteen examples and six scenarios. Use `verify editor-actions` to check that OpenAPI publishes all four editor operations at the declared methods and paths. Use `verify tab-icon` to check the SVG response. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -1174,7 +1182,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all nine examples and six scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all thirteen examples and six scenarios in this checkout. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
 
 The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 
