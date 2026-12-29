@@ -31,7 +31,7 @@ HTTP 200
 
 Try `/issues` to get both issues. Change the query to `?state=pending` to see which field failed validation. Add `--json` to any command to get one [versioned document](docs/cli.md).
 
-Run `./build/redweft verify --operation issues.list` to [check open, closed and invalid states](docs/cli.md#check-one-operation). If the closed filter returns both issues with HTTP 200, the command exits 1. It names the [failed expectation](docs/cli.md#name-the-check-that-failed), `only-closed-issues`, and [reports two items](docs/cli.md#report-a-count) without printing the issues. Use `verify closed-only` for that case or `verify open-only` to check that only issue 1 comes back.
+Run `./build/redweft verify --operation issues.list` to [check open, closed and invalid states](docs/cli.md#check-one-operation). Try `./build/redweft example closed-many`. It uses four sample issues and returns issues 83 and 14, in that order. If the filter stops after the first match, verification exits 1 and [reports the missing ID](docs/cli.md#report-fixture-ids) even though the request returned HTTP 200.
 
 To try a write, run `./build/redweft example close-first` twice. Each [example](docs/cli.md#run-a-named-example) starts with fresh issues, so both calls return `"changed":true`.
 
@@ -42,7 +42,7 @@ To test an edit, choose the path you want to check.
 - `./build/redweft verify --scenario create-edit` [follows a new issue’s ID](docs/cli.md#use-the-preceding-response) through a JSON edit, the HTML editor and the final list.
 - `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and [follows the redirect](docs/cli.md#follow-a-303-redirect) to check the board and both saved issues.
 
-Run `./build/redweft verify --all` to [check nine examples and six scenarios](docs/cli.md#run-all-checks). All eleven tracker routes have a check. When you add a route, use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find gaps or [`routes --require-checks`](docs/cli.md#require-a-check-for-each-route) to catch them in CI.
+Run `./build/redweft verify --all` to [check thirteen examples and six scenarios](docs/cli.md#run-all-checks). All eleven tracker routes have a check. When you add a route, use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find gaps or [`routes --require-checks`](docs/cli.md#require-a-check-for-each-route) to catch them in CI.
 
 You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 

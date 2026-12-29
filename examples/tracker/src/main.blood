@@ -51,17 +51,17 @@ priv fn only_open_issues(reply: http.Response) -> bool {
     redweft.check_json<Vec<Issue>>(reply) { rows => rows.all { issue => issue.state == "open" } }
 }
 
-priv fn issue_ids(reply: http.Response, expected: i64) -> Option<redweft.FixtureIds> {
+priv fn issue_ids(reply: http.Response, expected: Vec<i64>) -> Option<redweft.FixtureIds> {
     let rows = std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes()) ?? return .None
-    .Some(redweft.FixtureIds { expected: [expected], observed: rows.map { row => row.id } })
+    .Some(redweft.FixtureIds { expected: expected.clone(), observed: rows.map { row => row.id } })
 }
 
 priv fn closed_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
-    issue_ids(reply, 2)
+    issue_ids(reply, [2])
 }
 
 priv fn open_ids(reply: http.Response) -> Option<redweft.FixtureIds> {
-    issue_ids(reply, 1)
+    issue_ids(reply, [1])
 }
 
 priv fn issue_two_only(reply: http.Response) -> bool {
@@ -167,6 +167,12 @@ priv fn checks() -> redweft.Cli {
                 target: Issues.Http.Url {}.list(.Some("pending")),
                 expected_status: .Some(400), check: .Some(invalid_state),
             },
+            filter_example("closed-many", "closed", mixed_fixture, closed_sample(),
+                           { reply => issue_ids(reply, closed_sample().map { row => row.id }) }),
+            filter_example("open-many", "open", mixed_fixture, open_sample(),
+                           { reply => issue_ids(reply, open_sample().map { row => row.id }) }),
+            filter_example("closed-empty", "closed", open_fixture, [], { reply => issue_ids(reply, []) }),
+            filter_example("open-empty", "open", closed_fixture, [], { reply => issue_ids(reply, []) }),
             redweft.ScenarioStep {
                 name: "editor-actions", operation: "issues.openapi", target: Issues.Http.Url {}.openapi(),
                 expectations: [redweft.Expectation { name: "published-editor-routes", check: editor_actions }],

@@ -4,29 +4,8 @@ test "run registered checks for the issue list" {
     checks().assert_verified(.Operation("issues.list"))
 }
 
-// The sample issues and the application's examples stay unchanged.
-priv layer OtherIssues(rows: Vec<Issue>): Store {
-    fn list() -> Vec<Issue> { rows.clone() }
-
-    fn get(id: i64) -> Issue fails { StoreError } {
-        find_issue(rows, id) ?? fail .Missing
-    }
-
-    fn create(request_id: str, title: str) -> i64 fails { StoreError } {
-        fail StoreError.Unavailable
-    }
-
-    fn edit(id: i64, expected_title: str, title: str) -> bool fails { StoreError } {
-        fail StoreError.Unavailable
-    }
-
-    fn close(id: i64) -> bool fails { StoreError } { fail StoreError.Unavailable }
-}
-
 priv fn query(rows: Vec<Issue>, path: str) -> http.Response {
-    provide { OtherIssues(rows), FixtureIds, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
-        http.call(.Get, path)
-    }
+    request_with_issues(rows, .Get, path, "", "")
 }
 
 priv fn expect_rows(rows: Vec<Issue>, path: str, expected: Vec<Issue>) fails { std.json.Bad } {
@@ -36,11 +15,11 @@ priv fn expect_rows(rows: Vec<Issue>, path: str, expected: Vec<Issue>) fails { s
 }
 
 test "a filter selects exact records in store order" {
-    let first = Issue { id: 83, title: "Check the tab order", state: "closed" }
-    let second = Issue { id: 2, title: "Split the examples", state: "open" }
-    let third = Issue { id: 14, title: "More than one", state: "closed" }
-    let last = Issue { id: 7, title: "Read & write", state: "open" }
-    let rows: Vec<Issue> = [first.clone(), second.clone(), third.clone(), last.clone()]
+    let rows = mixed_issues()
+    let first = rows[0].clone()
+    let second = rows[1].clone()
+    let third = rows[2].clone()
+    let last = rows[3].clone()
     expect_rows(rows, "/issues", rows)?
     expect_rows(rows, "/issues?state=closed", [first.clone(), third.clone()])?
     expect_rows(rows, "/issues?state=open", [second.clone(), last.clone()])?
@@ -48,6 +27,16 @@ test "a filter selects exact records in store order" {
     expect_rows([second, last], "/issues?state=closed", [])?
     expect_rows([], "/issues?state=open", [])?
     expect_rows([], "/issues", [])?
+}
+
+test "filter examples use fresh reader fixtures and leave normal requests alone" {
+    let url = Issues.Http.Url {}
+    let path = url.list(.Some("closed"))
+    assert mixed_fixture(.Post, url.close("83"), "", "").status == 403
+    let reply = mixed_fixture(.Get, path, "", "")
+    assert std.json.decode_bytes<Vec<Issue>>(reply.body.as_bytes())? == closed_sample()
+    let normal = request(.Get, path)
+    assert std.json.decode_bytes<Vec<Issue>>(normal.body.as_bytes())? == [fixtures()[1].clone()]
 }
 
 test "closed-only expectations distinguish record identity from state" {
