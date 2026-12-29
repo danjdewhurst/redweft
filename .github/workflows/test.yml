@@ -21,7 +21,7 @@ jobs:
             jobs: 1
           - suite: tracker CLI
             target: cli-tracker
-            jobs: 1
+            jobs: 2
           - suite: example CLIs
             target: examples
             jobs: 2
