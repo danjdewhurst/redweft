@@ -17,6 +17,23 @@ test "submission follows the rendered on loan shelf through to its JSON" {
     assert list_at(link)? == [Product { name: "Camp lamp", available: false }]
 }
 
+test "the all items form omits stock and keeps a typed search through the HTML link" {
+    let start = Products.Http.Url {}.page(ProductFilter { term: .None, available: .None })
+    let form = request(.Get, start)
+    for term in ["lamp", "A + é & \"", ""] {
+        let target = submitted_search(form, term) ?? ""
+        let result = request(.Get, target)
+        let link = rendered_list(result) ?? ""
+        for url in [target, link.clone()] {
+            let fields = url.split("?")
+            assert fields.len() == 2
+            let filter = http.parse_query<ProductFilter>(fields[1])?
+            assert filter.term == .Some(term.clone()) && filter.available is .None
+        }
+        if term == "lamp" { assert both_lamps(request(.Get, link)) }
+    }
+}
+
 test "submission uses the decoded action and controls in order including repeated keys" {
     let page = shelf_fragment("""
     <form action="/new&amp;path" method="GET">

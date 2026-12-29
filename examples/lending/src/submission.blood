@@ -83,6 +83,7 @@ priv fn local_destination(target: str) -> bool {
 priv fn submitted_search(reply: http.Response, term: str) -> Option<str> {
     let tags = shelf_tags(reply) ?? return .None
     let target = ""
+    let separator = "?"
     let inside = false
     let search = false
     let button = false
@@ -116,7 +117,8 @@ priv fn submitted_search(reply: http.Response, term: str) -> Option<str> {
             }
             let key = attrs.get("name") ?? return .None
             if key.is_empty() { return .None }
-            target.push(if target.contains("?") { "&" } else { "?" })
+            target.push(separator)
+            separator = "&"
             std.url.encode_form(mut target, key)
             target.push("=")
             if (attrs.get("id") ?? "") == "term" {

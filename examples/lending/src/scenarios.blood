@@ -1,0 +1,39 @@
+namespace lending
+
+priv fn run_search(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    let rules = checks() ?? return plan.unavailable()
+    provide { ProductHandlers, Products.Http.App, redweft.CheckedQueries(rules) } {
+        plan.run()
+    }
+}
+
+priv fn search_lamp(reply: http.Response) -> Option<str> {
+    submitted_search(reply, "lamp")
+}
+
+priv fn camp_card(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let cards = page.split("<li>")
+    cards.len() == 2 && cards[1].contains("<h2>Camp lamp</h2>") &&
+        cards[1].contains(">On loan</span>") && page.contains("<span>1 item</span>")
+}
+
+priv fn search_on_loan() -> redweft.Scenario {
+    let start = ProductFilter { term: .None, available: .Some(false) }
+    redweft.Scenario {
+        name: "search-on-loan", fixture: run_search,
+        steps: [
+            redweft.ScenarioStep {
+                name: "shelf", operation: "products.page", target: Products.Http.Url {}.page(start),
+            },
+            redweft.ScenarioStep {
+                name: "search", operation: "products.page", target_from: .Some(search_lamp),
+                expectations: [redweft.Expectation { name: "one-camp-lamp-card", check: camp_card }],
+            },
+            redweft.ScenarioStep {
+                name: "json", operation: "products.list", target_from: .Some(rendered_list),
+                expectations: [redweft.Expectation { name: "camp-lamp-only", check: camp_only }],
+            },
+        ],
+    }
+}
