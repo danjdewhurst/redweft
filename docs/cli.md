@@ -690,7 +690,7 @@ The first command runs the `close-form` scenario once. From alpha.35, selecting 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
 | `open` | 200 | **Open** shows issue 1 and its close form. |
-| `close` | 303 | The form redirects to **Open**. |
+| `close` | 303 | The [close button](#submit-a-button-with-no-fields) submits the form for issue 1 and redirects to **Open**. |
 | `read-open` | 200 | The [redirect destination](#follow-a-303-redirect) says “No open issues” and has no issue rows. |
 | `read-closed` | 200 | **Closed** shows both issues with their original titles. |
 
@@ -828,6 +828,25 @@ Redweft finds the input by ID and replaces its value. It keeps the action query,
 Use the [same controls as the GET example](#read-the-controls-directly) with an explicit POST method and the default URL encoding. Return UTF-8 `text/html` with no parameters or with `charset=utf-8`. The response must include a page. HEAD responses and redirects do not supply one. Omit `target`, `target_from`, `headers`, `body` and `body_from`. Keep data synthetic. The scenario runs locally through `http.call`.
 
 A missing form or disabled input gives `unresolved_target`. A different operation gives `unexpected_target`. Empty required text or a line break gives `unresolved_body`. Each error stops the step before dispatch. Follow `error.next_args` to [replay the previous page](#replay-one-step) or inspect the route.
+
+### Submit a button with no fields
+
+The [issue board](../examples/tracker/src/board.blood) has a separate POST form for each open issue. The URL identifies the issue and the current filter. The button is the only control in that form.
+
+From alpha.38, the [close scenario](#check-the-close-form) selects the button by its HTML ID. Earlier trackers constructed the POST URL separately. Their checks could pass even if a disabled fieldset prevented the click.
+
+```blood
+redweft.ScenarioStep {
+    name: "close", operation: "issues.resolve",
+    submit_button: .Some("close-1"),
+}
+```
+
+Put the step immediately after a checked HTML page. Give the button a unique `id`, an explicit `type="submit"` and no name. The enclosing form needs `method="post"` and a local `action`. Other forms may appear on the page. Omit all other request fields on the step.
+
+Redweft reads the action and its query from the page. It sends an empty URL-encoded body. A missing or duplicate ID, a disabled control, an override such as `formaction` or an extra input in the selected form gives `unresolved_target`. Follow `error.next_args` to replay the page. The [markup limits](#read-the-controls-directly) apply to the whole page, including the restriction on fieldsets.
+
+A different operation gives `unexpected_target` before dispatch. Two buttons can call the same operation with different IDs, so [check the resulting rows](../examples/tracker/src/scenarios_tests.blood) as well as the redirect.
 
 ### Follow a 303 redirect
 
