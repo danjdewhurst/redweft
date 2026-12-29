@@ -1,16 +1,10 @@
 namespace tracker
 
 priv fn body_error(result: http.Response, body: redweft.RequestBody) -> http.Response {
-    // The decoder can include unknown keys or caller-supplied data. Only echo declared names.
-    if (try std.json.decode_bytes<http.JsonBodyProblem>(result.body.as_bytes())) is .Ok(problem) &&
-        problem.field is .Some(field) {
-        for key in body.fields {
-            if key.name == field {
-                return http.Response.json(422, redweft.Problem {
-                    code: "invalid_body", field: key.name.clone(), message: "Supply this field once as a string.",
-                })
-            }
-        }
+    if body.json_problem_field(result) is .Some(field) {
+        return http.Response.json(422, redweft.Problem {
+            code: "invalid_body", field, message: "Supply this field once as a string.",
+        })
     }
     http.Response.error_json(422, "invalid_body", "Supply the required fields once as strings.")
 }

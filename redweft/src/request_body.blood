@@ -98,6 +98,21 @@ pub fn RequestBody.check(body: RequestBody, req: http.Request) fails { BodyProbl
     if body.kind == .Form && !valid_form(body, req) { fail BodyProblem.InvalidForm }
 }
 
+/// Return a declared wire name from a 422 JSON body problem. A handler
+/// can return the same response shape as Blood's decoder.
+pub fn RequestBody.json_problem_field(body: RequestBody, reply: http.Response) -> Option<str> {
+    if body.kind != .Json || reply.status != 422 { return .None }
+    let media = std.text.ascii_lower_str(reply.content_type.split(";")[0].trim())
+    if media != http.PROBLEM_MEDIA_TYPE { return .None }
+    let problem = std.json.decode_bytes<http.JsonBodyProblem>(reply.body.as_bytes()) ?? return .None
+    if problem.problem.status != .Some(422) { return .None }
+    let name = problem.field ?? return .None
+    for field in body.fields {
+        if field.name == name { return .Some(field.name.clone()) }
+    }
+    .None
+}
+
 /// Prepare checks once with api.body_checks()? for the same service before
 /// installing this layer. Body check failures return only the HTTP status and reason phrase.
 /// This layer does not authorize callers or redact decoder or handler responses.

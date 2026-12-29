@@ -71,6 +71,40 @@ test "one media header is required and a JSON decoder owns the record" {
     assert checked_post(checks, "/submit", header, "ticket=x&title=A").status == 415
 }
 
+test "JSON problems name only fields declared on the selected body" {
+    let checks = submissions().body_checks()?
+    let json = checks.records.find({ body => body.kind == .Json }) ?? fail std.NotFound {}
+    let form = checks.records.find({ body => body.kind == .Form }) ?? fail std.NotFound {}
+    let media = "Content-Type: application/json"
+    let missing = checked_post(checks, "/api", media, r#"{"title":"Tea"}"#)
+    assert missing.status == 422
+    assert json.json_problem_field(missing) == .Some("request-id")
+    let bad_title = checked_post(checks, "/api", media, r#"{"request-id":"x","title":false}"#)
+    assert json.json_problem_field(bad_title) == .Some("title")
+    assert form.json_problem_field(bad_title).is_none()
+    for data in ["{", r#"{"request_id":"x"}"#, r#"{"ticket":"x"}"#, r#"{"unknown":"x"}"#] {
+        let invalid = checked_post(checks, "/api", media, data)
+        assert invalid.status == 422 && json.json_problem_field(invalid).is_none()
+    }
+}
+
+test "JSON problem field requires a matching problem response" {
+    let checks = submissions().body_checks()?
+    let json = checks.records.find({ body => body.kind == .Json }) ?? fail std.NotFound {}
+    let reply = checked_post(checks, "/api", "Content-Type: application/json", r#"{"title":"Tea"}"#)
+    reply.content_type = "Application/Problem+Json; charset=utf-8"
+    assert json.json_problem_field(reply) == .Some("request-id")
+    reply.status = 400
+    assert json.json_problem_field(reply).is_none()
+    reply.status = 422
+    reply.content_type = "text/plain"
+    assert json.json_problem_field(reply).is_none()
+    let problem = std.json.decode_bytes<http.JsonBodyProblem>(reply.body.as_bytes())?
+    problem.problem.status = .Some(400)
+    assert json.json_problem_field(http.Response.problem_json(422, problem)).is_none()
+    assert json.json_problem_field(http.Response.status_problem(422)).is_none()
+}
+
 test "both declared byte limits apply before media checks in memory" {
     let value = "ticket=x&title=A"
     let header = "Content-Type: application/x-www-form-urlencoded"
