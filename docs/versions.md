@@ -64,6 +64,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Filter two issues](../starter/inbox.md) and [retry a write](../starter/retry.md) in a standalone starter | alpha.37 |
 | [Test draft recovery](../examples/postcards/README.md#retry-a-draft) and [check the plain text reply after retrying the starter form](../starter/README.md#submit-the-rendered-form-offline) | alpha.38 |
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
+| [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 (development) |
 
 ## Upgrade a standalone application
 
@@ -112,7 +113,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
 | `scenario NAME --step STEP` returns `usage` or `unknown_step` and exits 2 | Check for alpha.19 or later. Run `scenarios --json` with the same executable and choose a step from the named scenario. |
 | `request` with `--body-stdin` returns `usage` and exits 2 | Rebuild with alpha.15 or later. Supply `json` or `form` after `--body-stdin`. |
-| A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture). The ordinary fixture only accepts a method and a target. |
+| A body request or request example returns `missing_fixture` and exits 1 | Register a [body fixture](cli.md#connect-a-body-fixture) for the CLI. In the alpha.39 development checkout, you can also [set `example_fixture`](cli.md#choose-a-fixture-for-one-example) on the named request example. The `request` command still needs `body_fixture` for stdin. |
 | `unexpected_response` has no `expectation` | Rebuild with alpha.16 or later. Only a failed named check sets this field. A single `check` callback still reports the example name. |
 | A failed named check has no `observed_count` | Use alpha.22 or later. Check that the failed expectation [supplies a counter](cli.md#report-a-count) and that it returned `.Some`. A missing count does not mean zero. |
 | A failed check shows a count but no IDs | With alpha.28 or later, supply [`fixture_ids`](cli.md#report-fixture-ids) in place of `observed_count`. Use only synthetic IDs that are safe to print. |

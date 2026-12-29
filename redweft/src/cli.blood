@@ -285,7 +285,7 @@ priv struct ExamplePlan {
     names: Set<str>,
     entries: Vec<ExampleInfo> = [],
     selected: Vec<CheckedExample> = [],
-    missing_fixture: bool = false,
+    missing_fixture: Option<str> = .None,
 }
 
 priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, position: u64, name: str, operation: str,
@@ -308,8 +308,8 @@ priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, posi
         let selected = if fixture is .Some { fixture } else { cli.body_fixture }
         if selected is .Some(send) {
             plan.selected.push(CheckedExample { call, fixture: .Request(send) })
-        } else {
-            plan.missing_fixture = true
+        } else if plan.missing_fixture is .None {
+            plan.missing_fixture = .Some(name.clone())
         }
     }
 }
@@ -344,8 +344,8 @@ priv fn example_plan(cli: Cli, table: RouteTable, command: ExampleCommand, selec
     let plan = try { checked_examples(cli, table, command, selection)? } catch {
         error => fail cli_error("invalid_example", error.message, error.next_args),
     }
-    if plan.missing_fixture {
-        fail cli_error("missing_fixture", "Provide Cli.body_fixture or set example_fixture on each selected request example.")
+    if plan.missing_fixture is .Some(name) {
+        fail cli_error("missing_fixture", "Provide Cli.body_fixture or set example_fixture on request example $name.")
     }
     plan
 }

@@ -359,9 +359,45 @@ let cli = redweft.Cli {
 
 `with_json` calls `std.json.encode`. `with_form` calls `http.format_query`. Each replaces the step’s headers and body with the matching Content-Type and encoded text. Encoding happens when the application builds the step, even for inspection. Use local sample values. To try malformed input, set `headers` and `body` directly.
 
-The CLI lists and verifies `examples` first, then `request_examples`. Names must be unique across both lists. Every selected request example uses `body_fixture`, even with empty headers and body. If it is missing, the command exits 1 with `missing_fixture` before any example runs. Listing and running an unrelated callback need no body fixture.
+The CLI lists and verifies `examples` first, then `request_examples`. Names must be unique across both lists. A request example uses `body_fixture` by default, even with empty headers and body.
 
-Reuse a step in [a scenario](#share-a-fixture-across-steps) to share state across requests. The scenario supplies its own fixture.
+### Choose a fixture for one example
+
+In the development checkout for alpha.39, use `example_fixture` to send the same request with different data or permissions. For example, an editor can close an issue. A reader should get HTTP 403.
+
+In [the tracker](../examples/tracker/src/main.blood), add this function above `checks`. It installs the reader’s providers and forwards the request to the application.
+
+```blood
+priv fn as_reader(method: http.Method, target: str, headers: str, body: str) -> http.Response {
+    provide { Memory, FixtureIds, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
+        http.call(method, target, headers, body)
+    }
+}
+```
+
+Add this entry after `close-first` in `request_examples`.
+
+```blood
+redweft.ScenarioStep {
+    name: "reader-close", operation: "issues.close",
+    target: Issues.Http.Url {}.close("1"), expected_status: .Some(403),
+    example_fixture: .Some(as_reader),
+},
+```
+
+Rebuild the tracker. Check both roles and replay the reader’s request.
+
+```sh
+blood build tracker.main --dev --frozen -o ./build/redweft
+./build/redweft verify --operation issues.close
+./build/redweft example reader-close --json
+```
+
+Expect HTTP 200 for `close-first` and HTTP 403 for `reader-close`. The override receives the method, target, headers and body for this example only. It also works with `with_json` and `with_form`. The `request` command still uses the CLI’s own callbacks. Request examples never read stdin.
+
+The CLI checks every selected request example before running any example. If both fixtures are missing, it exits 1 with `missing_fixture` and names the first example that needs one. Listing examples and running unrelated checks need no fixture for this example.
+
+Remove `example_fixture` before reusing the step in [a scenario](#share-a-fixture-across-steps). A scenario supplies one fixture for all its steps. A step with its own fixture gives `invalid_scenario` even when you list scenarios.
 
 ## Send JSON or a form from stdin
 
