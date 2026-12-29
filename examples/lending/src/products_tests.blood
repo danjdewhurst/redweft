@@ -59,3 +59,30 @@ test "catalog clients can discover only the JSON list" {
     assert spec.get("paths")?.get("/api/products")?.get("get")?.get("parameters")?.len() == 2
     assert (try products().catalog(["products.page"])) is .Err
 }
+
+test "a stale shelf link offers a fresh search and leaves API errors in JSON" {
+    let urls = Products.Http.Url {}
+    let blank = ProductFilter { term: .None, available: .None }
+    let home = urls.page(blank)
+    let key = products().query_member_name("products.page", "filter", "term")?
+    let stale = if key == "q" { "search" } else { "q" }
+    let stock = products().query_member_name("products.page", "filter", "available")?
+    let bad = "?$stale=old-value&$stock=false"
+    let reply = request(.Get, "$home$bad")
+    assert reply.status == 400 && reply.content_type.starts_with("text/html")
+    let page = std.text.from_utf8_slice(reply.body.as_bytes())?
+    assert !page.contains("old-value") && !page.contains("<li>")
+    let form = redweft.read_get_form(page, "term")?
+    assert form.input_type == "search" && form.key == key && form.value.is_empty()
+    let target = form.target("lamp")?
+    let lamps = ProductFilter { term: .Some("lamp"), available: .None }
+    assert target == urls.page(lamps)
+    let result = request(.Get, target)
+    let link = rendered_list(result) ?? ""
+    assert link == urls.list(lamps)
+    assert list_at(link)?.len() == 2
+    let api = request(.Get, "${urls.list(blank)}$bad")
+    let expected = http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+    assert api.status == 400 && api.content_type == expected.content_type
+    assert api.body.as_bytes() == expected.body.as_bytes()
+}

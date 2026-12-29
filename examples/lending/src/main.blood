@@ -38,7 +38,8 @@ pub fn products() -> redweft.Api {
 }
 
 pub fn checks() -> redweft.QueryChecks fails { redweft.Diagnostic } {
-    products().query_checks(["products.page", "products.list"])?
+    let rules = products().query_checks(["products.page", "products.list"])?
+    rules.on_invalid(search_error)
 }
 
 priv fn descriptions() -> redweft.CatalogOptions {

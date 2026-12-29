@@ -40,11 +40,20 @@ priv fn styles() -> html.Html {
       .empty {padding:10vh 0; text-align:center}
       .empty h2 {font-size:1.8rem}
       .empty a {display:inline-block; padding:10px; font-weight:bold}
+      .recovery {display:grid; grid-template-columns:1.2fr 1fr; align-items:center; gap:6%; margin:clamp(48px,11vh,120px) auto; max-width:1000px}
+      .recovery span {display:block; color:#a6381f; font-size:.8rem; letter-spacing:.1em; font-weight:bold; text-transform:uppercase; margin-bottom:12px}
+      .recovery p {max-width:38ch; color:#445e54; margin:20px 0 24px; font-size:1.1rem}
+      .recovery a {display:inline-block; margin-top:12px; padding:10px 0; font-weight:600}
+      .recovery svg {display:block; width:100%; border-radius:14px}
       @media(max-width:960px) {
         .intro {align-items:start; flex-direction:column; margin-top:32px; gap:20px}
         form {width:100%}
         .collection {grid-template-columns:repeat(2,minmax(0,1fr))}
         li>svg {height:clamp(155px,24vw,210px)}
+      }
+      @media(max-width:760px) {
+        .recovery {grid-template-columns:100%; max-width:460px; gap:24px; margin:36px auto}
+        .recovery p {font-size:1rem; margin:14px 0 20px}
       }
       @media(max-width:640px) {
         .collection {grid-template-columns:1fr}
