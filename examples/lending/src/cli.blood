@@ -58,15 +58,10 @@ priv fn app() -> redweft.Cli {
 test "lending examples check responses for every route" {
     let cli = app()
     assert cli.execute(["examples"]).stdout == "lamps  products.list\non-loan  products.list\nshelf  products.page\nicon  products.icon\n"
-    let report = cli.execute(["verify", "--all", "--json"])
-    assert report.exit == 0 && report.stderr.is_empty()
-    let examples = std.json.Value.parse(report.stdout)?.get("result")?.get("examples")?
-    assert examples.len() == 4
-    for i in 0..examples.len() {
-        assert examples.at(i)?.get("response_checked")?.as_bool() == .Some(true)
-    }
-    let unchecked = cli.execute(["routes", "--unchecked"])
-    assert unchecked.exit == 0 && unchecked.stdout.is_empty() && unchecked.stderr.is_empty()
+    cli.require_checks()?
+    let report = cli.verify()?
+    assert report.examples.len() == 4
+    for example in report.examples { assert example.response_checked }
 }
 
 test "lending examples reject missing and extra products" {

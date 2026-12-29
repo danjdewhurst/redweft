@@ -1063,6 +1063,14 @@ priv fn routes_unchecked_excludes_examples_and_whole_scenario_registrations(root
     check(root, "app", ["scenarios", "--json"], 0, "@tracker-scenarios")?
     check(root, "app", ["routes", "--unchecked", "--json"], 0, "@tracker-routes-unchecked")?
     check(root, "app", ["routes", "--unchecked"], 0, "@tracker-routes-unchecked-2")?
+    let gap = checked_output(root, "app", ["routes", "--require-checks", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unchecked_operation","message":"Register an example or scenario step for issues.openapi. Use `routes --unchecked` to list all gaps.","next_args":["routes","--unchecked","--json"],"operation":"issues.openapi"}}"#)?
+    check(root, "app", returned_args(gap, "next_args")?, 0, "@tracker-routes-unchecked")?
+    check(root, "app", ["routes", "--require-checks", "--exclude", "issues.openapi", "--exclude", "issues.icon", "--json"], 0,
+        r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["routes", "--require-checks", "--exclude", "issues.editor"], 1,
+        "invalid_exclusion  Remove the exclusion for issues.editor. It already has a check.\n")?
+    check(root, "app", ["routes", "--require-checks", "--exclude", "--json"], 2, "@tracker-verify-close-first-create-issue")?
 }
 
 priv fn scenarios_share_state_only_within_a_run(root: str)
