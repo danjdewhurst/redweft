@@ -146,7 +146,7 @@ An absent grant or a call for another operation returns `unknown_operation`. An 
 
 Try the [equipment library](../examples/lending/README.md) to compare a filter in a browser, a local JSON request and an MCP session. The sample includes the client messages.
 
-Use the [shared product filter](cli.md#share-a-filter-between-two-routes) with a checkout newer than alpha.32.
+Use the [shared product filter](cli.md#share-a-filter-between-two-routes) with Redweft alpha.33 or later.
 Add `public: true` to the GET for `/api/products`. Keep the HTML page private
 to discovery. Grant only `products.list`.
 
