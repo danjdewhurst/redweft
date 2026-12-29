@@ -61,6 +61,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms with `verify --scenario card-form`](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
 | [Require a check for each route](cli.md#require-a-check-for-each-route), [choose an error page](cli.md#choose-an-error-page), [generate a mount layer](cli.md#generate-a-mount-layer) and [return to the same equipment results](../examples/lending/README.md#return-to-the-same-results) | alpha.36 |
 | [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form), [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) and [report a missing route check in a test](cli.md#show-a-missing-check-in-a-blood-test) | alpha.37 |
+| [Filter two issues](../starter/inbox.md) and [retry a write](../starter/retry.md) in a standalone starter | alpha.37 |
 
 ## Upgrade a standalone application
 
@@ -121,6 +122,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Blood cannot find `redweft.StaticSite`, `target_from` or `same_key` | Check the package in the application directory. Upgrade to alpha.31 or later, then rebuild. |
 | `routes --require-checks` returns `usage` | Use alpha.36 or later and rebuild. Run [`routes --unchecked`](cli.md#find-routes-without-checks) to list gaps. Pass one `--exclude ID` for each gap you intend to keep. |
 | `routes --require-checks` returns `invalid_exclusion` | Use each ID only once. Remove exclusions for deleted routes and routes that now have a registered check. Use the full ID from the parent for mounted routes. |
+| Blood cannot find `get_form` or `follow_link` on a scenario step | Use alpha.37 or later for [GET form steps](cli.md#submit-a-rendered-get-form) and [link steps](cli.md#follow-a-rendered-link). The [standalone readers](cli.md#read-the-controls-directly) have been available since alpha.34. |
 | Blood cannot find `redweft.StaticMounts` or `on_invalid` | Upgrade to alpha.36 or later. See [the mount example](cli.md#generate-a-mount-layer) and [the query error example](cli.md#choose-an-error-page). |
 | Blood cannot find `redweft.PostForm` or `redweft.see_other_target` | Upgrade to alpha.35 or later. Rebuild the CLI. Use [`post_form`](cli.md#submit-a-rendered-post-form) on the POST step and [`target_from`](cli.md#follow-a-303-redirect) on the next GET. |
 | A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the preceding step. Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
@@ -160,4 +162,6 @@ The [starter in alpha.35](../starter/README.md#submit-the-rendered-form-offline)
 
 The [starter](../starter/README.md#run-the-app) and [installation guide](start.md) in alpha.36 pin Redweft to alpha.35. Upgrade the package to alpha.36 and rebuild to use `routes --require-checks`, `on_invalid` or `StaticMounts` in these applications.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.36 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.37](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.36. Both [inbox lessons](../starter/inbox.md) work with that lock. To use `get_form`, `follow_link` or `assert_route_checks`, upgrade to alpha.37 and rebuild.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.37 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
