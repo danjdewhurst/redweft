@@ -221,7 +221,7 @@ Try an operation with checks after the [quick start](../README.md#quick-start).
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the four scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+With alpha.24 or later, `locate` also lists the registered checks. The tracker lists `closed-only`, `open-only` and `invalid-state` for the filter, followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
 In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
 
@@ -603,7 +603,7 @@ Use the tracker from alpha.24 or later. Two editors start with the same title. T
 ./build/redweft scenario edit-conflict --step read --json
 ```
 
-The first command runs the whole `edit-conflict` scenario once. The form handler has no separate example. Select `issues.edit` to include the `edit-title` JSON example and [an edit that follows a create](#use-the-preceding-response).
+The first command runs `edit-conflict` once. In this checkout it also [submits the rendered editor](#submit-a-rendered-post-form) in a fresh fixture. The form handler has no separate example. Select `issues.edit` to include the `edit-title` JSON example and [an edit that follows a create](#use-the-preceding-response).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
@@ -703,7 +703,16 @@ The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_
 
 ### Submit a rendered POST form
 
-A hand-written request can pass even when the save button sends the wrong field. On the development branch, use `post_form` to submit the form from the preceding checked HTML response. For example, put this step after opening the [tracker editor](../examples/tracker/src/editor.blood).
+A hand-written request can pass even when the save button sends the wrong field. After the [quick start](../README.md#quick-start), try the [edit-form scenario](../examples/tracker/src/scenarios.blood) from this checkout.
+
+```sh
+./build/redweft verify --scenario edit-form
+./build/redweft scenario edit-form --step read --json
+```
+
+The first command opens the [editor](../examples/tracker/src/editor.blood) for issue 1 under **Open**. It submits the form, checks the HTTP 303 redirect back to that issue under the same filter and compares both rows. The second command shows the rows. Only the first title changes to `Review A & B + café`.
+
+To use this in your own scenario, set `post_form` on the step immediately after the checked HTML response.
 
 ```blood
 redweft.ScenarioStep {
@@ -714,7 +723,7 @@ redweft.ScenarioStep {
 }
 ```
 
-Redweft finds the input by ID and replaces its value. It keeps the action query, reads the field names from the page and sends the hidden values in document order. The tracker uses one hidden value to check that the original title still matches. Check the redirect and read back the saved rows in the same fixture.
+Redweft finds the input by ID and replaces its value. It keeps the action query, reads the field names from the page and sends the hidden values in document order. The tracker uses one hidden value to check that the original title still matches. The [CLI test](../tests/src/cli/tracker.blood) moves the read and write routes to different paths and renames both fields without editing the scenario.
 
 Use the [same controls as the GET example](#submit-a-rendered-get-form) with an explicit POST method and the default URL encoding. Return UTF-8 `text/html` with no parameters or with `charset=utf-8`. The response must include a page. HEAD responses and redirects do not supply one. Omit `target`, `target_from`, `headers`, `body` and `body_from`. Keep data synthetic. The scenario runs locally through `http.call`.
 
@@ -737,7 +746,7 @@ When a create request assigns an ID, use that ID to edit the new record. Build t
 | `reopen` | The ID from the edit response opens the editor. The text field and hidden comparison field both contain `Add state filters`. |
 | `read` | The original issues are unchanged. The only new issue is open and has the saved title and the ID from both receipts. |
 
-Run `./build/redweft verify --all --operation issues.editor` to select the same four steps by the route that opens the form. A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
+Run `./build/redweft verify --all --operation issues.editor` to select every scenario that opens the form. In this checkout that includes `create-edit` and [edit-form](#submit-a-rendered-post-form). A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
 
 In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
@@ -833,7 +842,7 @@ Use alpha.19 or later to run every example and scenario in one command. In CI, b
 ./build/redweft verify --all --json
 ```
 
-The tracker runs seven examples and five scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
+The tracker runs seven examples and six scenarios. A duplicate write can pass every example and still fail the final read in `create-retry`. The command exits 1 and names the failed step. It prints one error without earlier results. Run `./build/redweft verify --scenario create-retry` to repeat just that sequence.
 
 Redweft checks every declaration before starting a fixture. It runs examples first, then scenarios, each in declaration order. Each scenario gets its own fixture. Only steps in the same scenario share that fixture. The first mismatch stops the run.
 
@@ -885,7 +894,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 ./build/redweft verify --all --handler tracker.Handlers --json
 ```
 
-All tracker operations use this layer. The result contains all seven examples and five scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
+All tracker operations use this layer. The result contains all seven examples and six scenarios. In the [desk test](../examples/desk/src/bindings_tests.blood), two mounts use `desk.Now`. Checking that layer selects both `current.list` and `mirror.list`. The shared scenario runs once, including its setup and final read through a different layer.
 
 The selector uses the declared symbol on each route. It cannot infer which methods call a helper you edited. Use `--handler SYMBOL` or `--operation ID` with `--all` in either order. A layer with routes but no checks gives `no_checks` and exit 1. If no route names that layer, the result is `unknown_handler` and exit 2. Run `routes --json` to find the current symbols.
 
