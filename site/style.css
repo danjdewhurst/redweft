@@ -236,7 +236,7 @@ aside details nav {
   line-height: 1.45;
 }
 .versions nav {
-  max-height: min(42vh, 270px);
+  max-height: min(42vh, 252px);
   overflow: auto;
 }
 .versions nav a {
