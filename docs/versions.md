@@ -58,7 +58,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Build a JSON or form body from the previous reply](cli.md#build-the-next-request-body), [share a query filter across routes](cli.md#share-a-filter-between-two-routes) and [save a greeting card](../starter/README.md#export-a-card) | alpha.32 |
 | [Publish a query record and decode it in MCP](actions.md#publish-a-query-record), [try the equipment library](../examples/lending/README.md) and [download the starter](../starter/README.md#make-a-copy) | alpha.33 |
 | [Submit a rendered GET form](cli.md#submit-a-rendered-get-form), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
-| [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
+| [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms with `verify --scenario card-form`](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
 
 ## Upgrade a standalone application
 
