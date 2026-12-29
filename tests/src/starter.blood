@@ -4,9 +4,10 @@ priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, st
     fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
     assert p.run(["./build/check-card"])? == "greetings.card passed. Submitted the original form and the recovery form.\n"
     let steps: Vec<str> = []
-    for name in ["open", "submit", "recover", "retry"] {
+    for name in ["open", "submit", "recover", "retry", "plain"] {
+        let operation = if name == "plain" { "greetings.hello" } else { "greetings.card" }
         let status: u16 = if name == "recover" { 400 } else { 200 }
-        steps.push("{\"name\":\"$name\",\"operation\":\"greetings.card\",\"status\":$status,\"response_checked\":true}")
+        steps.push("{\"name\":\"$name\",\"operation\":\"$operation\",\"status\":$status,\"response_checked\":true}")
     }
     let forms = "[{\"name\":\"card-form\",\"steps\":[${std.text.join(steps, ",")}]}]"
     let examples: Vec<str> = []
@@ -20,7 +21,7 @@ priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, st
         assert p.cli(["verify", name.clone()])?.encode() == "[$check]"
         assert p.cli(["examples", "--operation", operation.clone()])?.encode() == "[{$item}]"
         assert p.cli(["verify", "--operation", operation.clone()])?.encode() == "[$check]"
-        let scenarios = if name == "card" { forms } else { "[]" }
+        let scenarios = if name == "card" || name == "hello" { forms } else { "[]" }
         assert p.cli(["verify", "--all", "--operation", operation.clone()])?.encode() == "{\"examples\":[$check],\"scenarios\":$scenarios}"
     }
     let all = "[${std.text.join(checks, ",")}]"
@@ -91,7 +92,7 @@ priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str
     assert ((input.get("parameter") ?? input.get("name")?).as_str() ?? "") == "name"
     let target = "$path?name=Ada%20%26%20Lin"
     let location = p.cli(["locate", "GET", target.clone()])?
-    p.location(location, route)?
+    p.location(location, route, ["card-form"])?
     assert p.cli(["locate", "--operation", "greetings.hello"])? == location
     check_examples(p)?
     let html = p.cli(["example", "card"])?.get("body")?.as_str() ?? ""
@@ -102,7 +103,8 @@ priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str
     let stale = if key == "name" { "/?display-name=Ada" } else { "/?name=Ada" }
     let mixed = "$card&old-key=LostValue"
     let extra = "$target&extra=ok"
-    let cases: Vec<(str, u64)> = [(card.clone(), 200), (target.clone(), 200), (path.clone(), 400), (missing.clone(), 404),
+    let accent = "$path?name=Zo%C3%AB%20%2B%20%E6%9D%8E"
+    let cases: Vec<(str, u64)> = [(accent.clone(), 200), (card.clone(), 200), (target.clone(), 200), (path.clone(), 400), (missing.clone(), 404),
         (message.clone(), 200), ("/message", 400), (stale.clone(), 400), (mixed.clone(), 400), (extra.clone(), 200)]
     // Close the server before assertions, which can terminate the driver.
     let replies = fetch(p.path, cases)?
@@ -111,11 +113,15 @@ priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str
         assert fixture.get("status")?.as_u64() == .Some(status)
         if url == card { assert body.contains("href=\"$target\"") && body.contains("Ada &amp; Lin!") }
         if url == stale || url == mixed {
-            assert media == "text/html" && body.contains("This card link is invalid.")
+            assert media.split(";")[0] == "text/html" && body.contains("This card link is invalid.")
             for value in ["Plain text", "LostValue", "old-key", "world!", "Ada!", "Ada &amp; Lin"] { assert !body.contains(value) }
         }
         if url == target || url == extra { assert body == "Hello, Ada & Lin!" }
-        if url == message { assert media == "application/json" && std.json.Value.parse(body)?.encode() == greeting }
+        if url == accent {
+            assert media == "text/plain; charset=utf-8" && body == "Hello, Zoë + 李!"
+            assert fixture.get("content_type")?.as_str() == .Some(media.clone())
+        }
+        if url == message { assert media.split(";")[0] == "application/json" && std.json.Value.parse(body)?.encode() == greeting }
         if url == path || url == "/message" || url == message { assert fixture.get("body")? == std.json.Value.parse(body)? }
         else { assert fixture.get("body")?.as_str() == .Some(body.clone()) }
     }
@@ -127,8 +133,8 @@ priv fn fetch(root: str, cases: Vec<(str, u64)>) -> Vec<(str, u64, str, str)>
     defer integration.server.stop(move s)?
     let replies: Vec<(str, u64, str, str)> = []
     for (url, status) in cases {
-        let (body, media) = integration.server.get_reply(s, url, status)?
-        replies.push((url.clone(), status, body, media))
+        let reply = integration.server.request(s, "GET", url, status)?
+        replies.push((url.clone(), status, reply.body.clone(), reply.header("Content-Type")))
     }
     replies
 }
@@ -166,6 +172,20 @@ priv fn edits(p: integration.guide.Project, service: str) needs { std.sys.Proces
     assert recovery_test.stdout.is_empty() && recovery_test.stderr.contains("unexpected_response  $reason")
 
     let link = r#"href="${url.hello(display)}""#
+    // The example name has no plus sign. Only following the link from the retry can expose this edit.
+    let typo = template.replace("url.hello(display)", r#"url.hello(display.replace("+", "-"))"#)
+    std.sys.write_text(page, typo)?
+    p.build("greet.main")?
+    let _ = p.cli(["verify"])?
+    let location = p.cli(["locate", "--operation", "greetings.hello"])?
+    let verify = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
+    let wrong = p.cli(verify, 1)?
+    assert wrong.get("code")?.as_str() == .Some("unexpected_response")
+    assert wrong.get("scenario")?.as_str() == .Some("card-form") && wrong.get("name")?.as_str() == .Some("plain")
+    assert wrong.get("expectation")?.as_str() == .Some("plain-greeting") && wrong.get("status")?.as_u64() == .Some(200)
+    let show = std.json.decode<Vec<str>>(wrong.get("replay_args")?.encode())?
+    assert p.cli(show)?.get("body")?.as_str() == .Some("Hello, Ada - é & \"Lin\"!")
+
     let broken = template.replace(link, "data-$link")
     std.sys.write_text(page, broken.replace(field, "data-$field"))?
     std.sys.write_text(service, source.replace("HELLO: str = \"Hello,\"", "HELLO: str = \"Welcome,\""))?

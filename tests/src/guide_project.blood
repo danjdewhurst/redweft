@@ -63,14 +63,22 @@ pub fn Project.info(p: Project, package_name: str) -> std.json.Value
     std.json.Value.parse(p.run(["blood", "pkg", "info", package_name.clone(), "--frozen", "--json"])?)?
 }
 
-pub fn Project.location(p: Project, location: std.json.Value, route: std.json.Value) needs { std.sys.Process, std.sys.Env }
+pub fn Project.location(p: Project, location: std.json.Value, route: std.json.Value, scenarios: Vec<str> = [])
+    needs { std.sys.Process, std.sys.Env }
     fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
     assert location.len() == 4 && location.get("operation")? == route
     assert location.get("file")?.as_str() == .Some("src/main.blood")
-    assert location.get("checks")?.encode() == r#"{"examples":["hello"],"scenarios":[]}"#
+    let checks = location.get("checks")?
+    assert checks.len() == 2 && checks.get("examples")?.encode() == r#"["hello"]"#
+    assert std.json.decode<Vec<str>>(checks.get("scenarios")?.encode())? == scenarios
     let args = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
     assert args == ["verify", "--all", "--operation", "greetings.hello", "--json"]
-    assert p.cli(args)?.encode() == r#"{"examples":[{"name":"hello","operation":"greetings.hello","status":200,"response_checked":true}],"scenarios":[]}"#
+    let verified = p.cli(args)?
+    assert verified.len() == 2
+    assert verified.get("examples")?.encode() == r#"[{"name":"hello","operation":"greetings.hello","status":200,"response_checked":true}]"#
+    let reports: Vec<str> = []
+    for name in scenarios { reports.push(p.cli(["verify", "--scenario", name.clone()])?.encode()) }
+    assert verified.get("scenarios")?.encode() == "[${std.text.join(reports, ",")}]"
 }
 
 pub fn Project.mismatch(p: Project, name: str, evidence: str, expectation: str = "", first: bool = true) -> std.json.Value

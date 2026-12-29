@@ -95,13 +95,13 @@ blood show greet.Handlers
 
 The first list shows four routes. `routes --unchecked` shows only `greetings.icon`. It has no registered example or scenario step. The command lists the gaps without running the examples.
 
-The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from the project root to find the layer in [src/main.blood](src/main.blood). Add `--json` to see the `hello` example in `result.checks.examples` and an empty `result.checks.scenarios` list. After an edit, rebuild and pass the arguments in `result.verify_args` to `./build/greet`.
+The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from the project root to find the layer in [src/main.blood](src/main.blood). Add `--json` to see `hello` in `result.checks.examples` and `card-form` in `result.checks.scenarios`. The scenario follows the **Plain text** link to this handler. After an edit, rebuild and pass the arguments in `result.verify_args` to `./build/greet`.
 
 The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs three examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `message` example checks the same greeting in JSON. Use `verify --all --json` to also run [the `card-form` scenario](#submit-the-rendered-form-offline). Find the examples in `result.examples` and the four form steps in `result.scenarios[0].steps`.
+`verify` runs three examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `message` example checks the same greeting in JSON. Use `verify --all --json` to also run [the `card-form` scenario](#submit-the-rendered-form-offline). Find the examples in `result.examples` and the five steps in `result.scenarios[0].steps`.
 
-The [Blood test](src/main_tests.blood) runs all three examples and the scenario with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
+The [Blood test](src/main_tests.blood) first checks that every route except `greetings.icon` has a registered check. Then `assert_verified()` runs all three examples and the scenario. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
 
 `./build/greet verify --all --operation greetings.card --json` runs the `card` example and `card-form`. The example checks the HTML in this order and stops at the first failure.
 
@@ -109,7 +109,7 @@ The [Blood test](src/main_tests.blood) runs all three examples and the scenario 
 | --- | --- |
 | `escaped-greeting` | The HTML contains `<span>Hello,</span> Ada &amp; Lin!`. |
 | `input-name` | The `#name` text input is editable and uses the declared query key in the GET form for `/`. |
-| `plain-text-link` | The link starts with `<a href="…"` and uses the generated URL for the same name. |
+| `plain-text-link` | One link has the class `plain` and uses the generated URL for the same name. |
 
 A failed check exits 1 even when the response is HTTP 200. Try changing `HELLO` to `"Welcome,"`. The Blood test stops at `hello`, which has no named expectation. Rebuild the CLI and run `./build/greet verify card --json` to see `escaped-greeting` in `error.expectation`. Use `./build/greet example card` to read the HTML. Restore `HELLO` and rebuild when finished.
 
@@ -149,16 +149,17 @@ Run `./build/greet verify --all` again. The examples use generated URLs. The sce
 
 ## Submit the rendered form offline
 
-An input can have the right name and still be disabled. Run [the form scenario](src/check_card.blood) from the starter directory after fetching dependencies.
+A card can show the right greeting and still link to the wrong name. Run [the form scenario](src/check_card.blood) from the starter directory after fetching dependencies.
 
 ```sh
 export BLOOD_OFFLINE=1
 blood build greet.main --dev --frozen -o ./build/greet
 ./build/greet verify --scenario card-form
 ./build/greet scenario card-form --step recover --json
+./build/greet scenario card-form --step plain --json
 ```
 
-The first command checks both ways to reach the form. The second shows the recovery page as `result.body` so you can inspect its HTML.
+`verify` checks the full journey. The two `scenario` commands show the recovery page and the final plain text in `result.body`.
 
 | Step | Expected reply |
 | --- | --- |
@@ -166,11 +167,14 @@ The first command checks both ways to reach the form. The second shows the recov
 | `submit` | HTTP 200 with the greeting and the submitted name in the input. |
 | `recover` | HTTP 400 for an old query key, with a fresh blank form. |
 | `retry` | HTTP 200 with the same greeting and name after submitting that form. |
+| `plain` | HTTP 200 with `Hello, Ada + é & "Lin"!` as UTF-8 plain text. |
 
-The scenario calls [`redweft.read_get_form(page, "name")`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.37/docs/cli.md#submit-a-rendered-get-form) to find the input by ID. It checks the field name against the service declaration and uses `form.target` to submit a name with spaces, punctuation and a non-ASCII character. To compare the field name with the compiled CLI’s `match` output too, run `blood run greet.check_card.main --frozen`.
+The scenario checks the field name against the service declaration. Both submissions use [`get_form`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.37/docs/cli.md#submit-a-rendered-get-form) to fill the text input with ID `name`. The final step uses [`follow_link`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.37/docs/cli.md#follow-a-rendered-link) to open the link on the card returned by `retry`. To compare the field name with the compiled CLI’s `match` output too, run `blood run greet.check_card.main --frozen`.
+
+Try replacing `url.hello(display)` with `url.hello(display.replace("+", "-"))` in [the template](src/page.blood). Rebuild the CLI. The three examples still pass because their name has no `+`. Run `./build/greet verify --all --operation greetings.hello --json`. The `plain-greeting` check fails at `plain` even though the reply is HTTP 200. Use `error.replay_args` to see the changed name. Undo the edit and rebuild.
 
 Try changing only the query annotation to `@http.query_params(name: "guest-label")`. Rebuild and run the scenario again. Both forms should pass.
 
 Add `disabled` after `name="$field"` in [the template](src/page.blood) and rebuild. Run `./build/greet verify card --json` to see `input-name` in `error.expectation`. Run `./build/greet verify --scenario card-form --json` to see `blank-input` at `open`. Both commands exit 1. Undo the edit and rebuild when finished.
 
-The check covers this starter’s single GET form, text input, hidden fields and submit button. Use a browser to check layout, focus and other form controls.
+The check covers this starter’s single GET form, text input, hidden fields, submit button and local link. Use a browser to check layout, focus and other form controls.

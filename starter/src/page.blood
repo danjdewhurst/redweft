@@ -10,7 +10,7 @@ priv fn page(name: str, invalid_link: bool = false) -> http.Response {
     let title = if invalid_link { "Invalid card link" } else { "$HELLO $display!" }
     let plain = if invalid_link { html.Html.empty() } else {
         html"""
-          <a href="${url.hello(display)}">Plain text
+          <a class="plain" href="${url.hello(display)}">Plain text
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M4 16 16 4M5 4h11v11" stroke="currentColor" stroke-width="2" fill="none"/>
             </svg>
@@ -88,6 +88,11 @@ pub layer CardQueries: http.App needs { http.App } {
     fn handle(mut req: http.Request) -> http.Response {
         let .Some(checks) = prepared else { return http.Response.status(500) }
         if (try checks.check(req)) is .Err(_) { return page("", true) }
-        http.App.handle(mut req)
+        let reply = http.App.handle(mut req)
+        // Blood returns a bare text/plain for a str. Browsers can read it as Windows-1252.
+        if reply.content_type == "text/plain" && reply.body is .Text(_) {
+            return reply.with_content_type("text/plain; charset=utf-8")
+        }
+        reply
     }
 }

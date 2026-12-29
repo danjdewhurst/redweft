@@ -74,8 +74,8 @@ priv fn escaped_greeting(reply: http.Response) -> bool {
 
 priv fn plain_text_link(reply: http.Response) -> bool {
     let .Text(body) = reply.body else { return false }
-    let link = Greetings.Http.Url {}.hello(EXAMPLE_NAME)
-    body.contains("<a href=\"$link\"")
+    let link = redweft.read_local_link(body, "plain") ?? return false
+    link == Greetings.Http.Url {}.hello(EXAMPLE_NAME)
 }
 
 priv fn responses() -> redweft.CatalogOptions {
