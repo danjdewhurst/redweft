@@ -111,7 +111,7 @@ test "follow_link registration requires a previous step, one class and an otherw
         [link_page(), ScenarioStep { target: "/items/7?tag=a&state=open", ..step.clone() }],
         [link_page(), ScenarioStep { target_from: .Some(forbidden_target), ..step.clone() }],
         [link_page(), ScenarioStep { body_from: .Some(forbidden_body), ..step.clone() }],
-        [link_page(), ScenarioStep { post_form: post_draft().post_form, ..step.clone() }],
+        [link_page(), ScenarioStep { post_form: .Some(PostForm { input_id: "draft", value: "private" }), ..step.clone() }],
         [link_page(), ScenarioStep { headers: "X-Test: private", ..step.clone() }],
         [link_page(), ScenarioStep { body: "private", ..step.clone() }],
     ]
@@ -121,4 +121,6 @@ test "follow_link registration requires a previous step, one class and an otherw
         assert output.exit == 1 && output.stdout.is_empty() && output.stderr.contains("invalid_scenario")
         assert !output.stderr.contains("private") && cli.execute(["verify", "--all"]).stderr == output.stderr
     }
+    let fixed = Cli { api: link_api(), request_examples: [ScenarioStep { target: "/items/7?tag=a&state=open", ..step }] }
+    assert fixed.execute(["examples"]).stderr.contains("invalid_example")
 }
