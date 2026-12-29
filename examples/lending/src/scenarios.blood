@@ -7,8 +7,9 @@ priv fn run_search(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
     }
 }
 
-priv fn search_lamp(reply: http.Response) -> Option<str> {
-    submitted_search(reply, "lamp")
+priv fn shelf_page(reply: http.Response) -> Option<str> {
+    if reply.status != 200 || reply.content_type.split(";")[0] != "text/html" { return .None }
+    .Some(std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None)
 }
 
 priv fn camp_card(reply: http.Response) -> bool {
@@ -27,7 +28,8 @@ priv fn search_on_loan() -> redweft.Scenario {
                 name: "shelf", operation: "products.page", target: Products.Http.Url {}.page(start),
             },
             redweft.ScenarioStep {
-                name: "search", operation: "products.page", target_from: .Some(search_lamp),
+                name: "search", operation: "products.page",
+                get_form: .Some(redweft.GetFormInput { input_id: "term", input_type: .Some("search"), value: "lamp" }),
                 expectations: [redweft.Expectation { name: "one-camp-lamp-card", check: camp_card }],
             },
             redweft.ScenarioStep {

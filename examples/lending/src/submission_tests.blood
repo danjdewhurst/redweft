@@ -1,5 +1,12 @@
 namespace lending
 
+priv fn submitted_search(reply: http.Response, term: str) -> Option<str> {
+    let page = shelf_page(reply) ?? return .None
+    let form = redweft.read_get_form(page, "term") ?? return .None
+    if form.input_type != "search" { return .None }
+    .Some(form.target(term) ?? return .None)
+}
+
 priv fn rendered_list(reply: http.Response) -> Option<str> {
     let page = shelf_page(reply) ?? return .None
     .Some(redweft.read_local_link(page, "json") ?? return .None)
