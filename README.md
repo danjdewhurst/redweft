@@ -40,6 +40,7 @@ Now run `./build/redweft scenario close-retry --step retry`. This [replays both 
 To test an edit, choose the path you want to check.
 
 - `./build/redweft verify --scenario create-edit` [follows a new issue’s ID](docs/cli.md#use-the-preceding-response) through a JSON edit, the HTML editor and the final list.
+- `./build/redweft verify --scenario edit-conflict` [submits an older form](docs/cli.md#check-a-competing-title-edit) and checks that the latest title and the second editor’s draft both survive.
 - `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and [follows the redirect](docs/cli.md#follow-a-303-redirect) to check the board and both saved issues.
 
 Run `./build/redweft verify --all` to [check thirteen examples and six scenarios](docs/cli.md#run-all-checks). All eleven tracker routes have a check. When you add a route, use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find gaps or [`routes --require-checks`](docs/cli.md#require-a-check-for-each-route) to catch them in CI.

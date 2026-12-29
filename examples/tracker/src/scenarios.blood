@@ -100,6 +100,9 @@ priv fn edit_conflict() -> redweft.Scenario {
         name: "edit-conflict", fixture: run_scenario,
         steps: [
             redweft.ScenarioStep {
+                name: "editor", operation: "issues.editor", target: url.editor("1", .None),
+            },
+            redweft.ScenarioStep {
                 name: "edit-json", operation: "issues.edit", target: url.edit("1"),
                 expectations: [redweft.Expectation { name: "changed", check: edited_first }],
             }.with_json(input),
@@ -108,10 +111,11 @@ priv fn edit_conflict() -> redweft.Scenario {
                 expectations: [redweft.Expectation { name: "redirect-to-issue-1", check: redirected_to_first }],
             }.with_form(input),
             redweft.ScenarioStep {
-                name: "stale-form", operation: "issues.rename", target: url.rename("1", .None),
+                name: "stale-form", operation: "issues.rename", from_step: .Some("editor"),
+                post_form: .Some(redweft.PostForm { input_id: "issue-title", value: STALE_DRAFT }),
                 expected_status: .Some(409),
                 expectations: [redweft.Expectation { name: "kept-draft", check: kept_draft }],
-            }.with_form(EditIssue { title: STALE_DRAFT, ..input }),
+            },
             redweft.ScenarioStep {
                 name: "read", operation: "issues.list", target: url.list(.None),
                 expectations: [redweft.Expectation { name: "saved-title", check: saved_title }],

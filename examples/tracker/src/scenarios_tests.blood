@@ -53,6 +53,17 @@ test "a stale edit must leave the winning title and every other issue intact" {
     assert !saved_title(http.Response.json(200, rows))
 }
 
+test "the competing edit begins with a replayable copy of the original title" {
+    let cli = redweft.Cli { api: api(), scenarios: [edit_conflict()] }
+    let replay = cli.execute(["scenario", "edit-conflict", "--step", "editor", "--json"])
+    assert replay.exit == 0 && replay.stderr.is_empty()
+    let page = std.json.Value.parse(replay.stdout)?.get("result")?.get("body")?.as_str() ?? ""
+    let rename = api().operation("issues.rename") ?? fail std.NotFound {}
+    let key = rename.form_name("expected_title") ?? fail std.NotFound {}
+    let original = fixtures()[0].title
+    assert page.contains("<input type=\"hidden\" name=\"$key\" value=\"$original\">")
+}
+
 test "a read-only field elsewhere cannot stand in for the stale draft" {
     let page = "<input readonly><textarea id=\"draft\">$STALE_DRAFT</textarea>"
     assert !kept_draft(http.Response.text(409, page))
