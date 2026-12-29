@@ -54,7 +54,7 @@ pub struct Cli {
     pub body_fixture: Option<fn(http.Method, str, str, str) -> http.Response> = .None,
     /// Supply a fresh provider scope for each complete sequence.
     pub scenarios: Vec<Scenario> = [],
-    /// Each entry runs on its own through body_fixture, after the callback examples.
+    /// Each entry runs through its own example_fixture or the shared body_fixture, after callback examples.
     pub request_examples: Vec<ScenarioStep> = [],
     /// Select the local role's public operations only for inspect ID --response.
     pub response_catalog: Option<fn() -> CatalogOptions> = .None,
@@ -303,10 +303,14 @@ priv fn ExamplePlan.add(mut plan: ExamplePlan, cli: Cli, table: RouteTable, posi
         plan.entries.push(ExampleInfo { name: name.clone(), operation: operation.clone() })
     } else if callback {
         plan.selected.push(CheckedExample { call, fixture: .Callback })
-    } else if cli.body_fixture is .Some(send) {
-        plan.selected.push(CheckedExample { call, fixture: .Request(send) })
     } else {
-        plan.missing_fixture = true
+        let fixture = cli.request_examples[index].example_fixture
+        let selected = if fixture is .Some { fixture } else { cli.body_fixture }
+        if selected is .Some(send) {
+            plan.selected.push(CheckedExample { call, fixture: .Request(send) })
+        } else {
+            plan.missing_fixture = true
+        }
     }
 }
 
@@ -341,7 +345,7 @@ priv fn example_plan(cli: Cli, table: RouteTable, command: ExampleCommand, selec
         error => fail cli_error("invalid_example", error.message, error.next_args),
     }
     if plan.missing_fixture {
-        fail cli_error("missing_fixture", "Provide Cli.body_fixture to run request examples.")
+        fail cli_error("missing_fixture", "Provide Cli.body_fixture or set example_fixture on each selected request example.")
     }
     plan
 }

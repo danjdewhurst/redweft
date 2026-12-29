@@ -77,6 +77,8 @@ pub struct ScenarioStep {
     pub expectations: Vec<Expectation> = [],
     /// Read this key after the status and other response checks pass.
     pub same_key: Option<ScenarioKey> = .None,
+    /// For Cli.request_examples only. Override Cli.body_fixture for this one request.
+    pub example_fixture: Option<fn(http.Method, str, str, str) -> http.Response> = .None,
 }
 
 priv fn uses_previous_target(step: ScenarioStep) -> bool {
@@ -273,6 +275,9 @@ priv struct CheckedScenario {
 
 priv fn checked_step(api: Api, table: RouteTable, index: u64, step: ScenarioStep, location: str)
     -> CheckedCall fails { InvalidCall } {
+    if step.example_fixture is .Some {
+        fail InvalidCall { message: "Remove example_fixture from $location. The scenario supplies one fixture for all steps." }
+    }
     if step.body_from is .Some && (index == 0 || !step.headers.is_empty() || !step.body.is_empty()) {
         fail InvalidCall { message: "Use body_from only after a preceding step and omit headers and body for $location." }
     }
