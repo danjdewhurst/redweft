@@ -1024,11 +1024,12 @@ Blood’s HTML templates restrict dynamic markup inside a `select`. With alpha.4
 ```blood
 let op = bakery.api().operation("storefront.place")?
 let field = op.form_control("pickup", "pickup")?
-let menu = field.select([
-    redweft.SelectOption { value: "", label: "Choose a time", disabled: true, selected: true },
-    redweft.SelectOption { value: "09:00", label: "Nine o’clock" },
-    redweft.SelectOption { value: "10:00", label: "Full", disabled: true },
-], true)?
+let options: Vec<redweft.SelectOption> = [redweft.SelectOption {
+    value: "", label: "Choose a time", disabled: true, selected: true,
+}]
+options.push(redweft.SelectOption { value: "09:00", label: "Morning" })
+options.push(redweft.SelectOption { value: "10:00", label: "Full", disabled: true })
+let menu = field.select(options, true)?
 html"""
 <label for="${field.id}">Pickup time</label>
 $menu
@@ -1036,7 +1037,7 @@ $menu
 """
 ```
 
-The route maps `pickup` to the wire name `pickup-time`. Pass `true` to require a choice. The helper escapes labels and values. It reports `invalid_select_options` for duplicate values, multiple selected options or no usable choice. A required menu needs an enabled, nonempty value. When the field has an error, the menu points to the error element supplied by the caller.
+The route maps `pickup` to the wire name `pickup-time`. Declare the `Vec` type before calling `push`. Otherwise Blood infers a fixed array. Pass `true` as the second argument to require a choice. Blood 0.0.25 rejects `required: true` here. The helper escapes labels and values. It reports `invalid_select_options` for duplicate values, multiple selected options or no usable choice. A required menu needs an enabled, nonempty value. When the field has an error, the menu points to the error element supplied by the caller.
 
 ### Choose a form by ID
 
