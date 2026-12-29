@@ -24,10 +24,10 @@ pub fn FormControl.select(control: FormControl, options: Vec<SelectOption>, requ
             fail Diagnostic { code: "invalid_select_options", message: "Select at most one option." }
         }
         selected = selected || option.selected
-        enabled = enabled || !option.disabled
+        enabled = enabled || (!option.disabled && (!required || !option.value.is_empty()))
     }
     if !enabled {
-        fail Diagnostic { code: "invalid_select_options", message: "Enable at least one option." }
+        fail Diagnostic { code: "invalid_select_options", message: "Enable at least one option. A required menu needs a nonempty choice." }
     }
 
     let buffer = html.Buffer.new()

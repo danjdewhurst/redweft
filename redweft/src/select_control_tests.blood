@@ -69,3 +69,17 @@ test "select control rejects ambiguous or unusable choices without including dat
         assert error.code == "invalid_select_options" && !error.message.contains("private")
     }
 }
+
+test "a required menu needs an enabled choice with a nonempty value" {
+    let control = submissions().operation("submissions.submit")?.form_control("title", "time")?
+    let empty = SelectOption { label: "Choose a time", value: "" }
+    let full = SelectOption { label: "Full", value: "09:00", disabled: true }
+    let cases: Vec<Vec<SelectOption>> = [[empty.clone()], [empty.clone(), full]]
+    for options in cases {
+        let .Err(error) = try control.select(options, true) else { fail std.NotFound {} }
+        assert error.code == "invalid_select_options"
+        let optional = select_page(control.select(options)?)
+        let form = parse_form(optional, control.id, "post") ?? fail std.NotFound {}
+        assert encode_rendered_fields(form.controls, "") == .Some("batch=A%2BB&title=")
+    }
+}
