@@ -1,14 +1,25 @@
 namespace redweft
 
-priv struct RenderedTag { name: str, attrs: Map<str, str> }
+priv struct RenderedTag { name: str, attrs: Map<str, str>, text: str = "" }
+
+priv fn line_feeds(value: str) -> str {
+    value.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+priv fn textarea_text(raw: str) -> str {
+    // The HTML reader consumes one opening LF. Values are submitted with CRLF later.
+    let text = html.decode_entities(line_feeds(raw))
+    if text.starts_with("\n") { return text[1..].clone() }
+    text
+}
 
 priv fn skip_space(s: str, mut i: u64) {
     while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
 }
 
 // For synthetic HTML from Blood templates. Require quoted attribute values,
-// apart from boolean input flags. Do not guess how a browser repairs broken HTML.
-priv fn rendered_tag(s: str) -> Option<RenderedTag> {
+// apart from supported boolean flags. Do not guess how a browser repairs broken HTML.
+priv fn rendered_tag(s: str, multiple: bool) -> Option<RenderedTag> {
     let i = 0u64
     while i < s.len() && !std.text.is_ascii_space(s.byte(i)) { i += 1 }
     let name = std.text.ascii_lower_str(s[0..i].clone())
@@ -26,7 +37,9 @@ priv fn rendered_tag(s: str) -> Option<RenderedTag> {
         let after_key = i
         skip_space(s, mut i)
         if i == s.len() || s.byte(i) != '=' {
-            if name != "input" || (key != "required" && key != "disabled" && key != "readonly") { return .None }
+            let input = name == "input" && (key == "required" || key == "disabled" || key == "readonly")
+            let extra = multiple && ((name == "form" && key == "novalidate") || (name == "textarea" && key == "required"))
+            if !input && !extra { return .None }
             attrs.insert(move key, "")
             i = after_key
             continue
@@ -46,12 +59,13 @@ priv fn rendered_tag(s: str) -> Option<RenderedTag> {
     .Some(RenderedTag { name, attrs })
 }
 
-priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input") -> Option<Vec<RenderedTag>> {
+priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
+    edits: Map<str, u64> = Map.new<str, u64>()) -> Option<Vec<RenderedTag>> {
     if page.contains("\x00") { return .None }
     let tags: Vec<RenderedTag> = []
     let raw = ""
     let foreign_end = ""
-    let relevant: Vec<str> = ["form", "/form", "input", "button", "/button", "a", "/a"]
+    let relevant: Vec<str> = ["form", "/form", "input", "textarea", "button", "/button", "a", "/a"]
     let pieces = page.split("<")
     for index in 1..pieces.len() {
         let piece = pieces[index]
@@ -63,9 +77,19 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input") -> O
             continue
         }
         if std.text.eq_ignore_ascii_case(element, "!doctype html") { continue }
-        let tag = rendered_tag(element) ?? return .None
+        let tag = rendered_tag(element, !edits.is_empty()) ?? return .None
+        if tag.name == "/textarea" { return .None }
+        if tag.name == "textarea" {
+            // Only accept escaped text followed immediately by the end tag.
+            if edits.is_empty() || element.ends_with("/") { return .None }
+            raw = "/textarea"
+            tag.text = textarea_text(piece[end + 1..].clone())
+        }
+        if tag.name != "input" && tag.name != "textarea" && edits.contains(tag.attrs.get("id") ?? "") {
+            return .None
+        }
         if tag.name == "style" || tag.name == "title" { raw = "/${tag.name}" }
-        for unsupported in ["base", "script", "template", "noscript", "textarea", "select", "fieldset",
+        for unsupported in ["base", "script", "template", "noscript", "select", "fieldset",
             "datalist", "object", "iframe", "plaintext", "xmp", "noembed", "noframes", "frameset"] {
             if tag.name == unsupported { return .None }
         }
@@ -105,12 +129,15 @@ pub struct GetForm {
     pub input_type: str,
     pub key: str,
     pub value: str,
-    controls: RenderedFields,
+    controls: Vec<RenderedControl>,
 }
 
-priv struct RenderedFields {
+priv struct RenderedControl {
+    key: str,
+    // None marks the primary input. All other values follow the rendered order.
+    value: Option<str>,
     required: bool = false,
-    fields: Vec<(str, Option<str>)> = [],
+    multiline: bool = false,
 }
 
 priv struct RenderedForm {
@@ -118,20 +145,25 @@ priv struct RenderedForm {
     input_type: str = "",
     key: str = "",
     value: str = "",
-    controls: RenderedFields = RenderedFields {},
+    controls: Vec<RenderedControl> = [],
 }
 
 // Both methods send successful controls in document order. Only the GET
 // method replaces the query. A POST keeps the action and sends these as its body.
-priv fn encode_rendered_fields(controls: RenderedFields, replacement: str) -> Option<str> {
-    if (controls.required && replacement.is_empty()) || !single_line(replacement) { return .None }
+priv fn encode_rendered_fields(controls: Vec<RenderedControl>, replacement: str) -> Option<str> {
     let data = ""
-    for (key, original) in controls.fields {
+    for field in controls {
+        let value = field.value ?? replacement
+        if (field.required && value.is_empty()) || value.contains("\x00") { return .None }
         if !data.is_empty() { data.push("&") }
-        std.url.encode_form(mut data, key)
+        std.url.encode_form(mut data, field.key)
         data.push("=")
-        if original is .Some(value) { std.url.encode_form(mut data, value) }
-        else { std.url.encode_form(mut data, replacement) }
+        if field.multiline {
+            std.url.encode_form(mut data, line_feeds(value).replace("\n", "\r\n"))
+        } else {
+            if !single_line(value) { return .None }
+            std.url.encode_form(mut data, value)
+        }
     }
     .Some(move data)
 }
@@ -148,9 +180,10 @@ pub fn GetForm.target(form: GetForm, replacement: str) -> str fails { Diagnostic
     target
 }
 
-priv fn rendered_action(attrs: Map<str, str>, method: str) -> Option<str> {
+priv fn rendered_action(attrs: Map<str, str>, method: str, multiple: bool = false) -> Option<str> {
     if !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", method) { return .None }
     for key in attrs.keys() {
+        if multiple && key == "novalidate" { continue }
         if key != "action" && key != "method" && key != "role" && key != "class" && key != "aria-label" { return .None }
     }
     let action = attrs.get("action") ?? return .None
@@ -158,58 +191,90 @@ priv fn rendered_action(attrs: Map<str, str>, method: str) -> Option<str> {
     .Some(move action)
 }
 
-priv fn parse_form(page: str, input_id: str, method: str) -> Option<RenderedForm> {
-    if !control_id(input_id) { return .None }
-    let tags = rendered_tags(page, input_id) ?? return .None
+priv fn supported_control(tag: RenderedTag, editable: bool) -> bool {
+    let multiline = tag.name == "textarea"
+    for attr in tag.attrs.keys() {
+        if attr == "id" || attr == "name" { continue }
+        if !multiline && (attr == "type" || attr == "value") { continue }
+        if !editable { return false }
+        if multiline && attr == "rows" { continue }
+        if attr != "placeholder" && attr != "autocomplete" && attr != "required" &&
+            attr != "aria-invalid" && attr != "aria-describedby" { return false }
+    }
+    true
+}
+
+priv fn parse_form(page: str, input_id: str, method: str, additional: Vec<FormEdit> = []) -> Option<RenderedForm> {
+    if !control_id(input_id) || (method != "post" && !additional.is_empty()) { return .None }
+    let edits = Map.new<str, u64>()
+    for i in 0..additional.len() { edits.insert(additional[i].input_id.clone(), i) }
+    let tags = rendered_tags(page, input_id, "input", edits) ?? return .None
     let form = RenderedForm {}
+    let seen = Set.new<str>()
+    let names = Set.new<str>()
+    let validate = true
     let inside = false
     let button = false
     let submitted = false
+    let anchor = false
     for tag in tags {
         let attrs = tag.attrs
         if tag.name == "form" {
             if !form.action.is_empty() { return .None }
-            form.action = rendered_action(attrs, method) ?? return .None
+            form.action = rendered_action(attrs, method, !edits.is_empty()) ?? return .None
+            validate = !attrs.contains("novalidate")
             inside = true
         } else if tag.name == "/form" {
             if !inside || !submitted { return .None }
             inside = false
+        } else if tag.name == "a" {
+            if button || anchor { return .None }
+            anchor = true
+        } else if tag.name == "/a" {
+            if !anchor { return .None }
+            anchor = false
         } else if tag.name == "button" {
-            if !inside || button || submitted || attrs.len() != 1 ||
+            if !inside || button || anchor || submitted || attrs.len() != 1 ||
                 !std.text.eq_ignore_ascii_case(attrs.get("type") ?? "", "submit") { return .None }
             button = true
         } else if tag.name == "/button" {
             if !button { return .None }
             button = false
             submitted = true
-        } else if tag.name == "input" {
-            if !inside || button { return .None }
+        } else if tag.name == "input" || tag.name == "textarea" {
+            if !inside || button || anchor { return .None }
+            let multiline = tag.name == "textarea"
             let kind = std.text.ascii_lower_str(attrs.get("type") ?? "text")
             let key = attrs.get("name") ?? return .None
             if key.is_empty() || !single_line(key) { return .None }
-            let editable = (attrs.get("id") ?? "") == input_id
-            for attr in attrs.keys() {
-                if attr == "type" || attr == "id" || attr == "name" || attr == "value" { continue }
-                if !editable || (attr != "placeholder" && attr != "autocomplete" && attr != "required" &&
-                    attr != "aria-invalid" && attr != "aria-describedby") { return .None }
-            }
-            if editable {
-                if !form.key.is_empty() || (kind != "search" && kind != "text") { return .None }
-                form.key = key.clone()
-                form.input_type = move kind
-                form.value = attrs.get("value") ?? ""
-                if !single_line(form.value) { return .None }
-                form.controls.required = attrs.contains("required")
-                form.controls.fields.push((move key, .None))
-            } else {
-                if kind != "hidden" || std.text.eq_ignore_ascii_case(key, "_charset_") { return .None }
+            let id = attrs.get("id") ?? ""
+            let primary = id == input_id
+            let extra = edits.get_cloned(id)
+            if !supported_control(tag, primary || extra is .Some) { return .None }
+            if !primary && extra is .None {
+                if multiline || kind != "hidden" || std.text.eq_ignore_ascii_case(key, "_charset_") { return .None }
                 let value = attrs.get("value") ?? return .None
                 if !single_line(value) { return .None }
-                form.controls.fields.push((move key, .Some(move value)))
+                form.controls.push(RenderedControl { key, value: .Some(move value) })
+                continue
             }
+            if (kind != "search" && kind != "text") || !names.insert(key.clone()) { return .None }
+            let original = if multiline { tag.text.clone() } else { attrs.get("value") ?? "" }
+            if !multiline && !single_line(original) { return .None }
+            let value: Option<str> = .None
+            if extra is .Some(index) {
+                if !seen.insert(move id) { return .None }
+                value = .Some(additional[index].value.clone() ?? move original)
+            } else {
+                if !form.key.is_empty() { return .None }
+                form.key = key.clone()
+                form.input_type = move kind
+                form.value = move original
+            }
+            form.controls.push(RenderedControl { key, value, multiline, required: validate && attrs.contains("required") })
         }
     }
-    if inside || form.key.is_empty() { return .None }
+    if inside || anchor || form.key.is_empty() || seen.len() != additional.len() { return .None }
     .Some(move form)
 }
 
@@ -245,9 +310,10 @@ priv fn rendered_get_target(method: http.Method, response: http.Response, input:
     .Some(form.target(input.value) ?? return .None)
 }
 
-priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str) -> Option<RenderedForm> {
+priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str,
+    additional: Vec<FormEdit> = []) -> Option<RenderedForm> {
     let page = rendered_html(method, response) ?? return .None
-    parse_form(page, input_id, "post")
+    parse_form(page, input_id, "post", additional)
 }
 
 // A list can have one form per row. Only the selected form must consist

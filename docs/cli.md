@@ -827,7 +827,38 @@ Redweft finds the input by ID and replaces its value. It keeps the action query,
 
 Use the [same controls as the GET example](#read-the-controls-directly) with an explicit POST method and the default URL encoding. Return UTF-8 `text/html` with no parameters or with `charset=utf-8`. The response must include a page. HEAD responses and redirects do not supply one. Omit `target`, `target_from`, `headers`, `body` and `body_from`. Keep data synthetic. The scenario runs locally through `http.call`.
 
-A missing form or disabled input gives `unresolved_target`. A different operation gives `unexpected_target`. Empty required text or a line break gives `unresolved_body`. Each error stops the step before dispatch. Follow `error.next_args` to [replay the previous page](#replay-one-step) or inspect the route.
+A missing form or disabled input gives `unresolved_target`. A different operation gives `unexpected_target`. For a single text input, empty required text or a line break gives `unresolved_body`. Each error stops the step before dispatch. Follow `error.next_args` to [replay the previous page](#replay-one-step) or inspect the route.
+
+### Keep a field on retry
+
+A form can ask for a missing recipient and accidentally erase the message. Sending the same draft twice would hide that mistake. From alpha.38, submit the fields on the error page and change only the recipient.
+
+Start a [scenario](#share-a-fixture-across-steps) by opening the [postcard form](../examples/postcards/src/page.blood). Add these two steps. The form uses `novalidate` so the empty recipient reaches the handler.
+
+```blood
+redweft.ScenarioStep {
+    name: "incomplete", operation: "postcards.preview", expected_status: .Some(400),
+    post_form: .Some(redweft.PostForm {
+        input_id: "recipient", value: "",
+        additional: [redweft.FormEdit { input_id: "message", value: .Some("A walk + café\n\nWeather & waves") }],
+    }),
+},
+redweft.ScenarioStep {
+    name: "retry", operation: "postcards.preview",
+    post_form: .Some(redweft.PostForm {
+        input_id: "recipient", value: "Ada & Lin",
+        additional: [redweft.FormEdit { input_id: "message" }],
+    }),
+},
+```
+
+The retry reads the message from the HTTP 400 response. Leave out `value` to keep it. Pass `.Some("")` to clear it. Check the final preview text as well as its status. A different message can still produce HTTP 200.
+
+Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
+
+With additional controls, a form can use `novalidate` to send an empty required field. A textarea can specify `rows`. Escape its text as in the postcard template. The reader drops one initial line break, decodes character references once and submits line breaks as CRLF. Single-line inputs still reject line breaks. Use the [same simple markup](#read-the-controls-directly) for the other controls.
+
+A duplicate ID in the step is an `invalid_scenario`. A missing control, a repeated ID on the page or an unlisted editable field gives `unresolved_target`. A replacement that the control cannot accept gives `unresolved_body`.
 
 ### Submit a button with no fields
 

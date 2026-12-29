@@ -1,0 +1,134 @@
+namespace redweft
+
+priv fn draft_form() -> str {
+    r#"<form action="/preview?lang=en&amp;size=3" method="post" novalidate>
+      <input type="hidden" name="tag" value="sun">
+      <textarea id="note" name="body" rows="3" required aria-invalid="false" aria-describedby="error">
+
+North &amp; south + café
+
+&lt;open&gt; &amp;amp; 🌊
+</textarea>
+      <input id="to" name="guest" value="" required>
+      <input type="search" id="place" name="town" value="New &amp; Old">
+      <input type="hidden" name="tag" value="sea">
+      <button type="submit">Preview</button>
+    </form>"#
+}
+
+priv fn keep_draft() -> Vec<FormEdit> {
+    [FormEdit { input_id: "place" }, FormEdit { input_id: "note" }]
+}
+
+test "a POST keeps a rendered draft, decodes it once and encodes controls in page order" {
+    let form = parse_form(draft_form(), "to", "post", keep_draft()) ?? fail std.NotFound {}
+    assert form.action == "/preview?lang=en&size=3"
+    let text = "%0D%0ANorth+%26+south+%2B+caf%C3%A9%0D%0A%0D%0A%3Copen%3E+%26amp%3B+%F0%9F%8C%8A%0D%0A"
+    assert encode_rendered_fields(form.controls, "") == .Some("tag=sun&body=$text&guest=&town=New+%26+Old&tag=sea")
+    assert encode_rendered_fields(form.controls, "Ada & Lin") ==
+        .Some("tag=sun&body=$text&guest=Ada+%26+Lin&town=New+%26+Old&tag=sea")
+}
+
+test "explicit edits can clear a rendered value and submit a new multiline value" {
+    let edits: Vec<FormEdit> = [
+        FormEdit { input_id: "place", value: .Some("") },
+        FormEdit { input_id: "note", value: .Some("\rFirst\r\nSecond\nThird\n") },
+    ]
+    let form = parse_form(draft_form(), "to", "post", edits) ?? fail std.NotFound {}
+    assert encode_rendered_fields(form.controls, "A") ==
+        .Some("tag=sun&body=%0D%0AFirst%0D%0ASecond%0D%0AThird%0D%0A&guest=A&town=&tag=sea")
+}
+
+test "textarea line endings follow the opening line break rule before form encoding" {
+    for (raw, value) in [
+        ("\nHello", "Hello"), ("\r\nHello", "Hello"), ("\rHello", "Hello"), ("&#10;Hello", "Hello"),
+        ("&#13;Hello", "\nHello"), ("&#13;&#10;Hello", "\nHello"), ("\n\nHello", "\nHello"),
+        ("\n&lt;note&gt; &amp;amp;", "<note> &amp;"),
+    ] {
+        assert line_feeds(textarea_text(raw)) == value
+    }
+}
+
+test "a draft enforces required controls unless the form opts out of validation" {
+    let required = draft_form().replace(" novalidate", "")
+    let keep = parse_form(required, "to", "post", keep_draft()) ?? fail std.NotFound {}
+    assert encode_rendered_fields(keep.controls, "") is .None
+    assert encode_rendered_fields(keep.controls, "Lin") is .Some
+    for value in ["", "a\x00b"] {
+        let edits = keep_draft()
+        edits[1].value = .Some(value.clone())
+        let form = parse_form(required, "to", "post", edits) ?? fail std.NotFound {}
+        assert encode_rendered_fields(form.controls, "Lin") is .None
+    }
+    let edits = keep_draft()
+    edits[0].value = .Some("two\nlines")
+    let form = parse_form(draft_form(), "to", "post", edits) ?? fail std.NotFound {}
+    assert encode_rendered_fields(form.controls, "Lin") is .None
+}
+
+test "multi-field forms reject ambiguous or unsupported markup before submitting" {
+    let page = draft_form()
+    for (old, new) in [
+        ("id=\"note\"", "id=\"other\""), ("name=\"body\"", "name=\"town\""),
+        ("rows=", "readonly rows="), ("rows=", "disabled='' rows="), ("rows=", "wrap='hard' rows="),
+        ("rows=", "value='copied' rows="), ("rows=", "form='other' rows="),
+        ("<textarea", "<span id='note'></span><textarea"),
+        ("<textarea", "<input id='note' name='extra'><textarea"),
+        ("<textarea", "<textarea id='other' name='extra'></textarea><textarea"),
+        ("describedby=\"error\">", "describedby=\"error\"/>"), ("</textarea>", ""), ("</textarea>", "</textarea></textarea>"),
+        ("</textarea>", "<input id='hidden'></textarea>"), ("</textarea>", "</textarea disabled>"),
+        ("<button", "<input type='checkbox' name='copy'><button"),
+        ("name=\"town\"", "name=\"town\" readonly"), ("type=\"search\"", "type=\"hidden\""),
+        ("Preview", "<a href='/'>Preview</a>"),
+        ("<button type=\"submit\">Preview</button>", "<a href='/'><button type='submit'>Preview</button></a>"),
+        ("<button", "<button formaction='/elsewhere'"), ("</form>", "</form>$page"),
+    ] {
+        assert parse_form(page.replace(old, new), "to", "post", keep_draft()) is .None
+    }
+    assert parse_form(page, "to", "post") is .None
+    assert parse_form(page, "to", "post", [FormEdit { input_id: "note" }]) is .None
+    assert (try read_get_form(page.replace("post", "get"), "to")).is_err()
+    assert (try read_get_form(edit_markup().replace("POST", "GET").replace("class=", "novalidate class="), "draft")).is_err()
+}
+
+test "invalid edit IDs fail during discovery without starting the fixture" {
+    let note = FormEdit { input_id: "note" }
+    let bad: Vec<Vec<FormEdit>> = [
+        [FormEdit { input_id: "" }], [FormEdit { input_id: "bad id" }],
+        [FormEdit { input_id: "draft" }], [note.clone(), note],
+    ]
+    for edits in bad {
+        let input = PostForm { input_id: "draft", value: "private", additional: edits.clone() }
+        let step = ScenarioStep { post_form: .Some(input), ..post_draft() }
+        let cli = Cli { api: edit_api(), scenarios: [unused_scenario("bad", [show_form(), step])] }
+        for output in [cli.execute(["scenarios", "--json"]), cli.execute(["verify", "--all", "--json"])] {
+            assert output.exit == 1 && output.stderr.is_empty() && output.stdout.contains("invalid_scenario")
+            assert output.stdout.contains("post_form") && !output.stdout.contains("private")
+        }
+    }
+}
+
+priv fn send_fields(value: Option<str>) -> ScenarioStep {
+    let post = PostForm {
+        input_id: "draft", value: "corrected",
+        additional: [FormEdit { input_id: "note", value: value.clone() }],
+    }
+    ScenarioStep { post_form: .Some(post), ..post_draft() }
+}
+
+test "a POST step uses the preceding textarea and reports a failed edit without the draft" {
+    let keep = edit_cli([show_form("fields"), send_fields(.None)])
+    assert keep.execute(["scenario", "edit", "--step", "save"]).stdout == "HTTP 200\n1/open/2/private & old+/corrected\n"
+    let replace = edit_cli([show_form("fields"), send_fields(.Some("new\ntext"))])
+    assert replace.execute(["scenario", "edit", "--step", "save"]).stdout == "HTTP 200\n1/open/2/new\r\ntext/corrected\n"
+    for (mode, code) in [("fields", "unresolved_body"), ("edit", "unresolved_target")] {
+        let cli = edit_cli([show_form(mode), send_fields(.Some(""))])
+        let doc = cli.execute(["verify", "--all", "--json"])
+        assert doc.exit == 1 && doc.stderr.is_empty() && !doc.stdout.contains("private") && !doc.stdout.contains("corrected")
+        let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+        assert error.code == code && error.name == .Some("save")
+        assert error.next_args == ["scenario", "edit", "--step", "editor", "--json"]
+        assert cli.execute(error.next_args).exit == 0
+        assert cli.execute(["scenario", "edit", "--step", "save", "--json"]).stdout == doc.stdout
+    }
+}
