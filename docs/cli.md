@@ -784,7 +784,7 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 
 If setup fails, return `plan.unavailable()` before calling `plan.run()`. This method requires alpha.34 or later. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
 
-Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
+Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response) or [choose an earlier response](#use-an-earlier-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
 Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
@@ -816,7 +816,7 @@ redweft.ScenarioStep {
 
 Choose a GET operation and put this step immediately after a checked HTML page. Omit other request fields. The input ID selects the control. The page supplies its name, the form action and any hidden values. Leave out `input_type` to accept either a text or a search field. Set it to `.Some("text")` or `.Some("search")` to require that type.
 
-If the input is missing, its type differs from the requested type or the value fails a form constraint, `unresolved_target` points to the preceding step. [Replay the shelf](#replay-one-step) to inspect its controls. If the action points to a different operation, `unexpected_target` stops the scenario before the GET.
+If the input is missing, its type differs from the requested type or the value fails a form constraint, `unresolved_target` points to the source step. [Replay the shelf](#replay-one-step) to inspect its controls. If the action points to a different operation, `unexpected_target` stops the scenario before the GET.
 
 ### Read the controls directly
 
@@ -997,6 +997,30 @@ The callback runs once after the preceding step passes its status and response c
 
 Listing checks the declarations without calling the fixture or callback. Replaying the create step stops before the callback. Replaying the edit runs the create step again in a fresh fixture. A single request example and the first step of a scenario always need a fixed target. To send a value from the reply in JSON or a form, [build the next request body](#build-the-next-request-body).
 
+### Use an earlier response
+
+An editor opens a form. A colleague saves a change before the editor submits it. To test the conflict, submit the original form with its old hidden fields.
+
+In the alpha.39 development checkout, set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
+
+For example, in the [tracker](../examples/tracker/src/scenarios.blood), open the editor for issue 1 in a step named `editor`. After a competing edit, submit the form from that page.
+
+```blood
+redweft.ScenarioStep {
+    name: "stale-form", operation: "issues.rename", from_step: .Some("editor"),
+    post_form: .Some(redweft.PostForm { input_id: "issue-title", value: STALE_DRAFT }),
+    expected_status: .Some(409),
+    expectations: [redweft.Expectation { name: "kept-draft", check: kept_draft }],
+}
+```
+
+The saved response supplies the form action and the original title. The request runs against the current store. A later read can check that the competing edit survived.
+
+- Use `from_step` with `target_from`, `body_from`, `get_form`, `post_form`, `submit_button` or `follow_link`. When both callbacks are present, they receive the same response.
+- Choose a step by its exact name. Listing rejects a missing, current or later step and a fixed request with `invalid_scenario`. A standalone request example with `from_step` gives `invalid_example`.
+- Redweft checks each intervening step before building the request. It keeps a named response only until its last use in this run. Replaying an earlier step stops there.
+- If Redweft cannot build the target or body, [`error.next_args`](#follow-a-command-error) replays the source step. If a target matches the wrong operation, inspect the intended operation.
+
 ### Compare a value across steps
 
 A create receipt can say issue 41 while a later read returns the right title under issue 42. To catch this in a single run, put a `redweft.ScenarioKey` with the same name on each step that must agree. Packages through alpha.30 lack `same_key`.
@@ -1057,9 +1081,9 @@ redweft.ScenarioStep {
 
 For a form endpoint, use `redweft.ScenarioBody.form(input)` with an `http.Query` record. Both constructors set the content type. Omit `headers`, `body`, `with_json` and `with_form` on a step with `body_from`. The first step and single request examples require fixed input.
 
-You can combine `body_from` with [`target_from`](#use-the-preceding-response). Both callbacks see the same checked response. Redweft checks the target first. It skips the body callback if the target is invalid, an earlier check fails or replay stops at the preceding response. Listing runs neither callback.
+You can combine `body_from` with [`target_from`](#use-the-preceding-response). Both callbacks see the same checked response, including when you [choose an earlier one](#use-an-earlier-response). Redweft checks the target first. It skips the body callback if the target is invalid, an earlier check fails or replay stops before this step. Listing runs neither callback.
 
-Returning `.None` from `body_from` gives `unresolved_body` and skips the request. Use [`next_args`](#follow-a-command-error) to replay the preceding step in a fresh fixture. The error omits both bodies.
+Returning `.None` from `body_from` gives `unresolved_body` and skips the request. Use [`next_args`](#follow-a-command-error) to replay the source step in a fresh fixture. The error omits both bodies.
 
 ## Run all checks
 
@@ -1234,7 +1258,7 @@ A [described JSON body](actions.md#describe-a-json-request-body), [form](#inspec
 | 2 | The invocation was invalid or no operation matched. | `usage`, `unknown_operation`, `unknown_handler`, `unknown_example`, `unknown_scenario`, `unknown_step`, `invalid_method`, `invalid_target`, `unknown_route`, `wrong_method` |
 | 2 | The request needs redirected input, exceeded the CLI byte limit or contained invalid UTF-8. | `stdin_required`, `body_too_large`, `invalid_body_encoding` |
 
-For `unresolved_target`, `unexpected_target` and `unresolved_body`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, request body, preceding response and HTTP status fields.
+For `unresolved_target`, `unexpected_target` and `unresolved_body`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, request body, source response and HTTP status fields.
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. A failed [named check](#name-the-check-that-failed) or [key comparison](#compare-a-value-across-steps) adds `error.expectation` to `unexpected_response`. A named check can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
 
@@ -1263,7 +1287,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unchecked_operation`, `invalid_exclusion` | `["routes","--unchecked","--json"]` lists every gap, including any exclusions. |
 | `unknown_scenario`, `unknown_step`, `fixture_unavailable` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
-| `unresolved_target`, `unresolved_body` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |
+| `unresolved_target`, `unresolved_body` | Replay the source with `["scenario","NAME","--step","SOURCE","--json"]`. This is the preceding step unless you [set `from_step`](#use-an-earlier-response). |
 | `unexpected_target` | Inspect the intended operation with `["inspect","ID","--json"]`. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
