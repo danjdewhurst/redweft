@@ -38,13 +38,15 @@ pub fn child_binding<R: http.ApiTable>(name: str, base: str, binding: Binding) -
     }
 }
 
-priv fn child_name(s: std.meta.Schema, table: std.meta.Ty, operation: str) -> str fails { std.meta.Refused } {
+priv fn child_symbols(s: std.meta.Schema, table: std.meta.Ty, operation: str) -> (str, str) fails { std.meta.Refused } {
     // Blood names the generated table <namespace>.<service>.Http.Routes.
     if std.meta.ty_node(s, table) is .Named { def, .. } {
-        let parts = std.meta.def_info(s, def).path.split(".")
+        let path = std.meta.def_info(s, def).path
+        let parts = path.split(".")
         let n = parts.len()
         if n >= 3 && parts[n - 2] == "Http" && parts[n - 1] == "Routes" {
-            return parts[n - 3].clone()
+            let owner = path[0..path.len() - ".Routes".len()]
+            return (parts[n - 3].clone(), "$owner.handle")
         }
     }
     fail std.meta.Refused { field: operation.clone(), reason: "Supply a generated child service table or use a manual binding." }
@@ -65,6 +67,7 @@ priv fn mount_prefix(prefix: str, path: str, operation: str) -> str fails { std.
 priv struct MountSite {
     operation: str,
     service: str,
+    dispatch: str,
     base: str,
     table: std.meta.Ty,
     attrs: Vec<std.meta.Attr>,
@@ -72,7 +75,8 @@ priv struct MountSite {
 
 priv fn mount_sites(s: std.meta.Schema, mounts_only: bool) -> Vec<MountSite> fails { std.meta.Refused } {
     let .Service { ops, attrs, .. } = std.meta.def_info(s, s.target).shape else {
-        fail std.meta.Refused { field: "", reason: "Apply the mount derive to a service." }
+        let name = if mounts_only { "StaticMounts" } else { "Bindings" }
+        fail std.meta.Refused { field: "", reason: "Apply $name to a service." }
     }
     let api = std.meta.declared_use(s, "http.Api")?
     let mount = std.meta.declared_use(s, "http.mount")?
@@ -95,10 +99,11 @@ priv fn mount_sites(s: std.meta.Schema, mounts_only: bool) -> Vec<MountSite> fai
         }
         let table = std.meta.instance_item(s, op.sig.params[0].ty, "http.At") ??
             fail std.meta.Refused { field: name.clone(), reason: "Use a generated HTTP mount cursor." }
+        let (service, dispatch) = child_symbols(s, table, name)?
         let path = std.meta.attr_str(attr.args, "path", "")?
         sites.push(MountSite {
-            operation: name.clone(), service: child_name(s, table, name)?, base: mount_prefix(prefix, path, name)?,
-            table, attrs: op.attrs.clone(),
+            operation: name.clone(), service, dispatch, base: mount_prefix(prefix, path, name)?, table,
+            attrs: if mounts_only { op.attrs.clone() } else { [] },
         })
     }
     sites

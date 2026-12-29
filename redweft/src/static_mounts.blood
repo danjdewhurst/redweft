@@ -28,13 +28,8 @@ priv fn mounted_site(s: std.meta.Schema, site: MountSite, mut b: std.meta.Builde
     let handle = std.meta.attr_fn(args, "dispatch")? ??
         fail std.meta.Refused { field: name.clone(), reason: "Supply the child service's Http.handle in dispatch." }
     // Require the dispatcher for this exact table. A handwritten function could select a different provider.
-    let .Named { def, .. } = std.meta.ty_node(s, site.table) else {
-        fail std.meta.Refused { field: name.clone(), reason: "Use a generated HTTP mount cursor." }
-    }
-    let table = std.meta.def_info(s, def).path
-    let expected = "${table[0..table.len() - "Routes".len()]}handle"
-    if std.meta.def_info(s, handle).path != expected {
-        fail std.meta.Refused { field: name.clone(), reason: "Use $expected to dispatch this mount." }
+    if std.meta.def_info(s, handle).path != site.dispatch {
+        fail std.meta.Refused { field: name.clone(), reason: "Use ${site.dispatch} to dispatch this mount." }
     }
 
     let cursor = std.meta.param(mut b, 0)
