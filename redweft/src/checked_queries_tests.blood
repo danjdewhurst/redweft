@@ -38,6 +38,9 @@ test "a stale filter must not turn into a successful unfiltered list" {
     provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(checks) } {
         let result = http.call(.Get, stale)
         assert result.status == 400
+        let expected = http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+        assert result.content_type == expected.content_type
+        assert result.body.as_bytes() == expected.body.as_bytes()
         let text = std.text.from_utf8_slice(result.body.as_bytes())?
         assert text.contains("invalid_query") && !text.contains("state") && !text.contains("closed")
         assert http.call(.Get, "/issues/7").body is .Text("7/all//new")
@@ -72,4 +75,40 @@ test "query checks preserve required values and the explicit HEAD policy" {
 test "query checks reject stale selections" {
     let .Err(stale) = try filter_api().query_checks(["filterroutes.list", "filterroutes.removed"]) else { fail std.NotFound {} }
     assert stale.code == "unknown_operation" && stale.message.contains("filterroutes.removed")
+}
+
+priv fn filter_error(move error: InvalidQuery) -> http.Response {
+    if error.operation == "filterroutes.summary" {
+        let page = html"""
+        <p>Check the summary filter.</p>
+        """
+        return http.Response.html(400, move page)
+    }
+    error.json_response()
+}
+
+test "query checks let the selected operation choose the error reply" {
+    let checks = filter_api().query_checks(["filterroutes.summary", "filterroutes.list"])?
+    provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(checks.on_invalid(filter_error)) } {
+        let page = http.call(.Get, "/summary?limit=2&stale=x")
+        assert page.status == 400 && page.content_type.split(";")[0] == "text/html"
+        assert page.body is .Text("<p>Check the summary filter.</p>")
+        let list = http.call(.Get, "/issues/7?stale=x")
+        assert list.status == 400 && list.content_type.split(";")[0] == "application/json"
+        let expected = http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+        assert list.body.as_bytes() == expected.body.as_bytes()
+        // A valid key with an invalid value still goes through Blood's decoder.
+        let bad_limit = http.call(.Get, "/summary?limit=two")
+        assert bad_limit.status == 400 && !bad_limit.content_type.starts_with("text/html")
+        assert http.call(.Get, "/summary?limit=2").body is .Text("2")
+        assert http.call(.Get, "/issues/7?issue-state=closed").body is .Text("7/closed//new")
+        assert http.call(.Head, "/summary?stale=x").status == 204
+    }
+}
+
+test "custom query replies leave unselected paths alone" {
+    let checks = filter_api().query_checks(["filterroutes.list"])?
+    provide { FilterHandlers, FilterRoutes.Http.App, CheckedQueries(checks.on_invalid(filter_error)) } {
+        assert http.call(.Get, "/summary?limit=2&stale=x").body is .Text("2")
+    }
 }

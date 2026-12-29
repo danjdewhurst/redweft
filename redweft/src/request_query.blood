@@ -76,6 +76,7 @@ priv struct QueryRule {
 /// Prepare once for the same service that will receive the requests.
 pub struct QueryChecks {
     rules: Vec<QueryRule>,
+    reply: fn(move InvalidQuery) -> http.Response,
 }
 
 /// Identifies the selected operation without copying request data into an error.
@@ -102,7 +103,7 @@ pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { D
             methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(), names,
         })
     }
-    QueryChecks { rules }
+    QueryChecks { rules, reply: InvalidQuery.json_response }
 }
 
 priv fn valid_keys(rule: QueryRule, req: http.Request) -> bool {
@@ -125,7 +126,18 @@ pub fn QueryChecks.check(checks: QueryChecks, req: http.Request) fails { Invalid
     }
 }
 
-/// For applications that use the same JSON error on every selected route.
+/// Use the same HTTP 400 response as CheckedQueries without a custom reply.
+pub fn InvalidQuery.json_response(move _error: InvalidQuery) -> http.Response {
+    http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+}
+
+/// Set the reply for CheckedQueries. Direct calls to check still fail with InvalidQuery.
+pub fn QueryChecks.on_invalid(move checks: QueryChecks, reply: fn(move InvalidQuery) -> http.Response) -> QueryChecks {
+    checks.reply = reply
+    checks
+}
+
+/// Report invalid query keys as JSON unless configured with on_invalid.
 /// Authorize the request separately before reporting query errors.
 pub layer CheckedQueries(checks: QueryChecks): http.App needs { http.App } {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
@@ -133,8 +145,9 @@ pub layer CheckedQueries(checks: QueryChecks): http.App needs { http.App } {
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if (try checks.check(req)) is .Err(_) {
-            return http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+        if (try checks.check(req)) is .Err(error) {
+            let reply = checks.reply
+            return reply(move error)
         }
         http.App.handle(mut req)
     }

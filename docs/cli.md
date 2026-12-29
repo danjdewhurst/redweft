@@ -1165,9 +1165,35 @@ test "the card rejects stale bookmarks" {
 
 Prepare the checks once from the same service you serve. A stale ID fails with `unknown_operation`. A selected query record without `query_records` or an ambiguous direct key fails with `unsupported_input`. Leave routes that accept arbitrary query keys out of the list.
 
-The layer compares decoded keys with the current HTTP names, including aliases. It returns HTTP 400 with code `invalid_query` for unknown keys or a query it cannot decode. Blood still handles required values, types, repeated keys and `@http.last_wins`. A nonempty query on a selected route is parsed again during dispatch.
+The layer compares decoded keys with the current HTTP names, including aliases. By default it returns HTTP 400 with code `invalid_query` for unknown keys or a query it cannot decode. Blood still handles required values, types, repeated keys and `@http.last_wins`. A nonempty query on a selected route is parsed again during dispatch.
 
-For an HTML response or a protected route, call `checks.check(req)` in your request layer after routing. On failure, `InvalidQuery.operation` identifies the route without reflecting input. Check permissions before returning a diagnostic. Keep permission checks in the handler for every call.
+### Choose an error page
+
+An old bookmark can point to a search field that no longer exists. Give the reader a form to try again. Keep the same JSON error for API clients.
+
+With alpha.36 or later, use `on_invalid` to choose the reply by operation. Try this test in the [greeting app](../starter/src/main.blood) after [upgrading the package](versions.md#upgrade-a-standalone-application). It uses the app’s [recovery page](../starter/src/page.blood).
+
+```blood
+priv fn stale_link(move error: redweft.InvalidQuery) -> http.Response {
+    if error.operation == "greetings.card" { return page("", true) }
+    error.json_response()
+}
+
+test "a stale card link shows the form and a stale message link returns JSON" {
+    let checks = api().query_checks(["greetings.card", "greetings.message"])?
+    let rules = checks.on_invalid(stale_link)
+    provide { Handlers, Greetings.Http.App, redweft.CheckedQueries(rules) } {
+        let card = http.call(.Get, "/?recipient=Ada")
+        assert card.status == 400 && card.content_type.starts_with("text/html")
+        let message = http.call(.Get, "/message?recipient=Ada")
+        assert message.status == 400 && message.content_type == "application/json"
+    }
+}
+```
+
+The callback receives the operation ID. It never sees the original query. `error.json_response()` returns the default JSON error. The callback handles only failures from the query key check. For example, a missing required value still goes to Blood’s decoder.
+
+For a protected route, check permissions before returning a diagnostic. Call `checks.check(req)` in your request layer after routing. It still fails with `InvalidQuery` and leaves the response to you. Keep permission checks in the handler for every call.
 
 ### Inspect a POST form
 
