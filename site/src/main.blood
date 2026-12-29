@@ -24,11 +24,11 @@ priv fn add_release(mut site: redweft.StaticSite, latest: str, release: Release,
         let file = entry.file
         let text = std.text.from_utf8(blob(data, mut at, ref, file)?) ??
             fail redweft.Diagnostic { code: "invalid_markdown", message: "Expected UTF-8 in $ref:$file." }
-        let body = html.Html.raw_trusted(markdown(guide_text(tag, file, text), file, tag, docs, images)?)
+        let body = markdown(guide_text(tag, file, text), file, tag, docs, images)?
         add(mut site, latest, route(tag, file), "${entry.title} · $tag", guide(tag, file, entries, body))?
     }
-    let body = html.Html.raw_trusted(markdown(release.body ?? "", "README.md", tag, docs, images)?)
-    add(mut site, latest, "/releases/$tag/", tag, notes(release, body))?
+    let body = markdown(release.body ?? "", "README.md", tag, docs, images)?
+    add(mut site, latest, "/releases/$tag/", tag, notes(release, body.markup))?
 }
 
 priv fn build(versions: Vec<Release>, repo: str, root: str)

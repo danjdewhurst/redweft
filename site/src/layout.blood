@@ -124,7 +124,26 @@ priv fn notes(r: Release, body: html.Html) -> html.Html {
     """
 }
 
-priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: html.Html) -> html.Html {
+priv fn contents(headings: Vec<Section>) -> html.Html {
+    let links: Vec<html.Html> = []
+    for heading in headings {
+        if (heading.level != 2 && heading.level != 3) || heading.id.is_empty() { continue }
+        let href = "#${heading.id}"
+        let label = heading.label
+        links.push(if heading.level == 2 {
+            html"<a href=\"$href\">$label</a>"
+        } else { html"<a class=\"subsection\" href=\"$href\">$label</a>" })
+    }
+    if links.is_empty() { return html"" }
+    html"""
+    <details class="contents" name="navigation">
+      <summary>On this page</summary>
+      <nav aria-label="On this page">$links</nav>
+    </details>
+    """
+}
+
+priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: Markdown) -> html.Html {
     let links: Vec<html.Html> = []
     for entry in entries {
         let href = route(tag, entry.file)
@@ -133,11 +152,19 @@ priv fn guide(tag: str, file: str, entries: Vec<Guide>, body: html.Html) -> html
             html"<a href=\"$href\" aria-current=\"page\">$title</a>"
         } else { html"<a href=\"$href\">$title</a>" })
     }
+    let navigation = html"""
+    <nav aria-label="Guides">$links
+      <a href="/releases/$tag/">Release notes</a><a href="$REPO/blob/$tag/$file">View source ↗</a>
+    </nav>
+    """
     html"""
     <div class="guide">
-    <aside><strong>$tag</strong><a href="/releases/">All versions ↗</a>
-    $links
-    <a href="/releases/$tag/">Release notes</a><a href="$REPO/blob/$tag/$file">View source ↗</a></aside>
-    <article>$body</article></div>
+    <aside>
+      <div class="edition"><strong>$tag</strong><a href="/releases/">All versions ↗</a></div>
+      <details class="browse" name="navigation"><summary>Browse guides</summary>$navigation</details>
+      ${contents(body.headings)}
+      $navigation
+    </aside>
+    <article>${body.markup}</article></div>
     """
 }
