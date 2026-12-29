@@ -5,27 +5,42 @@ priv fn add(mut site: redweft.StaticSite, latest: str, path: str, title: str, co
     site.page(path, render(path, title, content, latest))?
 }
 
+priv struct Edition { release: Release, entries: Vec<Guide>, images: Vec<str> }
+
+// Index every tag once so an older page can link to newer copies of the same guide.
+priv fn editions(versions: Vec<Release>, repo: str) -> Vec<Edition>
+    needs { std.sys.Process } fails { redweft.Diagnostic, std.sys.IoError } {
+    let result: Vec<Edition> = []
+    for release in versions {
+        let ref = "refs/tags/${release.tag_name}"
+        let files = git_output(["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref])?.lines()
+        let images = [file.clone() for file in files if file.starts_with("docs/") && file.ends_with(".png")]
+        result.push(Edition { release: release.clone(), entries: pages(files), images })
+    }
+    result
+}
+
 // Use the exact tag for both content and link resolution, including older guides.
-priv fn add_release(mut site: redweft.StaticSite, latest: str, release: Release, repo: str, stage: str)
+priv fn add_release(mut site: redweft.StaticSite, current: Edition, all: Vec<Edition>, repo: str, stage: str)
     needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let latest = all[0].release.tag_name
+    let release = current.release
     let tag = release.tag_name
     let ref = "refs/tags/$tag"
-    let files = git_output(["-C", repo.clone(), "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
-    let entries = pages(files)
-    let docs = [item.file.clone() for item in entries]
-    let images = [file.clone() for file in files if file.starts_with("docs/") && file.ends_with(".png")]
+    let docs = [item.file.clone() for item in current.entries]
+    let images = current.images
     if tag == latest { add(mut site, latest, "/", "Web framework for Blood", home(tag, docs))? }
     let data = read_blobs(repo, ref, docs, images, stage)?
     let at = 0u64
     for file in images {
         site.asset("/docs/$tag/$file", blob(data, mut at, ref, file)?)?
     }
-    for entry in entries {
+    for entry in current.entries {
         let file = entry.file
         let text = std.text.from_utf8(blob(data, mut at, ref, file)?) ??
             fail redweft.Diagnostic { code: "invalid_markdown", message: "Expected UTF-8 in $ref:$file." }
         let body = markdown(guide_text(tag, file, text), file, tag, docs, images)?
-        add(mut site, latest, route(tag, file), "${entry.title} · $tag", guide(tag, file, entries, body))?
+        add(mut site, latest, route(tag, file), "${entry.title} · $tag", guide(current, all, file, body))?
     }
     let body = markdown(release.body ?? "", "README.md", tag, docs, images)?
     add(mut site, latest, "/releases/$tag/", tag, notes(release, body.markup))?
@@ -58,7 +73,8 @@ priv fn build(versions: Vec<Release>, repo: str, root: str)
     } else {
         site.asset("/_redirects", std.bytes.of_str("/docs /docs/$latest/ 302\n/docs/ /docs/$latest/ 302\n"))?
         add(mut site, latest, "/releases/", "Releases", release_index(versions))?
-        for release in versions { add_release(mut site, latest, release, repo, stage)? }
+        let all = editions(versions, repo)?
+        for current in all { add_release(mut site, current, all, repo, stage)? }
     }
     let output = "$stage/output"
     site.write_staged(output)?

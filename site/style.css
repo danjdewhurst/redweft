@@ -176,7 +176,7 @@ aside {
   font-size: 13px;
   color: #b6c0d6;
 }
-.edition strong {
+.edition strong, .versions strong {
   color: var(--accent);
   font-weight: 650;
 }
@@ -234,6 +234,27 @@ aside details nav {
   margin: 0 4px 6px;
   font-size: 14px;
   line-height: 1.45;
+}
+.versions nav {
+  max-height: min(42vh, 252px);
+  overflow: auto;
+}
+.versions nav a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.versions small {
+  color: #bac3d9;
+  font-weight: 500;
+}
+.versions > a {
+  display: block;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  color: #b6c0d6;
+  font-size: 13px;
 }
 aside .subsection {
   font-size: 13px;

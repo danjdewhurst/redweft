@@ -6,6 +6,11 @@ uses its tagged README, guides, starter, tracker image and source links. The
 quick start checks out the selected tag. GitHub supplies the notes, source
 archives and uploaded assets.
 
+Use **Version** in the sidebar to open the same guide in another release.
+The menu lists releases that contain the same source file, newest first.
+When a guide exists in only one release, the sidebar shows its tag and a
+link to all releases.
+
 The [Blood generator](src/main.blood) reads guides and images in one Git
 batch per tag. It renders guides with Blood’s `md` and `html` packages. It uses
 [Redweft’s static site generator](../docs/static-sites.md) for every page and
