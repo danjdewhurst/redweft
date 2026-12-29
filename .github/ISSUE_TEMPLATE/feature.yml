@@ -1,0 +1,20 @@
+name: Feature request
+description: Propose a change with a concrete use case.
+body:
+  - type: markdown
+    attributes:
+      value: 'This report is public. Remove private data. [Report security issues privately](https://github.com/danjdewhurst/redweft/security/advisories/new).'
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case
+      description: What are you trying to do, and where do you get stuck?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Proposed behaviour
+      description: Give an example and explain how you would check the result. Include any workarounds.
+    validations:
+      required: true
