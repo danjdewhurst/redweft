@@ -46,7 +46,7 @@ priv fn rendered_tag(s: str) -> Option<RenderedTag> {
     .Some(RenderedTag { name, attrs })
 }
 
-priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
+priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input") -> Option<Vec<RenderedTag>> {
     if page.contains("\x00") { return .None }
     let tags: Vec<RenderedTag> = []
     let raw = ""
@@ -71,7 +71,7 @@ priv fn rendered_tags(page: str, field: str = "") -> Option<Vec<RenderedTag>> {
         }
         if tag.name.is_empty() || tag.name.starts_with("!") || tag.attrs.contains("form") ||
             tag.attrs.contains("inert") || (tag.name.starts_with("/") && !tag.attrs.is_empty()) ||
-            (!field.is_empty() && tag.name != "input" && (tag.attrs.get("id") ?? "") == field) { return .None }
+            (!field.is_empty() && tag.name != field_tag && (tag.attrs.get("id") ?? "") == field) { return .None }
         // Allow decorative graphics, but don't treat foreign elements as HTML controls.
         if tag.name == "svg" || tag.name == "math" {
             if !foreign_end.is_empty() { return .None }
@@ -148,6 +148,16 @@ pub fn GetForm.target(form: GetForm, replacement: str) -> str fails { Diagnostic
     target
 }
 
+priv fn rendered_action(attrs: Map<str, str>, method: str) -> Option<str> {
+    if !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", method) { return .None }
+    for key in attrs.keys() {
+        if key != "action" && key != "method" && key != "role" && key != "class" && key != "aria-label" { return .None }
+    }
+    let action = attrs.get("action") ?? return .None
+    if (method == "get" && action.contains("?")) || !local_destination(action) { return .None }
+    .Some(move action)
+}
+
 priv fn parse_form(page: str, input_id: str, method: str) -> Option<RenderedForm> {
     if !control_id(input_id) { return .None }
     let tags = rendered_tags(page, input_id) ?? return .None
@@ -158,12 +168,8 @@ priv fn parse_form(page: str, input_id: str, method: str) -> Option<RenderedForm
     for tag in tags {
         let attrs = tag.attrs
         if tag.name == "form" {
-            if !form.action.is_empty() || !std.text.eq_ignore_ascii_case(attrs.get("method") ?? "", method) { return .None }
-            for key in attrs.keys() {
-                if key != "action" && key != "method" && key != "role" && key != "class" && key != "aria-label" { return .None }
-            }
-            form.action = attrs.get("action") ?? return .None
-            if (method == "get" && form.action.contains("?")) || !local_destination(form.action) { return .None }
+            if !form.action.is_empty() { return .None }
+            form.action = rendered_action(attrs, method) ?? return .None
             inside = true
         } else if tag.name == "/form" {
             if !inside || !submitted { return .None }
@@ -242,6 +248,62 @@ priv fn rendered_get_target(method: http.Method, response: http.Response, input:
 priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str) -> Option<RenderedForm> {
     let page = rendered_html(method, response) ?? return .None
     parse_form(page, input_id, "post")
+}
+
+// A list can have one form per row. Only the selected form must consist
+// of a single, unnamed submit button, so its encoded body is empty.
+priv fn rendered_button_target(method: http.Method, response: http.Response, id: str) -> Option<str> {
+    let page = rendered_html(method, response) ?? return .None
+    let tags = rendered_tags(page, id, "button") ?? return .None
+    let action: Option<str> = .None
+    let inside = false
+    let button = false
+    let anchor = false
+    let selected = false
+    let controls = 0u64
+    let target: Option<str> = .None
+    for tag in tags {
+        let attrs = tag.attrs
+        if tag.name == "form" {
+            if inside || button { return .None }
+            inside = true
+            controls = 0
+            selected = false
+            action = rendered_action(attrs, "post")
+        } else if tag.name == "/form" {
+            if !inside || button { return .None }
+            if selected {
+                if controls != 1 || target is .Some || action is .None { return .None }
+                target = action.clone()
+            }
+            inside = false
+        } else if tag.name == "input" {
+            if button { return .None }
+            controls += 1
+        } else if tag.name == "a" {
+            if anchor || button { return .None }
+            anchor = true
+        } else if tag.name == "/a" {
+            if !anchor { return .None }
+            anchor = false
+        } else if tag.name == "button" {
+            if button || anchor { return .None }
+            button = true
+            controls += 1
+            if (attrs.get("id") ?? "") == id {
+                if !inside || !std.text.eq_ignore_ascii_case(attrs.get("type") ?? "", "submit") { return .None }
+                for key in attrs.keys() {
+                    if key != "id" && key != "type" && key != "class" && key != "aria-label" { return .None }
+                }
+                selected = true
+            }
+        } else if tag.name == "/button" {
+            if !button { return .None }
+            button = false
+        }
+    }
+    if inside || button || anchor { return .None }
+    target
 }
 
 priv fn rendered_link(method: http.Method, response: http.Response, class_name: str) -> Option<str> {

@@ -129,6 +129,18 @@ priv fn body_rename_updates_inspection_example_schema_calls_and_errors(root: str
     restore(root, "examples/tracker/src/create.blood")?
 }
 
+priv fn close_form_requires_an_enabled_button(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let view = "examples/tracker/src/board.blood"
+    integration.replace(root, view, "<button", "<fieldset disabled><button")?
+    integration.replace(root, view, "</button>", "</button></fieldset>")?
+    integration.build(root, "tracker.main", "disabled-close")?
+    restore(root, view)?
+    check(root, "disabled-close", ["verify", "--scenario", "close-form", "--json"], 1, "@tracker-disabled-close")?
+    check(root, "disabled-close", ["scenario", "close-form", "--step", "close", "--json"], 1, "@tracker-disabled-close")?
+}
+
 priv fn close_form_detects_a_missing_write_despite_the_redirect(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1333,6 +1345,7 @@ priv fn tracker(root: str)
     board_edit_follows_its_own_form_names_and_urls(root)?
     body_input_refuses_a_terminal_and_reports_io_failures(root)?
     body_rename_updates_inspection_example_schema_calls_and_errors(root)?
+    close_form_requires_an_enabled_button(root)?
     close_form_detects_a_missing_write_despite_the_redirect(root)?
     close_form_replays_filtered_boards(root)?
     close_retry_rejects_an_incorrect_receipt_at_http_200(root)?

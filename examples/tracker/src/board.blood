@@ -26,7 +26,7 @@ priv fn row(role: Role, issue: Issue, state: Option<str>) -> html.Html {
         let target = Issues.Http.Url {}.resolve("${issue.id}", state)
         html"""
         <form action="$target" method="post">
-          <button type="submit" aria-label="Close issue #${issue.id}">
+          <button type="submit" id="close-${issue.id}" aria-label="Close issue #${issue.id}">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
             Close issue
           </button>

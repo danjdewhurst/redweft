@@ -48,6 +48,8 @@ pub struct ScenarioStep {
     pub get_form: Option<GetFormInput> = .None,
     /// Use the rendered action, names and hidden values for a POST. Omit other request fields.
     pub post_form: Option<PostForm> = .None,
+    /// POST the enclosing form of this submit button ID. The form must have no other controls.
+    pub submit_button: Option<str> = .None,
     /// GET the local href of the one anchor with this class in the preceding HTML response.
     pub follow_link: Option<str> = .None,
     pub headers: str = "",
@@ -60,7 +62,8 @@ pub struct ScenarioStep {
 }
 
 priv fn uses_previous_target(step: ScenarioStep) -> bool {
-    step.target_from is .Some || step.get_form is .Some || step.post_form is .Some || step.follow_link is .Some
+    step.target_from is .Some || step.get_form is .Some || step.post_form is .Some ||
+        step.submit_button is .Some || step.follow_link is .Some
 }
 
 priv fn has_request_fields(step: ScenarioStep) -> bool {
@@ -159,6 +162,12 @@ priv fn following_step(plan: ScenarioPlan, call: CheckedCall, response: http.Res
         check_step_target(plan, call, target)?
         return ResolvedStep { target }
     }
+    if step.submit_button is .Some(id) {
+        let target = rendered_button_target(plan.calls[call.index - 1].method, response, id) ??
+            fail unresolved(plan, call.index, "unresolved_target", "POST button target")
+        check_step_target(plan, call, target)?
+        return ResolvedStep { target, body: .Some(ScenarioBody { headers: FORM_HEADER, body: "" }) }
+    }
     if step.post_form is .Some(post) {
         let form = rendered_post_form(plan.calls[call.index - 1].method, response, post.input_id) ??
             fail unresolved(plan, call.index, "unresolved_target", "POST form target")
@@ -250,7 +259,10 @@ priv fn checked_step(api: Api, table: RouteTable, index: u64, step: ScenarioStep
         fail InvalidCall { message: "Use body_from only after a preceding step and omit headers and body for $location." }
     }
     // A rendered form or link supplies the whole request. Validate it even when only listing checks.
-    let (source, valid, selector) = if step.get_form is .Some(form) {
+    let (source, valid, selector) = if step.submit_button is .Some(id) {
+        let only = step.get_form is .None && step.post_form is .None && step.follow_link is .None
+        ("submit_button", only && control_id(id), "a valid button ID")
+    } else if step.get_form is .Some(form) {
         if form.input_type is .Some(kind) && kind != "text" && kind != "search" {
             fail InvalidCall { message: "Use text or search for get_form.input_type in $location." }
         }
@@ -273,8 +285,8 @@ priv fn checked_step(api: Api, table: RouteTable, index: u64, step: ScenarioStep
         }
     }
     let call = checked_operation(api, table, index, step.operation, step.expected_status, location)?
-    if step.post_form is .Some {
-        if call.method != .Post { fail InvalidCall { message: "Choose a POST operation for post_form in $location." } }
+    if step.post_form is .Some || step.submit_button is .Some {
+        if call.method != .Post { fail InvalidCall { message: "Choose a POST operation for $source in $location." } }
     } else if call.method != .Get {
         fail InvalidCall { message: "Choose a GET operation for $source in $location." }
     }

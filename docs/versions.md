@@ -62,6 +62,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Require a check for each route](cli.md#require-a-check-for-each-route), [choose an error page](cli.md#choose-an-error-page), [generate a mount layer](cli.md#generate-a-mount-layer) and [return to the same equipment results](../examples/lending/README.md#return-to-the-same-results) | alpha.36 |
 | [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form), [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) and [report a missing route check in a test](cli.md#show-a-missing-check-in-a-blood-test) | alpha.37 |
 | [Filter two issues](../starter/inbox.md) and [retry a write](../starter/retry.md) in a standalone starter | alpha.37 |
+| [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) | alpha.38 |
 
 ## Upgrade a standalone application
 
