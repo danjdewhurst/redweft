@@ -46,6 +46,8 @@ In the [follow-up](experiments/diagnosis/counts.md), four readers saw a named ch
 
 Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation). The tracker tests move the list to `/tickets` and run the same seven checks by ID. A [second dataset](examples/tracker/src/filter.blood) catches a filter that stops at the first matching issue. Run `example closed-many` to inspect the returned rows. If the filter always selects closed issues, `open-only` reports that it expected issue 1 and got issue 2. The [fixture tests](redweft/src/examples_tests.blood) fail if verification calls an unrelated fixture.
 
+A direct request can pass while **View JSON** loses the selected filter. The [closed board scenario](docs/cli.md#check-the-boards-json-link) reads the board and follows its link. Checking either operation runs both steps. The [CLI test](tests/src/cli/tracker.blood) removes the filter from the link and checks the extra IDs in the replay.
+
 ## 5. Let agents use the application · local prototype implemented
 
 The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.

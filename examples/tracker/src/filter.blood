@@ -1,6 +1,6 @@
 namespace tracker
 
-// Each request gets a read-only store. Writes fail even if a handler tries one.
+// The filter examples and board scenario use a read-only store.
 priv layer OtherIssues(rows: Vec<Issue>): Store {
     fn list() -> Vec<Issue> { rows.clone() }
 
@@ -57,13 +57,46 @@ priv fn closed_fixture(method: http.Method, target: str, headers: str, body: str
     request_with_issues(closed_sample(), method, target, headers, body)
 }
 
-priv fn filter_example(name: str, state: str, fixture: fn(http.Method, str, str, str) -> http.Response,
-                       expected: Vec<Issue>, report: fn(http.Response) -> Option<redweft.FixtureIds>) -> redweft.ScenarioStep {
+priv fn matching_rows(expected: Vec<Issue>, report: fn(http.Response) -> Option<redweft.FixtureIds>) -> redweft.Expectation {
     let records = redweft.expect_json("matching-issues-in-order", expected)
     records.fixture_ids = .Some(report)
+    records
+}
+
+priv fn closed_matches() -> redweft.Expectation {
+    matching_rows(closed_sample(), { reply => issue_ids(reply, closed_sample().map { row => row.id }) })
+}
+
+priv fn filter_example(name: str, state: str, fixture: fn(http.Method, str, str, str) -> http.Response,
+                       move records: redweft.Expectation) -> redweft.ScenarioStep {
     redweft.ScenarioStep {
         name: name.clone(), operation: "issues.list",
         target: Issues.Http.Url {}.list(.Some(state.clone())),
         example_fixture: .Some(fixture), expectations: [records],
+    }
+}
+
+priv fn filter_session(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    provide { OtherIssues(mixed_issues()), FixtureIds, Handlers(.Reader), Issues.Http.App, Requests(.Reader) } {
+        plan.run()
+    }
+}
+
+priv fn closed_board_link() -> redweft.Scenario {
+    redweft.Scenario {
+        name: "closed-board", fixture: filter_session,
+        steps: [
+            redweft.ScenarioStep {
+                name: "board", operation: "issues.board", target: Issues.Http.Url {}.board(.Some("closed"), .None),
+                expectations: [redweft.Expectation {
+                    name: "closed-rows-in-order", check: { reply => closed_rows(reply, closed_sample()) },
+                }],
+            },
+            // Follow the reader's link so a missing filter cannot hide behind a hand-built URL.
+            redweft.ScenarioStep {
+                name: "json", operation: "issues.list", follow_link: .Some("json"),
+                expectations: [closed_matches()],
+            },
+        ],
     }
 }
