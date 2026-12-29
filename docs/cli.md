@@ -449,7 +449,7 @@ The HTTP status must match first. A media type other than `application/json` or 
 
 The empty pointer `""` means the root. Array indexes start at zero. Redweft checks duplicate keys first within each object, then visits the expected keys in their encoded order and checks for extra keys last. A key containing `~` or `/` uses `~0` or `~1` in the pointer.
 
-Only expected keys and array indexes can appear in the pointer. Keep expected key names safe to log. The report omits values and unexpected key names. To see the response, use [replay](#replay-one-step) or run `./build/lending example on-loan --json` with synthetic data.
+Only expected keys and array indexes can appear in the pointer. Keep expected key names safe to log. The report omits values and unexpected key names. To see a valid JSON response, use [replay](#replay-one-step) or run `./build/lending example on-loan --json` with synthetic data. If the body is malformed, replay also fails. Inspect the handler and its fixture locally.
 
 ### Report a count
 
