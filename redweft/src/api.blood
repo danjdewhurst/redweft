@@ -12,7 +12,7 @@ pub struct Api {
     pub json_bodies: Vec<JsonBody> = [],
     /// Optional local field names from Service.form_bodies().
     pub form_bodies: Vec<FormBody> = [],
-    /// Optional local URL keys from the service's query_records().
+    /// Optional URL keys from the service's query_records().
     pub query_records: Vec<QueryRecord> = [],
 }
 
@@ -114,6 +114,7 @@ priv struct RouteTable {
     owners: Map<u64, u64>,
     /// Index the full signature by contract row, including mounted bodies.
     json_bodies: Map<u64, u64>,
+    sole_query_records: Set<u64>,
 }
 
 priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
@@ -155,7 +156,10 @@ priv fn validated_routes(api: Api) -> RouteTable fails { Diagnostic } {
             effects,
         })
     }
-    let table = RouteTable { router, operations: routes, rows: ids, owners, json_bodies: Map.new<u64, u64>() }
+    let table = RouteTable {
+        router, operations: routes, rows: ids, owners,
+        json_bodies: Map.new<u64, u64>(), sole_query_records: Set.new<u64>(),
+    }
     bind_records(api, mut table, .None, api.json_bodies, api.form_bodies, api.query_records)?
     for index in 0..api.mounts.len() {
         let mount = api.mounts[index]

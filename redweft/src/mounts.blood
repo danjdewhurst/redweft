@@ -12,7 +12,7 @@ pub struct Mount {
     /// Attach the original child declarations before applying the scope.
     pub json_bodies: Vec<JsonBody> = [],
     pub form_bodies: Vec<FormBody> = [],
-    /// Optional local URL keys from the service's query_records().
+    /// Optional URL keys from the service's query_records().
     pub query_records: Vec<QueryRecord> = [],
     /// The child's original response bindings. These grant no access.
     pub json_responses: Vec<JsonResponse> = [],

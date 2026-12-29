@@ -142,6 +142,51 @@ For `T`, derive both `std.Json` and `std.JsonSchema` on the HTTP record. The bin
 
 An absent grant or a call for another operation returns `unknown_operation`. An incompatible declaration returns `unsupported_tool` during setup. A bad call returns `invalid_arguments`. Rebuild bindings when the caller’s grants change. Each operation must still authorize every call.
 
+## Publish a query record
+
+Use the [shared product filter](cli.md#share-a-filter-between-two-routes) with a checkout newer than alpha.32.
+Add `public: true` to the GET for `/api/products`. Keep the HTML page private
+to discovery. Grant only `products.list`.
+
+```blood
+let visible = products().catalog(["products.list"])?
+let spec = visible.openapi("Products", "1")
+```
+
+The OpenAPI operation has two optional query parameters. The MCP tool accepts the
+same keys in one object. A call with `{"q":"lamp","available":false}` requests
+unavailable lamps. Omit `available` to search both states. An explicit `null`
+or a string in place of a Boolean gives `invalid_arguments`.
+
+For MCP, [decode the call](#add-mcp-to-an-application) against the caller’s current
+catalog. In the `products.list` branch, pass the supplied values to Blood’s
+query decoder. They are already decoded. A plus sign in a search term stays
+a plus sign.
+
+```blood
+priv fn product_filter(call: redweft.mcp.Invocation)
+    -> ProductFilter fails { http.QueryError } {
+    let pairs: Vec<(str, str)> = []
+    for arg in call.action.arguments {
+        if call.arguments.get_cloned(arg.name) is .Some(value) {
+            pairs.push((arg.name.clone(), value))
+        }
+    }
+    http.Query.from_query_pairs<ProductFilter>(pairs)?
+}
+```
+
+Use the same `ProductFilter` as the route. Both HTTP and MCP must call the
+same operation and check permission there. Keep [query checks](cli.md#reject-stale-query-keys)
+on HTTP if you want to reject stale keys after a rename.
+
+Publish a GET with one `@http.query_struct` parameter. Derive `QueryRecords`
+on the service that declares it. A POST, an extra parameter or a raw request
+argument gives `unsupported_input`. On a [mount](cli.md#inspect-a-mounted-body),
+supply the child’s records and grant the scoped ID. A hand-written `QueryRecord`
+defaults to `sole_input: false`. Blood’s HTTP contract omits raw request
+arguments and member aliases. Use the generated records to keep these in sync.
+
 ## Describe a JSON request body
 
 Use a POST operation with one explicit `@http.body` parameter. Derive `redweft.JsonBodies` alongside `http.Api` on the service that declares it. For a [mounted service](cli.md#inspect-a-mounted-body), put the derived records on its binding. This excerpt from the [notes tests](../redweft/src/bodies_tests.blood) shows a record with two required strings.
@@ -274,7 +319,7 @@ Keep the child’s derived IDs unchanged. Redweft applies the scope on each moun
 
 ## Supported shape
 
-This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
+This adapter emits [OpenAPI 3.1.0](https://spec.openapis.org/oas/v3.1.0.html) with relative paths, methods, operation IDs, summaries, parameters, described JSON request bodies and declared response statuses. It accepts ordinary GET and POST replies. Path inputs must be required and match the route captures. Query inputs can be optional. A [query record](#publish-a-query-record) can supply text and Boolean fields on a GET. Streams, upgrades and wildcards are outside this subset. Unsupported operations or inputs fail with `unsupported_action` or `unsupported_input`.
 
 Supply the following values for path and query arguments. JSON fields accept text and Booleans, with [omission and null](#omit-a-json-field) available for optional fields.
 

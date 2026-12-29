@@ -1,0 +1,133 @@
+namespace redweft
+
+@derive(http.Api, QueryRecords)
+priv service Inventory {
+    @http.get(path: "/search", public: true)
+    @http.query_struct(filter)
+    fn search(filter: ProductFilter) -> str
+
+    @http.get(path: "/shelf", public: true)
+    @http.query_struct(shelf)
+    fn shelf(shelf: Shelf) -> str
+
+    @http.get(path: "/private")
+    @http.query_struct(filter)
+    fn private_list(filter: ProductFilter) -> str
+
+    @http.get(path: "/multiple", public: true)
+    @http.query_struct(filter, shelf)
+    fn multiple(filter: ProductFilter, shelf: Shelf) -> str
+
+    @http.post(path: "/submit", public: true)
+    @http.query_struct(filter)
+    fn submit(filter: ProductFilter) -> str
+
+    @http.get(path: "/raw", public: true)
+    @http.request(req)
+    @http.query_struct(filter)
+    fn raw(filter: ProductFilter, req: http.Request) -> str
+
+    @http.get(path: "/head", public: true)
+    @http.request(head)
+    @http.query_struct(filter)
+    fn headers(head: http.RequestHead, filter: ProductFilter) -> str
+}
+
+priv fn inventory_api() -> Api {
+    Api {
+        contract: Inventory.Http.contract(), handler: "redweft.InventoryLive",
+        query_records: Inventory.query_records(),
+    }
+}
+
+test "a granted GET publishes query member aliases and types without the local wrapper" {
+    let api = inventory_api()
+    assert api.catalog([])?.actions.is_empty()
+    let catalog = api.catalog(["inventory.search"])?
+    assert catalog.actions.len() == 1
+    let action = catalog.actions[0]
+    let schema = action.input_schema()
+    let props = schema.get("properties")?
+    assert props.len() == 2 && schema.get("required")?.len() == 0
+    assert props.get("q")?.get("type")?.as_str() == .Some("string")
+    assert props.get("available")?.get("type")?.as_str() == .Some("boolean")
+    let spec = catalog.openapi("Inventory", "1")
+    let params = spec.get("paths")?.get("/search")?.get("get")?.get("parameters")?
+    assert params.len() == 2
+    for i in 0..2 {
+        let p = params.at(i)?
+        let name = if i == 0 { "q" } else { "available" }
+        assert p.get("name")?.as_str() == .Some(name.clone())
+        assert p.get("in")?.as_str() == .Some("query")
+        assert p.get("required")?.as_bool() == .Some(false)
+        assert p.get("schema")? == props.get(name)?
+    }
+    for local in ["filter", "term", "ProductFilter", "InventoryLive"] {
+        assert !schema.encode().contains(local) && !spec.encode().contains(local)
+    }
+    assert api.operation("inventory.search")?.inputs[0].name == "filter"
+    let args = action.decode_arguments(std.json.Value.parse(r#"{"q":"","available":false}"#)?)?
+    assert args.get("q")? == "" && args.get("available")? == "false"
+    assert action.decode_arguments(std.json.Value.parse("{}")?)?.is_empty()
+    for text in [r#"{"term":"x"}"#, r#"{"q":null}"#, r#"{"q":"a","q":"b"}"#, r#"{"available":"false"}"#] {
+        let value = std.json.Value.parse(text)?
+        let .Err(error) = try action.decode_arguments(value) else { fail std.NotFound {} }
+        assert error.code == "invalid_arguments"
+    }
+}
+
+test "required record keys stay required in tool calls and OpenAPI" {
+    let catalog = inventory_api().catalog(["inventory.shelf"])?
+    let action = catalog.actions[0]
+    assert action.input_schema().get("required")?.encode() == r#"["section","visible"]"#
+    let params = catalog.openapi("Shop", "1").get("paths")?.get("/shelf")?.get("get")?.get("parameters")?
+    for i in 0..2 { assert params.at(i)?.get("required")?.as_bool() == .Some(true) }
+    let missing = std.json.Value.parse(r#"{"visible":true}"#)?
+    assert (try action.decode_arguments(missing)) is .Err
+    let values = std.json.Value.parse(r#"{"section":"books","visible":false}"#)?
+    assert action.decode_arguments(values)?.get("section")? == "books"
+}
+
+test "a query record cannot publish a hidden route or omit a request input" {
+    let api = inventory_api()
+    let .Err(hidden) = try api.catalog(["inventory.private_list"]) else { fail std.NotFound {} }
+    assert hidden.code == "unpublished_action"
+    for op in ["raw", "headers", "submit", "multiple"] {
+        let .Err(error) = try api.catalog(["inventory.$op"]) else { fail std.NotFound {} }
+        assert error.code == "unsupported_input"
+    }
+    api.query_records = []
+    let .Err(unbound) = try api.catalog(["inventory.search"]) else { fail std.NotFound {} }
+    assert unbound.code == "unsupported_input"
+}
+
+@derive(http.Api, Bindings)
+priv service Warehouses {
+    @http.mount(path: "/north")
+    fn north(mut r: http.At<Inventory.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/south")
+    fn south(mut r: http.At<Inventory.Http.Routes>) -> http.Response
+}
+
+test "each mount needs its own query record signature and grant" {
+    // Older hand-written metadata describes fields but cannot rule out a raw request.
+    let unknown = Inventory.query_records()
+    for i in 0..unknown.len() { unknown[i].sole_input = false }
+    let api = Api {
+        contract: Warehouses.Http.contract(), handler: "redweft.WarehouseHandlers",
+        mounts: Warehouses.Mounts {
+            north: Binding { scope: .Some("north"), handler: "redweft.InventoryLive", query_records: unknown },
+            south: Binding { scope: .Some("south"), handler: "redweft.InventoryLive", query_records: Inventory.query_records() },
+        }.bind(),
+    }
+    assert api.query_member_name("north.search", "filter", "term")? == "q"
+    let catalog = api.catalog(["south.search"])?
+    assert catalog.actions.len() == 1 && catalog.actions[0].path == "/south/search"
+    assert catalog.actions[0].arguments[0].name == "q"
+    assert !catalog.openapi("Store", "1").encode().contains("north")
+    let .Err(missing) = try api.catalog(["north.search"]) else { fail std.NotFound {} }
+    assert missing.code == "unsupported_input"
+    let .Err(unscoped) = try api.catalog(["inventory.search"]) else { fail std.NotFound {} }
+    assert unscoped.code == "unpublished_action"
+}

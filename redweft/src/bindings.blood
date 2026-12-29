@@ -19,7 +19,7 @@ pub struct Binding {
     /// Use the child's derives, including when this mount overrides its scope.
     pub json_bodies: Vec<JsonBody> = [],
     pub form_bodies: Vec<FormBody> = [],
-    /// Optional local URL keys from the service's query_records().
+    /// Optional URL keys from the service's query_records().
     pub query_records: Vec<QueryRecord> = [],
     /// Opt in to success schemas on this mount's granted actions.
     pub json_responses: Vec<JsonResponse> = [],

@@ -381,6 +381,15 @@ test "rebuilt query record uses the new URL key" {
     let filter = ProductFilter { term: .Some("lamp"), available: .None }
     let target = Products.Http.Url {}.count(filter)
     assert target == "/count?search=lamp"
+    let published = inventory_api().catalog(["inventory.search"])?
+    let action = published.actions[0]
+    let props = action.input_schema().get("properties")?
+    assert props.get("search")?.get("type")?.as_str() == .Some("string") && (try props.get("q")) is .Err
+    let spec = published.openapi("Inventory", "1")
+    let params = spec.get("paths")?.get("/search")?.get("get")?.get("parameters")?
+    assert params.at(0)?.get("name")?.as_str() == .Some("search")
+    let old = std.json.Value.parse("{\"q\":\"lamp\"}")?
+    assert (try action.decode_arguments(old)) is .Err
     provide { ProductHandlers, Products.Http.App, CheckedQueries(checks) } {
         assert http.call(.Get, target).body is .Text("lamp")
         assert http.call(.Get, "/count?q=lamp").status == 400
