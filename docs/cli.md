@@ -623,7 +623,7 @@ Use the tracker from alpha.25 or later. A form can redirect back to **Open** eve
 ./build/redweft scenario close-form --step read-open
 ```
 
-The first command runs the `close-form` scenario once. In this checkout, selecting `issues.board` also checks the board after [a title edit](#follow-a-303-redirect).
+The first command runs the `close-form` scenario once. From alpha.35, selecting `issues.board` also checks the board after [a title edit](#follow-a-303-redirect).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
@@ -703,7 +703,7 @@ The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_
 
 ### Submit a rendered POST form
 
-A hand-written request can pass even when the save button sends the wrong field. After the [quick start](../README.md#quick-start), try the [edit-form scenario](../examples/tracker/src/scenarios.blood) from this checkout.
+A hand-written request can pass even when the save button sends the wrong field. With alpha.35 or later, follow the [quick start](../README.md#quick-start) and try the [edit-form scenario](../examples/tracker/src/scenarios.blood).
 
 ```sh
 ./build/redweft verify --scenario edit-form
@@ -731,7 +731,7 @@ A missing form or disabled input gives `unresolved_target`. A different operatio
 
 ### Follow a 303 redirect
 
-A save can update the right record and still send the editor to the wrong page. In this checkout, the [tracker scenario](../examples/tracker/src/scenarios.blood) checks the complete `Location` header, including `#issue-1`. The next step reads the page that the browser would request.
+A save can update the right record and still send the editor to the wrong page. In alpha.35 or later, the [tracker scenario](../examples/tracker/src/scenarios.blood) checks the complete `Location` header, including `#issue-1`. The next step reads the page that the browser would request.
 
 ```blood
 redweft.ScenarioStep {
