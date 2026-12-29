@@ -1,0 +1,45 @@
+namespace desk
+
+priv layer Yesterday: Current {
+    fn list() -> str { "yesterday" }
+}
+
+@derive(http.Api, redweft.StaticMounts)
+@http.Api(prefix: "/shelf")
+pub service Shelf {
+    @http.mount(path: "/current")
+    @redweft.serve(handler: Now, dispatch: Current.Http.handle)
+    fn current(mut r: http.At<Current.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/archive")
+    @redweft.serve(handler: Yesterday, dispatch: Current.Http.handle, scope: "history")
+    fn archive(mut r: http.At<Current.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/past")
+    @redweft.serve(handler: Past, dispatch: Archive.Http.handle)
+    fn past(mut r: http.At<Archive.Http.Routes>) -> http.Response
+}
+
+test "static mounts dispatch and identify the same layer on each branch" {
+    let api = Shelf.mounted(Shelf.Http.contract())
+    let root = Shelf.Http.Url {}
+    let today = root.current(Current.Http.Url {}.list())
+    let previous = root.archive(Current.Http.Url {}.list())
+    let third = root.past(Archive.Http.Url {}.list())
+    assert api.handler == "desk.Shelf.Dispatch"
+    let current = api.lookup(.Get, today)?
+    let archive = api.lookup(.Get, previous)?
+    let past = api.lookup(.Get, third)?
+    assert current.id == "current.list" && current.handler == "desk.Now"
+    assert archive.id == "history.list" && archive.handler == "desk.Yesterday"
+    assert past.id == "archive.list" && past.handler == "desk.Past"
+    assert current.effects is .None && archive.effects is .None && past.effects is .None
+    assert api.catalog([])?.actions.is_empty()
+    let selected = api.catalog(["history.list"])?
+    assert selected.actions.len() == 1 && selected.actions[0].path == previous
+    provide { Shelf.Dispatch, Shelf.Http.App } {
+        assert http.call(.Get, today).body is .Text("new")
+        assert http.call(.Get, previous).body is .Text("yesterday")
+        assert http.call(.Get, third).body is .Text("old")
+    }
+}

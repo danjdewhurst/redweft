@@ -1,0 +1,90 @@
+namespace redweft
+
+/// For a service consisting of static mounts, generate the dispatch layer and navigation together.
+@deriver(
+    derive_static_mounts,
+    outputs: ["layer {T}.Dispatch", "fn {T}.mounted"],
+    uses: [http.Api, http.mount, http.At, http.ApiContract, http.ApiTable, std.Option, Api, Binding, serve, child_binding],
+)
+pub trait StaticMounts {}
+
+/// Pair a parameterless child layer with its generated HTTP dispatcher on a static mount.
+pub trait serve {}
+
+priv fn mounted_site(s: std.meta.Schema, site: MountSite, mut b: std.meta.Builder, mut methods: Vec<std.meta.ImplFn>)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let marker = std.meta.declared_use(s, "redweft.serve")?
+    let marks = site.attrs.filter { attr => attr.by.id == marker.id }
+    let name = site.operation
+    if marks.len() != 1 {
+        fail std.meta.Refused { field: name.clone(), reason: "Add one @redweft.serve(handler: Layer, dispatch: Child.Http.handle) to this mount." }
+    }
+    let args = marks[0].args
+    if args.any({ arg => arg.key != "handler" && arg.key != "dispatch" && arg.key != "scope" }) {
+        fail std.meta.Refused { field: name.clone(), reason: "Use only handler, dispatch and optional scope in @redweft.serve." }
+    }
+    let layer_def = std.meta.attr_fn(args, "handler")? ??
+        fail std.meta.Refused { field: name.clone(), reason: "Supply the child layer in handler." }
+    let handle = std.meta.attr_fn(args, "dispatch")? ??
+        fail std.meta.Refused { field: name.clone(), reason: "Supply the child service's Http.handle in dispatch." }
+    // Require the dispatcher for this exact table. A handwritten function could select a different provider.
+    if std.meta.def_info(s, handle).path != site.dispatch {
+        fail std.meta.Refused { field: name.clone(), reason: "Use ${site.dispatch} to dispatch this mount." }
+    }
+
+    let cursor = std.meta.param(mut b, 0)
+    let call = std.meta.push_expr(mut b, .Call {
+        callee: handle, type_args: [], has_member: false, member: "", args: [std.meta.inout_arg(cursor)],
+    })
+    let body = std.meta.push_expr(mut b, .Provide { services: [layer_def], body: call })
+    methods.push(std.meta.ImplFn { name: name.clone(), overflow: .Default, body })
+
+    let symbol = std.meta.str_lit(mut b, std.meta.def_info(s, layer_def).path)
+    let fields: Vec<std.meta.FieldInit> = [std.meta.FieldInit { name: "handler", value: symbol }]
+    if std.meta.has_attr(args, "scope")? {
+        let scope = std.meta.attr_str(args, "scope", "")?
+        if !valid_name(scope) {
+            fail std.meta.Refused { field: name.clone(), reason: "Use a nonempty scope with letters, digits, hyphens or underscores." }
+        }
+        let value = std.meta.str_lit(mut b, scope)
+        let some = std.meta.positional_variant(mut b, std.meta.declared_use(s, "std.Option")?, "Some",
+            [std.meta.FieldInit { name: "", value }])
+        fields.push(std.meta.FieldInit { name: "scope", value: some })
+    }
+    std.meta.push_expr(mut b, .StructInit { ty: std.meta.declared_use(s, "redweft.Binding")?, type_args: [], fields })
+}
+
+priv fn static_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let callee = std.meta.declared_use(s, "redweft.child_binding")?
+    let b = std.meta.builder(s)
+    let methods: Vec<std.meta.ImplFn> = []
+    let values: Vec<std.meta.ListItem> = []
+    for site in mount_sites(s, true)? {
+        let metadata = mounted_site(s, site, mut b, mut methods)?
+        values.push(bind_site(mut b, callee, site, metadata))
+    }
+    let mounts = std.meta.push_expr(mut b, .List { items: values, clause: .None })
+    let contract = std.meta.param(mut b, 0)
+    let handler = std.meta.str_lit(mut b, "${info.path}.Dispatch")
+    let api = std.meta.declared_use(s, "redweft.Api")?
+    let body = std.meta.push_expr(mut b, .StructInit { ty: api, type_args: [], fields: [
+        std.meta.FieldInit { name: "contract", value: contract },
+        std.meta.FieldInit { name: "handler", value: handler },
+        std.meta.FieldInit { name: "mounts", value: mounts },
+    ] })
+    let contract_type = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "http.ApiContract")?, args: [] })
+    let result = std.meta.push_ty(mut b, .Named { def: api, args: [] })
+    let param = std.meta.ParamSig { name: "contract", ty: contract_type, convention: .Move, attrs: [], refined: .None }
+    let items: Vec<std.meta.Item> = [
+        .Layer { name: "${info.name}.Dispatch", params: [], needs: [], ops: methods },
+        .Fn { name: "${info.name}.mounted", params: [param], return_type: result, needs: [], overflow: .Default, body },
+    ]
+    std.meta.DerivePlan.Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
+}
+
+pub fn derive_static_mounts(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { static_plan(s)? } catch {
+        std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason },
+    }
+}
