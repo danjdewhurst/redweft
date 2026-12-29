@@ -71,6 +71,20 @@ test "page discovery gives both sources in deterministic order and rejects unsaf
     }
 }
 
+@target(os: "linux")
+test "page discovery reports a directory with a non-UTF-8 filename" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = std.path.OsPath.from_str(dir.path()).join([255u8, 46, 109, 100])
+        std.sys.Fs.write_os(path, [])?
+        defer std.sys.Fs.remove_os(path)?
+        let .Err(problem) = try discover_pages(dir.path()) else { assert false; return }
+        assert problem.code == "page_directory" && problem.source == "."
+        assert problem.message.contains("UTF-8") && problem.message.contains("'.'")
+    }
+}
+
 test "only selected pages reach each fresh export after a rename and deletion" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?

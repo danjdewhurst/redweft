@@ -51,11 +51,11 @@ pub fn discover_pages(root: str) -> Vec<PageRoute> needs { std.sys.Fs } fails { 
         let prefix = dirs.pop() ?? break
         let here = if prefix.is_empty() { "." } else { prefix.clone() }
         let listing = std.sys.Fs.list_lossless("$base/$prefix") ?? fail PageDiagnostic {
-            code: "page_directory", source: here.clone(), message: "Check read access to page directory $here.",
+            code: "page_directory", source: here.clone(), message: "Check read access to page directory '$here'.",
         }
         if !listing.invalid.is_empty() {
             fail PageDiagnostic {
-                code: "page_directory", source: here.clone(), message: "Use UTF-8 filenames in $here.",
+                code: "page_directory", source: here.clone(), message: "Use UTF-8 filenames in '$here'.",
             }
         }
         for entry in listing.entries {
