@@ -23,6 +23,50 @@ priv fn both_messages(reply: http.Response) -> bool {
     page.contains("Enter a recipient.") && page.contains("Write a message.")
 }
 
+priv fn run_draft(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    let checks = api().body_checks() ?? return plan.unavailable()
+    provide { Handlers, Postcards.Http.App, redweft.CheckedBodies(checks) } { plan.run() }
+}
+
+priv fn needs_recipient(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    page.contains("Enter a recipient.") && !page.contains("Write a message.")
+}
+
+priv fn corrected_card(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    page.contains("<figcaption>Your preview</figcaption>") && page.contains("<p>Dear Ada &amp; Lin,</p>") &&
+        page.contains("<p>A walk + café\r\n\r\nWeather &amp; waves</p>")
+}
+
+priv fn retry_draft() -> redweft.Scenario {
+    redweft.Scenario {
+        name: "retry-draft", fixture: run_draft,
+        steps: [
+            redweft.ScenarioStep {
+                name: "start", operation: "postcards.compose", target: Postcards.Http.Url {}.compose(),
+                expectations: [redweft.Expectation { name: "form-target-and-key", check: compose_form }],
+            },
+            redweft.ScenarioStep {
+                name: "incomplete", operation: "postcards.preview", expected_status: .Some(400),
+                post_form: .Some(redweft.PostForm {
+                    input_id: "recipient", value: "",
+                    additional: [redweft.FormEdit { input_id: "message", value: .Some("A walk + café\n\nWeather & waves") }],
+                }),
+                expectations: [redweft.Expectation { name: "recipient-only", check: needs_recipient }],
+            },
+            redweft.ScenarioStep {
+                name: "retry", operation: "postcards.preview",
+                post_form: .Some(redweft.PostForm {
+                    input_id: "recipient", value: "Ada & Lin",
+                    additional: [redweft.FormEdit { input_id: "message" }],
+                }),
+                expectations: [redweft.Expectation { name: "corrected-card", check: corrected_card }],
+            },
+        ],
+    }
+}
+
 priv fn app() -> redweft.Cli {
     let url = Postcards.Http.Url {}
     let trimmed = Draft { recipient_name: "Ada & Lin", message: "Wish you were here." }
@@ -30,6 +74,7 @@ priv fn app() -> redweft.Cli {
     let draft = Draft { recipient_name: " Ada & Lin ", message: " Wish you were here. " }
     redweft.Cli {
         api: api(), fixture: .Some(request), body_fixture: .Some(send),
+        scenarios: [retry_draft()],
         request_examples: [
             redweft.ScenarioStep {
                 name: "compose", operation: "postcards.compose", target: url.compose(),
