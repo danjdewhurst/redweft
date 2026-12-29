@@ -1,0 +1,71 @@
+namespace redweft
+
+priv fn select_page(menu: html.Html) -> str {
+    let page = html"""
+        <form method="post" action="/order">
+          <input type="hidden" name="batch" value="A+B">
+          $menu
+          <button type="submit">Order</button>
+        </form>
+    """
+    page.into_str()
+}
+
+test "select control posts only offered enabled values and preserves hidden fields" {
+    let op = submissions().operation("submissions.submit")?
+    let control = op.form_control("request_id", "pickup")?
+    let menu = control.select([
+        SelectOption { value: "", label: "Choose", disabled: true, selected: true },
+        SelectOption { value: "9&10", label: "Morning" },
+        SelectOption { value: "full", label: "Afternoon", disabled: true },
+    ], true)?
+    let page = select_page(menu)
+    assert !page.contains("aria-describedby")
+    let form = parse_form(page, "pickup", "post") ?? fail std.NotFound {}
+    assert form.input_type == "select" && form.key == "ticket" && form.value == ""
+    assert form.controls[1].required
+    assert form.controls[1].choices == ["9&10"]
+    assert encode_rendered_fields(form.controls, "9&10") == .Some("batch=A%2BB&ticket=9%2610")
+    for value in ["", "full", "Morning", "unlisted"] {
+        assert encode_rendered_fields(form.controls, value) is .None
+    }
+}
+
+test "select control escapes labels and attributes and associates the caller's error" {
+    let op = submissions().operation("submissions.submit")?
+    let issue = InvalidMember { member: "title", message: "Private message" }
+    let control = op.form_control("title", "slot&1", .Some(issue))?
+    let value = "a\" b<&"
+    let menu = control.select([
+        SelectOption { value: "early", label: "Early" },
+        SelectOption { value: value.clone(), label: "</option><img> & café", selected: true },
+    ])?
+    let page = select_page(menu)
+    assert page.contains("aria-invalid=\"true\"") && page.contains("aria-describedby=\"slot&amp;1-error\"")
+    assert !page.contains("Private message") && !page.contains("<img>")
+    assert page.contains("&lt;img&gt; &amp; café")
+    let form = parse_form(page, control.id, "post") ?? fail std.NotFound {}
+    assert form.value == value && !form.controls[1].required
+    assert encode_rendered_fields(form.controls, value) == .Some("batch=A%2BB&title=a%22+b%3C%26")
+    assert encode_rendered_fields(form.controls, "early") == .Some("batch=A%2BB&title=early")
+}
+
+test "select control rejects ambiguous or unusable choices without including data" {
+    let op = submissions().operation("submissions.submit")?
+    let control = op.form_control("title", "pickup")?
+    let choice = SelectOption { value: "private", label: "private label", selected: true }
+    let cases: Vec<Vec<SelectOption>> = [
+        [],
+        [SelectOption { disabled: true, ..choice.clone() }],
+        [choice.clone(), SelectOption { selected: false, disabled: true, ..choice.clone() }],
+        [choice.clone(), SelectOption { value: "later", ..choice.clone() }],
+        [choice.clone(), SelectOption { value: "", label: "Choose" }],
+    ]
+    for value in ["private\n", "private\r", "private\x00"] {
+        cases.push([SelectOption { value: value.clone(), ..choice.clone() }])
+    }
+    for options in cases {
+        let .Err(error) = try control.select(options) else { fail std.NotFound {} }
+        assert error.code == "invalid_select_options" && !error.message.contains("private")
+    }
+}
