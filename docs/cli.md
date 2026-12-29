@@ -996,7 +996,7 @@ Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without default
 
 Derive the records and contract from the same service. Redweft checks the operation, parameter and short record name. A mismatch, an ambiguous parameter or overlapping keys in a described record returns `invalid_query_record`. Blood 0.0.25 omits member names and aliases from the HTTP contract. Redweft cannot detect an old alias in hand-written metadata.
 
-Member lookup returns `unknown_input` for an unknown parameter or member. These details are for local inspection and key checks. Publishing a query record in the action catalog still returns `unsupported_input`.
+Member lookup returns `unknown_input` for an unknown parameter or member. Local inspection and key checks work without a grant. To [publish a filter](actions.md#publish-a-query-record), use a public GET whose only input is the record. Packages through alpha.32 return `unsupported_input` for that grant.
 
 ### Reject stale query keys
 

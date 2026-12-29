@@ -1,0 +1,46 @@
+namespace integration.guide
+
+// Compile both guide excerpts in the temporary tracker, which already has
+// the HTTP and MCP dependencies. The service stays private to this test.
+pub fn query_tool_source() -> str needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, NotFound } {
+    let cli = std.sys.Fs.read_text("docs/cli.md")?
+    let actions = std.sys.Fs.read_text("docs/actions.md")?
+    let section = cli.split_once("### Share a filter between two routes\n")?.after
+    let filters = blocks(section, "blood")?
+    let guide = actions.split_once("## Publish a query record\n")?.after
+    let snippets = blocks(guide, "blood")?
+    if filters.is_empty() || snippets.len() < 2 { fail NotFound {} }
+    let filter = filters[0]
+    let api = filter.replace("@http.get(path: \"/api/products\")", "@http.get(path: \"/api/products\", public: true)")
+    let catalog = snippets[0]
+    let decode = snippets[1]
+    let source = "namespace tracker.filter_guide\n\n$api\n$decode\n"
+    source.push(r#"
+priv fn request(action: redweft.Action, args: str) -> mcp.Tool.Call fails { mcp.Error, NotFound } {
+    let tools = mcp.Catalog.new(tools: [redweft.mcp.tool(action)?])?
+    let session = mcp.Session.new(mcp.Session.Config.new("products", "1"), move tools)?
+    let meta = "{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}"
+    let params = "{\"name\":\"products.list\",\"arguments\":$args,\"_meta\":$meta}"
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":$params}"
+    let .Some(.CallTool(call)) = session.feed(line) else { fail NotFound {} }
+    call
+}
+
+test "decode the documented product filter through MCP" {
+"#)
+    source.push(catalog)
+    source.push(r#"
+    assert visible.actions.len() == 1 && spec.get("paths")?.len() == 1
+    let action = visible.actions[0]
+    let call = request(action, "{\"q\":\"A+B\",\"available\":false}")?
+    let input = product_filter(redweft.mcp.decode(visible, call)?)?
+    assert input.term == .Some("A+B") && input.available == .Some(false)
+    let empty = product_filter(redweft.mcp.decode(visible, request(action, "{}")?)?)?
+    assert empty.term is .None && empty.available is .None
+    let revoked = products().catalog([])?
+    assert (try redweft.mcp.decode(revoked, call)) is .Err
+}
+"#)
+    source
+}

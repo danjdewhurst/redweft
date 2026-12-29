@@ -58,7 +58,7 @@ priv fn path_captures(endpoint: http.EndpointContract, router: http.Router, inde
     captures
 }
 
-priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Router, index: u64) -> Action fails { Diagnostic } {
+priv fn action(op: Operation, endpoint: http.EndpointContract, table: RouteTable, index: u64) -> Action fails { Diagnostic } {
     if (op.method != "GET" && op.method != "POST") || endpoint.route_kind != .Reply ||
         op.status < 200 || op.status > 599 {
         fail Diagnostic { code: "unsupported_action", message: "Check the GET or POST response and status for ${op.id}." }
@@ -69,14 +69,15 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
     if op.path.contains("/*") || (endpoint.params.any { param => param.wildcard }) {
         fail Diagnostic { code: "unsupported_input", message: "Replace the wildcard path in ${op.id}." }
     }
-    let captures = path_captures(endpoint, router, index)?
+    let captures = path_captures(endpoint, table.router, index)?
     let names = Set.new<str>()
     let arguments: Vec<Argument> = []
     for value in op.inputs {
-        if value.location == "query" && !value.fields.is_empty() {
+        let query_record = value.location == "query" && !value.fields.is_empty()
+        if query_record && (op.method != "GET" || op.inputs.len() != 1 || !table.sole_query_records.contains(index)) {
             fail Diagnostic {
                 code: "unsupported_input",
-                message: "Use direct query parameters to publish ${op.id}. Query records are for local inspection.",
+                message: "Use direct query parameters or a GET with one query record and no other inputs for ${op.id}.",
             }
         }
         if value.location == "form" {
@@ -113,12 +114,14 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, router: http.Rout
                     }
                 }
             }
+        }
+        if value.location == "body" || query_record {
             for key in value.fields {
                 if !names.insert(key.name.clone()) {
                     fail Diagnostic { code: "unsupported_input", message: "Use distinct argument names for ${op.id}. Check ${key.name}." }
                 }
                 let kind: ArgumentKind = if key.type_name == "bool" || key.type_name == "Option<bool>" { .Boolean } else { .Text }
-                arguments.push(Argument { name: key.name.clone(), location: "body", required: key.required, kind })
+                arguments.push(Argument { name: key.name.clone(), location: value.location.clone(), required: key.required, kind })
             }
             continue
         }
@@ -183,7 +186,7 @@ priv fn build_catalog(api: Api, table: RouteTable, grants: Vec<str>, json_respon
                     fail Diagnostic { code: "unsupported_input", message: "Use a JSON body alone or with one path parameter for ${op.id}." }
                 }
             }
-            let published = action(op, endpoint, table.router, index)?
+            let published = action(op, endpoint, table, index)?
             if replies.get_cloned(index) is .Some(i) {
                 let reply = if table.owners.get_cloned(index) is .Some(owner) {
                     api.mounts[owner].json_responses[i]

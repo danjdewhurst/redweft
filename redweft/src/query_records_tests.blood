@@ -74,7 +74,7 @@ test "query checks accept generated URLs and reject stale member names on select
     }
 }
 
-test "local query inspection describes a record without publishing it" {
+test "inspection supports a record alongside a direct parameter while publication refuses the mix" {
     let api = products_api()
     let cli = Cli { api: api.clone() }
     let info = cli.execute(["inspect", "products.list"])
