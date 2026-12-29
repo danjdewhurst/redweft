@@ -6,7 +6,7 @@ Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A de
 
 <https://redweft.ddewhurst.com/> · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-> **Local development only.** The [first beta](BETA.md) targets Linux x86-64 with Blood 0.0.25. See the [supported APIs](docs/versions.md#beta-compatibility) and [local operating limits](docs/local.md). Keep HTTP on loopback. The examples do not authenticate users.
+> **Local development only.** [Download beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for Linux x86-64 with Blood 0.0.25. See the [release checks](BETA.md#publication-checks), [supported APIs](docs/versions.md#beta-compatibility) and [local operating limits](docs/local.md). Keep HTTP on loopback. The examples do not authenticate users.
 
 ## Quick start
 

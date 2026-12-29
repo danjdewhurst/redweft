@@ -2,11 +2,11 @@
 
 **Redweft 0.1.0-beta.1 targets local development.** Use Blood 0.0.25 on Linux x86-64. Work offline after fetching locked packages. Run the browser and stdio examples only on a trusted machine with disposable data.
 
-This is the candidate record. See [publication checks on main](https://github.com/danjdewhurst/redweft/blob/main/BETA.md#publication-checks) for the status of the public tag and downloads.
+[Beta.1 is available on GitHub](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1). The [publication checks](#publication-checks) cover both packages, the starter, a separate application and the [versioned guides](https://redweft.ddewhurst.com/docs/v0.1.0-beta.1/). [Public hosting remains out of scope](#public-hosting-remains-out-of-scope).
 
 ## Decision rule
 
-Every item under **Before tagging** must pass. Resolve review findings and require passing CI on the final PR revision. Check that the merged tree matches the reviewed one. A missing result, a failing check or a known defect that breaks a supported workflow blocks the tag. Record the tested revision, command or test, outcome and any remaining limits here. If the program or package inputs change, repeat all checks that depend on them. Verify the public tag before publishing the GitHub prerelease.
+For beta.1 we required every item under **Before tagging** to pass. [PR #227](https://github.com/danjdewhurst/redweft/pull/227) passed all six checks. The tagged tree matches the reviewed revision `b21fe2f`. Any missing result, failing check or defect that breaks a supported workflow blocks a release. If a program or package input changes, repeat all checks that depend on it. Verify the tag before publishing. Check the public files again after publication.
 
 ## Before tagging
 
@@ -14,13 +14,43 @@ Every item under **Before tagging** must pass. Resolve review findings and requi
 - [x] **Define the supported interfaces.** The [compatibility policy](docs/versions.md#beta-compatibility) covers both packages, CLI version 1 and data upgrades. The [standalone guide check](tests/src/guide.blood) moves a route and checks the old path and exit code. With Blood 0.0.25, the [menu example](docs/cli.md#render-a-dropdown-from-a-form-field) and the snippet from `blood show redweft.FormControl.select` passed in development and release builds.
 - [x] **Prove the local operating limits.** The [local deployment guide](docs/local.md) covers setup, transport, roles, readiness, shutdown and recovery. The release binaries passed [HTTP and stdio checks](#local-runtime-checks), including a restart and a retry.
 - [x] **Upgrade a locked application.** The [upgrade rehearsal](#upgrade-rehearsal) rebuilt the published alpha.42 tracker with both packages from the beta candidate. CLI success and failure, HTTP and MCP checks, an existing SQLite receipt, a new write and offline rollback passed.
-- [x] **Try an independent application.** The [rain gauge trial](#standalone-results) passed the source upgrade, retry, rejection, route move and rollback checks. An independent review covered the source and acceptance checks. The public package check is separate.
-- [x] **Test the candidate.** The [candidate checks](#candidate-results) passed, including development and release tests. The starter packaging rehearsal used a private tag. The final downloads still require the checks below.
+- [x] **Try an independent application.** The [rain gauge trial](#standalone-results) passed the source upgrade, retry, rejection, route move and rollback checks. An independent review covered the source and acceptance checks. We repeated the trial with the [public download](#public-downloads).
+- [x] **Test the candidate.** The [candidate checks](#candidate-results) passed, including development and release tests. The starter packaging rehearsal used a private tag. The publication checks below cover the real downloads.
 
 ## Publication checks
 
-- [ ] **Verify the tag before release.** Resolve both Git dependencies from the public tag with an empty cache. Check the commit and versions. Rebuild and run the independent application and upgrade checks. Pin the starter to the verified public tag in a [reviewed follow-up](site/README.md#package-the-starter). Build the final starter and rain gauge archives, verify both checksums and test the unpacked projects. Stop publication on any discrepancy.
-- [ ] **Verify the published files.** Download the tagged source, starter and rain gauge again. Compare their contents to the tested inputs, check both attached checksum files, run both downloaded projects and open the versioned guides. Record any failure here and mark the affected release unusable until resolved.
+- [x] **Verify the tag before release.** From empty caches, both Git dependencies resolved to [`2e0ee93`](https://github.com/danjdewhurst/redweft/commit/2e0ee93b9892b2484d0a23c3c70a101f7f06ca90) at `0.1.0-beta.1`. The locked tracker and independent application passed upgrade and rollback. [PR #228](https://github.com/danjdewhurst/redweft/pull/228) pinned the downloadable starter. We built and tested the two archives. For each archive, `sha256sum` rejected a changed copy before extraction.
+- [x] **Verify the published files.** We downloaded the ZIP, tarball, both applications and both checksum files from GitHub. The [downloaded files](#public-downloads) matched the tested inputs. The first live check saw old pages and HTTP 404s during deployment. On two later checks, all 21 [versioned guides](https://redweft.ddewhurst.com/docs/v0.1.0-beta.1/), the release page, images and stylesheet matched the build from published release data. Both documentation redirects reached beta.1.
+
+## Public downloads
+
+The ZIP and tarball each contained all 320 files from the tag, byte for byte. From the unpacked ZIP we fetched dependencies once and disabled external networking. Without Git history, `locate GET /issues --json` identified the handler and supplied the arguments for seven filter checks. The valid filter, invalid filter, missing route and close retry all passed.
+
+Both application archives matched their checksums. All four attachments matched the original build. Download the archive and matching checksum to an empty directory. Run `sha256sum -c` with the checksum filename. Extract only after it reports `OK`.
+
+| Download | What we checked |
+| --- | --- |
+| [Starter](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.1/redweft-starter.tar.gz) · [SHA-256](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.1/redweft-starter.tar.gz.sha256) | The [starter at `1cb6463`](https://github.com/danjdewhurst/redweft/tree/1cb64636b29337ec1913cf6cebbbc30f18c1bf1c/starter) pins beta.1. All 18 tests passed. We checked a route move, a retry and a forced stop and restart with SQLite. |
+| [Rain gauges](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.1/redweft-rain-gauge.tar.gz) · [SHA-256](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.1/redweft-rain-gauge.tar.gz.sha256) | All five tests and CLI checks passed in both build profiles. The [standalone trial](#standalone-results) covered a route move and an offline rollback. |
+
+The [starter in the source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/starter) and that tag’s greeting guides keep the earlier alpha.42 pin for upgrade practice. The release attachment and the [current guide](docs/start.md) use beta.1. With unchanged starter code, all 34 CLI replies and four exported files matched across the two versions and build profiles.
+
+The tagged workspace passed all 485 tests per profile, six CLI suites and the tracker, bakery, HTTP and stdio integrations. A separate local test harness outside this repository repeated 46 application suites and 35 database upgrade paths with synthetic data. All passed.
+
+### Replay the public upgrade
+
+Use the [quick start prerequisites](README.md#quick-start), `tar`, SQLite and a network connection for the initial fetch. Start in an empty directory.
+
+```sh
+git clone --depth 1 --branch v0.1.0-beta.1 https://github.com/danjdewhurst/redweft.git
+cd redweft
+git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.42
+unset BLOOD_OFFLINE
+blood pkg fetch
+blood run integration.upgrade.main --dev --frozen -- --published
+```
+
+The test checks both package commits against the checkout. Run it at the tag. A successful run ends with `Verified offline rollback to alpha.42` on stderr. The [rehearsal](#upgrade-rehearsal) describes the data checks.
 
 ## Interface checks
 
@@ -50,7 +80,7 @@ A fresh Codex session built a rain gauge service outside the repository using th
 
 The service uses Blood to decode an integer rainfall measurement. Redweft reports the body and byte limit but cannot derive the field list. The application checks media type and size itself. These runs do not test `CheckedBodies`. The author used the supplied guides, compiler diagnostics and installed dependency interfaces without help from the framework team. A reviewer flagged missing checks for the replay reply and CLI. The added tests check the reply and use the Python standard library to exercise the compiled CLI.
 
-At `688d838`, both development and release builds passed all five HTTP tests and the CLI checks. A fresh copy upgraded from alpha.42 without source changes, rebuilt with its original lock offline and then returned to the new revision for the route move. The planned `redweft-rain-gauge.tar.gz` asset will include the tested source, checks and both sets of package files. Before publication we must rerun the trial with the public tag.
+At `688d838`, both development and release builds passed all five HTTP tests and the CLI checks. A fresh copy upgraded from alpha.42 without source changes, rebuilt with its original lock offline and then returned to the new revision for the route move. The [rain gauge download](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.1/redweft-rain-gauge.tar.gz) includes those sources, the checks and both sets of package files. We repeated the trial with the public tag. The application source stayed unchanged. The extra CLI checks require Python 3.10 or later. The Blood walkthrough also passed without them.
 
 ## Candidate results
 
@@ -59,7 +89,7 @@ We tested `7d17878` with Blood 0.0.25 on Linux x86-64. Both packages reported `0
 - We ran the [workspace checks](README.md#tests) with a fresh toolchain and locked dependencies. `blood check --frozen` passed. `blood lint --frozen` reported no findings. All 485 tests passed in development and again with `blood test --release --frozen`. All six CLI suites, the tracker, MCP and bakery integrations, the standalone guide and the starter passed.
 - Additional local tests passed for 46 application suites and 35 tracker database upgrades. Alpha.8 needed an explicit migration. Alpha.9 through alpha.42 kept schema 2. This release test harness runs outside the repository. These were synthetic tests. No external users took part.
 - We tested the release commands, the rain gauge and a starter built with a temporary beta tag at `688d838`. Two starter builds produced identical archives. The checksum verified the original and rejected a changed copy before extraction. The unpacked service passed the lessons in both build profiles, including a retry after a forced stop.
-- The [site build](site/README.md#build) with simulated release metadata passed its link checks. We tested keyboard navigation and scrolling down to 320 pixels. Only the publication checks can confirm the real downloads.
+- The [site build](site/README.md#build) with simulated release metadata passed its link checks. We tested keyboard navigation and scrolling down to 320 pixels. The [public download checks](#public-downloads) used the published files.
 
 ## Public hosting remains out of scope
 
