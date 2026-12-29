@@ -140,9 +140,13 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             integration.workspace(root)?
             if args[0] == "desk" { desk_http(root)?; return 0 }
             match args[0] {
-                "tracker" => { tracker_commands(root)?; tracker_edits(root)? },
-                "tracker-commands" => tracker_commands(root)?,
-                "tracker-edits" => tracker_edits(root)?,
+                "tracker" => tracker(root)?,
+                "tracker-commands" => tracker(root, false)?,
+                "tracker-edits" => {
+                    // Exercise the first rename as an incremental build here too.
+                    integration.build(root, "tracker.main", "app")?
+                    tracker_edits(root)?
+                },
                 "mounts" => { integration.build(root, "desk.main", "app")?; mounts(root)? },
                 "notes" => { integration.build(root, "desk.notes.main", "app")?; notes(root)? },
                 "postcards" => { integration.build(root, "postcards.main", "app")?; postcards(root)? },

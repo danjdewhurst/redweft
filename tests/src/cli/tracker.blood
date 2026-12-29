@@ -1436,8 +1436,7 @@ priv fn verify_rejects_wrong_closed_issues_at_expected_status(root: str)
     restore(root, "examples/tracker/src/issues.blood")?
 }
 
-// These tests build their own edited executables. They can run in a
-// separate temporary checkout without an unmodified tracker binary.
+// Each case restores its sources and leaves the original app in place.
 priv fn tracker_edits(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1462,11 +1461,12 @@ priv fn tracker_edits(root: str)
     moved_form_and_renamed_key_update_html_and_submission(root)?
 }
 
-priv fn tracker_commands(root: str)
+priv fn tracker(root: str, include_edits: bool = true)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     integration.build(root, "tracker.main", "app")?
     alias_is_visible_locally_and_clients_use_only_the_wire_name(root)?
+    if include_edits { tracker_edits(root)? }
     body_input_refuses_a_terminal_and_reports_io_failures(root)?
     close_form_replays_filtered_boards(root)?
     errors(root)?
