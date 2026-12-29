@@ -1,0 +1,89 @@
+namespace lending
+
+priv fn both_lamps(reply: http.Response) -> bool {
+    redweft.check_json<Vec<Product>>(reply) { rows =>
+        rows == [
+            Product { name: "Desk lamp", available: true },
+            Product { name: "Camp lamp", available: false },
+        ]
+    }
+}
+
+priv fn camp_only(reply: http.Response) -> bool {
+    redweft.check_json<Vec<Product>>(reply) { rows =>
+        rows == [Product { name: "Camp lamp", available: false }]
+    }
+}
+
+priv fn borrowed_lamps() -> ProductFilter {
+    ProductFilter { term: .Some("lamp"), available: .Some(false) }
+}
+
+priv fn filtered_shelf(reply: http.Response) -> bool {
+    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let key = products().query_member_name("products.page", "filter", "term") ?? return false
+    let link = Products.Http.Url {}.list(borrowed_lamps()).replace("&", "&amp;")
+    page.contains("<form") && page.contains("name=\"$key\"") &&
+        page.contains("Camp lamp") && !page.contains("Desk lamp") && page.contains("href=\"$link\"")
+}
+
+priv fn shelf_icon(reply: http.Response) -> bool {
+    let image = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    reply.content_type == "image/svg+xml" && image.contains("<svg") && image.contains("<path")
+}
+
+priv fn app() -> redweft.Cli {
+    let url = Products.Http.Url {}
+    let lamps = ProductFilter { term: .Some("lamp"), available: .None }
+    redweft.Cli {
+        api: products(), fixture: .Some(request), response_catalog: .Some(descriptions),
+        examples: [
+            redweft.Example {
+                name: "lamps", operation: "products.list", target: url.list(lamps),
+                fixture: request, expectations: [redweft.Expectation { name: "both-lamps-and-availability", check: both_lamps }],
+            },
+            redweft.Example {
+                name: "on-loan", operation: "products.list", target: url.list(borrowed_lamps()),
+                fixture: request, expectations: [redweft.Expectation { name: "camp-lamp-only", check: camp_only }],
+            },
+            redweft.Example {
+                name: "shelf", operation: "products.page", target: url.page(borrowed_lamps()),
+                fixture: request, expectations: [redweft.Expectation { name: "search-form-result-and-link", check: filtered_shelf }],
+            },
+            redweft.Example {
+                name: "icon", operation: "products.icon", target: url.icon(),
+                fixture: request, expectations: [redweft.Expectation { name: "svg-mark", check: shelf_icon }],
+            },
+        ],
+    }
+}
+
+test "lending examples check responses for every route" {
+    let cli = app()
+    assert cli.execute(["examples"]).stdout == "lamps  products.list\non-loan  products.list\nshelf  products.page\nicon  products.icon\n"
+    let report = cli.execute(["verify", "--all", "--json"])
+    assert report.exit == 0 && report.stderr.is_empty()
+    let examples = std.json.Value.parse(report.stdout)?.get("result")?.get("examples")?
+    assert examples.len() == 4
+    for i in 0..examples.len() {
+        assert examples.at(i)?.get("response_checked")?.as_bool() == .Some(true)
+    }
+    let unchecked = cli.execute(["routes", "--unchecked"])
+    assert unchecked.exit == 0 && unchecked.stdout.is_empty() && unchecked.stderr.is_empty()
+}
+
+test "lending examples reject missing and extra products" {
+    let url = Products.Http.Url {}
+    let lamps = ProductFilter { term: .Some("lamp"), available: .None }
+    assert !both_lamps(request(.Get, url.list(borrowed_lamps())))
+    assert !camp_only(request(.Get, url.list(lamps)))
+    assert !filtered_shelf(request(.Get, url.page(lamps)))
+}
+
+test "shelf expects the current search key and escaped JSON link" {
+    let reply = request(.Get, Products.Http.Url {}.page(borrowed_lamps()))
+    let page = std.text.from_utf8_slice(reply.body.as_bytes())?
+    let key = products().query_member_name("products.page", "filter", "term")?
+    assert !filtered_shelf(http.Response.text(200, page.replace("name=\"$key\"", "name=\"stale\"")))
+    assert !filtered_shelf(http.Response.text(200, page.replace("&amp;", "&")))
+}

@@ -90,6 +90,7 @@ Check [which version you built](docs/versions.md) to find the first release with
 | [Mounted services](docs/cli.md#try-the-notebook) | Run one notes service at two paths. Try a JSON edit and a form preview. Check both mounts by handler name. |
 | [Request checks](docs/request-checks.md) | Checks body size, media type and form keys before the handler runs. The CLI and HTTP server use the same rules. |
 | [Field errors](examples/postcards/README.md) | Preview a postcard in HTML or JSON. One validator reports every field that needs attention. The form keeps the draft while you correct it. |
+| [Equipment library](examples/lending/README.md) | Search six items by name and availability. The page, JSON API and MCP tool share one filter. |
 | Optional fields | Read an [unchecked checkbox](docs/cli.md#read-a-checkbox) or [omit a JSON field](docs/actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |
 | [Static sites](docs/static-sites.md) | Export selected HTML responses and assets to a directory. Redweft builds its own release site this way. |
 | [HTML](examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
@@ -113,7 +114,7 @@ blood check --frozen
 blood lint --frozen
 blood test --frozen
 blood build integration.cli.main --dev --frozen -o ./build/cli-tests
-for suite in tracker mounts notes desk postcards; do
+for suite in tracker mounts notes desk postcards lending; do
   ./build/cli-tests "$suite" || exit 1
 done
 blood build tracker.local.main --dev --frozen -o ./build/tracker

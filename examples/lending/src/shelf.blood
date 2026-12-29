@@ -1,0 +1,107 @@
+namespace lending
+
+priv fn mark() -> http.Response {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 30">
+      <path fill="#bd4529" d="M1 26H33V30H1ZM2 2H8V23H2ZM11 6H16V23H11ZM17 3L23 1L31 21L25 23Z"/>
+    </svg>
+    """
+    http.Response { status: 200, content_type: "image/svg+xml", headers: "", body: .Text(svg) }
+}
+
+priv fn tab(filter: ProductFilter, state: Option<bool>, title: str) -> html.Html {
+    let url = Products.Http.Url {}.page(ProductFilter { term: filter.term.clone(), available: state })
+    let current = if filter.available == state { "page" } else { "false" }
+    html"""
+    <a href="$url" aria-current="$current">$title</a>
+    """
+}
+
+priv fn results(rows: Vec<Product>, home: str) -> html.Html {
+    if rows.is_empty() {
+        return html"""
+        <div class="empty">
+          <h2>No matching equipment</h2>
+          <p>Try another name or change the availability filter.</p>
+          <a href="$home">Clear all filters</a>
+        </div>
+        """
+    }
+    let items: Vec<html.Html> = []
+    for row in rows {
+        let (state, label) = if row.available { ("in", "Available") } else { ("out", "On loan") }
+        items.push(html"""
+        <li>
+          ${illustration(row.name)}
+          <div class="caption">
+            <h2>${row.name}</h2>
+            <span class="$state">$label</span>
+          </div>
+        </li>
+        """)
+    }
+    html"""
+    <ul class="collection">$items</ul>
+    """
+}
+
+priv fn shelf(filter: ProductFilter, rows: Vec<Product>) -> http.Response fails { redweft.Diagnostic } {
+    let op = products().operation("products.page")?
+    let key = op.query_member_name("filter", "term")?
+    let term = filter.term ?? ""
+    let url = Products.Http.Url {}
+    let home = url.page(ProductFilter { term: .None, available: .None })
+    let stock = if filter.available is .Some(value) {
+        let name = op.query_member_name("filter", "available")?
+        html"""
+        <input type="hidden" name="$name" value="$value">
+        """
+    } else { html.Html.empty() }
+    let count = if rows.len() == 1 { "1 item" } else { "${rows.len()} items" }
+    let page = html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Equipment library · Common Shelf</title>
+      <link rel="icon" href="${url.icon()}" type="image/svg+xml">
+      ${styles()}
+    </head>
+    <body>
+      <header>
+        <a class="brand" href="$home" aria-label="Common Shelf home">
+          <img src="${url.icon()}" width="34" height="30" alt="">
+          Common Shelf
+        </a>
+        <a class="json" href="${url.list(filter)}">View JSON
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 14 14 2M4 2H14V12" stroke="currentColor" stroke-width="1.8" fill="none"/>
+          </svg>
+        </a>
+      </header>
+      <main>
+        <div class="intro">
+          <h1>Equipment library</h1>
+          <form method="get" action="$home" role="search">
+            <label for="term">Search equipment</label>
+            <input id="term" type="search" name="$key" value="$term" placeholder="Find equipment">
+            $stock
+            <button type="submit">Search</button>
+          </form>
+        </div>
+        <div class="bar">
+          <nav aria-label="Availability">
+            ${tab(filter, .None, "All items")}
+            ${tab(filter, .Some(true), "Available")}
+            ${tab(filter, .Some(false), "On loan")}
+          </nav>
+          <span>$count</span>
+        </div>
+        ${results(rows, home)}
+      </main>
+    </body>
+    </html>
+    """
+    http.Response.html(200, move page)
+}

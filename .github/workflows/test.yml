@@ -41,7 +41,7 @@ jobs:
           ./build/redweft request GET '/issues?state=closed' --json
           ./build/redweft verify --all --json
           blood build integration.cli.main --dev --frozen -o ./build/cli-tests
-          for suite in tracker mounts notes desk postcards; do
+          for suite in tracker mounts notes desk postcards lending; do
             ./build/cli-tests "$suite" || exit 1
           done
           blood build tracker.local.main --dev --frozen -o ./build/tracker

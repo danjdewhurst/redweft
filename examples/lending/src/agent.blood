@@ -1,0 +1,44 @@
+namespace lending.agent
+
+priv fn reply(mut session: mcp.Session, visible: redweft.Catalog,
+    decoder: redweft.mcp.QueryDecoder<lending.ProductFilter>, call: mcp.Tool.Call) -> mcp.ReplyStatus {
+    let filter = try { decoder.decode(visible, call)? } catch {
+        error => return session.reply_error(call.id, jsonrpc.RpcError.invalid_params(error.message)),
+    }
+    let rows = provide { lending.ProductHandlers } { lending.Products.list(filter) }
+    session.reply_tool(call.id, mcp.Tool.Result.text(std.json.encode(rows)))
+}
+
+priv fn serve() -> u8 needs { std.sys.Stdio }
+    fails { redweft.Diagnostic, mcp.Error, mcp.stdio.Error } {
+    let visible = lending.visible()?
+    let id = "products.list"
+    let action = visible.actions.find({ item => item.id == id }) ??
+        fail redweft.Diagnostic { code: "unknown_operation", message: "Missing public operation $id." }
+    let decoder = redweft.mcp.query_decoder<lending.ProductFilter>(lending.products(), id)?
+    let tools = mcp.Catalog.new(tools: [redweft.mcp.tool(action)?])?
+    let session = mcp.Session.new(mcp.Session.Config.new("lending", "1"), move tools)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        if event is .CallTool(call) {
+            let _ = reply(mut session, visible, decoder, call)
+        }
+    }
+    if runner.stop_reason() is .BrokenPipe { return 1 }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { serve()? } catch {
+            redweft.Diagnostic { code, message } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                1u8
+            },
+            _ => {
+                std.sys.Stdio.eprintln("Check the lending action and standard I/O.")
+                1u8
+            },
+        }
+    }
+}

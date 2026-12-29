@@ -133,7 +133,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             if !args.is_empty() && args[0] == "map" && std.sys.Fs.exists("compiler-mode")? {
                 return fake_compiler(args)?
             }
-            integration.require(args.len() == 1, "Expected tracker, mounts, notes, desk or postcards")?
+            integration.require(args.len() == 1, "Expected tracker, mounts, notes, desk, postcards or lending")?
             let dir = std.r#test.TempDir.new()?
             defer std.r#test.TempDir.close(move dir)?
             let root = dir.path()
@@ -144,6 +144,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 "mounts" => "desk.main",
                 "notes" => "desk.notes.main",
                 "postcards" => "postcards.main",
+                "lending" => "lending.main",
                 _ => fail integration.Failure { message: "Unknown CLI suite" },
             }
             integration.build(root, entry, "app")?
@@ -151,12 +152,17 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 "tracker" => tracker(root)?,
                 "mounts" => mounts(root)?,
                 "notes" => notes(root)?,
-                _ => postcards(root)?,
+                "postcards" => postcards(root)?,
+                _ => lending(root)?,
             }
             check_no_database(root)?
         } catch {
             integration.Failure { message } => {
                 std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            std.NotFound {} => {
+                std.sys.Stdio.eprintln("Missing expected response field in CLI integration test")
                 return 1
             },
             _ => ?,
