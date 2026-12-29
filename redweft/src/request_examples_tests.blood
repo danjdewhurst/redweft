@@ -84,6 +84,81 @@ test "request examples share callback names and validate stale targets before di
     }
 }
 
+test "request examples can choose a fixture without changing the default" {
+    let input = Submission { request_id: "a+b", title: "private & \"quoted\"" }
+    let step = ScenarioStep { example_fixture: .Some(submission_request), ..form_example() }.with_form(input)
+    let cli = Cli {
+        api: submissions(), fixture: .Some(forbidden_fixture), body_fixture: .Some(reject_body),
+        request_examples: [step],
+    }
+    let output = cli.execute(["example", "form", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    assert std.json.Value.parse(output.stdout)?.get("result")?.get("body")?.as_str() == .Some("a+b/private & \"quoted\"")
+    cli.body_fixture = .None
+    assert cli.execute(["verify", "--operation", "submissions.submit"]).stdout ==
+        "form  submissions.submit  HTTP 200  status and response\n"
+    assert cli.verify()?.examples[0].response_checked
+    let missing = cli.execute_with_input(["request", "POST", "/submit", "--body-stdin", "form"], "ticket=x")
+    assert missing.exit == 1 && missing.stderr.starts_with("missing_fixture")
+}
+
+test "request examples select the fixture per example on the same operation" {
+    let input = Submission { request_id: "a+b", title: "private & \"quoted\"" }
+    let form = form_example().with_form(input)
+    let reader = ScenarioStep {
+        name: "reader", expected_status: .Some(403), check: .None,
+        example_fixture: .Some({ _method, _target, _headers, _body => http.Response.status(403) }),
+        ..form.clone()
+    }
+    let cli = Cli {
+        api: submissions(), body_fixture: .Some(submission_request),
+        request_examples: [form.clone(), reader, ScenarioStep { name: "again", ..form }],
+    }
+    let output = cli.execute(["verify", "--all", "--handler", "redweft.SubmissionHandlers", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    let examples = std.json.Value.parse(output.stdout)?.get("result")?.get("examples")?
+    assert examples == std.json.Value.parse(r#"[
+        {"name":"form","operation":"submissions.submit","status":200,"response_checked":true},
+        {"name":"reader","operation":"submissions.submit","status":403,"response_checked":false},
+        {"name":"again","operation":"submissions.submit","status":200,"response_checked":true}
+    ]"#)?
+    cli.request_examples[1].expected_status = .Some(200)
+    let failed = cli.execute(["verify", "--all", "--json"])
+    assert failed.exit == 1 && failed.stderr.is_empty() && !failed.stdout.contains("private")
+    let error = std.json.Value.parse(failed.stdout)?.get("error")?
+    assert error.get("name")?.as_str() == .Some("reader")
+    assert error.get("next_args")? == std.json.Value.parse(r#"["example","reader","--json"]"#)?
+    cli.body_fixture = .None
+    assert cli.execute(["example", "reader"]).stdout.starts_with("HTTP 403")
+}
+
+test "request examples preflight selected fixtures before running any of them" {
+    let own = ScenarioStep { name: "own", example_fixture: .Some(reject_body), ..form_example() }
+    let last = ScenarioStep { name: "last", ..form_example() }
+    let cli = Cli { api: submissions(), request_examples: [own, form_example(), last] }
+    assert cli.execute(["examples"]).stdout == "own  submissions.submit\nform  submissions.submit\nlast  submissions.submit\n"
+    let missing = cli.execute(["verify", "--all", "--json"])
+    assert missing.exit == 1 && missing.stderr.is_empty()
+    let error = std.json.Value.parse(missing.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("missing_fixture")
+    assert (error.get("message")?.as_str() ?? "").contains("request example form.")
+}
+
+test "a scenario cannot switch the fixture of a single step" {
+    let bad = ScenarioStep { example_fixture: .Some(reject_body), ..save_step() }
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("good", [save_step()]), unused_scenario("bad", [bad])] }
+    let args: Vec<Vec<str>> = [
+        ["scenarios", "--json"], ["verify", "--scenario", "good", "--json"], ["scenario", "bad", "--step", "save", "--json"],
+    ]
+    for words in args {
+        let output = cli.execute(words)
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("private")
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        assert error.get("code")?.as_str() == .Some("invalid_scenario")
+        assert (error.get("message")?.as_str() ?? "").contains("example_fixture from scenario 2 step 1")
+    }
+}
+
 test "request examples require a body fixture before any selected callback runs" {
     let cli = Cli {
         api: submissions(), fixture: .Some(forbidden_fixture), request_examples: [form_example()],
