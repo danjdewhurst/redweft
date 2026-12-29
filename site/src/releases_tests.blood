@@ -58,6 +58,7 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             (1u64, "README.md", "## Quick start"),
             (7u64, "docs/actions.md", "# Actions"),
             (16u64, "starter/README.md", "# Starter"),
+            (25u64, "starter/inbox.md", "# Filter two issues\n\n[Starter](README.md)"),
             (26u64, "examples/postcards/README.md", "# Postcards\n\n[Start](../../README.md#quick-start)"),
             (27u64, "docs/README.md", "# Duplicate overview"),
         ] {
@@ -83,7 +84,10 @@ test "withdrawn releases remove stale pages and a conflicting guide preserves th
             assert release.contains("guide%20notes.txt") && !release.contains(">hidden</a>")
             let overview = std.sys.Fs.read_text("$dist/docs/$tag/index.html")?
             assert overview.contains(">Postcards</a>") == (alpha == 26)
+            assert overview.contains(">Filter two issues</a>") == (alpha == 26)
             if alpha == 26 {
+                let inbox = std.sys.Fs.read_text("$dist/docs/$tag/starter/inbox/index.html")?
+                assert inbox.contains("href=\"/docs/$tag/starter/\"")
                 let guide = std.sys.Fs.read_text("$dist/docs/$tag/examples/postcards/index.html")?
                 assert guide.contains("href=\"/docs/$tag/#quick-start\"")
             }

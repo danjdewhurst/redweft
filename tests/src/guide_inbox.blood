@@ -1,0 +1,50 @@
+namespace integration.guide
+
+// Use the starter's locked package. Compile the exact service in the guide.
+pub fn inbox(project: Project)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let p = Project { binary: "./build/inbox", ..project.clone() }
+    let source = "${p.path}/src/inbox.blood"
+    let snippets = blocks(std.sys.Fs.read_text("${p.path}/inbox.md")?, "blood")?
+    assert snippets.len() == 1 && !std.sys.Fs.exists(source)?
+    std.sys.write_text(source, snippets[0])?
+    let entry = "greet.inbox.main"
+    p.build(entry)?
+    let _ = p.run(["blood", "test", "--frozen", "-k", "filter the inbox"])?
+    let location = p.cli(["locate", "GET", "/issues?state=closed"])?
+    assert location.get("file")?.as_str() == .Some("src/inbox.blood")
+    assert location.get("operation")?.get("handler")?.as_str() == .Some("greet.inbox.Handlers")
+    let args = std.json.decode<Vec<str>>(location.get("verify_args")?.encode())?
+    assert args == ["verify", "--all", "--operation", "issues.list", "--json"]
+    let report = p.cli(args)?
+    assert report.get("examples")?.len() == 3
+    let closed = p.cli(["request", "GET", "/issues?state=closed"])?
+    assert closed.get("body")?.encode() == r#"[{"id":2,"title":"Add a print view","state":"closed"}]"#
+    let invalid = p.cli(["request", "GET", "/issues?state=pending"])?
+    assert invalid.get("status")?.as_u64() == .Some(400)
+    assert invalid.get("body")?.get("field")?.as_str() == .Some("state")
+
+    integration.replace(p.path, "src/inbox.blood", "if issue.state == value", r#"if issue.state == value || value == "closed""#)?
+    p.build(entry)?
+    let error = p.cli(args, 1)?
+    assert error.get("code")?.as_str() == .Some("unexpected_response")
+    assert error.get("status")?.as_u64() == .Some(200)
+    assert error.get("name")?.as_str() == .Some("closed-only")
+    assert error.get("json_difference")?.get("reason")?.as_str() == .Some("array_length")
+    let replay = std.json.decode<Vec<str>>(error.get("next_args")?.encode())?
+    assert replay == ["example", "closed-only", "--json"]
+    assert p.cli(replay)?.get("body")?.len() == 2
+
+    std.sys.write_text(source, snippets[0])?
+    p.build(entry)?
+    assert p.cli(["request", "GET", "/issues?state=closed"])? == closed
+    assert p.cli(args)? == report
+
+    integration.replace(p.path, "src/inbox.blood", r#"@http.get(path: "/issues")"#, r#"@http.get(path: "/tickets")"#)?
+    p.build(entry)?
+    assert p.cli(["request", "GET", "/issues"])?.get("status")?.as_u64() == .Some(404)
+    assert p.cli(["request", "GET", "/tickets?state=closed"])? == closed
+    assert p.cli(args)? == report
+    // Leave the second service in place for the greeting card checks.
+}

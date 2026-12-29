@@ -7,6 +7,7 @@ priv fn guides() -> Vec<Guide> {
         Guide { file: "README.md", title: "Overview" },
         Guide { file: "docs/start.md", title: "Getting started" },
         Guide { file: "starter/README.md", title: "Starter app" },
+        Guide { file: "starter/inbox.md", title: "Filter two issues" },
         Guide { file: "examples/postcards/README.md", title: "Postcards" },
         Guide { file: "examples/lending/README.md", title: "Equipment library" },
         Guide { file: "docs/cli.md", title: "Local CLI" },
