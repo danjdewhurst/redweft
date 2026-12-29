@@ -57,7 +57,9 @@ The checks include [following **View JSON** from the closed board](docs/cli.md#c
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Check the [release list](https://github.com/danjdewhurst/redweft/releases) for available tags. The starter in the beta.1 source tree pins alpha.42 so you can [try the upgrade](docs/versions.md#upgrade-a-standalone-application). The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) and [check a retry in memory](starter/retry.md). The optional [SQLite exercise](starter/sqlite.md) repeats the request after a server restart.
+To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both the starter in this checkout and the guide use [Redweft beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1). To [practise upgrading](docs/versions.md#upgrade-a-standalone-application), use the [starter in the beta.1 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/starter). It still pins alpha.42.
+
+The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](starter/inbox.md) and [check a retry in memory](starter/retry.md). The optional [SQLite exercise](starter/sqlite.md) repeats the request after a server restart.
 
 ## Issue tracker
 
