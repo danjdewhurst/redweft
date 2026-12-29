@@ -26,7 +26,7 @@ priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, st
 
 priv fn check_export(p: integration.guide.Project, field: str, greeting: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
-    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound, std.Malformed } {
     let binary = "./build/export"
     let _ = p.run(["blood", "build", "greet.export.main", "--dev", "--frozen", "-o", binary.clone()])?
     let root = "./build/card-$field"
