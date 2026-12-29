@@ -28,6 +28,24 @@ test "each create scenario starts fresh even after closing the new issue" {
     }
 }
 
+test "board redirects reject a second Location even when the first one matches" {
+    let url = Issues.Http.Url {}
+    let all = url.board(.None, .None)
+    let open = url.board(.Some("open"), .None)
+    let focused = url.board(.Some("open"), .Some("1"))
+    let cases: Vec<(fn(http.Response) -> bool, str)> = [
+        (redirected_to_issue, "$all#issue-3"),
+        (redirected_to_first, "$all#issue-1"),
+        (returned_to_edited_issue, "$focused#issue-1"),
+        (redirected_to_open, open),
+    ]
+    for (check, location) in cases {
+        let reply = http.Response.status(303).with_header("Location", location)
+        assert check(reply)
+        assert !check(reply.with_added_header("lOcAtIoN", "$all#issue-2"))
+    }
+}
+
 test "create scenario rejects duplicate writes and changes to existing rows at HTTP 200" {
     let rows = fixtures()
     rows.push(Issue { id: 3, title: "Add filters", state: "open" })

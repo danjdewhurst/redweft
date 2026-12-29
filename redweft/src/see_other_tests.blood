@@ -9,30 +9,44 @@ test "see other preserves the encoded GET target and leaves the full Location av
     let .Some(resolve) = step.target_from else { fail std.NotFound {} }
     let .Some(path) = resolve(reply) else { fail std.NotFound {} }
     assert path == target
-    assert reply.header("Location") == .Some(location)
+    assert see_other_location(reply) == .Some(location)
     let api = sample([get("read", "/tasks/{id}")])
     assert api.lookup(.Get, path)?.id == step.operation
     expect_lookup_error(api, .Post, path, "wrong_method")
 }
 
+priv fn rejected_redirect(reply: http.Response) -> bool {
+    see_other_target(reply) is .None && see_other_location(reply) is .None
+}
+
 test "see other requires exactly one nonempty Location on a 303" {
     let reply = http.Response.text(303, "")
-    assert see_other_target(reply) is .None
+    assert rejected_redirect(reply)
     let empty = reply.clone().with_header("Location", "")
-    assert see_other_target(empty.with_added_header("location", "/")) is .None
+    assert rejected_redirect(empty)
+    assert rejected_redirect(empty.with_added_header("location", "/"))
     let one = reply.with_header("Location", "/")
     assert see_other_target(one) == .Some("/")
+    assert see_other_location(one) == .Some("/")
     for value in ["/", "/other", ""] {
-        assert see_other_target(one.clone().with_added_header("LOCATION", value)) is .None
+        assert rejected_redirect(one.clone().with_added_header("LOCATION", value))
     }
     for status in [200u16, 201u16, 301u16, 302u16, 307u16, 308u16] {
-        assert see_other_target(http.Response.text(status, "").with_header("Location", "/")) is .None
+        assert rejected_redirect(http.Response.text(status, "").with_header("Location", "/"))
     }
 }
 
 test "see other rejects unsupported local and remote destinations" {
     for value in ["", "  ", "#only", "?q=x", "tasks", "//example.invalid", "https://example.invalid/",
         "/\\example.invalid", "/a/%2e./b#id", "/bad path", "/bad%xx", "/?q='"] {
-        assert see_other_target(http.Response.text(303, "").with_header("Location", value)) is .None
+        assert rejected_redirect(http.Response.text(303, "").with_header("Location", value))
+    }
+}
+
+test "see other keeps the fragment delimiter and distinguishes an encoded hash" {
+    for location in ["/items/%23?q=%23#", "/items/%23?q=%23#row%232"] {
+        let reply = http.Response.status(303).with_header("Location", location)
+        assert see_other_location(reply) == .Some(location.clone())
+        assert see_other_target(reply) == .Some("/items/%23?q=%23")
     }
 }

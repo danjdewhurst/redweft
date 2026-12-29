@@ -1,7 +1,16 @@
 namespace redweft
 
-/// Resolve the next GET step's target from a synthetic 303 response without following it.
+/// Read a single local Location from a synthetic 303, including the original fragment.
+pub fn see_other_location(reply: http.Response) -> Option<str> {
+    read_see_other(reply, true)
+}
+
+/// Resolve the next GET step's target without sending the fragment to the handler.
 pub fn see_other_target(reply: http.Response) -> Option<str> {
+    read_see_other(reply, false)
+}
+
+priv fn read_see_other(reply: http.Response, keep_fragment: bool) -> Option<str> {
     if reply.status != 303 || reply.headers.len() > std.u32.MAX.to_u64() || !reply.headers.ends_with("\r\n") {
         return .None
     }
@@ -16,5 +25,6 @@ pub fn see_other_target(reply: http.Response) -> Option<str> {
     let location = reply.headers[first.off.to_u64()..end.to_u64()]
     let target = location[0..location.find("#") ?? location.len()].clone()
     if !local_destination(target) { return .None }
+    if keep_fragment && location.len() != target.len() { return .Some(location.clone()) }
     .Some(move target)
 }
