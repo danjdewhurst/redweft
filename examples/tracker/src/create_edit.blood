@@ -30,7 +30,7 @@ priv fn title_changed(reply: http.Response) -> bool {
 }
 
 priv fn shows_saved_title(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     let rename = api().operation("issues.rename") ?? return false
     let expected = rename.form_name("expected_title") ?? return false
     let title = title_control(.Ready, rename) ?? return false

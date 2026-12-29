@@ -80,7 +80,7 @@ priv fn redirected_to_first(reply: http.Response) -> bool {
 }
 
 priv fn kept_draft(reply: http.Response) -> bool {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return false
+    let page = redweft.html_body(reply) ?? return false
     page.contains("<textarea ") && page.contains(" readonly>$STALE_DRAFT</textarea>") &&
         !page.contains("<form")
 }
@@ -168,7 +168,7 @@ priv fn edit_form() -> redweft.Scenario {
 }
 
 priv fn filtered_board(reply: http.Response, state: str) -> Option<str> {
-    let page = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return .None
+    let page = redweft.html_body(reply) ?? return .None
     let target = Issues.Http.Url {}.board(.Some(state.clone()), .None)
     if !page.contains("href=\"$target\" aria-current=\"page\"") { return .None }
     .Some(page)
