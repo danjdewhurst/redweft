@@ -1,0 +1,52 @@
+namespace redweft
+
+@derive(std.Json)
+pub struct JsonDifference {
+    pub reason: str,
+    pub pointer: str,
+}
+
+priv fn json_mismatch(reason: str, move pointer: str = "") -> Option<JsonDifference> {
+    .Some(JsonDifference { reason: reason.clone(), pointer: move pointer })
+}
+
+priv fn pointer_member(key: str) -> str {
+    let escaped = key.replace("~", "~0").replace("/", "~1")
+    "/$escaped"
+}
+
+/// Build the pointer only on a mismatch. Only expected keys can enter it.
+priv fn json_difference(expected: std.json.Value, actual: std.json.Value) -> Option<JsonDifference> {
+    if expected is .Object { keys, values } {
+        let .Object { keys: names, values: items } = actual else { return json_mismatch("value") }
+        let seen = Set.new<str>()
+        for i in 0..keys.len() {
+            if !seen.insert(keys[i].clone()) { return json_mismatch("duplicate_member") }
+        }
+        let positions = Map.new<str, u64>()
+        for i in 0..names.len() {
+            if positions.contains(names[i]) { return json_mismatch("duplicate_member") }
+            positions.insert(names[i].clone(), i)
+        }
+        for i in 0..keys.len() {
+            let key = keys[i]
+            let index = positions.get(key) ?? return json_mismatch("missing_member", pointer_member(key))
+            if json_difference(values[i], items[index]) is .Some(diff) {
+                return json_mismatch(diff.reason, "${pointer_member(key)}${diff.pointer}")
+            }
+        }
+        if names.len() > keys.len() { return json_mismatch("extra_member") }
+        return .None
+    }
+    if expected is .List { items } {
+        let .List { items: other } = actual else { return json_mismatch("value") }
+        if items.len() != other.len() { return json_mismatch("array_length") }
+        for i in 0..items.len() {
+            if json_difference(items[i], other[i]) is .Some(diff) {
+                return json_mismatch(diff.reason, "/$i${diff.pointer}")
+            }
+        }
+        return .None
+    }
+    if expected == actual { .None } else { json_mismatch("value") }
+}
