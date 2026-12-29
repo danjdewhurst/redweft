@@ -1,0 +1,31 @@
+namespace sample
+
+test "merge Markdown and escaped values" {
+    let title = "Ink & paper"
+    let body = html.Html.raw_trusted(md.to_html_with("# Ink\n\n<aside>raw</aside>\n", md.Options.gfm()))
+    let page = html"<main><h1>$title</h1>$body</main>"
+    assert page.as_str().contains("Ink &amp; paper")
+    assert page.as_str().contains("&lt;aside&gt;")
+    assert !page.as_str().contains("<aside>")
+}
+
+test "search catalogue under stable tie order" {
+    let lines = ["pages index", "pages visit", "editions winter"]
+    let m = fuzzy.Matcher.new(.Smart)
+    let top = m.rank_lines("pgs", lines, 3, .Fuzzy)
+    assert top.len() == 2
+    assert top[0].index == 0
+    assert top[1].index == 1
+    assert m.rank_lines("winter", lines, 1, .Exact)[0].index == 2
+}
+
+test "inspect and shrink a two-pixel PPM" {
+    let caps = image.Caps.default()
+    let input = "P3\n2 1\n255\n15 50 70 255 200 50\n"
+    let src = image.decode(input, caps)?
+    let small = image.resample(src, 1, 1, .Lanczos)?
+    let png = image.png_encode(small)?
+    let copy = image.decode(png, caps)?
+    assert copy.w == 1 && copy.h == 1
+    assert image.diff(small, copy, image.DiffOptions.exact())?.passed()
+}
