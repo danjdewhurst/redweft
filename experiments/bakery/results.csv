@@ -1,0 +1,17 @@
+run,pair,task,project,elapsed_ms,over_limit,independent_checks,regression,browser,accepted,source_added,source_removed,test_added,timed_browser,option_array_error,select_call_error,receipt_move_error
+1,1,dropdown,blood,113775,no,yes,yes,yes,yes,30,4,29,yes,na,na,na
+2,1,dropdown,redweft,128695,no,yes,yes,yes,yes,16,4,28,yes,yes,yes,na
+3,1,retry,redweft,85678,no,yes,yes,na,yes,1,1,54,na,na,na,yes
+4,1,retry,blood,71002,no,yes,yes,na,yes,1,1,30,na,na,na,yes
+5,2,dropdown,redweft,200676,no,yes,yes,yes,yes,18,4,29,yes,yes,yes,na
+6,2,dropdown,blood,109494,no,yes,yes,yes,yes,30,4,30,yes,na,na,na
+7,2,retry,blood,80838,no,yes,yes,na,yes,1,1,46,na,na,na,yes
+8,2,retry,redweft,87845,no,yes,yes,na,yes,1,1,55,na,na,na,yes
+9,3,dropdown,redweft,104193,no,yes,yes,yes,yes,16,4,20,no,yes,yes,na
+10,3,dropdown,blood,120036,no,yes,yes,yes,yes,29,4,24,no,na,na,na
+11,3,retry,blood,71843,no,yes,yes,na,yes,1,1,44,na,na,na,yes
+12,3,retry,redweft,68735,no,yes,yes,na,yes,1,1,41,na,na,na,yes
+13,4,dropdown,blood,113718,no,yes,yes,yes,yes,22,4,28,yes,na,na,na
+14,4,dropdown,redweft,111550,no,yes,yes,yes,yes,17,4,28,yes,yes,yes,na
+15,4,retry,redweft,84774,no,yes,yes,na,yes,1,1,27,na,na,na,yes
+16,4,retry,blood,94599,no,yes,yes,na,yes,1,1,47,na,na,na,yes

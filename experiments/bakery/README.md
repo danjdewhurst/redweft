@@ -1,5 +1,47 @@
 # Two changes to a Saturday checkout
 
+## What happened
+
+All 16 submissions passed. Every new HTTP test failed on the original checkout and passed after the edit. No session exceeded five minutes. With Redweft, the agent finished sooner in two of four pairs on each task. **Neither change showed a consistent time saving.**
+
+| Change | Passing pairs | Blood | With Redweft | Paired difference |
+| --- | ---: | ---: | ---: | ---: |
+| Pickup menu | 4 of 4 | 113.7 s | 120.1 s | +6.4 s |
+| Lost receipt | 4 of 4 | 76.3 s | 85.2 s | +1.9 s |
+
+Times are medians. For the last column, subtract the Blood time from the Redweft time **within each pair**, then take the median. Positive means more time with Redweft. The difference between the two group medians answers a different question.
+
+### Choose a pickup
+
+The Redweft sessions added fewer lines to the application. The median was 16.5 lines with Redweft and 29.5 with Blood alone. These counts include formatting and exclude tests and the code already in each project.
+
+All four Redweft sessions looked up `blood show redweft.FormControl.select` and used the helper. Each tried to grow a fixed array and passed `required: true` where Blood expected a Boolean. Each recovered with a typed `Vec<redweft.SelectOption>` and `field.select(options, true)`. The timings include those corrections. We did not time them separately.
+
+All eight sessions checked literal HTML in their tests. In a separate check after grading, the test from run 1 failed on run 13. The browser rendered the same menu at all three widths. Updating only the expected spellings of `disabled`, `selected` and `required` to include `=""` made the test pass. A test that reads the choices and submits the form could survive this change.
+
+### Recover a lost receipt
+
+All eight fixes moved one call to `quote` below the request ID lookup. Each added one application line and removed one. The code was shared by both projects. All eight sessions hit a Blood ownership error when they reused a moved redirect value in the new test. This task exposed a cost of writing the test in either project.
+
+### Read the measurements
+
+The [protocol as run](https://github.com/danjdewhurst/redweft/tree/1e9b9c0f239cb96962bbdb5ec8efa7053120b4c2/experiments/bakery) specifies the tasks, order and acceptance criteria. The [16 attempts in run order](results.csv) include elapsed milliseconds and line counts. `regression` records whether the new test caught the original behavior. `browser` records independent grading. `timed_browser` records whether the agent also checked the page in a browser during the session. The three error columns record the compiler errors described above. `na` means the observation did not apply.
+
+| Change | Pair | First | Blood (s) | With Redweft (s) | Difference (s) |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Pickup menu | 1 | Blood | 113.775 | 128.695 | +14.920 |
+| Pickup menu | 2 | Redweft | 109.494 | 200.676 | +91.182 |
+| Pickup menu | 3 | Redweft | 120.036 | 104.193 | −15.843 |
+| Pickup menu | 4 | Blood | 113.718 | 111.550 | −2.168 |
+| Lost receipt | 1 | Redweft | 71.002 | 85.678 | +14.676 |
+| Lost receipt | 2 | Blood | 80.838 | 87.845 | +7.007 |
+| Lost receipt | 3 | Blood | 71.843 | 68.735 | −3.108 |
+| Lost receipt | 4 | Redweft | 94.599 | 84.774 | −9.825 |
+
+Four pairs per change on one shared host leave considerable uncertainty. One menu pair differed by 91 seconds. Optional checks also varied. Both sessions in menu pair 3 skipped a browser check during timing. All eight menus passed independent keyboard and submission checks in Chrome afterwards. The trial covers edits to prepared projects with one model. It cannot tell us how much time a developer would save starting a new application.
+
+## Projects
+
 This comparison asks how long one coding agent takes to make a change that passes the same checks in two Blood projects. Each project uses the bakery’s [prices and reservations](../../examples/bakery/src/preorder.blood), [SQLite ledger](../../examples/bakery/src/ledger.blood) and a small [HTTP checkout](app.blood). All data is synthetic. The projects have no network listener.
 
 Both projects start with three passing tests, a fixed clock and an installed dependency cache. Both have a prebuilt command to print the review page or reserve and collect an order. A single request starts with a fresh simulated disk. Tests can share one disk across requests.

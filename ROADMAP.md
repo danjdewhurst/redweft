@@ -24,7 +24,9 @@ The [HTTP tests](tests/src/tracker_main.blood) create temporary databases, submi
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. The [competing edit check](docs/cli.md#check-a-competing-title-edit) opens the editor before a second writer saves a change. It submits the old form and checks both the draft and the final rows.
 
-## 4. Measure the development workflow · eight comparisons complete
+## 4. Measure the development workflow · ten comparisons complete
+
+The [bakery experiment](experiments/bakery/README.md) timed two changes to a Saturday checkout. All 16 submissions passed. Neither task showed a consistent speedup. The pickup menu took fewer application lines with Redweft, but all four sessions using the helper hit the same two compiler errors. The lost receipt fix moved one line in either project.
 
 In the [priority filter experiment](experiments/priority/README.md), eight fresh agents added a filter to the same small service. Four had Blood alone and four also had Redweft. Every submission passed independent checks. The sample gives no evidence of a reliable speed advantage. The report includes the task, starter, grading tests, times and limitations.
 
