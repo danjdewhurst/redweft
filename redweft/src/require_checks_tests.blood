@@ -1,0 +1,120 @@
+namespace redweft
+
+test "routes require checks reports the first gap in declaration order and accepts full mounted IDs" {
+    let music_mount = Mount { scope: .Some("--audio"), ..music() }
+    let cli = Cli {
+        api: library([music_mount, books()]), fixture: .Some(forbidden_fixture),
+        examples: [unused_example("browse", "books.list", "/books/all")],
+    }
+    let .Err(first) = try cli.require_checks() else { fail std.NotFound {} }
+    assert first.code == "unchecked_operation" && first.operation == .Some("tasks.about")
+    assert first.next_args == ["routes", "--unchecked", "--json"]
+    let text = cli.execute(["routes", "--require-checks"])
+    assert text.exit == 1 && text.stdout.is_empty() && text.stderr == "${first.code}  ${first.message}"
+    assert text.stderr.contains("tasks.about")
+    let .Err(next) = try cli.require_checks(["tasks.about"]) else { fail std.NotFound {} }
+    assert next.operation == .Some("--audio.list")
+    let json = cli.execute(["routes", "--require-checks", "--exclude", "tasks.about", "--json"])
+    assert json.exit == 1 && json.stderr.is_empty()
+    assert std.json.Value.parse(json.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(next))?
+    cli.require_checks(["--audio.list", "tasks.about"])?
+    let args: Vec<str> = ["routes", "--require-checks", "--exclude", "--audio.list", "--exclude", "tasks.about"]
+    let ok = cli.execute(args)
+    assert ok.exit == 0 && ok.stdout.is_empty() && ok.stderr.is_empty()
+    args.push("--json")
+    let doc = cli.execute(args)
+    assert doc.exit == 0 && doc.stderr.is_empty()
+    assert std.json.Value.parse(doc.stdout)? == std.json.Value.parse(r#"{"version":1,"result":[]}"#)?
+}
+
+test "routes require checks counts request examples and scenario setup without resolving inputs" {
+    let cli = Cli {
+        api: submissions(), fixture: .Some(forbidden_fixture),
+        request_examples: [form_example()],
+        scenarios: [unused_scenario("publish", [
+            ScenarioStep { name: "setup", operation: "submissions.create", target: "/api", check: .Some(forbidden_check) },
+            ScenarioStep {
+                name: "send", operation: "submissions.publish", target: "",
+                target_from: .Some(forbidden_target), body_from: .Some(forbidden_body),
+            },
+        ])],
+    }
+    cli.require_checks()?
+    let result = cli.execute(["routes", "--require-checks", "--json"])
+    assert result.exit == 0 && result.stderr.is_empty()
+    assert result.stdout == cli.execute(["routes", "--unchecked", "--json"]).stdout
+}
+
+test "routes require checks rejects unknown duplicate and now covered exclusions before gaps" {
+    let cli = Cli { api: library([music(), books()]) }
+    let ids: Vec<Vec<str>> = [["private\nvalue"], ["list"], ["Books.list"], ["books.list", "books.list"]]
+    for exclude in ids {
+        let .Err(error) = try cli.require_checks(exclude) else { fail std.NotFound {} }
+        assert error.code == "invalid_exclusion" && !error.next_args.is_empty()
+        let args: Vec<str> = ["routes", "--require-checks"]
+        for id in exclude {
+            args.push("--exclude")
+            args.push(id.clone())
+        }
+        let text = cli.execute(args)
+        assert text.exit == 1 && text.stdout.is_empty() && text.stderr == "${error.code}  ${error.message}"
+        assert !text.stderr.contains("private")
+        args.push("--json")
+        let json = cli.execute(args)
+        assert json.exit == 1 && json.stderr.is_empty() && !json.stdout.contains("private")
+        assert std.json.Value.parse(json.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+    }
+    cli.examples.push(unused_example("browse", "books.list", "/books/all"))
+    let stale = cli.execute(["routes", "--require-checks", "--exclude", "books.list"])
+    assert stale.exit == 1 && stale.stdout.is_empty() && stale.stderr.contains("invalid_exclusion")
+    assert stale.stderr.contains("books.list") && stale.stderr.contains("Remove")
+    cli.api.mounts[1].scope = .Some("renamed")
+    cli.examples[0].operation = "renamed.list"
+    let .Err(removed) = try cli.require_checks(["books.list"]) else { fail std.NotFound {} }
+    assert removed.code == "invalid_exclusion" && !removed.message.contains("books.list")
+}
+
+test "routes require checks validates routes examples and scenarios in order before exclusions" {
+    let cli = Cli {
+        api: sample([get("a", "/"), get("b", "/")]),
+        examples: [unused_example("browse", "tasks.old", "/")],
+        scenarios: [unused_scenario("tour", [save_step()])],
+    }
+    let args: Vec<str> = ["routes", "--require-checks", "--exclude", "missing", "--json"]
+    for code in ["duplicate_route", "invalid_example", "invalid_scenario"] {
+        let .Err(error) = try cli.require_checks(["missing"]) else { fail std.NotFound {} }
+        assert error.code == code
+        let result = cli.execute(args)
+        assert result.exit == 1 && result.stderr.is_empty()
+        assert result.stdout == cli.execute(["routes", "--unchecked", "--json"]).stdout
+        assert std.json.Value.parse(result.stdout)?.get("error")? == std.json.Value.parse(std.json.encode(error))?
+        if code == "duplicate_route" { cli.api = sample([get("a", "/")]) }
+        if code == "invalid_example" { cli.examples[0].operation = "tasks.a" }
+    }
+}
+
+test "routes require checks reports malformed arguments as usage" {
+    let cli = Cli { api: sample([get("a", "/")]) }
+    let invalid: Vec<Vec<str>> = [
+        ["routes", "--exclude", "tasks.a"],
+        ["routes", "--unchecked", "--require-checks"],
+        ["routes", "--require-checks", "--unchecked"],
+        ["routes", "--require-checks", "--exclude"],
+        ["routes", "--require-checks", "--exclude", ""],
+        ["routes", "--require-checks", "--exclude", "  "],
+        ["routes", "--require-checks", "--exclude", "--exclude"],
+        ["routes", "--require-checks", "--exclude", "--unchecked"],
+        ["routes", "--require-checks", "--exclude", "tasks.a", "private"],
+        ["routes", "--require-checks", "--exclude=tasks.a"],
+    ]
+    for args in invalid {
+        let text = cli.execute(args)
+        assert text.exit == 2 && text.stdout.is_empty() && text.stderr.starts_with("usage  ")
+        assert !text.stderr.contains("private")
+        let json_args = args.clone()
+        json_args.push("--json")
+        let json = cli.execute(json_args)
+        assert json.exit == 2 && json.stderr.is_empty() && !json.stdout.contains("private")
+        assert std.json.Value.parse(json.stdout)?.get("error")?.get("code")?.as_str() == .Some("usage")
+    }
+}

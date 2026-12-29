@@ -95,7 +95,7 @@ priv struct Reply {
     body: std.json.Value,
 }
 
-priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
+priv const HELP: str = "Use the same executable with one of these commands.\n  routes [--unchecked] [--json]\n  routes --require-checks [--exclude ID]... [--json]\n  inspect ID [--json]\n  inspect ID --response [--json]\n  match METHOD /path [--json]\n  request METHOD /path [--json]\n  request METHOD /path --body-stdin json|form [--json]\n  examples [--operation ID] [--json]\n  example NAME [--json]\n  verify [NAME] [--json]\n  verify --operation ID [--json]\n  scenarios [--operation ID] [--json]\n  scenario NAME --step STEP [--json]\n  verify --scenario NAME [--json]\n  verify --all [--json]\n  verify --all --operation ID [--json]\n  verify --all --handler SYMBOL [--json]"
 
 priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Output {
     let body = if json { std.json.encode(ResultDoc { result: value.clone() }) } else { text.clone() }
@@ -105,6 +105,7 @@ priv fn success<T: std.Json + std.Clone>(json: bool, value: T, text: str) -> Out
 priv fn cli_error(code: str, message: str, suggestion: Vec<str> = []) -> CliError {
     let next_args: Vec<str> = match code {
         "unknown_route" | "unknown_operation" | "unknown_handler" => ["routes", "--json"],
+        "invalid_exclusion" => ["routes", "--unchecked", "--json"],
         "unknown_example" => ["examples", "--json"],
         "unknown_scenario" | "unknown_step" => ["scenarios", "--json"],
         _ => suggestion.clone(),
@@ -377,8 +378,8 @@ priv fn prepare(cli: Cli, args: Vec<str>, help: str = HELP) -> Command {
     if words.len() == 1 && words[0] == "--help" {
         return .Done(success(json, help, help))
     }
-    let table = try { validated_routes(cli.api)? } catch {
-        error => return .Done(failure(json, 1, error.code, error.message)),
+    let table = try { cli_routes(cli)? } catch {
+        error => return .Done(command_failure(json, 1, error)),
     }
     let body = words.len() == 5 && words[0] == "request" && words[3] == "--body-stdin"
     let locate = !words.is_empty() && words[0] == "locate"
@@ -416,20 +417,88 @@ priv fn route_list(operations: Vec<Operation>, json: bool) -> Output {
     success(json, operations, std.text.join(lines, "\n"))
 }
 
-// Validate each registry once. A step counts even when it only sets up a later check.
-priv fn unchecked_routes(cli: Cli, table: RouteTable, json: bool) -> Output {
-    let examples = try { checked_examples(cli, table, .List, .All)? } catch {
-        error => return failure(json, 1, "invalid_example", error.message, error.next_args),
+priv fn cli_routes(cli: Cli) -> RouteTable fails { CliError } {
+    try { validated_routes(cli.api)? } catch {
+        error => fail cli_error(error.code, error.message),
     }
+}
+
+// Validate each registry once. A step counts even when it only sets up a later check.
+priv fn unchecked_rows(cli: Cli, table: RouteTable, exclude: Vec<str> = []) -> Vec<u64> fails { CliError } {
+    let examples = example_plan(cli, table, .List, .All)?
     let scenarios = try { checked_scenarios(cli, table, .All, true)? } catch {
-        error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
+        error => fail cli_error("invalid_scenario", error.message, error.next_args),
     }
     let registered = Set.new<str>()
     for item in examples.entries { registered.insert(item.operation.clone()) }
     for group in scenarios {
         for step in cli.scenarios[group.index].steps { registered.insert(step.operation.clone()) }
     }
-    let gaps = [op.clone() for op in table.operations if !registered.contains(op.id)]
+    let excluded = Set.new<str>()
+    for i in 0..exclude.len() {
+        let id = exclude[i]
+        if !table.rows.contains(id) {
+            fail cli_error("invalid_exclusion", "Unknown operation in exclusion ${i + 1}. Use `routes --unchecked` to find a full ID.")
+        }
+        if registered.contains(id) {
+            fail cli_error("invalid_exclusion", "Remove the exclusion for $id. It already has a check.")
+        }
+        if !excluded.insert(id.clone()) {
+            fail cli_error("invalid_exclusion", "Remove the duplicate exclusion for $id.")
+        }
+    }
+    let gaps: Vec<u64> = []
+    for row in 0..table.operations.len() {
+        let id = table.operations[row].id
+        if !registered.contains(id) && !excluded.contains(id) { gaps.push(row) }
+    }
+    gaps
+}
+
+priv fn require_registered(cli: Cli, table: RouteTable, exclude: Vec<str>) fails { CliError } {
+    let gaps = unchecked_rows(cli, table, exclude)?
+    if !gaps.is_empty() {
+        let id = table.operations[gaps[0]].id
+        fail CliError {
+            code: "unchecked_operation", operation: .Some(id.clone()),
+            message: "Register an example or scenario step for $id. Use `routes --unchecked` to list all gaps.",
+            next_args: ["routes", "--unchecked", "--json"],
+        }
+    }
+}
+
+/// Require an example or scenario step for each operation without running fixtures.
+/// Exclude only distinct full IDs that still lack a registration.
+pub fn Cli.require_checks(cli: Cli, exclude: Vec<str> = []) fails { CliError } {
+    require_registered(cli, cli_routes(cli)?, exclude)?
+}
+
+priv fn route_checks(cli: Cli, table: RouteTable, words: Vec<str>, json: bool, help: str) -> Output {
+    let gaps: Vec<Operation> = []
+    if words[1] == "--unchecked" && words.len() == 2 {
+        let rows = try { unchecked_rows(cli, table)? } catch {
+            error => return command_failure(json, 1, error),
+        }
+        for row in rows { gaps.push(table.operations[row].clone()) }
+    } else if words[1] == "--require-checks" {
+        let exclude: Vec<str> = []
+        let i: u64 = 2
+        while i < words.len() {
+            if words[i] != "--exclude" || i + 1 >= words.len() { return failure(json, 2, "usage", help) }
+            let id = words[i + 1]
+            // A mounted ID can start with a hyphen, but always includes the scope separator.
+            if id.trim().is_empty() || (id.starts_with("-") && !id.contains(".")) {
+                return failure(json, 2, "usage", help)
+            }
+            exclude.push(id.clone())
+            i += 2
+        }
+        try { require_registered(cli, table, exclude)? } catch {
+            error => return command_failure(json, 1, error),
+        }
+    } else {
+        return failure(json, 2, "usage", help)
+    }
     if !json && gaps.is_empty() { return Output { exit: 0, stdout: "" } }
     route_list(gaps, json)
 }
@@ -470,8 +539,8 @@ priv fn inspect_or_example(cli: Cli, table: RouteTable, words: Vec<str>, json: b
     if words.len() == 1 && words[0] == "routes" {
         return route_list(table.operations, json)
     }
-    if words.len() == 2 && words[0] == "routes" && words[1] == "--unchecked" {
-        return unchecked_routes(cli, table, json)
+    if words.len() >= 2 && words[0] == "routes" {
+        return route_checks(cli, table, words, json, help)
     }
     let response = words.len() == 3 && words[2] == "--response"
     if (words.len() == 2 || response) && words[0] == "inspect" && words[1] != "--response" {
