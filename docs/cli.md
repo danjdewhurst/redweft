@@ -623,13 +623,13 @@ Use the tracker from alpha.25 or later. A form can redirect back to **Open** eve
 ./build/redweft scenario close-form --step read-open
 ```
 
-The first command runs the `close-form` scenario once. Selecting `issues.board` runs the same four steps.
+The first command runs the `close-form` scenario once. In this checkout, selecting `issues.board` also checks the board after [a title edit](#follow-a-303-redirect).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
 | `open` | 200 | **Open** shows issue 1 and its close form. |
 | `close` | 303 | The form redirects to **Open**. |
-| `read-open` | 200 | The board says “No open issues” and has no issue rows. |
+| `read-open` | 200 | The [redirect destination](#follow-a-303-redirect) says “No open issues” and has no issue rows. |
 | `read-closed` | 200 | **Closed** shows both issues with their original titles. |
 
 If the close did nothing, `empty-open-board` fails at `read-open`. The second command repeats the first three steps and prints the HTML from that read. To try the same sequence in a browser, [use the board](tracker.md#use-the-board).
@@ -710,7 +710,7 @@ A hand-written request can pass even when the save button sends the wrong field.
 ./build/redweft scenario edit-form --step read --json
 ```
 
-The first command opens the [editor](../examples/tracker/src/editor.blood) for issue 1 under **Open**. It submits the form, checks the HTTP 303 redirect back to that issue under the same filter and compares both rows. The second command shows the rows. Only the first title changes to `Review A & B + café`.
+The first command opens the [editor](../examples/tracker/src/editor.blood) for issue 1 under **Open**. It submits the form, [follows the HTTP 303 redirect](#follow-a-303-redirect) back to that issue and checks its new heading under the same filter. It then compares both saved rows. The second command shows the rows. Only the first title changes to `Review A & B + café`.
 
 To use this in your own scenario, set `post_form` on the step immediately after the checked HTML response.
 
@@ -728,6 +728,31 @@ Redweft finds the input by ID and replaces its value. It keeps the action query,
 Use the [same controls as the GET example](#submit-a-rendered-get-form) with an explicit POST method and the default URL encoding. Return UTF-8 `text/html` with no parameters or with `charset=utf-8`. The response must include a page. HEAD responses and redirects do not supply one. Omit `target`, `target_from`, `headers`, `body` and `body_from`. Keep data synthetic. The scenario runs locally through `http.call`.
 
 A missing form or disabled input gives `unresolved_target`. A different operation gives `unexpected_target`. Empty required text or a line break gives `unresolved_body`. Each error stops the step before dispatch. Follow `error.next_args` to [replay the previous page](#replay-one-step) or inspect the route.
+
+### Follow a 303 redirect
+
+A save can update the right record and still send the editor to the wrong page. In this checkout, the [tracker scenario](../examples/tracker/src/scenarios.blood) checks the complete `Location` header, including `#issue-1`. The next step reads the page that the browser would request.
+
+```blood
+redweft.ScenarioStep {
+    name: "board", operation: "issues.board",
+    target_from: .Some(redweft.see_other_target),
+    expectations: [redweft.Expectation {
+        name: "saved-title-on-board", check: saved_title_on_board,
+    }],
+}
+```
+
+Use this callback on a GET step after a checked 303. It keeps the path and query from one root-relative `Location` and omits the fragment. For example, `/?state=open&focus=1#issue-1` becomes `/?state=open&focus=1`. The helper only returns a target. The scenario checks that the target matches the declared operation and calls the handler in the same fixture.
+
+The callback returns `.None` if it receives a different status or the header is missing, repeated or unsupported. The step reports `unresolved_target` before dispatch. A target for another operation gives `unexpected_target`.
+
+```sh
+./build/redweft verify --all --operation issues.board
+./build/redweft scenario edit-form --step board --json
+```
+
+The first command checks both [closing an issue](#check-the-close-form) and saving a title. The second shows the HTML after the save. If `saved-title-on-board` fails, look for one open row with ID `issue-1` and the heading `Review A &amp; B + café` in `result.body`.
 
 ### Use the preceding response
 
