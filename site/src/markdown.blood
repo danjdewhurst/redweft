@@ -1,13 +1,16 @@
 namespace sitegen
 
+priv struct Section { id: str, label: str, level: u64 }
+priv struct Markdown { markup: html.Html, headings: Vec<Section> }
+
 // Keep the published anchors. Blood's default slugs collapse runs of dashes,
 // but GitHub retains each space and dash, including in headings like "--help".
-priv fn heading_ids(text: str) -> Vec<str> {
-    let ids: Vec<str> = []
+priv fn sections(text: str) -> Vec<Section> {
+    let headings: Vec<Section> = []
     let counts = Map.new<str, u64>()
     md.parse_events(text, .Gfm, |batch, mut _| {
         for event in batch.events {
-            if event is .Heading { text: span, .. } {
+            if event is .Heading { level, text: span } {
                 let heading = std.text.from_utf8_lossy(span.slice(batch.text))
                 let slug = ""
                 for c in std.text.lower(heading).chars() {
@@ -22,11 +25,11 @@ priv fn heading_ids(text: str) -> Vec<str> {
                 }
                 counts.insert(move slug, suffix)
                 if suffix > 0 { counts.insert(id.clone(), 0) }
-                ids.push(move id)
+                headings.push(Section { id, label: heading, level })
             }
         }
     })
-    ids
+    headings
 }
 
 // Input comes from the safe Markdown renderer. Keep its URL encoding and
@@ -48,10 +51,10 @@ priv fn destination(link: str, file: str, tag: str, docs: Vec<str>, images: Vec<
     "$url${local[hash..local.len()]}"
 }
 
-priv fn markdown(text: str, file: str, tag: str, docs: Vec<str>, images: Vec<str>) -> str fails { redweft.Diagnostic } {
+priv fn markdown(text: str, file: str, tag: str, docs: Vec<str>, images: Vec<str>) -> Markdown fails { redweft.Diagnostic } {
     // Raw HTML stays escaped, so only md can emit these opening tags.
     let rendered = md.to_html_with(text, md.Options.gfm())
-    let ids = heading_ids(text)
+    let headings = sections(text)
     let heading = 0u64
     let out = ""
     let at = 0u64
@@ -68,8 +71,8 @@ priv fn markdown(text: str, file: str, tag: str, docs: Vec<str>, images: Vec<str
             at = end
         } else if tail.starts_with("<h") && tail.len() >= 4 && tail.byte(3) == '>' &&
             tail.byte(2) >= '1' && tail.byte(2) <= '6' {
-            if heading >= ids.len() { fail invalid }
-            out.push("${tail[0..3]} id=\"${ids[heading]}\"")
+            if heading >= headings.len() { fail invalid }
+            out.push("${tail[0..3]} id=\"${headings[heading].id}\"")
             heading += 1
             at = start + 3
         } else {
@@ -77,8 +80,8 @@ priv fn markdown(text: str, file: str, tag: str, docs: Vec<str>, images: Vec<str
             at = start + 1
         }
     }
-    if heading != ids.len() { fail invalid }
+    if heading != headings.len() { fail invalid }
     out.push(rendered[at..rendered.len()])
     // md emits XHTML void tags. Use the same HTML5 spelling as the page layout.
-    out.replace(" />", ">")
+    Markdown { markup: html.Html.raw_trusted(out.replace(" />", ">")), headings }
 }

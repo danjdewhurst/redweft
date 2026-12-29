@@ -3,7 +3,7 @@ namespace sitegen
 test "Markdown links resolve against the tagged file and preserve fragments" {
     let docs: Vec<str> = ["README.md", "docs/start.md", "starter/README.md"]
     let text = "[home](../README.md#quick-start) [app]($REPO/blob/v1/starter/README.md) [local](#here) [source](../LICENSE) ![view](view.png)"
-    let result = markdown(text, "docs/start.md", "v1", docs, ["docs/view.png"])?
+    let result = markdown(text, "docs/start.md", "v1", docs, ["docs/view.png"])?.markup.as_str()
     assert result.contains("href=\"/docs/v1/#quick-start\"")
     assert result.contains("href=\"/docs/v1/starter/\"")
     assert result.contains("href=\"#here\"")
@@ -13,7 +13,7 @@ test "Markdown links resolve against the tagged file and preserve fragments" {
 
 test "Markdown uses published heading IDs and disambiguates literal suffixes" {
     let text = "# Hello · world\n\n## `--help`\n\n## Foo\n## Foo 1\n## Foo\n## Foo"
-    let page = markdown(text, "README.md", "v1", [], [])?
+    let page = markdown(text, "README.md", "v1", [], [])?.markup.as_str()
     for id in ["hello--world", "--help", "foo", "foo-1", "foo-2", "foo-3"] {
         assert page.contains("id=\"$id\"")
     }
@@ -21,8 +21,26 @@ test "Markdown uses published heading IDs and disambiguates literal suffixes" {
 
 test "Markdown escapes raw HTML and preserves code and tables" {
     let text = "<a href=\"bad\">text</a>\n\n[bad](javascript:alert(1))\n\n```sh\n# literal\n```\n\nA | B\n--- | ---\nx | y"
-    let page = markdown(text, "README.md", "v1", [], [])?
+    let page = markdown(text, "README.md", "v1", [], [])?.markup.as_str()
     assert !page.contains("<a href=") && page.contains("&lt;a href=")
     assert page.contains("<code class=\"language-sh\"># literal\n</code>")
     assert page.contains("<table>") && page.contains("<td>y</td>")
+}
+
+test "Guide sections link to the rendered IDs and escape heading text" {
+    let text = "# One\n\n## One\n## One 2\n### One\n\n## `<tag>` & Café\n\n#### Detail\n\n```\n## Example\n```"
+    let doc = markdown(text, "README.md", "v1", [], [])?
+    let menu = contents(doc.headings).as_str()
+    for id in ["one-1", "one-2", "one-3", "tag--café"] {
+        assert doc.markup.as_str().contains("id=\"$id\"")
+        assert menu.contains("href=\"#$id\"")
+    }
+    assert menu.contains("class=\"subsection\" href=\"#one-3\">One</a>")
+    assert menu.contains("`&lt;tag&gt;` &amp; Café") && !menu.contains("<tag>")
+    assert !menu.contains("href=\"#one\"") && !menu.contains("Detail") && !menu.contains("Example")
+}
+
+test "Guides without linkable sections omit the menu" {
+    assert contents(sections("# Intro\n\nText.")).as_str().is_empty()
+    assert contents(sections("## !!!\n\n#### Detail")).as_str().is_empty()
 }
