@@ -29,6 +29,22 @@ The first two submissions return HTTP 400. The [form](src/page.blood) links each
 
 Keep both keys in the request. An empty string reaches the validator. If you omit `message`, the [form key check](../../docs/request-checks.md) returns HTTP 400 and the JSON decoder returns HTTP 422.
 
+## Retry a draft
+
+The [offline scenario](src/cli.blood) fills in **Message** and leaves **To** empty. It expects an HTTP 400 page asking for a recipient. It then types `Ada & Lin` into that page. The final check reads the recipient and both paragraphs from **Your preview**.
+
+Run these commands with the CLI built above. The first prints the checks. The other two print the response pages.
+
+```sh
+./build/postcards verify --scenario retry-draft
+./build/postcards scenario retry-draft --step incomplete --json
+./build/postcards scenario retry-draft --step retry --json
+```
+
+Try changing the textarea’s `name` in [the page](src/page.blood) to `note`. Rebuild the CLI and run the first command again. The server still returns HTTP 400. The check named `recipient-only` fails because the request never reached validation. In JSON mode, pass `error.replay_args` to the CLI to see the failed response. Restore the original name and rebuild before continuing.
+
+See [how to keep a field on retry](../../docs/cli.md#keep-a-field-on-retry). The scenario sends only one replacement on the second POST, so a lost message cannot pass unnoticed.
+
 ## Rename a field
 
 Change `@http.Query(name: "to")` to `@http.Query(name: "guest")` in [the draft](src/main.blood). Rebuild both executables. Restart the server. The browser now submits `guest`, the [CLI examples](src/cli.blood) still pass and the JSON client still sends `recipient`. The validator refers to the Blood member `recipient_name` throughout.

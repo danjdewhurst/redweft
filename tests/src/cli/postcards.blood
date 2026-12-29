@@ -62,10 +62,45 @@ priv fn untrimmed_message(root: str)
     restore(root, file)?
 }
 
+priv fn retry_detects_lost_fields(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    // The typed example still passes. Only the actual form sends the wrong key.
+    let page = "examples/postcards/src/page.blood"
+    integration.replace(root, page, r#"name="${note.name}""#, r#"name="note""#)?
+    integration.build(root, "postcards.main", "broken")?
+    check(root, "broken", ["verify", "empty-form", "--json"], 0,
+        r#"{"version":1,"result":[{"name":"empty-form","operation":"postcards.preview","status":400,"response_checked":true}]}"#)?
+    let broken = checked_output(root, "broken", ["verify", "--all", "--json"], 1, "@postcards-broken-name")?
+    check(root, "broken", returned_args(broken, "replay_args")?, 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"text/plain","body":"Bad Request\n"}}"#)?
+    restore(root, page)?
+
+    // Both statuses match when the error page silently changes the message.
+    let handler = "examples/postcards/src/main.blood"
+    integration.replace(root, handler, "page(input, issues, false)",
+        r#"page(Draft { message: "Different draft", ..input.clone() }, issues, false)"#)?
+    integration.build(root, "postcards.main", "changed")?
+    let changed = checked_output(root, "changed", ["verify", "--scenario", "retry-draft", "--json"], 1,
+        "@postcards-replaced-draft")?
+    let cmd = integration.server.command("$root/changed", returned_args(changed, "replay_args")?, root)
+    cmd.env = .Some(environment(root, false))
+    let reply = integration.input(cmd, [])?
+    integration.require(reply.status == (.Code { code: 0 }) && reply.stderr.is_empty(), "Replay postcard correction")?
+    let result = std.json.Value.parse(reply.stdout)?.get("result") ??
+        fail integration.Failure { message: "Missing postcard replay" }
+    let card = result.get("body") ?? fail integration.Failure { message: "Missing postcard body" }
+    let body = card.as_str() ?? fail integration.Failure { message: "Missing postcard HTML" }
+    integration.require(body.contains("<p>Dear Ada &amp; Lin,</p>") &&
+        body.contains("<p>Different draft</p>"), "Retry must show the draft returned by the error page")?
+    restore(root, handler)?
+}
+
 priv fn postcards(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     form_alias_is_independent_of_json(root)?
     missing_message_fails_before_validation(root)?
     untrimmed_message(root)?
+    retry_detects_lost_fields(root)?
 }
