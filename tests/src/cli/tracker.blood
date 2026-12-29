@@ -170,6 +170,21 @@ priv fn board_link_keeps_the_filter(root: str)
     }
 }
 
+priv fn wrong_title_with_matching_ids(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let source = "examples/tracker/src/issues.blood"
+    // Change only the JSON response. The board and both fixture rows stay intact.
+    integration.replace(root, source, "        list_issues(role, state)?",
+        r#"        let rows = list_issues(role, state)?
+        if rows.len() == 2 && rows[1].id == 14 { rows[1].title = "Incorrect fixture value" }
+        rows"#)?
+    integration.build(root, "tracker.main", "wrong-title")?
+    restore(root, source)?
+    check(root, "wrong-title", ["verify", "closed-many", "--json"], 1, "@tracker-wrong-title")?
+    check(root, "wrong-title", ["verify", "--scenario", "closed-board", "--json"], 1, "@tracker-wrong-board-title")?
+}
+
 priv fn close_form_replays_filtered_boards(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -1418,6 +1433,7 @@ priv fn tracker(root: str)
     close_form_requires_an_enabled_button(root)?
     close_form_detects_a_missing_write_despite_the_redirect(root)?
     board_link_keeps_the_filter(root)?
+    wrong_title_with_matching_ids(root)?
     close_form_replays_filtered_boards(root)?
     close_retry_rejects_an_incorrect_receipt_at_http_200(root)?
     create_edit_detects_an_unrelated_write_after_a_successful_edit(root)?

@@ -675,11 +675,13 @@ Use the exact ID, including case. Choose either a name or `--operation ID` for `
 Build the [tracker](../README.md#quick-start) from alpha.41 or later. Run the check, then replay the second step to see the rows behind **View JSON**.
 
 ```sh
-./build/redweft verify --scenario closed-board
+./build/redweft verify --scenario closed-board --json
 ./build/redweft scenario closed-board --step json --json
 ```
 
 The [first step](../examples/tracker/src/filter.blood) opens the **Closed** board with four issues in a read-only store. It checks the selected filter and the two rows, including their titles and order. The next step [follows the rendered link](#follow-a-rendered-link) for **View JSON**. Look for IDs `83` and `14` in the replay.
+
+If the check fails with `[83,14]` in both `expected_ids` and `observed_ids`, read `error.json_difference.pointer`. For example, `/1/title` puts the [first difference](#find-the-first-json-difference) in the title of the second row, issue 14. The report omits both titles. Use the replay above to see the returned value.
 
 If the link drops `state=closed`, the board can still look right. The JSON request returns HTTP 200 with IDs `83, 2, 14, 7`. Verification exits 1 and names step `json`. If the board shows an extra issue, the check stops at step `board`. Run `./build/redweft scenario closed-board --step board --json` to see the HTML.
 
