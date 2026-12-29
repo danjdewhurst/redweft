@@ -564,7 +564,7 @@ pub fn Cli.execute(cli: Cli, args: Vec<str>) -> Output {
     match prepare(cli, args) {
         .Done(output) => output,
         .Body(body) => stdin_required(body.json),
-        .Locate { json, .. } => project_required(json),
+        .Locate { operation, json, .. } => project_required(operation.id, json),
     }
 }
 
@@ -573,7 +573,7 @@ pub fn Cli.execute_with_input(cli: Cli, args: Vec<str>, input: [u8]) -> Output {
     match prepare(cli, args) {
         .Done(output) => output,
         .Body(body) => dispatch_body(body, input),
-        .Locate { json, .. } => project_required(json),
+        .Locate { operation, json, .. } => project_required(operation.id, json),
     }
 }
 
@@ -587,7 +587,7 @@ pub fn Cli.run(cli: Cli) -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.
     let output = match prepare(cli, std.os.args()) {
         .Done(done) => done,
         .Body(body) => read_body(body),
-        .Locate { json, .. } => project_required(json),
+        .Locate { operation, json, .. } => project_required(operation.id, json),
     }
     write_output(output)?
 }

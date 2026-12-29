@@ -289,7 +289,15 @@ In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in
 
 To enable this in your own CLI, call `cli.run_in_project()?` with `std.sys.Host` as in [desk](../examples/desk/src/main.blood). It needs `std.sys.Process` in addition to the environment and standard I/O providers. The regular `cli.run()?` and in-memory calls can still match and inspect routes without process access.
 
-Only `locate` runs `blood map --frozen --json` offline. It passes the declared layer symbol and keeps the request target out of compiler arguments. Install Blood and fetch locked dependencies first. The location identifies the file that contains the layer. A file move needs no rebuild. If the symbol changes, update its binding and rebuild. An unavailable compiler, stale symbol or ambiguous result gives `source_unavailable`. Local file paths stay out of OpenAPI and MCP.
+Only `locate` runs `blood map --frozen --json` offline. It passes the declared layer symbol and keeps the request target out of compiler arguments. Install Blood and fetch locked dependencies first. The location identifies the file that contains the layer. A file move needs no rebuild. If the symbol changes, update its binding and rebuild. Local file paths stay out of OpenAPI and MCP.
+
+If the route matches but Blood cannot confirm its source file, `locate` exits 1 with `source_unavailable`. From alpha.38, the error gives you an `inspect` command for the matched operation. Run it with the same executable, even if Blood is missing.
+
+```sh
+./build/desk inspect projects.show --json
+```
+
+This shows the handler symbol from the compiled application. A rename in the current checkout can make the symbol stale. Check the binding and rebuild after a rename. In JSON mode, use [`error.next_args`](#follow-a-command-error) to run the inspection. The suggestion omits the URL and compiler output.
 
 ## Run a named example
 
@@ -1205,6 +1213,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | Error code | `error.next_args` |
 | --- | --- |
 | `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
+| `source_unavailable` | From alpha.38, [inspect the compiled route](#locate-a-layer-in-the-current-checkout) with `["inspect","ID","--json"]`. |
 | `missing_catalog`, `unpublished_action`, `invalid_json_response` during response inspection | `["inspect","ID","--json"]` for the requested operation |
 | `unknown_example` | `["examples","--json"]` |
 | `unchecked_operation`, `invalid_exclusion` | `["routes","--unchecked","--json"]` lists every gap, including any exclusions. |

@@ -32,10 +32,18 @@ test "inspection without a project can select a route but never calls a fixture 
     assert !cli.execute(["--help"]).stdout.contains("locate")
     let target = cli.execute(["locate", "HEAD", "/tasks?state=closed"])
     assert target.exit == 1 && target.stdout.is_empty() && target.stderr.starts_with("source_unavailable")
-    assert target.stderr.contains("run_in_project")
+    assert target.stderr.contains("run_in_project") && target.stderr.contains("inspect tasks.list")
+    assert !target.stderr.contains("state=closed")
     let selected = cli.execute_with_input(["locate", "--operation", "tasks.list", "--json"], "ignored")
     assert selected.exit == 1 && selected.stderr.is_empty()
-    assert std.json.Value.parse(selected.stdout)?.get("error")?.get("code")?.as_str() == .Some("source_unavailable")
+    let error = std.json.Value.parse(selected.stdout)?.get("error")?
+    assert error.get("code")?.as_str() == .Some("source_unavailable")
+    let args = std.json.decode<Vec<str>>(error.get("next_args")?.encode())?
+    assert args == ["inspect", "tasks.list", "--json"]
+    let inspected = cli.execute(args)
+    assert inspected.exit == 0 && inspected.stderr.is_empty()
+    assert std.json.Value.parse(inspected.stdout)?.get("result")?.get("id")?.as_str() == .Some("tasks.list")
+    assert cli.execute(["locate", "HEAD", "/tasks?state=private", "--json"]).stdout == selected.stdout
     let missing = cli.execute(["locate", "--operation", "tasks.old"])
     assert missing.exit == 2 && missing.stderr.starts_with("unknown_operation")
 }

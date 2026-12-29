@@ -57,8 +57,10 @@ priv fn locate_rejects_a_stale_handler(root: str)
     integration.replace(root, "examples/desk/src/main_tests.blood",
         r#"    assert project.handler == "desk.ProjectsLive""#,
         r#"    assert project.handler == "desk.RenamedProjectsLive""#)?
-    check(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query", "--json"], 1, "@mounts-locate-get-api-projects-private-id-token-private-query")?
-    check(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query"], 1, "source_unavailable  Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.\n")?
+    let stale = checked_output(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query", "--json"],
+        1, "@mounts-locate-unavailable")?
+    check(root, "app", returned_args(stale, "next_args")?, 0, "@mounts-match-get-api-projects-7")?
+    check(root, "app", ["locate", "GET", "/api/projects/private-id?token=private-query"], 1, "source_unavailable  Run `inspect projects.show` to read the compiled route. Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.\n")?
     restore(root, "examples/desk/src/main_tests.blood")?
     restore(root, "examples/desk/src/main.blood")?
     restore(root, "examples/desk/src/projects.blood")?

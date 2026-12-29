@@ -100,7 +100,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | --- | --- |
 | Frozen check fails with `the ref pin` | The manifest and lock disagree. Restore the matching pair or finish the upgrade with `blood pkg lock`. |
 | `locate` is missing from `--help` | Use alpha.23 or later. The application must [enable project lookup](cli.md#locate-a-layer-in-the-current-checkout) with `cli.run_in_project()?`. Rebuild the executable. |
-| `locate` returns `source_unavailable` | Run from the workspace root with Blood and the locked dependencies installed. Use `inspect ID` to read the handler symbol. Check that `blood map --frozen --json SYMBOL` finds exactly one matching layer. Rebuild after a symbol change. |
+| `locate` returns `source_unavailable` | Run from the workspace root with Blood and the locked dependencies installed. From alpha.38, run [`error.next_args`](cli.md#locate-a-layer-in-the-current-checkout) to inspect the compiled route. With older versions, run `match METHOD /path` to find the ID, then `inspect ID`. Check that `blood map --frozen --json SYMBOL` finds exactly one matching layer. Rebuild after a symbol change. |
 | `verify` returns `usage` and exits 2 | Check the application’s `--help`, its locked version and the executable path. Plain `verify` needs alpha.11 or later. |
 | `verify --operation ID` returns `usage` and exits 2 | Packages through alpha.11 lack `--operation`. Check that `--help` lists the option. Supply one ID and omit the example name. |
 | `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, with alpha.21 or later, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
