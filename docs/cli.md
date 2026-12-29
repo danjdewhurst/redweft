@@ -990,7 +990,7 @@ let search = html"""
 """
 ```
 
-Change `name: "q"` to `name: "search"` and rebuild. The form, `Products.Http.Url` and `inspect products.list` now use `search`. To reject old links on both routes, prepare `products().query_checks(["products.page", "products.list"])` and install the [request layer](#reject-stale-query-keys). If you already have an operation, use `op.query_member_name("filter", "term")`.
+Change `name: "q"` to `name: "search"` and rebuild. The form, `Products.Http.Url` and `inspect products.list` now use `search`. To reject old links on both routes, pass `products.page` and `products.list` to [`query_checks`](#reject-stale-query-keys) and install the layer. If you already have an operation, use `op.query_member_name("filter", "term")`.
 
 Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without defaults. Only `@http.Query(name: ...)` can modify a field. Each key must be unique across the route, including direct parameters. For a mounted service, put `query_records` on its [child binding](#inspect-a-mounted-body).
 
