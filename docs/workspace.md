@@ -112,43 +112,37 @@ Each application builds its own executable. Inspection needs no fixture provider
 
 ## Tests
 
-After the first fetch you can work offline. The Linux integration tests use [Blood process fixtures](../tests/process/README.md) for terminal input and broken pipes. Install the SQLite CLI (`sqlite3` with JSON support) for independent database checks.
+Run `blood pkg fetch` once from the repository root. On Linux, install GNU Make, `flock` (util-linux) and the SQLite CLI (`sqlite3` with JSON support). The [process fixtures](../tests/process/README.md) also use Linux pseudo-terminals and pipes.
+
+### Work offline
 
 ```sh
-export BLOOD_OFFLINE=1
-blood check --frozen
-blood lint --frozen
-blood test --frozen
-blood build integration.cli.main --dev --frozen -o ./build/cli-tests
-for suite in tracker mounts notes desk postcards lending; do
-  ./build/cli-tests "$suite" || exit 1
-done
-blood build tracker.local.main --dev --frozen -o ./build/tracker
-blood run integration.tracker.main --dev --frozen -- ./build/tracker
-blood build tracker.agent.main --dev --frozen -o ./build/tracker-agent
-blood run integration.agent.main --dev --frozen -- ./build/tracker-agent ./build/tracker
-blood build bakery.main --dev --frozen -o ./build/bakery
-./build/bakery verify --all
-blood run integration.bakery.main --dev --frozen -- ./build/bakery
+make -j4 test
 ```
 
-The [CLI tests](../tests/src/cli/tracker.blood) rebuild a disposable copy, rename a route and introduce a duplicate. The [tracker tests](../tests/src/tracker_main.blood) start a temporary loopback server and check the saved rows after a restart. The [MCP tests](../tests/src/agent.blood) create, edit and close issues through one interface and retry through another. The [bakery test](../tests/src/bakery_main.blood) retries an order across a restart and checks the packing list after collection. See the [roadmap](../ROADMAP.md) for the next experiments.
+This runs `blood check`, `blood lint` and `blood test` alongside the example CLI, HTTP and MCP tests. Each suite runs with `BLOOD_OFFLINE=1`. Use `-j2` to limit concurrency or omit `-j4` to run one job at a time. Make schedules the commands in the [Makefile](../Makefile). Blood decides what needs rebuilding. Only one compiler can update the checkout at a time. The isolated projects can run together.
 
-The [standalone guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood) also check installation from the published packages. Run these separately with network access.
+For a shorter check, choose the part you changed.
 
-```sh
-unset BLOOD_OFFLINE
-blood run integration.guide.main --dev --frozen
-blood run integration.starter.main --dev --frozen
-```
+| Command | What it checks |
+| --- | --- |
+| `make unit` | The full workspace check, lint and unit tests. |
+| `make cli-tracker` | [Rename a route](../tests/src/cli/tracker.blood), introduce a duplicate and check the diagnostics in a disposable copy. |
+| `make -j2 examples` | Mounts, notes, desk, postcards and lending. Run just one with `make cli-mounts` or `make cli-lending`. |
+| `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
+| `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-The [upgrade test](../tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar` and SQLite. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+### Check a clean installation and rollback
 
-Stay online for this test. It uses a separate package cache to fetch alpha.42 and, in published mode, the beta. It runs the rollback offline.
+The complete run also needs network access, Git history and `tar`. In a shallow clone, fetch the original tracker first with `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
 
 ```sh
 unset BLOOD_OFFLINE
-blood run integration.upgrade.main --dev --frozen
+make -j4 test-all
 ```
 
-To verify a published beta, check out its tag and append `-- --published`. The test requires both downloaded packages to resolve to the checked-out commit.
+This includes the offline suites above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
+
+Use `make upgrade` to repeat the [upgrade test](../tests/src/upgrade.blood). It installs the original alpha.42 tracker outside the workspace, saves an issue, tests both packages at the current Git commit and commits a new write. It then restores the original lock and database and verifies the rollback offline.
+
+To verify a published beta, check out its tag and run `blood run integration.upgrade.main --dev --frozen -- --published`. The test requires both downloaded packages to resolve to the checked-out commit.
