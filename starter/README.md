@@ -97,16 +97,16 @@ The match identifies `greetings.hello` in `greet.Handlers`. Run `locate` from th
 
 The first request returns HTTP 200. The second omits the required name and returns HTTP 400. Both commands exit 0 because the fixture produced an HTTP response.
 
-`verify` runs three examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `message` example checks the same greeting in JSON. Use `verify --all --json` to run all examples and any scenarios you add. This starter has no scenarios, so `result.scenarios` is an empty array.
+`verify` runs three examples with `Ada & Lin`. The `hello` example checks the exact greeting. The `message` example checks the same greeting in JSON. Use `verify --all --json` to also run [the `card-form` scenario](#submit-the-rendered-form-offline). Find the examples in `result.examples` and the four form steps in `result.scenarios[0].steps`.
 
-The [Blood test](src/main_tests.blood) runs the same three examples with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
+The [Blood test](src/main_tests.blood) runs all three examples and the scenario with `checks().assert_verified()`. After an edit, run `blood test --frozen -k 'run the registered greetings'` from this directory. It reads your source and works before you rebuild either executable.
 
-`./build/greet verify --all --operation greetings.card --json` runs the `card` example and any scenario that calls `greetings.card`. The example checks the HTML in order and stops at the first failure.
+`./build/greet verify --all --operation greetings.card --json` runs the `card` example and `card-form`. The example checks the HTML in this order and stops at the first failure.
 
 | `error.expectation` | What to check in the card |
 | --- | --- |
 | `escaped-greeting` | The HTML contains `<span>Hello,</span> Ada &amp; Lin!`. |
-| `input-name` | The input starts with `<input id="name" name="…"` and uses the declared query key. |
+| `input-name` | The `#name` text input is editable and uses the declared query key in the GET form for `/`. |
 | `plain-text-link` | The link starts with `<a href="…"` and uses the generated URL for the same name. |
 
 A failed check exits 1 even when the response is HTTP 200. Try changing `HELLO` to `"Welcome,"`. The Blood test stops at `hello`, which has no named expectation. Rebuild the CLI and run `./build/greet verify card --json` to see `escaped-greeting` in `error.expectation`. Use `./build/greet example card` to read the HTML. Restore `HELLO` and rebuild when finished.
@@ -143,20 +143,32 @@ Enter `Ada` on the card. The browser now submits `/?display-name=Ada`. The card 
 
 Open the old link `/?name=Ada`. The card now returns HTTP 400 and offers a fresh form. Enter a name again to use the new key. The browser and the CLI use the same `CardQueries` layer, which checks the card’s query keys against the service declaration.
 
-Run `./build/greet verify` again. All three examples use generated URLs, so they follow the path and field changes without edits.
+Run `./build/greet verify --all` again. The examples use generated URLs. The scenario submits the new field name from each rendered form.
 
 ## Submit the rendered form offline
 
-An input can have the right name and still be disabled. To catch that error, use the optional [form check](src/check_card.blood) with the CLI. Run it from the starter directory after fetching dependencies.
+An input can have the right name and still be disabled. Run [the form scenario](src/check_card.blood) from the starter directory after fetching dependencies.
 
 ```sh
 export BLOOD_OFFLINE=1
 blood build greet.main --dev --frozen -o ./build/greet
-blood run greet.check_card.main --frozen
+./build/greet verify --scenario card-form
+./build/greet scenario card-form --step recover --json
 ```
 
-The check calls [`redweft.read_get_form(page, "name")`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.34/docs/cli.md#submit-a-rendered-get-form) to find the input by ID. It compares the field name with `match` and uses `form.target` to submit a name with spaces, punctuation and a non-ASCII character. It checks the greeting and the input value, then repeats the submission from a stale link’s recovery form.
+The first command checks both ways to reach the form. The second shows the recovery page as `result.body` so you can inspect its HTML.
 
-Try changing only the query annotation to `@http.query_params(name: "guest-label")`. Rebuild and run the check again. Both forms should pass. Add `disabled` after `name="$field"` in [the template](src/page.blood) and rebuild to see a failure. Undo the edit when finished.
+| Step | Expected reply |
+| --- | --- |
+| `open` | HTTP 200 with a blank, editable input. |
+| `submit` | HTTP 200 with the greeting and the submitted name in the input. |
+| `recover` | HTTP 400 for an old query key, with a fresh blank form. |
+| `retry` | HTTP 200 with the same greeting and name after submitting that form. |
+
+The scenario calls [`redweft.read_get_form(page, "name")`](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.34/docs/cli.md#submit-a-rendered-get-form) to find the input by ID. It checks the field name against the service declaration and uses `form.target` to submit a name with spaces, punctuation and a non-ASCII character. To compare the field name with the compiled CLI’s `match` output too, run `blood run greet.check_card.main --frozen`.
+
+Try changing only the query annotation to `@http.query_params(name: "guest-label")`. Rebuild and run the scenario again. Both forms should pass.
+
+Add `disabled` after `name="$field"` in [the template](src/page.blood) and rebuild. Run `./build/greet verify card --json` to see `input-name` in `error.expectation`. Run `./build/greet verify --scenario card-form --json` to see `blank-input` at `open`. Both commands exit 1. Undo the edit and rebuild when finished.
 
 The check covers this starter’s single GET form, text input, hidden fields and submit button. Use a browser to check layout, focus and other form controls.
