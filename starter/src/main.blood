@@ -72,12 +72,6 @@ priv fn escaped_greeting(reply: http.Response) -> bool {
     body.contains("<span>Hello,</span> Ada &amp; Lin!")
 }
 
-priv fn input_name(reply: http.Response) -> bool {
-    let .Text(body) = reply.body else { return false }
-    let key = api().query_name("greetings.card", "name") ?? return false
-    body.contains("<input id=\"name\" name=\"$key\"")
-}
-
 priv fn plain_text_link(reply: http.Response) -> bool {
     let .Text(body) = reply.body else { return false }
     let link = Greetings.Http.Url {}.hello(EXAMPLE_NAME)
@@ -94,6 +88,7 @@ priv fn checks() -> redweft.Cli {
     let url = Greetings.Http.Url {}
     redweft.Cli {
         api: api(), fixture: .Some(request), response_catalog: .Some(responses),
+        scenarios: [check_card.scenario()],
         examples: [
             redweft.Example {
                 name: "hello", operation: "greetings.hello",
@@ -104,7 +99,7 @@ priv fn checks() -> redweft.Cli {
                 target: url.card(.Some(EXAMPLE_NAME)), fixture: request,
                 expectations: [
                     redweft.Expectation { name: "escaped-greeting", check: escaped_greeting },
-                    redweft.Expectation { name: "input-name", check: input_name },
+                    redweft.Expectation { name: "input-name", check: check_card.input_name },
                     redweft.Expectation { name: "plain-text-link", check: plain_text_link },
                 ],
             },

@@ -100,7 +100,7 @@ test "unexpected card fields offer a fresh form without echoing the request" {
         let body = std.text.from_utf8_slice(reply.body.as_bytes())?
         assert body.contains("This card link is invalid.")
         assert !body.contains("LostValue") && !body.contains("old-key") && !body.contains("PrivateName")
-        assert input_name(reply)
+        assert check_card.input_name(reply)
     }
     assert request(.Get, "/hello?name=Ada&extra=ok").status == 200
 }

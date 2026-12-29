@@ -2,6 +2,13 @@ namespace integration.starter
 
 priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, std.sys.Env }
     fails { std.sys.IoError, integration.Failure, std.json.Bad, NotFound } {
+    assert p.run(["./build/check-card"])? == "greetings.card passed. Submitted the original form and the recovery form.\n"
+    let steps: Vec<str> = []
+    for name in ["open", "submit", "recover", "retry"] {
+        let status: u16 = if name == "recover" { 400 } else { 200 }
+        steps.push("{\"name\":\"$name\",\"operation\":\"greetings.card\",\"status\":$status,\"response_checked\":true}")
+    }
+    let forms = "[{\"name\":\"card-form\",\"steps\":[${std.text.join(steps, ",")}]}]"
     let examples: Vec<str> = []
     let checks: Vec<str> = []
     for name in ["hello", "card", "message"] {
@@ -13,12 +20,13 @@ priv fn check_examples(p: integration.guide.Project) needs { std.sys.Process, st
         assert p.cli(["verify", name.clone()])?.encode() == "[$check]"
         assert p.cli(["examples", "--operation", operation.clone()])?.encode() == "[{$item}]"
         assert p.cli(["verify", "--operation", operation.clone()])?.encode() == "[$check]"
-        assert p.cli(["verify", "--all", "--operation", operation.clone()])?.encode() == "{\"examples\":[$check],\"scenarios\":[]}"
+        let scenarios = if name == "card" { forms } else { "[]" }
+        assert p.cli(["verify", "--all", "--operation", operation.clone()])?.encode() == "{\"examples\":[$check],\"scenarios\":$scenarios}"
     }
     let all = "[${std.text.join(checks, ",")}]"
     assert p.cli(["examples"])?.encode() == "[${std.text.join(examples, ",")}]"
     assert p.cli(["verify"])?.encode() == all
-    assert p.cli(["verify", "--all"])?.encode() == "{\"examples\":$all,\"scenarios\":[]}"
+    assert p.cli(["verify", "--all"])?.encode() == "{\"examples\":$all,\"scenarios\":$forms}"
     assert p.cli(["verify", "--operation", "greetings.icon"], 1)?.get("code")?.as_str() == .Some("no_examples")
     assert p.cli(["verify", "missing"], 2)?.get("code")?.as_str() == .Some("unknown_example")
     assert p.cli(["example", "hello"])?.get("body")?.as_str() == .Some("Hello, Ada & Lin!")
@@ -81,7 +89,6 @@ priv fn exercise(p: integration.guide.Project, path: str, missing: str, key: str
     let input = inputs.at(0)?
     assert inputs.len() == 1 && input.get("name")?.as_str() == .Some(key.clone())
     assert ((input.get("parameter") ?? input.get("name")?).as_str() ?? "") == "name"
-    assert p.run(["./build/check-card"])?.contains("greetings.card passed")
     let target = "$path?name=Ada%20%26%20Lin"
     let location = p.cli(["locate", "GET", target.clone()])?
     p.location(location, route)?
@@ -131,7 +138,7 @@ priv fn edits(p: integration.guide.Project, service: str) needs { std.sys.Proces
     let source = std.sys.Fs.read_text(service)?
     std.sys.write_text(service, source.replace("name: \"display-name\"", "name: \"guest-label\""))?
     p.build("greet.main")?
-    assert p.run(["./build/check-card"])?.contains("greetings.card passed")
+    check_examples(p)?
     std.sys.write_text(service, source)?
 
     let page = "${p.path}/src/page.blood"
@@ -139,9 +146,24 @@ priv fn edits(p: integration.guide.Project, service: str) needs { std.sys.Proces
     let field = r#"name="$field""#
     std.sys.write_text(page, template.replace(field, "$field disabled"))?
     p.build("greet.main")?
-    assert p.cli(["verify", "card"])?.at(0)?.get("response_checked")?.as_bool() == .Some(true)
+    let _ = p.mismatch("card", "name=\"display-name\" disabled", "input-name")?
     let failed = p.output(["./build/check-card"], 1)?
     assert failed.stdout.is_empty() && failed.stderr == "greetings.card failed. Expected one editable #name input with a name.\n"
+
+    let recovery = template.replace(field, r#"name="$field" ${html.flag("disabled", invalid_link)}"#)
+    std.sys.write_text(page, recovery)?
+    p.build("greet.main")?
+    let _ = p.cli(["verify", "card"])?
+    let issue = p.cli(["verify", "--all", "--operation", "greetings.card"], 1)?
+    assert issue.get("code")?.as_str() == .Some("unexpected_response")
+    assert issue.get("scenario")?.as_str() == .Some("card-form") && issue.get("name")?.as_str() == .Some("recover")
+    assert issue.get("expectation")?.as_str() == .Some("blank-input") && issue.get("status")?.as_u64() == .Some(400)
+    let replay = std.json.decode<Vec<str>>(issue.get("replay_args")?.encode())?
+    assert (p.cli(replay)?.get("body")?.as_str() ?? "").contains("disabled")
+    let args: Vec<str> = ["blood", "test", "--frozen", "-k", "run the registered greetings"]
+    let recovery_test = p.output(args, 1)?
+    let reason = issue.get("message")?.as_str() ?? ""
+    assert recovery_test.stdout.is_empty() && recovery_test.stderr.contains("unexpected_response  $reason")
 
     let link = r#"href="${url.hello(display)}""#
     let broken = template.replace(link, "data-$link")
@@ -157,7 +179,6 @@ priv fn edits(p: integration.guide.Project, service: str) needs { std.sys.Proces
     let _ = p.mismatch("card", "data-name=\"display-name\"", "input-name")?
     std.sys.write_text(page, broken)?
     // Test the changed source while the executable still has the input failure.
-    let args: Vec<str> = ["blood", "test", "--frozen", "-k", "run the registered greetings"]
     let output = p.output(args, 1)?
     assert output.stdout.is_empty()
     p.build("greet.main")?
