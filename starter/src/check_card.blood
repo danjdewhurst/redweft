@@ -25,6 +25,72 @@ priv fn heading_text(page: str) -> str {
     text
 }
 
+priv const SUBMITTED_NAME: str = "Ada + é & \"Lin\""
+
+priv fn stale_target(key: str) -> str {
+    let stale = if key == "name" { "display-name" } else { "name" }
+    "/?$stale=Old"
+}
+
+priv fn card_form(reply: http.Response) -> Option<redweft.GetForm> {
+    if reply.content_type.split(";")[0] != "text/html" { return .None }
+    let .Text(page) = reply.body else { return .None }
+    let form = read_card(page) ?? return .None
+    let key = greet.api().query_name("greetings.card", "name") ?? return .None
+    if form.key != key { return .None }
+    .Some(move form)
+}
+
+pub fn input_name(reply: http.Response) -> bool {
+    card_form(reply) is .Some
+}
+
+priv fn blank_input(reply: http.Response) -> bool {
+    let form = card_form(reply) ?? return false
+    form.value.is_empty()
+}
+
+priv fn submit(reply: http.Response) -> Option<str> {
+    let form = card_form(reply) ?? return .None
+    .Some(form.target(SUBMITTED_NAME) ?? return .None)
+}
+
+priv fn matches_submission(page: str, form: redweft.GetForm) -> bool {
+    form.value == SUBMITTED_NAME && heading_text(page) == "Hello, $SUBMITTED_NAME!"
+}
+
+priv fn submitted_card(reply: http.Response) -> bool {
+    let form = card_form(reply) ?? return false
+    let .Text(page) = reply.body else { return false }
+    matches_submission(page, form)
+}
+
+priv fn run_card(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
+    provide { greet.Handlers, greet.Greetings.Http.App, greet.CardQueries } {
+        plan.run()
+    }
+}
+
+pub fn scenario() -> redweft.Scenario {
+    let key = greet.api().query_name("greetings.card", "name") ?? ""
+    let open = redweft.ScenarioStep {
+        name: "open", operation: "greetings.card", target: greet.Greetings.Http.Url {}.card(.None),
+        expectations: [redweft.Expectation { name: "blank-input", check: blank_input }],
+    }
+    let send = redweft.ScenarioStep {
+        name: "submit", operation: "greetings.card", target_from: .Some(submit),
+        expectations: [redweft.Expectation { name: "greeting-and-value", check: submitted_card }],
+    }
+    redweft.Scenario {
+        name: "card-form", fixture: run_card,
+        steps: [
+            open.clone(), send.clone(),
+            redweft.ScenarioStep { name: "recover", target: stale_target(key), expected_status: .Some(400), ..open },
+            redweft.ScenarioStep { name: "retry", ..send },
+        ],
+    }
+}
+
 priv fn cli(command: str, target: str) -> std.json.Value needs { std.sys.Process }
     fails { Problem, std.json.Bad, NotFound } {
     let cmd = std.sys.command("./build/greet")
@@ -58,17 +124,15 @@ priv fn check() needs { std.sys.Process } fails { Problem, std.json.Bad, NotFoun
         fail Problem { message: "Check the GET / route and its query parameter." }
     }
     let key = inputs.at(0)?.get("name")?.as_str() ?? ""
-    let stale = if key == "name" { "display-name" } else { "name" }
-    let name = "Ada + é & \"Lin\""
-    for page in [request("/", 200)?, request("/?$stale=Old", 400)?] {
+    for page in [request("/", 200)?, request(stale_target(key), 400)?] {
         let form = read_card(page)?
         if form.key != key || !form.value.is_empty() {
             fail Problem { message: "Expected a blank #name input using the current query key." }
         }
-        let target = form.target(name) ?? fail Problem { message: "Check the submitted fields." }
+        let target = form.target(SUBMITTED_NAME) ?? fail Problem { message: "Check the submitted fields." }
         let result = request(target, 200)?
         let card = read_card(result)?
-        if card.key != key || card.value != name || heading_text(result) != "Hello, $name!" {
+        if card.key != key || !matches_submission(result, card) {
             fail Problem { message: "Check the greeting and the value shown after submission." }
         }
     }

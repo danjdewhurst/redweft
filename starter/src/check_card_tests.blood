@@ -66,3 +66,23 @@ test "only the decoded heading text counts as the greeting" {
     assert heading_text(title).is_empty()
     assert heading_text("$title<h1><span>Hello,</span> A &amp; B!</h1>Other") == "Hello, A & B!"
 }
+
+test "the scenario submits the current input and hidden fields" {
+    let key = greet.api().query_name("greetings.card", "name")?
+    let reply = greet.request(.Get, "/")
+    let field = "<input id=\"name\" name=\"$key\">"
+    reply.body = .Text(page("$field<input type=\"hidden\" name=\"extra\" value=\"one\">"))
+    assert submit(reply) == .Some("/?$key=Ada+%2B+%C3%A9+%26+%22Lin%22&extra=one")
+    reply.body = .Text(page("<input id=\"name\" name=\"wrong-$key\">"))
+    assert !input_name(reply)
+}
+
+test "a submitted card requires both the greeting and the retained name" {
+    let result = greet.request(.Get, greet.Greetings.Http.Url {}.card(.Some(SUBMITTED_NAME)))
+    let body = std.text.from_utf8_slice(result.body.as_bytes())?
+    assert submitted_card(result)
+    result.body = .Text(body.replace("<h1>", "<h1>Wrong "))
+    assert !submitted_card(result)
+    result.body = .Text(body.replace("value=\"", "value=\"Wrong "))
+    assert !submitted_card(result)
+}
