@@ -1,0 +1,87 @@
+namespace redweft
+
+/// A local Markdown file relative to the chosen root and its canonical URL.
+/// Discovery neither reads the file nor decides whether to publish it.
+@derive(std.Json)
+pub struct PageRoute {
+    pub source: str,
+    pub path: str,
+}
+
+/// A source is relative to the page root. "." denotes the root itself.
+@derive(std.Json, Show)
+pub struct PageDiagnostic {
+    pub code: str,
+    pub message: str,
+    pub source: str,
+    @std.Json(omit_empty: true) pub path: Option<str> = .None,
+    @std.Json(omit_empty: true) pub other_source: Option<str> = .None,
+}
+
+priv fn page_route(source: str) -> PageRoute fails { PageDiagnostic } {
+    let suffix = if source.ends_with(".mdx") { 4u64 } else { 3u64 }
+    let stem = source[0..source.len() - suffix]
+    let path = if stem == "index" { "/" }
+        else if stem.ends_with("/index") { "/${stem[0..stem.len() - 5]}" }
+        else { "/$stem/" }
+    if !static_path("${path}index.html") {
+        fail PageDiagnostic {
+            code: "invalid_page_path", source: source.clone(),
+            message: "Rename $source. Use URL-safe ASCII segments for page names.",
+        }
+    }
+    PageRoute { source: source.clone(), path }
+}
+
+/// Discover URL-sorted .md and .mdx files in a trusted, stable UTF-8 source tree.
+/// Skip symlinks, dot names, hidden entries and names starting with _.
+/// Use index.md for / and prints/index.md or prints.md for /prints/.
+/// Select public pages separately before calling StaticSite.page.
+pub fn discover_pages(root: str) -> Vec<PageRoute> needs { std.sys.Fs } fails { PageDiagnostic } {
+    let end = root.len()
+    while end > 1 && root.byte(end - 1) == 47 { end -= 1 }
+    let base = root[0..end]
+    let invalid = PageDiagnostic { code: "page_root", source: ".", message: "Choose a readable page directory without a symlink at its root." }
+    if base.is_empty() || base.ends_with("/.") || base.ends_with("/..") ||
+        (std.sys.Fs.stat(base) ?? fail invalid).kind != .Dir { fail invalid }
+
+    let pages: Vec<PageRoute> = []
+    let dirs: Vec<str> = [""]
+    loop {
+        let prefix = dirs.pop() ?? break
+        let here = if prefix.is_empty() { "." } else { prefix.clone() }
+        let listing = std.sys.Fs.list_lossless("$base/$prefix") ?? fail PageDiagnostic {
+            code: "page_directory", source: here.clone(), message: "Check read access to page directory '$here'.",
+        }
+        if !listing.invalid.is_empty() {
+            fail PageDiagnostic {
+                code: "page_directory", source: here.clone(), message: "Use UTF-8 filenames in '$here'.",
+            }
+        }
+        for entry in listing.entries {
+            if entry.hidden || entry.name.starts_with(".") || entry.name.starts_with("_") { continue }
+            let source = "$prefix${entry.name}"
+            if entry.kind == .Dir { dirs.push("$source/") }
+            if entry.kind == .File && (entry.name.ends_with(".md") || entry.name.ends_with(".mdx")) {
+                pages.push(page_route(source)?)
+            }
+        }
+    }
+    pages.sort_by(|a: PageRoute, b: PageRoute| -> Ordering {
+        match std.text.cmp(a.path, b.path) {
+            .Equal => std.text.cmp(a.source, b.source),
+            other => other,
+        }
+    })
+    for i in 1..pages.len() {
+        if pages[i - 1].path != pages[i].path { continue }
+        let first = pages[i - 1].source
+        let other = pages[i].source
+        let path = pages[i].path
+        fail PageDiagnostic {
+            code: "duplicate_page", source: first.clone(), other_source: .Some(other.clone()), path: .Some(path.clone()),
+            message: "Both $first and $other define $path. Rename or remove one page.",
+        }
+    }
+    pages
+}

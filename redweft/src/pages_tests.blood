@@ -1,0 +1,115 @@
+namespace redweft
+
+test "page discovery maps nested indexes and tracks moves without reading page contents" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("pages")?
+        std.sys.Fs.make_dir_all("$root/prints")?
+        assert discover_pages(root)?.is_empty()
+        for file in ["studio.md", "index.md", "prints/index.mdx", "prints/low-tide.mdx", "notes.txt"] {
+            std.sys.Fs.write("$root/$file", [255u8])?
+        }
+        let pages = discover_pages("$root/")?
+        assert pages.len() == 4
+        assert pages[0].path == "/" && pages[0].source == "index.md"
+        assert pages[1].path == "/prints/" && pages[1].source == "prints/index.mdx"
+        assert pages[2].path == "/prints/low-tide/" && pages[2].source == "prints/low-tide.mdx"
+        assert pages[3].path == "/studio/" && pages[3].source == "studio.md"
+        std.sys.Fs.rename("$root/prints/low-tide.mdx", "$root/ebb.md")?
+        std.sys.Fs.remove("$root/studio.md")?
+        let next = discover_pages(root)?
+        assert next.len() == 3
+        assert next[1].path == "/ebb/" && next[1].source == "ebb.md"
+        assert !(next.any { p => p.path == "/prints/low-tide/" || p.path == "/studio/" })
+    }
+}
+
+test "page discovery excludes hidden and private entries and never follows child links" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("pages")?
+        for folder in [".hidden", "_drafts"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        for file in [".notes.md", "_cover.md", "index.md", "other.MD", "draft.MDX", "_hidden.mdx"] { std.sys.Fs.write("$root/$file", [])? }
+        std.sys.Fs.symlink(root, "$root/cycle")?
+        std.sys.Fs.symlink("$root/index.md", "$root/link.md")?
+        let pages = discover_pages(root)?
+        assert pages.len() == 1 && pages[0].path == "/"
+        std.sys.Fs.symlink(root, dir.join("link")?)?
+        for name in ["link", "link/", "pages/index.md", "missing"] {
+            let .Err(problem) = try discover_pages(dir.join(name)?) else { assert false; return }
+            assert problem.code == "page_root"
+        }
+    }
+}
+
+test "page discovery gives both sources in deterministic order and rejects unsafe paths" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("pages")?
+        std.sys.Fs.make_dir_all("$root/prints")?
+        std.sys.Fs.write("$root/prints/index.mdx", [])?
+        std.sys.Fs.write("$root/prints.md", [])?
+        let .Err(problem) = try discover_pages(root) else { assert false; return }
+        assert problem.code == "duplicate_page"
+        assert problem.path == .Some("/prints/")
+        assert problem.source == "prints.md" && problem.other_source == .Some("prints/index.mdx")
+        std.sys.Fs.remove("$root/prints.md")?
+        std.sys.Fs.write("$root/prints/index.md", [])?
+        let .Err(twins) = try discover_pages(root) else { assert false; return }
+        assert twins.code == "duplicate_page" && twins.path == .Some("/prints/")
+        assert twins.source == "prints/index.md" && twins.other_source == .Some("prints/index.mdx")
+        std.sys.Fs.remove("$root/prints/index.md")?
+        std.sys.Fs.write("$root/prints/not ready.md", [])?
+        let .Err(bad) = try discover_pages(root) else { assert false; return }
+        assert bad.code == "invalid_page_path" && bad.source == "prints/not ready.md"
+    }
+}
+
+@target(os: "linux")
+test "page discovery reports a directory with a non-UTF-8 filename" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = std.path.OsPath.from_str(dir.path()).join([255u8, 46, 109, 100])
+        std.sys.Fs.write_os(path, [])?
+        defer std.sys.Fs.remove_os(path)?
+        let .Err(problem) = try discover_pages(dir.path()) else { assert false; return }
+        assert problem.code == "page_directory" && problem.source == "."
+        assert problem.message.contains("UTF-8") && problem.message.contains("'.'")
+    }
+}
+
+test "only selected pages reach each fresh export after a rename and deletion" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("pages")?
+        std.sys.Fs.make_dir_all("$root/prints")?
+        for file in ["index.mdx", "prints/ebb.md", "sale.md", "draft.md"] { std.sys.Fs.write("$root/$file", [])? }
+        for build in ["before", "after"] {
+            if build == "after" {
+                std.sys.Fs.rename("$root/prints/ebb.md", "$root/prints/flow.mdx")?
+                std.sys.Fs.remove("$root/sale.md")?
+            }
+            let output = dir.join(build)?
+            let site = StaticSite.new()
+            for page in discover_pages(root)? {
+                if page.source != "draft.md" { site.page(page.path, document())? }
+            }
+            site.write_staged(output)?
+            assert std.sys.Fs.list(output)?.len() == (if build == "before" { 3 } else { 2 })
+            assert std.sys.Fs.exists("$output/index.html")?
+            assert !std.sys.Fs.exists("$output/draft")?
+            assert std.sys.Fs.exists("$output/sale/index.html")? == (build == "before")
+            assert std.sys.Fs.list("$output/prints")?.len() == 1
+            let name = if build == "before" { "ebb" } else { "flow" }
+            assert std.sys.Fs.read_text("$output/prints/$name/index.html")? == "<p>Hello</p>"
+        }
+    }
+}
