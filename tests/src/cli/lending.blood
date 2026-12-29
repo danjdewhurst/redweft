@@ -1,0 +1,56 @@
+namespace integration.cli
+
+priv fn check_shelf(root: str, key: str, session: str, stale: bool)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.NotFound, integration.Failure, std.json.Bad } {
+    let cmd = integration.server.command("$root/agent", [], root)
+    cmd.env = .Some(environment(root, false))
+    let reply = integration.input(cmd, std.bytes.of_str(session))?
+    integration.require(reply.status == (.Code { code: 0 }) && reply.stderr.is_empty(), "Lending agent exit and stderr")?
+    let messages = reply.stdout.lines()
+    integration.require(messages.len() == 3, "Expected initialize, tools/list and tools/call replies")?
+    let init = std.json.Value.parse(messages[0])?.get("result")?
+    integration.require(init.get("serverInfo")?.get("name")?.as_str() == .Some("lending"), "Lending agent name")?
+    let tools = std.json.Value.parse(messages[1])?.get("result")?.get("tools")?
+    integration.require(tools.len() == 1 && tools.at(0)?.get("name")?.as_str() == .Some("products.list"), "Lending tool grant")?
+    let props = tools.at(0)?.get("inputSchema")?.get("properties")?
+    integration.require(props.len() == 2 && props.get(key)?.get("type")?.as_str() == .Some("string") &&
+        props.get("available")?.get("type")?.as_str() == .Some("boolean"), "Lending input schema")?
+    let call = std.json.Value.parse(messages[2])?
+    if stale {
+        integration.require(call.get("error")?.get("code")?.as_i64() == .Some(-32602), "Expected rejection of the old argument")?
+        return
+    }
+
+    let camp = r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":[{"name":"Camp lamp","available":false}]}}"#
+    let example = checked_output(root, "app", ["example", "on-loan", "--json"], 0, camp)?
+    check(root, "app", ["request", "GET", "/api/products?$key=lamp&available=false", "--json"], 0, camp)?
+    let content = call.get("result")?.get("content")?
+    let expected = std.json.Value.parse(example)?.get("result")?.get("body")?
+    integration.require(content.len() == 1 && content.at(0)?.get("text")?.as_str() == .Some(expected.encode()), "CLI and MCP results disagree")?
+    // The shelf example also checks the form field and the escaped link to this API request.
+    let verified = """
+    Examples
+    lamps  products.list  HTTP 200  status and response
+    on-loan  products.list  HTTP 200  status and response
+    shelf  products.page  HTTP 200  status and response
+    icon  products.icon  HTTP 200  status and response
+    """
+    check(root, "app", ["verify", "--all"], 0, "$verified\n")?
+    check(root, "app", ["routes", "--unchecked", "--json"], 0, r#"{"version":1,"result":[]}"#)?
+}
+
+priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.NotFound, integration.Failure, std.json.Bad } {
+    let sample = std.sys.Fs.read_text("examples/lending/session.jsonl")?
+    integration.build(root, "lending.agent.main", "agent")?
+    check_shelf(root, "q", sample, false)?
+
+    integration.replace(root, "examples/lending/src/main.blood", r#"@http.Query(name: "q")"#, r#"@http.Query(name: "search")"#)?
+    integration.build(root, "lending.main", "app")?
+    integration.build(root, "lending.agent.main", "agent")?
+    check(root, "app", ["request", "GET", "/api/products?q=lamp&available=false", "--json"], 0,
+        r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_query","message":"Check the query encoding and parameter names."}}}"#)?
+    check_shelf(root, "search", sample, true)?
+    check_shelf(root, "search", sample.replace("\"q\"", "\"search\""), false)?
+}
