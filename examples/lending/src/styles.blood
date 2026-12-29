@@ -43,7 +43,7 @@ priv fn styles() -> html.Html {
       .recovery {display:grid; grid-template-columns:1.2fr 1fr; align-items:center; gap:6%; margin:clamp(48px,11vh,120px) auto; max-width:1000px}
       .recovery span {display:block; color:#a6381f; font-size:.8rem; letter-spacing:.1em; font-weight:bold; text-transform:uppercase; margin-bottom:12px}
       .recovery p {max-width:38ch; color:#445e54; margin:20px 0 24px; font-size:1.1rem}
-      .recovery a {display:inline-block; margin-top:12px; padding:10px 0; font-weight:600}
+      .browse {display:inline-block; margin-top:12px; padding:10px 0; font-weight:600}
       .recovery svg {display:block; width:100%; border-radius:14px}
       @media(max-width:960px) {
         .intro {align-items:start; flex-direction:column; margin-top:32px; gap:20px}

@@ -72,6 +72,10 @@ test "a stale shelf link offers a fresh search and leaves API errors in JSON" {
     assert reply.status == 400 && reply.content_type.starts_with("text/html")
     let page = std.text.from_utf8_slice(reply.body.as_bytes())?
     assert !page.contains("old-value") && !page.contains("<li>")
+    let browse = redweft.read_local_link(page, "browse")?
+    assert browse == home
+    let all = rendered_list(request(.Get, browse)) ?? ""
+    assert all == urls.list(blank) && list_at(all)?.len() == 6
     let form = redweft.read_get_form(page, "term")?
     assert form.input_type == "search" && form.key == key && form.value.is_empty()
     let target = form.target("lamp")?
