@@ -27,6 +27,10 @@ priv fn mounted_examples_follow_route_and_wire_names(root: str)
         r#"{"version":1,"result":{"examples":[{"name":"draft-preview","operation":"drafts.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
     check(root, "app", ["request", "POST", "/v1/mine/notes/preview", "--body-stdin", "form", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "heading=+Book+")?
+    check(root, "app", ["examples", "--handler", "desk.Writer", "--json"], 0, "@notes-examples-handler-desk-writer")?
+    check(root, "app", ["scenarios", "--handler", "desk.Writer", "--json"], 0, r#"{"version":1,"result":[]}"#)?
+    check(root, "app", ["examples", "--handler", "desk.Unknown", "--json"], 2,
+        r#"{"version":1,"error":{"code":"unknown_handler","message":"Use `routes --json` to find the exact handler symbol.","next_args":["routes","--json"]}}"#)?
     check(root, "app", ["verify", "--all", "--handler", "desk.Writer", "--json"], 0, "@notes-verify-all-handler-desk-writer")?
     check(root, "app", ["inspect", "notes.edit", "--response", "--json"], 0, "@notes-inspect-notes-edit-response")?
     check(root, "app", ["inspect", "drafts.edit", "--response", "--json"], 1,
@@ -72,6 +76,7 @@ priv fn mounted_examples_follow_route_and_wire_names(root: str)
         r#"{"version":1,"result":{"examples":[{"name":"draft-preview","operation":"drafts.preview","status":200,"response_checked":true}],"scenarios":[]}}"#)?
     check(root, "moved notes", ["request", "POST", "/v1/mine/notes/preview", "--body-stdin", "form", "--json"], 0,
         r#"{"version":1,"result":{"status":200,"content_type":"text/plain","body":"Book"}}"#, "subject=+Book+")?
+    check(root, "moved notes", ["examples", "--handler", "desk.Writer", "--json"], 0, "@notes-examples-handler-desk-writer")?
     check(root, "moved notes", ["verify", "--all", "--handler", "desk.Writer", "--json"], 0, "@notes-verify-all-handler-desk-writer")?
     check(root, "moved notes", ["inspect", "notes.edit", "--response", "--json"], 0, "@notes-inspect-notes-edit-response")?
     check(root, "moved notes", ["inspect", "drafts.edit", "--response", "--json"], 1,

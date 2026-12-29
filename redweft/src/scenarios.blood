@@ -421,18 +421,13 @@ priv fn run_scenario(cli: Cli, table: RouteTable, selected: CheckedScenario, jso
     fixture(plan).outcome.clone()
 }
 
-priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> Output {
-    let listing = words[0] == "scenarios"
-    let replay = words[0] == "scenario"
-    let selection: CheckSelection = if replay { .Named(words[1].clone()) }
-        else if !listing { .Named(words[2].clone()) }
-        else if words.len() == 3 { .ByOperation(words[2].clone()) }
-        else { .All }
+priv fn scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, replay: Option<str>, json: bool) -> Output {
+    let listing = !(selection is .Named)
     let selected = try { checked_scenarios(cli, table, selection, listing)? } catch {
         error => return failure(json, 1, "invalid_scenario", error.message, error.next_args),
     }
     if listing {
-        if selection is .ByOperation(id) && !table.rows.contains(id) { return unknown_operation(json) }
+        if unknown_scope(table, selection) is .Some(error) { return command_failure(json, 2, error) }
         let entries: Vec<ScenarioSteps<ExampleInfo>> = []
         for match_row in selected {
             let item = cli.scenarios[match_row.index]
@@ -449,9 +444,9 @@ priv fn scenarios(cli: Cli, table: RouteTable, words: Vec<str>, json: bool) -> O
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() { return failure(json, 2, "unknown_scenario", "Use the same executable with `scenarios` to find a scenario name.") }
-    let step: Option<u64> = if replay {
+    let step: Option<u64> = if replay is .Some(name) {
         let steps = cli.scenarios[selected[0].index].steps
-        let index = steps.find_index({ s => s.name == words[3] }) ??
+        let index = steps.find_index({ s => s.name == name }) ??
             return failure(json, 2, "unknown_step", "Use the same executable with `scenarios` to find a step in this scenario.")
         .Some(index)
     } else { .None }

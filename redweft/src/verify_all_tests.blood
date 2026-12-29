@@ -149,6 +149,47 @@ test "verify all by operation runs a whole scenario once even without a matching
     assert cli.execute(["verify", "--operation", "notes.edit"]).stderr.contains("no_examples")
 }
 
+test "handler listings expose names without fixtures, request data or callbacks" {
+    let cli = Cli {
+        api: notes(),
+        examples: [unused_example("rename", "notes.edit", "/notes/7")],
+        request_examples: [save_step()],
+        scenarios: [unused_scenario("retry", [save_step(), note_step()])],
+    }
+    let handler = "redweft.NoteHandlers"
+    let examples = cli.execute(["examples", "--handler", handler.clone()])
+    assert examples.exit == 0 && examples.stderr.is_empty()
+    assert examples.stdout == "rename  notes.edit\nsave  notes.add\n"
+    let scenarios = cli.execute(["scenarios", "--handler", handler])
+    assert scenarios.exit == 0 && scenarios.stderr.is_empty()
+    assert scenarios.stdout == "retry\n  save  notes.add\n  create  notes.add\n"
+    for command in ["examples", "scenarios"] {
+        let output = cli.execute([command.clone(), "--handler", "redweft.NoteHandlers", "--json"])
+        assert output.exit == 0 && output.stderr.is_empty() && !output.stdout.contains("private")
+        assert output.stdout == cli.execute([command.clone(), "--json"]).stdout
+    }
+}
+
+test "handler listings distinguish an empty result from an unknown symbol or a malformed selector" {
+    let cli = Cli { api: notes() }
+    for command in ["examples", "scenarios"] {
+        let empty = cli.execute([command.clone(), "--handler", "redweft.NoteHandlers", "--json"])
+        assert empty.exit == 0 && empty.stderr.is_empty()
+        assert empty.stdout == "{\"version\":1,\"result\":[]}\n"
+        let unknown = cli.execute([command.clone(), "--handler", "redweft.notehandlers", "--json"])
+        assert unknown.exit == 2 && unknown.stderr.is_empty()
+        assert unknown.stdout == cli.execute(["verify", "--all", "--handler", "redweft.notehandlers", "--json"]).stdout
+        assert unknown.stdout.contains("unknown_handler")
+        for value in ["", "  ", "--handler", "--all", "--scenario", "--operation"] {
+            let usage = cli.execute([command.clone(), "--handler", value.clone()])
+            assert usage.exit == 2 && usage.stdout.is_empty() && usage.stderr.starts_with("usage  ")
+        }
+        assert cli.execute([command.clone(), "--handler"]).exit == 2
+        assert cli.execute([command.clone(), "--handler", "redweft.NoteHandlers", "--operation", "notes.add"]).exit == 2
+    }
+    assert cli.execute(["verify", "--handler", "redweft.NoteHandlers"]).exit == 2
+}
+
 test "verify all validates unrelated declarations before starting a selected fixture" {
     let first = unused_example("first", "notes.add", "/notes")
     let bad = unused_example("stale", "notes.edit", "/notes?source=private")
@@ -156,6 +197,12 @@ test "verify all validates unrelated declarations before starting a selected fix
     let examples = Cli { api: notes(), examples: [first.clone(), bad] }
     let scenarios = Cli {
         api: notes(), examples: [first], scenarios: [unused_scenario("stale", [stale])],
+    }
+    for symbol in ["redweft.NoteHandlers", "missing.Handler"] {
+        let a = examples.execute(["examples", "--handler", symbol.clone(), "--json"])
+        let b = scenarios.execute(["scenarios", "--handler", symbol.clone(), "--json"])
+        assert a.exit == 1 && a.stdout == examples.execute(["examples", "--json"]).stdout
+        assert b.exit == 1 && b.stdout == scenarios.execute(["scenarios", "--json"]).stdout
     }
     let commands: Vec<Vec<str>> = [
         ["verify", "--operation", "notes.add", "--all", "--json"],
