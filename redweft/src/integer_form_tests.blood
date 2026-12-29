@@ -8,11 +8,27 @@ priv struct PackingCount {
     pub buns: Option<u8>,
 }
 
+@derive(http.Query)
+priv struct FormWidths {
+    pub need_i8: i8, pub add_i8: Option<i8>,
+    pub need_i16: i16, pub add_i16: Option<i16>,
+    pub need_i32: i32, pub add_i32: Option<i32>,
+    pub need_i64: i64, pub add_i64: Option<i64>,
+    pub need_u8: u8, pub add_u8: Option<u8>,
+    pub need_u16: u16, pub add_u16: Option<u16>,
+    pub need_u32: u32, pub add_u32: Option<u32>,
+    pub need_u64: u64, pub add_u64: Option<u64>,
+}
+
 @derive(http.Api, FormBodies)
 priv service Packing {
     @http.post(path: "/pack", public: true)
     @http.form(input)
     fn pack(input: PackingCount) -> str
+
+    @http.post(path: "/widths")
+    @http.form(input)
+    fn widths(input: FormWidths) -> str
 }
 
 priv layer PackingHandler: Packing {
@@ -20,6 +36,8 @@ priv layer PackingHandler: Packing {
         if input.buns is .Some(buns) { return "${input.loaves}/$buns" }
         "${input.loaves}/absent"
     }
+
+    fn widths(input: FormWidths) -> str { http.format_query(input) }
 }
 
 priv fn packing_api() -> Api {
@@ -49,16 +67,28 @@ test "integer controls and CLI fields follow the form decoder's aliases and opti
     assert fields.at(1)?.get("required")?.as_bool() == .Some(false)
 }
 
-test "only form metadata accepts integer members" {
-    for name in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
-        let required = JsonField { name: "items", member: "items", type_name: name.clone() }
-        let optional = JsonField { type_name: "Option<$name>", required: false, ..required.clone() }
-        for field in [required, optional] {
-            assert valid_record_fields([field.clone()], .Form)
-            assert !valid_record_fields([field.clone()], .Body)
-            assert !valid_record_fields([field.clone()], .Query)
-            assert !valid_record_fields([JsonField { required: !field.required, ..field.clone() }], .Form)
-        }
+test "only form metadata accepts all integer widths and optional values" {
+    let fields = packing_api().operation("packing.widths")?.inputs[0].fields
+    let names = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"]
+    assert fields.len() == names.len() * 2
+    let pairs: Vec<str> = []
+    for i in 0..names.len() {
+        let name = names[i]
+        let required = fields[2 * i]
+        let optional = fields[2 * i + 1]
+        assert required.type_name == name && required.required
+        assert optional.type_name == "Option<$name>" && !optional.required
+        pairs.push("${required.name}=1&${optional.name}=2")
+    }
+    for field in fields {
+        assert !valid_record_fields([field.clone()], .Body)
+        assert !valid_record_fields([field.clone()], .Query)
+        assert !valid_record_fields([JsonField { required: !field.required, ..field.clone() }], .Form)
+    }
+    let data = std.text.join(pairs, "&")
+    provide { PackingHandler, Packing.Http.App } {
+        let response = http.call(.Post, "/widths", "Content-Type: application/x-www-form-urlencoded", data)
+        assert response.status == 200 && std.text.from_utf8_slice(response.body.as_bytes())? == data
     }
 }
 
