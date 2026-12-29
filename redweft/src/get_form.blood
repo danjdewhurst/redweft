@@ -107,6 +107,9 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
     let tags: Vec<RenderedTag> = []
     let raw = ""
     let foreign_end = ""
+    // A sibling of the selected form may contain a draft with a textarea.
+    // parse_form checks the edits and validation rules for the chosen form.
+    let allow_draft = !edits.is_empty() || !form_id.is_empty()
     let relevant: Vec<str> = ["form", "/form", "input", "textarea", "select", "button", "/button", "a", "/a"]
     let pieces = page.split("<")
     let menu_end = 0u64
@@ -121,7 +124,7 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
             continue
         }
         if std.text.eq_ignore_ascii_case(element, "!doctype html") { continue }
-        let tag = rendered_tag(element, !edits.is_empty()) ?? return .None
+        let tag = rendered_tag(element, allow_draft) ?? return .None
         if !form_id.is_empty() {
             if tag.name != "form" && (tag.attrs.get("id") ?? "") == form_id { return .None }
             if tag.name == "form" && element.ends_with("/") { return .None }
@@ -129,7 +132,7 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
         if tag.name == "/textarea" { return .None }
         if tag.name == "textarea" {
             // Only accept escaped text followed immediately by the end tag.
-            if edits.is_empty() || element.ends_with("/") { return .None }
+            if !allow_draft || element.ends_with("/") { return .None }
             raw = "/textarea"
             tag.text = textarea_text(piece[end + 1..].clone())
         }
@@ -321,6 +324,7 @@ priv fn parse_form(page: str, input_id: str, method: str,
                 continue
             }
             let multiline = tag.name == "textarea"
+            if multiline && edits.is_empty() { return .None }
             let menu = tag.name == "select"
             let kind = if menu { "select" } else { std.text.ascii_lower_str(attrs.get("type") ?? "text") }
             let key = attrs.get("name") ?? return .None

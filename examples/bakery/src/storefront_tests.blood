@@ -92,3 +92,17 @@ test "a failed checkout returns only the original choices for a safe retry" {
         assert http.call(.Get, "/api/menu").status == 503
     }
 }
+
+test "a full slot and the last available items report a sold out bake" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sim.SimTapeStore, Demonstration, Handlers, Storefront.Http.App } {
+        init(DEMO_DB, Batch { day: SATURDAY, stock: alice().basket, places: [1, 1, 1] })?
+        assert post_order(EARLY).status == 303
+        for time in ["09%3A00", "10%3A00"] {
+            let second = post_order(EARLY.replace(ALICE, BOB).replace("09%3A00", time))
+            let page = redweft.html_body(second) ?? fail std.NotFound {}
+            assert second.status == 409 && page.contains("sold out")
+            assert !page.contains("All pickups are full") && !page.contains("<form")
+        }
+        assert Shop.menu()?.places == [0, 1, 1] && orders(DEMO_DB)?.len() == 1
+    }
+}

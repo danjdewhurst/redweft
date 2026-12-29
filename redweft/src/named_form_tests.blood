@@ -145,3 +145,20 @@ test "named POST selectors are checked before dispatch" {
         assert result.exit == 1 && result.stderr.contains("invalid_scenario") && result.stderr.contains("post_form")
     }
 }
+
+test "an adjacent draft with a textarea does not change named form validation" {
+    let draft = draft_form()
+    let actions = "${edit_basket()}${confirm_basket()}"
+    for page in ["$draft$actions", "$actions$draft"] {
+        let edit = parse_form(page, "", "post", [], "edit") ?? fail std.NotFound {}
+        assert encode_rendered_fields(edit.controls, "") == .Some("ticket=edit+%26+retry")
+        let confirm = parse_form(page, "slot", "post", [], "confirm") ?? fail std.NotFound {}
+        assert encode_rendered_fields(confirm.controls, "9&10") == .Some("ticket=confirm%2B&slot=9%2610")
+        assert encode_rendered_fields(confirm.controls, "") is .None
+    }
+    let text = r#"<form method="post" id="save" action="/save">
+      <textarea id="note" name="note">North</textarea>
+      <button type="submit">Send</button></form>"#
+    assert parse_form(text, "note", "post", [], "save") is .None
+    assert parse_form(confirm_basket().replace("<form ", "<form novalidate "), "slot", "post", [], "confirm") is .None
+}

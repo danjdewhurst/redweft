@@ -122,17 +122,22 @@ priv fn unavailable() -> http.Response {
 priv fn rejection(batch: Batch, basket: Basket, key: str, issue: ShopError) -> http.Response needs { Shop } {
     let now = Shop.now()
     let listing = describe(batch, now) ?? return unavailable()
+    if !listing.open {
+        let closes = cutoff(batch.day) ?? return unavailable()
+        let title = if now >= closes { "Orders have closed" }
+            else if batch.stock == (Basket {}) { "This bake has sold out" } else { "All pickups are full" }
+        return notice(409, title, "We haven’t placed your order. Please check the next bake.")
+    }
     match issue {
         .Stock(_) => storefront(listing, basket, key, 409, "Stock changed. Check the quantities before continuing.") ?? return unavailable(),
         .Invalid => storefront(listing, basket, key, 422, "Choose at least one bake to continue.") ?? return unavailable(),
-        .Full if listing.open => {
+        .Full => {
             // Another customer can take the last stock as well as this pickup.
             let .Ok(total) = try batch.review(basket, now) else {
                 return storefront(listing, basket, key, 409, "Availability changed. Check your basket.") ?? return unavailable()
             }
             review_page(listing, basket, key, total, true) ?? return unavailable()
         },
-        .Full => notice(409, "All pickups are full", "We haven’t placed your order. Please check the next bake."),
         .Closed => notice(409, "Orders have closed", "We haven’t placed your order. Please check the next bake."),
         _ => unavailable(),
     }
