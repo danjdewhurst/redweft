@@ -35,10 +35,10 @@ priv fn build(versions: Vec<Release>, repo: str, root: str)
     needs { std.sys.Fs, std.sys.Process } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
     let site = redweft.StaticSite.new()
     let assets = Set.new<str>()
-    collect_files("site/public", "", mut assets)?
-    for path in assets.items_view() { site.asset(path, std.sys.Fs.read("site/public$path")?)? }
+    collect_files("$root/public", "", mut assets)?
+    for path in assets.items_view() { site.asset(path, std.sys.Fs.read("$root/public$path")?)? }
     for file in ["style.css", "mark.svg", "weave.svg", "_headers"] {
-        site.asset("/$file", std.sys.Fs.read("site/$file")?)?
+        site.asset("/$file", std.sys.Fs.read("$root/$file")?)?
     }
     let stage = "$root/.redweft-${std.sys.Process.pid()}"
     std.sys.Fs.create_dir_mode(stage, 0o700)?
