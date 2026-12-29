@@ -2,15 +2,64 @@
 
 Use `redweft.StaticSite` to build a directory that a static host can serve.
 Only the build machine needs Blood. Choose each public page and asset explicitly.
-The generator does not crawl links, enumerate routes or start a listener.
+The writer does not crawl links, enumerate routes or start a listener.
 
 For a complete example, [export a greeting card](../starter/README.md#export-a-card).
 The starter uses the same handlers for its text, JSON and logo files as it
 does for live requests. You can open the result from disk.
 
+## Find pages by filename
+
+In this checkout, `redweft.discover_pages("pages")` returns a list of
+`PageRoute` values sorted by URL. Every `source` is relative to `pages`.
+
+| Source | Path |
+| --- | --- |
+| `index.md` | `/` |
+| `prints/index.mdx` | `/prints/` |
+| `prints/ebb.md` | `/prints/ebb/` |
+
+Use a trusted directory with UTF-8 filenames. Keep it unchanged while you
+build. The scan skips hidden entries, names starting with `_`, symlinks and
+files without a lowercase `.md` or `.mdx` extension. Name the root directory
+directly. A symlink or a final `/.` or `/..` at the root is an error.
+
+Discovery reads filenames only. Your application chooses the public pages,
+checks drafts and renders the content. For example, create `pages/index.md`
+and `pages/prints/ebb.mdx`. This program exports just the home page.
+
+```blood
+namespace sitegen
+
+pub fn main() -> u8 fails { redweft.Diagnostic, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let site = redweft.StaticSite.new()
+        let pages = try { redweft.discover_pages("pages")? } catch {
+            redweft.PageDiagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                return 1
+            },
+        }
+        for page in pages {
+            if page.source != "index.md" { continue }
+            let home = html"<!doctype html><title>Prints</title><h1>Prints</h1>"
+            site.page(page.path, http.Response.html(200, move home))?
+        }
+        site.write("dist")?
+        0
+    }
+}
+```
+
+A `duplicate_page` error names both sources and their shared URL. For
+example, keep either `prints.md` or `prints/index.mdx`. Check `source` on
+`invalid_page_path` for the file to rename. For `page_root`, check
+that the directory exists and meets the root requirements. For
+`page_directory`, check read access and UTF-8 filenames under `source`.
+
 ## Build a page
 
-This example uses the workspace versions of `redweft`, `http` and `html`.
+Both examples use the workspace versions of `redweft`, `http` and `html`.
 See the [site package](../site/package.blood) for the dependencies.
 Run the executable from a directory where `dist` does not exist.
 
