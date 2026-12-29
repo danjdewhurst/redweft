@@ -44,10 +44,18 @@ jobs:
           test ! -e "$RUNNER_TEMP/caller.index"
           blood build sitegen.main --dev --frozen -o ./build/sitegen
           blood build sitegen.publish.main --dev --frozen -o ./build/publish
-      - name: Build and validate the release site
-        run: ./build/sitegen
+      - name: Snapshot the published releases
+        run: ./build/sitegen --releases > "$RUNNER_TEMP/releases.json"
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Build and validate the release site
+        run: |
+          releases="$RUNNER_TEMP/releases.json"
+          jq -r '.[].tag_name | "refs/tags/\(.):refs/tags/\(.)"' "$releases" > "$releases.refs"
+          if [ -s "$releases.refs" ]; then
+            git fetch --atomic --no-tags --no-recurse-submodules origin --stdin < "$releases.refs"
+          fi
+          ./build/sitegen "$releases"
       - name: Publish to Cloudflare Pages
         if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main')
         env:

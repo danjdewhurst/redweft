@@ -16,18 +16,32 @@ site after a power loss.
 
 ## Build
 
-Use Blood 0.0.25 with its matching `std-store`, Git and OpenSSL 3 on Linux.
-Run these commands from the repository root. For authenticated requests,
-set `GH_TOKEN` or `GITHUB_TOKEN` in the environment. Without a token, the
-generator reads public releases under GitHub’s anonymous rate limit.
+Use Blood 0.0.25 with its matching `std-store`, Git, jq and OpenSSL 3 on
+Linux. Run from the repository root with `origin` pointing to Redweft.
+Set `GH_TOKEN` or `GITHUB_TOKEN` for authenticated API requests. Otherwise
+the generator reads public releases under GitHub’s anonymous rate limit.
 
 ```sh
-git fetch origin --tags
 blood pkg fetch
 blood test --frozen sitegen
 blood build sitegen.main --dev --frozen -o ./build/sitegen
-./build/sitegen
+releases=$(mktemp)
+(
+  set -e
+  ./build/sitegen --releases > "$releases"
+  jq -r '.[].tag_name | "refs/tags/\(.):refs/tags/\(.)"' "$releases" > "$releases.refs"
+  if [ -s "$releases.refs" ]; then
+    git fetch --atomic --no-tags --no-recurse-submodules origin --stdin < "$releases.refs"
+  fi
+  ./build/sitegen "$releases"
+  printf '%s\n' "$releases"
+)
 ```
+
+A release can appear while the tools compile. Save the list first, then
+ask Git for the tags in that snapshot. A missing or moved tag stops the
+fetch even if you have a local copy. Check the tag on GitHub before you
+retry. Other local tags stay in place.
 
 The output in `site/dist/` is ready to serve at the domain root. The Latin
 variable font comes from `@fontsource-variable/inter` 6.0.1. Its
@@ -35,17 +49,12 @@ variable font comes from `@fontsource-variable/inter` 6.0.1. Its
 
 ## Rebuild offline
 
-Save a release list while connected. The generator fetches all pages, skips
-drafts and writes a JSON snapshot of published versions to standard output.
-It also accepts existing paginated and flat release lists.
+Keep the file named by `$releases` from the build above. The `--releases`
+command reads all pages, skips drafts and writes a JSON list to standard
+output. The generator also accepts paginated and flat GitHub release lists.
 
-```sh
-releases=$(mktemp)
-./build/sitegen --releases > "$releases"
-```
-
-Once you have the tags, dependencies and release list, you can compile and
-build offline. The executable only needs Git and the local files in this mode.
+With the tags, dependencies and saved list in place, rebuild without network
+access. Set `releases` to the saved path if you open a new shell.
 
 ```sh
 BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
