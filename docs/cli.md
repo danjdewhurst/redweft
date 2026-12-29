@@ -896,11 +896,12 @@ With alpha.36 or later, use `routes --require-checks` in CI to catch a new route
 
 The tracker has two gaps. The command exits 1 and reports the first one in declaration order. Look for `unchecked_operation` in `error.code` and `issues.openapi` in `error.operation`. Follow `error.next_args` to see both routes.
 
-To allow just those two gaps, give each full operation ID. Run the checks separately.
+To allow just those two gaps, give each full operation ID. Use `&&` so a registration error stops the script before it runs any fixtures.
 
 ```sh
-./build/redweft routes --require-checks --exclude issues.openapi --exclude issues.icon
-./build/redweft verify --all
+./build/redweft routes --require-checks \
+  --exclude issues.openapi --exclude issues.icon &&
+  ./build/redweft verify --all
 ```
 
 The first command succeeds silently. If you add a third route without a check, the same command fails on its ID. Register an example or add a step to a scenario. If you register a check for an excluded route, remove that exclusion too. An unknown, repeated or already checked ID gives `invalid_exclusion`. For a mounted service, use the ID shown by `routes` on the parent.
@@ -912,7 +913,13 @@ cli.require_checks()?
 cli.assert_verified()
 ```
 
-Use `cli.require_checks(["issues.openapi", "issues.icon"])?` for the tracker. The method can fail with a `redweft.CliError`. The [verification](#keep-a-fixture-check-as-a-test) then runs all registered checks.
+For the tracker, pass the two exceptions to `require_checks`. It can fail with a `redweft.CliError`. The subsequent [verification](#keep-a-fixture-check-as-a-test) runs all registered checks.
+
+```blood
+let cli = checks()
+cli.require_checks(["issues.openapi", "issues.icon"])?
+cli.assert_verified()
+```
 
 ### Check an operation and its scenarios
 
