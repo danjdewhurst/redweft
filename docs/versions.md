@@ -71,6 +71,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 |
 | [Preview a scenario](cli.md#preview-a-scenario) with `scenario NAME --plan` | alpha.41 |
 | [Check a 303 destination](cli.md#follow-a-303-redirect) including the fragment with `see_other_location` | This checkout |
+| [Name a declared JSON field](request-checks.md#name-a-field-in-a-json-error) in a 422 response with `json_problem_field` | This checkout |
 
 ## Upgrade a standalone application
 

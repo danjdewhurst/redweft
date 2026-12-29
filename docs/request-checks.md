@@ -49,6 +49,12 @@ You can read `body.operation`, `body.kind`, `body.max_bytes` and `body.fields` t
 
 Check permissions in the operation on every call. `CheckedBodies` has no role information. The tracker also checks the editor role before it examines the input. For a rule that applies to the decoded record, such as a title length limit, [report the field in the caller’s format](cli.md#report-a-field-error).
 
+### Name a field in a JSON error
+
+In this checkout, a custom layer can call `body.json_problem_field(reply)` after `http.App.handle(mut req)`. Use the record that `checks.select(req)` returned for this request. If the client sends only `{"title":"Tea"}` to `/api`, Blood reports a missing field. The helper returns `.Some("request-id")`, the declared JSON key. A rename in `@std.Json` changes that result.
+
+The helper accepts a Blood `http.JsonBodyProblem` with media type `application/problem+json` and status 422 in both the response and the problem. It returns `.None` for an unknown key, a form record or a different response shape. Send a generic message in those cases. Keep the original detail private. A handler can produce the same response shape, so the field alone cannot tell you where the error came from.
+
 ## Test both encodings offline
 
 Add this test to the same file and run `blood test --frozen`. The extra key would pass Blood’s ordinary form decoder. The last request reaches the JSON decoder and fails because the record lacks a title.

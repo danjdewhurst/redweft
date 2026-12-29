@@ -118,6 +118,8 @@ priv fn body_rename_updates_inspection_example_schema_calls_and_errors(root: str
     check(root, "renamed-body", ["request", "POST", "/issues", "--body-stdin", "json", "--json"], 0,
         r#"{"version":1,"result":{"status":201,"content_type":"application/json","body":{"id":3}}}"#, r#"{"client-key":"k","title":"Tea"}"#)?
     check(root, "renamed-body", ["request", "POST", "/issues", "--body-stdin", "json", "--json"], 0,
+        r#"{"version":1,"result":{"status":422,"content_type":"application/json","body":{"code":"invalid_body","field":"client-key","message":"Supply this field once as a string."}}}"#, r#"{"title":"Tea"}"#)?
+    check(root, "renamed-body", ["request", "POST", "/issues", "--body-stdin", "json", "--json"], 0,
         r#"{"version":1,"result":{"status":422,"content_type":"application/json","body":{"code":"invalid_body","message":"Supply the required fields once as strings."}}}"#, r#"{"request_id":"k","title":"Tea"}"#)?
     integration.build(root, "tracker.agent.main", "tracker-agent")?
     check(root, "tracker-agent", ["memory", "editor"], 0, "@tracker-tracker-agent-memory-editor",
