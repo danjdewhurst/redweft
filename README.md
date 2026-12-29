@@ -159,7 +159,7 @@ To verify a published beta, check out its tag and append `-- --published`. The t
 
 ## Contributing
 
-Read the [contributor guide](AGENTS.md) for the design principles and checks. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `feat(cli): inspect a route by ID`.
+See the [contribution guide](CONTRIBUTING.md) for setup, checks and pull requests. [Report security issues privately](SECURITY.md).
 
 ## Licence
 

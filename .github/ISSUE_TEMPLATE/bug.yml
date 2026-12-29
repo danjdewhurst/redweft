@@ -1,0 +1,27 @@
+name: Bug report
+description: Report unexpected behaviour.
+body:
+  - type: markdown
+    attributes:
+      value: 'This report is public. Remove private data. [Report security issues privately](https://github.com/danjdewhurst/redweft/security/advisories/new).'
+  - type: textarea
+    id: environment
+    attributes:
+      label: Version and platform
+      description: Redweft version or commit, Blood version, OS and relevant browser or device.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce
+      description: Give the smallest example with synthetic data. Include the route or CLI command and its inputs.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+      description: What did you expect and what happened instead?
+    validations:
+      required: true
