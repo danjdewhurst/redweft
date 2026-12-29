@@ -1,8 +1,8 @@
 namespace sitegen
 
-priv fn add(mut site: redweft.StaticSite, latest: str, path: str, title: str, content: html.Html)
+priv fn add(mut site: redweft.StaticSite, layout: Layout, path: str, title: str, content: html.Html)
     fails { redweft.Diagnostic } {
-    site.page(path, render(path, title, content, latest))?
+    site.page(path, render(path, title, content, layout))?
 }
 
 priv struct Edition { release: Release, entries: Vec<Guide>, images: Vec<str> }
@@ -21,15 +21,14 @@ priv fn editions(versions: Vec<Release>, repo: str) -> Vec<Edition>
 }
 
 // Use the exact tag for both content and link resolution, including older guides.
-priv fn add_release(mut site: redweft.StaticSite, current: Edition, all: Vec<Edition>, repo: str, stage: str)
+priv fn add_release(mut site: redweft.StaticSite, layout: Layout, current: Edition, all: Vec<Edition>, repo: str, stage: str)
     needs { std.sys.Process, std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
-    let latest = all[0].release.tag_name
     let release = current.release
     let tag = release.tag_name
     let ref = "refs/tags/$tag"
     let docs = [item.file.clone() for item in current.entries]
     let images = current.images
-    if tag == latest { add(mut site, latest, "/", "Web framework for Blood", home(tag, docs))? }
+    if tag == layout.latest { add(mut site, layout, "/", "Web framework for Blood", home(tag, docs))? }
     let data = read_blobs(repo, ref, docs, images, stage)?
     let at = 0u64
     for file in images {
@@ -40,10 +39,10 @@ priv fn add_release(mut site: redweft.StaticSite, current: Edition, all: Vec<Edi
         let text = std.text.from_utf8(blob(data, mut at, ref, file)?) ??
             fail redweft.Diagnostic { code: "invalid_markdown", message: "Expected UTF-8 in $ref:$file." }
         let body = markdown(guide_text(tag, file, text), file, tag, docs, images)?
-        add(mut site, latest, route(tag, file), "${entry.title} · $tag", guide(current, all, file, body))?
+        add(mut site, layout, route(tag, file), "${entry.title} · $tag", guide(current, all, file, body))?
     }
     let body = markdown(release.body ?? "", "README.md", tag, docs, images)?
-    add(mut site, latest, "/releases/$tag/", tag, notes(release, body.markup))?
+    add(mut site, layout, "/releases/$tag/", tag, notes(release, body.markup))?
 }
 
 priv fn build(versions: Vec<Release>, repo: str, root: str)
@@ -52,29 +51,34 @@ priv fn build(versions: Vec<Release>, repo: str, root: str)
     let assets = Set.new<str>()
     collect_files("$root/public", "", mut assets)?
     for path in assets.items_view() { site.asset(path, std.sys.Fs.read("$root/public$path")?)? }
-    for file in ["style.css", "mark.svg", "weave.svg", "_headers"] {
+    for file in ["mark.svg", "weave.svg", "_headers"] {
         site.asset("/$file", std.sys.Fs.read("$root/$file")?)?
     }
     let stage = "$root/.redweft-${std.sys.Process.pid()}"
     std.sys.Fs.create_dir_mode(stage, 0o700)?
     defer { std.sys.Fs.remove_tree(stage) ?? () }
     let latest = if versions.is_empty() { "" } else { versions[0].tag_name.clone() }
-    add(mut site, latest, "/404.html", "Page not found", html"""
+    // The stylesheet can stay in a browser cache across several deployments of the same release.
+    let css = std.sys.Fs.read_text("$root/style.css")?
+    let digest = std.enc.hex_32(std.hash.blake3(css))
+    let layout = Layout { latest: latest.clone(), stylesheet: "/style.css?v=${digest[0..16]}" }
+    site.asset("/style.css", std.bytes.of_str(css))?
+    add(mut site, layout, "/404.html", "Page not found", html"""
     <article class="release"><h1>Page not found</h1>
     <a href="/releases/">Find a published version</a></article>
     """)?
     if versions.is_empty() {
         for path in ["/", "/docs/", "/releases/"] {
-            add(mut site, latest, path, "Releases", html"""
+            add(mut site, layout, path, "Releases", html"""
             <article class="release"><h1>Redweft</h1>
             <p>No releases are currently published.</p><a href="$REPO">View the project on GitHub ↗</a></article>
             """)?
         }
     } else {
         site.asset("/_redirects", std.bytes.of_str("/docs /docs/$latest/ 302\n/docs/ /docs/$latest/ 302\n"))?
-        add(mut site, latest, "/releases/", "Releases", release_index(versions))?
+        add(mut site, layout, "/releases/", "Releases", release_index(versions))?
         let all = editions(versions, repo)?
-        for current in all { add_release(mut site, current, all, repo, stage)? }
+        for current in all { add_release(mut site, layout, current, all, repo, stage)? }
     }
     let output = "$stage/output"
     site.write_staged(output)?
