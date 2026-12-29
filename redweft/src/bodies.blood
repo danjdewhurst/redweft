@@ -60,7 +60,7 @@ pub struct QueryRecord {
     pub sole_input: bool = false,
 }
 
-/// A string or Boolean in a JSON, form or query record. Clients see the wire name.
+/// Local metadata for a record member. Only forms also support integer fields.
 @derive(std.Json, Eq)
 pub struct JsonField {
     pub name: str,
@@ -136,21 +136,24 @@ priv fn bind_body(endpoint: http.EndpointContract, mut operation: Operation, loc
     let param = endpoint.params[index]
     if !param.required || param.wildcard ||
         param.name != parameter || param.wire_name != param.name || param.type_name != record ||
-        !operation.inputs[index].fields.is_empty() || !valid_record_fields(fields) {
+        !operation.inputs[index].fields.is_empty() || !valid_record_fields(fields, location) {
         fail invalid_body(operation.id, parameter, kind)
     }
     operation.inputs[index].fields = fields.clone()
 }
 
-priv fn valid_record_fields(fields: Vec<JsonField>) -> bool {
+priv fn valid_record_fields(fields: Vec<JsonField>, location: http.ParamIn) -> bool {
     if fields.is_empty() { return false }
     let members = Set.new<str>()
     let names = Set.new<str>()
     for key in fields {
-        let supported = if key.required {
-            key.type_name == "str" || key.type_name == "bool"
-        } else {
-            key.type_name == "Option<str>" || key.type_name == "Option<bool>"
+        let supported = match key.type_name {
+            "str" | "bool" => key.required,
+            "Option<str>" | "Option<bool>" => !key.required,
+            "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => location == .Form && key.required,
+            "Option<i8>" | "Option<i16>" | "Option<i32>" | "Option<i64>" |
+            "Option<u8>" | "Option<u16>" | "Option<u32>" | "Option<u64>" => location == .Form && !key.required,
+            _ => false,
         }
         if key.name.is_empty() || key.member.is_empty() || !supported ||
             !members.insert(key.member.clone()) || !names.insert(key.name.clone()) {
@@ -185,18 +188,31 @@ priv fn record_fields(s: std.meta.Schema, mut b: std.meta.Builder, def: std.meta
     for f in fields {
         let inner = std.meta.instance_item(s, f.ty, "std.Option")
         let field_type = std.meta.ty_node(s, inner ?? f.ty)
-        if (!(field_type is .Str) && !(field_type is .Bool)) ||
+        let scalar = match field_type {
+            .Str => "str",
+            .Bool => "bool",
+            .Scalar { kind } => if source is .Form {
+                match kind {
+                    .I8 => "i8", .I16 => "i16", .I32 => "i32", .I64 => "i64",
+                    .U8 => "u8", .U16 => "u16", .U32 => "u32", .U64 => "u64",
+                    _ => "",
+                }
+            } else { "" },
+            _ => "",
+        }
+        if scalar.is_empty() ||
             f.private || !(f.default is .Required) || f.refined is .Some ||
             (f.attrs.any { a => a.key != rename }) {
             let alias = if url_encoded { "@http.Query(name: ...)" } else { "@std.Json(rename: ...)" }
+            let types = if source is .Form { "str, bool or integer field, optionally wrapped in Option," }
+                else { "str, bool, Option<str> or Option<bool> field" }
             fail std.meta.Refused { field: f.name.clone(), reason:
-                "Use a public str, bool, Option<str> or Option<bool> field without a default. Only $alias is supported." }
+                "Use a public $types without a default. Only $alias is supported." }
         }
         let key = std.meta.attr_str(f.attrs, rename, f.name)?
         if key.is_empty() { fail std.meta.Refused { field: f.name.clone(), reason: "Give the field a nonempty $kind name." } }
         let name = std.meta.str_lit(mut b, key)
         let member = std.meta.str_lit(mut b, f.name)
-        let scalar = if field_type is .Bool { "bool" } else { "str" }
         let type_name = std.meta.str_lit(mut b, if inner is .Some { "Option<$scalar>" } else { scalar })
         let required = std.meta.bool_lit(mut b, inner is .None)
         let value = std.meta.push_expr(mut b, .StructInit { ty, type_args: [], fields: [

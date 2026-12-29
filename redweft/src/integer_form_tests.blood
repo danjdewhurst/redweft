@@ -1,0 +1,78 @@
+namespace redweft
+
+@derive(Copy, http.Query)
+priv struct PackingCount {
+    @http.Query(name: "loaf-count")
+    pub loaves: i64,
+    @http.Query(name: "bun-count")
+    pub buns: Option<u8>,
+}
+
+@derive(http.Api, FormBodies)
+priv service Packing {
+    @http.post(path: "/pack", public: true)
+    @http.form(input)
+    fn pack(input: PackingCount) -> str
+}
+
+priv layer PackingHandler: Packing {
+    fn pack(input: PackingCount) -> str {
+        if input.buns is .Some(buns) { return "${input.loaves}/$buns" }
+        "${input.loaves}/absent"
+    }
+}
+
+priv fn packing_api() -> Api {
+    Api {
+        contract: Packing.Http.contract(), handler: "redweft.PackingHandler",
+        form_bodies: Packing.form_bodies(),
+    }
+}
+
+test "integer controls and CLI fields follow the form decoder's aliases and optionality" {
+    let api = packing_api()
+    let op = api.operation("packing.pack")?
+    let loaves = op.form_control("loaves", "loaves")?
+    let buns = op.form_name("buns")?
+    assert loaves.name == "loaf-count" && buns == "bun-count"
+    let .Err(error) = try api.catalog(["packing.pack"]) else { fail std.NotFound {} }
+    assert error.code == "unsupported_input"
+    let cli = Cli { api }
+    let human = cli.execute(["inspect", "packing.pack"])
+    assert human.exit == 0 && human.stdout.contains("field  loaf-count  i64  required  member loaves")
+    assert human.stdout.contains("field  bun-count  Option<u8>  optional  member buns")
+    let reply = cli.execute(["match", "POST", "/pack", "--json"])
+    assert reply.exit == 0 && reply.stderr.is_empty()
+    let fields = std.json.Value.parse(reply.stdout)?.get("result")?.get("inputs")?.at(0)?.get("fields")?
+    assert fields.at(0)?.get("type_name")?.as_str() == .Some("i64")
+    assert fields.at(1)?.get("type_name")?.as_str() == .Some("Option<u8>")
+    assert fields.at(1)?.get("required")?.as_bool() == .Some(false)
+}
+
+test "only form metadata accepts integer members" {
+    for name in ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
+        let required = JsonField { name: "items", member: "items", type_name: name.clone() }
+        let optional = JsonField { type_name: "Option<$name>", required: false, ..required.clone() }
+        for field in [required, optional] {
+            assert valid_record_fields([field.clone()], .Form)
+            assert !valid_record_fields([field.clone()], .Body)
+            assert !valid_record_fields([field.clone()], .Query)
+            assert !valid_record_fields([JsonField { required: !field.required, ..field.clone() }], .Form)
+        }
+    }
+}
+
+test "Blood decodes integer form fields and refuses invalid values before the handler" {
+    let op = packing_api().operation("packing.pack")?
+    let loaves = op.form_name("loaves")?
+    let buns = op.form_name("buns")?
+    let header = "Content-Type: application/x-www-form-urlencoded"
+    provide { PackingHandler, Packing.Http.App } {
+        assert http.call(.Post, "/pack", header, "$loaves=-1&$buns=255").body is .Text("-1/255")
+        assert http.call(.Post, "/pack", header, "$loaves=02").body is .Text("2/absent")
+        for bad in ["loaves=1", "$buns=1", "$loaves=1.5", "$loaves=9223372036854775808",
+            "$loaves=1&$buns=256", "$loaves=1&$buns=-1", "$loaves=1&$buns=1&$buns=2"] {
+            assert http.call(.Post, "/pack", header, bad).status == 400
+        }
+    }
+}

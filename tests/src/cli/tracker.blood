@@ -504,15 +504,15 @@ priv fn record_derivation_rejects_unsupported_fields(root: str)
     std.sys.write_text("$root/redweft/src/record_refusals.blood", r#"namespace redweft
 
 @derive(http.Query)
-priv struct NumericComment { pub title: str, pub comment: Option<u64>, }
+priv struct RepeatedComment { pub title: str, pub comment: Vec<str>, }
 @derive(http.Query)
 priv struct DefaultComment { pub comment: Option<str> = .None, }
 
 @derive(http.Api, FormBodies)
-priv service NumericCommentApi {
+priv service RepeatedCommentApi {
     @http.post(path: "/submit")
     @http.form(input)
-    fn submit(input: NumericComment) -> str
+    fn submit(input: RepeatedComment) -> str
 }
 
 @derive(http.Api, FormBodies)
@@ -526,6 +526,8 @@ priv service DefaultCommentApi {
 @derive(http.Query)
 priv struct RepeatedTerm { pub term: Vec<str>, }
 @derive(http.Query)
+priv struct NumericTerm { pub term: Option<u64>, }
+@derive(http.Query)
 priv struct DefaultTerm { pub term: str = "all", }
 @derive(http.Query)
 priv struct LastTerm { @http.Query(last_wins: true) pub term: Option<str>, }
@@ -535,6 +537,13 @@ priv service RepeatedTermApi {
     @http.get(path: "/search")
     @http.query_struct(input)
     fn search(input: RepeatedTerm) -> str
+}
+
+@derive(http.Api, QueryRecords)
+priv service NumericTermApi {
+    @http.get(path: "/search")
+    @http.query_struct(input)
+    fn search(input: NumericTerm) -> str
 }
 
 @derive(http.Api, QueryRecords)
@@ -552,9 +561,11 @@ priv service LastTermApi {
 }
 "#)?
     let reason = "Use a public str, bool, Option<str> or Option<bool> field without a default. Only @http.Query(name: ...) is supported."
+    let form_reason = "Use a public str, bool or integer field, optionally wrapped in Option, without a default. Only @http.Query(name: ...) is supported."
     compiler(root, ["--frozen", "check", "redweft/src/record_refusals.blood", "--all-errors", "--json"], 1, [
-        "[expand] rejected derive_attr: comment: $reason (FormBodies_for_NumericCommentApi)",
-        "[expand] rejected derive_attr: comment: $reason (FormBodies_for_DefaultCommentApi)",
+        "[expand] rejected derive_attr: comment: $form_reason (FormBodies_for_RepeatedCommentApi)",
+        "[expand] rejected derive_attr: comment: $form_reason (FormBodies_for_DefaultCommentApi)",
+        "[expand] rejected derive_attr: term: $reason (QueryRecords_for_NumericTermApi)",
         "[expand] rejected derive_attr: term: $reason (QueryRecords_for_RepeatedTermApi)",
         "[expand] rejected derive_attr: term: $reason (QueryRecords_for_DefaultTermApi)",
         "[expand] rejected derive_attr: term: $reason (QueryRecords_for_LastTermApi)",
