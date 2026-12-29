@@ -1,0 +1,107 @@
+namespace bakery
+
+pub const LOAF_PENCE: i64 = 475
+pub const CROISSANT_PENCE: i64 = 320
+pub const BUN_PENCE: i64 = 295
+pub const MAX_EACH: i64 = 6
+
+@derive(std.Json, Eq, Copy)
+pub struct Basket {
+    pub loaf: i64 = 0,
+    pub croissant: i64 = 0,
+    pub bun: i64 = 0,
+}
+
+pub struct Reservation {
+    pub key: str,
+    pub pickup: str,
+    pub basket: Basket,
+}
+
+// One database represents a single Saturday bake.
+@derive(std.Json, Eq)
+pub struct Batch {
+    pub day: str,
+    pub stock: Basket,
+    pub places: Vec<i64>,
+}
+
+@derive(std.Json, Eq)
+pub struct Ticket {
+    pub number: i64,
+    pub code: str,
+    pub total_pence: i64,
+}
+
+@derive(std.Json, Eq)
+pub struct Order {
+    pub number: i64,
+    pub day: str,
+    pub pickup: str,
+    pub basket: Basket,
+    pub total_pence: i64,
+    pub collected: bool,
+}
+
+@derive(Eq, Show)
+pub enum ShopError { Invalid, Conflict, Closed, Full, Stock(str), Missing, Unavailable }
+
+pub service Shop {
+    fn menu() -> Batch fails { ShopError }
+    fn reserve(input: Reservation) -> Ticket fails { ShopError }
+    fn receipt(code: str) -> Order fails { ShopError }
+}
+
+pub fn pickup_times() -> Vec<str> { ["09:00", "10:00", "11:00"] }
+
+pub fn saturday(day: str) -> Batch {
+    Batch { day: day.clone(), stock: Basket { loaf: 18, croissant: 12, bun: 16 }, places: [4, 6, 4] }
+}
+
+pub fn cutoff(day: str) -> std.time.Timestamp fails { std.Malformed } {
+    let date = std.time.parse_date(day)?
+    if std.time.weekday(date) != .Sat || std.time.format_date(date) != day { fail std.Malformed { at: 0 } }
+    let friday = std.time.format_date(std.time.add_days(date, -1))
+    std.time.parse_rfc3339("${friday}T18:00:00Z")?
+}
+
+pub fn pickup_index(pickup: str) -> u64 fails { ShopError } {
+    let times = pickup_times()
+    for index in 0..times.len() {
+        if times[index] == pickup { return index }
+    }
+    fail .Invalid
+}
+
+pub fn valid_key(key: str) -> bool {
+    if key.len() != 32 { return false }
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'f') { return false }
+    }
+    true
+}
+
+pub fn Basket.price(basket: Basket) -> i64 fails { ShopError } {
+    if basket.loaf < 0 || basket.loaf > MAX_EACH || basket.croissant < 0 || basket.croissant > MAX_EACH ||
+        basket.bun < 0 || basket.bun > MAX_EACH || basket == (Basket {}) {
+        fail .Invalid
+    }
+    basket.loaf * LOAF_PENCE + basket.croissant * CROISSANT_PENCE + basket.bun * BUN_PENCE
+}
+
+// Check the same rules on the review screen and under the writer lock.
+// A review never takes stock away from another customer.
+pub fn Batch.quote(batch: Batch, input: Reservation, now: std.time.Timestamp) -> i64 fails { ShopError } {
+    if !valid_key(input.key) { fail .Invalid }
+    let total = input.basket.price()?
+    let index = pickup_index(input.pickup)?
+    let closes = cutoff(batch.day) ?? fail .Unavailable
+    if now >= closes { fail .Closed }
+    if index >= batch.places.len() { fail .Unavailable }
+    if batch.places[index] <= 0 { fail .Full }
+    if input.basket.loaf > batch.stock.loaf { fail .Stock("loaf") }
+    if input.basket.croissant > batch.stock.croissant { fail .Stock("croissant") }
+    if input.basket.bun > batch.stock.bun { fail .Stock("bun") }
+    total
+}

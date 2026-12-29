@@ -1,0 +1,49 @@
+namespace bakery
+
+priv const SATURDAY: str = "2027-01-16"
+priv const ALICE: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const BOB: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+priv fn last_place() -> Batch {
+    Batch {
+        day: SATURDAY, stock: Basket { loaf: 4, croissant: 4, bun: 4 },
+        places: [1, 2, 3],
+    }
+}
+
+priv fn alice() -> Reservation {
+    Reservation { key: ALICE, pickup: "09:00", basket: Basket { loaf: 2, bun: 1 } }
+}
+
+priv fn bob() -> Reservation {
+    Reservation { key: BOB, pickup: "09:00", basket: Basket { loaf: 1, bun: 2 } }
+}
+
+test "two customers see the last pickup before either reserves" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, last_place())?
+        // Either basket, and even both baskets together, fit in the bake.
+        // Only the pickup can fill. Each call opens its own connection.
+        let ticket = provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert Shop.menu()?.places == [1, 2, 3]
+            assert Shop.menu()?.stock == last_place().stock
+            let first = Shop.reserve(alice())?
+            assert (try Shop.reserve(bob())) is .Err(.Full)
+            first
+        }
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert ticket.number == 1
+            assert ticket.total_pence == 1245
+            assert Shop.menu()?.places == [0, 2, 3]
+            assert Shop.menu()?.stock == Basket { loaf: 2, croissant: 4, bun: 3 }
+            assert Shop.reserve(alice())? == ticket
+            assert (try Shop.reserve(bob())) is .Err(.Full)
+            assert (try Shop.reserve(Reservation { key: ALICE, ..bob() })) is .Err(.Conflict)
+            assert Shop.receipt(ticket.code)?.basket == alice().basket
+            assert orders(path)? == [Shop.receipt(ticket.code)?]
+        }
+    }
+}
