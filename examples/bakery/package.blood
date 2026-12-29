@@ -1,0 +1,6 @@
+Package {
+    name: "bakery"
+    deps: [
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

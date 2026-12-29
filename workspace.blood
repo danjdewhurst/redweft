@@ -1,6 +1,6 @@
 Workspace {
     toolchain: "0.0.25"
-    members: ["redweft", "redweft-mcp", "examples/tracker", "examples/desk", "examples/postcards", "examples/lending", "site", "tests", "tests/process"]
+    members: ["redweft", "redweft-mcp", "examples/tracker", "examples/desk", "examples/postcards", "examples/lending", "examples/bakery", "site", "tests", "tests/process"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

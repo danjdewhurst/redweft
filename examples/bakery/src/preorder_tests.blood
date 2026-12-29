@@ -1,0 +1,211 @@
+namespace bakery
+
+priv const SATURDAY: str = "2027-01-16"
+priv const ALICE: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const BOB: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+priv fn last_place() -> Batch {
+    Batch {
+        day: SATURDAY, stock: Basket { loaf: 4, croissant: 4, bun: 4 },
+        places: [1, 2, 3],
+    }
+}
+
+priv fn alice() -> Reservation {
+    Reservation { key: ALICE, pickup: "09:00", basket: Basket { loaf: 2, bun: 1 } }
+}
+
+priv fn bob() -> Reservation {
+    Reservation { key: BOB, pickup: "09:00", basket: Basket { loaf: 1, bun: 2 } }
+}
+
+test "two customers see the last pickup before either reserves" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, last_place())?
+        // Either basket, and even both baskets together, fit in the bake.
+        // Only the pickup can fill. Each call opens its own connection.
+        let ticket = provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert Shop.menu()?.places == [1, 2, 3]
+            assert Shop.menu()?.stock == last_place().stock
+            let first = Shop.reserve(alice())?
+            assert (try Shop.reserve(bob())) is .Err(.Full)
+            first
+        }
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert ticket.number == 1
+            assert ticket.total_pence == 1245
+            assert Shop.menu()?.places == [0, 2, 3]
+            assert Shop.menu()?.stock == Basket { loaf: 2, croissant: 4, bun: 3 }
+            assert Shop.reserve(alice())? == ticket
+            assert (try Shop.reserve(bob())) is .Err(.Full)
+            assert (try Shop.reserve(Reservation { key: ALICE, ..bob() })) is .Err(.Conflict)
+            assert Shop.receipt(ticket.code)?.basket == alice().basket
+            assert orders(path)? == [Shop.receipt(ticket.code)?]
+        }
+    }
+}
+
+test "the bakery prices whole items and bounds every quantity before arithmetic" {
+    assert (Basket { loaf: 1, croissant: 1, bun: 1 }).price()? == 1090
+    assert (Basket { loaf: 6, croissant: 6, bun: 6 }).price()? == 6540
+    for bad in [Basket {}, Basket { loaf: 7 }, Basket { croissant: 7 }, Basket { bun: 7 },
+        Basket { loaf: -1, bun: 1 }, Basket { croissant: std.i64.MAX }, Basket { bun: -1 }] {
+        assert (try bad.price()) is .Err(.Invalid)
+    }
+}
+
+priv layer SalesClock(instant: std.time.Timestamp): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { instant }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+test "Friday cutoff applies to new orders but never hides an original receipt" {
+    let deadline = std.time.parse_rfc3339("2027-01-15T18:00:00Z")?
+    assert cutoff(SATURDAY)? == deadline
+    let before = std.time.parse_rfc3339("2027-01-15T17:59:59.999999999Z")?
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, saturday(SATURDAY))?
+        let ticket = provide { SalesClock(before), std.sys.Random.Fixed, Persistent(path) } {
+            Shop.reserve(alice())?
+        }
+        provide { SalesClock(deadline), std.sys.Random.Fixed, Persistent(path) } {
+            assert (try Shop.reserve(bob())) is .Err(.Closed)
+            assert (try Shop.reserve(Reservation { pickup: "10:00", ..alice() })) is .Err(.Conflict)
+            assert Shop.reserve(alice())? == ticket
+            assert Shop.receipt(ticket.code)?.number == ticket.number
+            assert orders(path)?.len() == 1
+        }
+    }
+}
+
+test "stock conflicts never consume a pickup or bind the key" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, last_place())?
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            for bad in [
+                Reservation { key: "123", ..alice() }, Reservation { pickup: "9:00", ..alice() },
+                Reservation { basket: Basket {}, ..alice() },
+            ] {
+                assert (try Shop.reserve(bad)) is .Err(.Invalid)
+            }
+            assert (try Shop.reserve(Reservation { basket: Basket { loaf: 5 }, ..alice() })) is .Err(.Stock("loaf"))
+            assert (try Shop.reserve(Reservation { basket: Basket { loaf: 1, croissant: 5 }, ..alice() })) is .Err(.Stock("croissant"))
+            assert (try Shop.reserve(Reservation { basket: Basket { loaf: 1, bun: 5 }, ..alice() })) is .Err(.Stock("bun"))
+            assert Shop.menu()? == last_place()
+            assert orders(path)?.is_empty()
+            let ticket = Shop.reserve(Reservation { basket: Basket { bun: 4 }, pickup: "11:00", ..alice() })?
+            assert ticket.total_pence == 1180
+            assert Shop.menu()?.stock.bun == 0
+            assert (try Shop.reserve(bob())) is .Err(.Stock("bun"))
+            assert Shop.menu()?.places == [1, 2, 2]
+        }
+    }
+}
+
+test "a receipt code collision rolls back and allows a retry" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, saturday(SATURDAY))?
+        let first = provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            let ticket = Shop.reserve(alice())?
+            let saved = Shop.menu()?
+            assert (try Shop.reserve(bob())) is .Err(.Unavailable)
+            assert Shop.menu()? == saved
+            assert orders(path)?.len() == 1
+            ticket
+        }
+        provide { std.sys.Clock.Fixed, ReceiptRandom(1), Persistent(path) } {
+            let next = Shop.reserve(bob())?
+            assert next.code != first.code && next.number == 2
+            assert Shop.reserve(alice())? == first
+            assert Shop.menu()?.places == [2, 6, 4]
+        }
+    }
+}
+
+test "staff pack by time and mark one order collected without reopening capacity" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("saturday.db")?
+        init(path, last_place())?
+        provide { std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, Persistent(path) } {
+            let later = Reservation { pickup: "11:00", ..alice() }
+            let first = Shop.reserve(later)?
+            let second = Shop.reserve(bob())?
+            let morning = Shop.receipt(second.code)?
+            let late = Shop.receipt(first.code)?
+            assert orders(path)? == [morning.clone(), late.clone()]
+            assert (try Shop.receipt(BOB)) is .Err(.Missing)
+            assert (try Shop.receipt("1")) is .Err(.Missing)
+            let before = Shop.menu()?
+            assert (try collect(path, 9)) is .Err(.Missing)
+            assert collect(path, first.number)?
+            assert !collect(path, first.number)?
+            assert Shop.reserve(later)? == first
+            assert Shop.menu()? == before
+            assert Shop.receipt(first.code)?.collected
+            assert orders(path)? == [morning, Order { collected: true, ..late }]
+        }
+    }
+}
+
+priv fn change_schema(path: str, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec(sql)?
+}
+
+test "opening the shop never initializes a missing or unrelated file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("bake.db")?
+        for day in ["2027-01-15", "2027-02-30", "Saturday"] {
+            assert (try init(path, saturday(day))) is .Err(.Constraint)
+        }
+        assert (try init(path, Batch { places: [1], ..last_place() })) is .Err(.Constraint)
+        assert (try init(path, Batch { places: [1, 2, 33], ..last_place() })) is .Err(.Constraint)
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            assert (try Shop.menu()) is .Err(.Unavailable)
+            assert (try Shop.reserve(alice())) is .Err(.Unavailable)
+            assert (try collect(path, 1)) is .Err(.Unavailable)
+        }
+        assert (try std.sys.Fs.read(path)) is .Err
+        change_schema(path, "CREATE TABLE groceries(id INTEGER PRIMARY KEY)")?
+        let original = std.sys.Fs.read(path)?
+        assert (try init(path, last_place())) is .Err(.Unsupported)
+        assert (try orders(path)) is .Err(.Unsupported)
+        assert std.sys.Fs.read(path)? == original
+    }
+}
+
+test "initializing twice cannot reset an order and unexpected schema changes stop sales" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let path = dir.join("bake.db")?
+        init(path, last_place())?
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, Persistent(path) } {
+            let ticket = Shop.reserve(alice())?
+            assert (try init(path, saturday(SATURDAY))) is .Err(.Unsupported)
+            assert Shop.reserve(alice())? == ticket
+            change_schema(path, "CREATE TRIGGER discard_order AFTER INSERT ON orders BEGIN DELETE FROM orders WHERE id=NEW.id; END")?
+            assert (try Shop.reserve(Reservation { pickup: "10:00", ..bob() })) is .Err(.Unavailable)
+            assert (try Shop.menu()) is .Err(.Unavailable)
+        }
+    }
+}

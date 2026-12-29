@@ -1,0 +1,170 @@
+namespace bakery
+
+// RWBK. Keep the small, fixed menu on the order itself. One insert reserves
+// all lines and one pickup, and is also the receipt for a lost response.
+priv const APP_ID: i64 = 1381450315
+priv const BATCH_SQL: str = "CREATE TABLE batch(id INTEGER PRIMARY KEY CHECK(id=1), day TEXT NOT NULL, loaf INTEGER NOT NULL, croissant INTEGER NOT NULL, bun INTEGER NOT NULL, early INTEGER NOT NULL, middle INTEGER NOT NULL, late INTEGER NOT NULL)"
+priv const ORDERS_SQL: str = "CREATE TABLE orders(id INTEGER PRIMARY KEY CHECK(id>0), request_key TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, pickup TEXT NOT NULL, loaf INTEGER NOT NULL, croissant INTEGER NOT NULL, bun INTEGER NOT NULL, total_pence INTEGER NOT NULL CHECK(total_pence>0), collected INTEGER NOT NULL DEFAULT 0 CHECK(collected IN (0,1)))"
+
+priv fn verify_schema(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(APP_ID) ||
+        db.query("PRAGMA user_version")?.rows[0].vals[0].as_i64() != .Some(1) {
+        fail .Unsupported
+    }
+    let tables = db.query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name")?
+    if tables.rows.len() != 2 || tables.rows[0].vals[0].as_str() != .Some(BATCH_SQL) ||
+        tables.rows[1].vals[0].as_str() != .Some(ORDERS_SQL) { fail .Unsupported }
+}
+
+priv fn verify_batch(batch: Batch) fails { bsqlite.Error } {
+    let _ = cutoff(batch.day) ?? fail .Constraint
+    if batch.stock.loaf < 0 || batch.stock.croissant < 0 || batch.stock.bun < 0 ||
+        batch.places.len() != pickup_times().len() { fail .Constraint }
+    for count in batch.places {
+        if count < 0 || count > 32 { fail .Constraint }
+    }
+}
+
+pub fn init(path: str, batch: Batch) needs { std.sys.Fs } fails { bsqlite.Error } {
+    verify_batch(batch)?
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE")?
+    if db.query("PRAGMA application_id")?.rows[0].vals[0].as_i64() != .Some(0) ||
+        db.query("PRAGMA user_version")?.rows[0].vals[0].as_i64() != .Some(0) ||
+        !db.query("SELECT name FROM sqlite_master LIMIT 1")?.is_empty() { fail .Unsupported }
+    let _ = db.exec(BATCH_SQL)?
+    let _ = db.exec(ORDERS_SQL)?
+    let _ = db.exec("PRAGMA application_id=$APP_ID")?
+    let _ = db.exec("PRAGMA user_version=1")?
+    verify_schema(mut db)?
+    if db.exec_params("INSERT INTO batch VALUES(1,?,?,?,?,?,?,?)", [
+        bsqlite.OwnedVal.text(batch.day), .Int(batch.stock.loaf), .Int(batch.stock.croissant),
+        .Int(batch.stock.bun), .Int(batch.places[0]), .Int(batch.places[1]), .Int(batch.places[2]),
+    ])? != 1 { fail .Constraint }
+    let _ = db.exec("COMMIT")?
+}
+
+priv struct Entry { key: str, code: str, order: Order }
+priv struct Ledger { menu: Batch, entries: Vec<Entry> }
+
+priv fn decode_entry(row: bsqlite.OutRow, day: str) -> Entry fails { bsqlite.Error } {
+    let number = row.vals[0].as_i64() ?? fail .Corrupt
+    let key = row.vals[1].as_str() ?? fail .Corrupt
+    let code = row.vals[2].as_str() ?? fail .Corrupt
+    let pickup = row.vals[3].as_str() ?? fail .Corrupt
+    let basket = Basket {
+        loaf: row.vals[4].as_i64() ?? fail .Corrupt,
+        croissant: row.vals[5].as_i64() ?? fail .Corrupt,
+        bun: row.vals[6].as_i64() ?? fail .Corrupt,
+    }
+    let total_pence = row.vals[7].as_i64() ?? fail .Corrupt
+    let collected = row.vals[8].as_i64() ?? fail .Corrupt
+    if !valid_key(key) || !valid_key(code) || number < 1 || total_pence < 1 ||
+        (collected != 0 && collected != 1) { fail .Corrupt }
+    let _ = basket.price() ?? fail .Corrupt
+    Entry { key, code, order: Order { number, day: day.clone(), pickup, basket, total_pence, collected: collected == 1 } }
+}
+
+// A single bake has at most 3 × 32 orders. Recount from those orders on
+// every read, including collected ones. There are no separate stock counters.
+priv fn read_ledger(mut db: bsqlite.Database) -> Ledger needs { std.sys.Fs } fails { bsqlite.Error } {
+    verify_schema(mut db)?
+    let initial = db.query("SELECT day,loaf,croissant,bun,early,middle,late FROM batch WHERE id=1")?
+    if initial.rows.len() != 1 { fail .Corrupt }
+    let row = initial.rows[0]
+    let menu = Batch {
+        day: row.vals[0].as_str() ?? fail .Corrupt,
+        stock: Basket {
+            loaf: row.vals[1].as_i64() ?? fail .Corrupt,
+            croissant: row.vals[2].as_i64() ?? fail .Corrupt,
+            bun: row.vals[3].as_i64() ?? fail .Corrupt,
+        },
+        places: [row.vals[4].as_i64() ?? fail .Corrupt, row.vals[5].as_i64() ?? fail .Corrupt, row.vals[6].as_i64() ?? fail .Corrupt],
+    }
+    verify_batch(menu)?
+    let rows = db.query("SELECT id,request_key,code,pickup,loaf,croissant,bun,total_pence,collected FROM orders ORDER BY pickup,id LIMIT 97")?
+    let entries: Vec<Entry> = []
+    for item in rows.rows {
+        let entry = decode_entry(item, menu.day)?
+        let index = pickup_index(entry.order.pickup) ?? fail .Corrupt
+        menu.places[index] -= 1
+        menu.stock.loaf -= entry.order.basket.loaf
+        menu.stock.croissant -= entry.order.basket.croissant
+        menu.stock.bun -= entry.order.basket.bun
+        entries.push(entry)
+    }
+    verify_batch(menu)?
+    Ledger { menu, entries }
+}
+
+priv fn snapshot(path: str) -> Ledger needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN")?
+    read_ledger(mut db)?
+}
+
+// Staff commands require local file access. They expose neither retry keys nor receipt URLs.
+pub fn orders(path: str) -> Vec<Order> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let book = snapshot(path)?
+    let result: Vec<Order> = []
+    for entry in book.entries { result.push(entry.order.clone()) }
+    result
+}
+
+pub fn collect(path: str, number: i64) -> bool needs { std.sys.Fs } fails { ShopError } {
+    let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
+    let book = read_ledger(mut db) ?? fail .Unavailable
+    for entry in book.entries {
+        if entry.order.number != number { continue }
+        if entry.order.collected { return false }
+        let changed = db.exec_params("UPDATE orders SET collected=1 WHERE id=? AND collected=0", [.Int(number)]) ?? fail .Unavailable
+        if changed != 1 { fail .Unavailable }
+        let _ = db.exec("COMMIT") ?? fail .Unavailable
+        return true
+    }
+    fail .Missing
+}
+
+pub layer Persistent(path: str): Shop needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn menu() -> Batch fails { ShopError } {
+        let book = snapshot(path) ?? fail .Unavailable
+        book.menu
+    }
+
+    fn receipt(code: str) -> Order fails { ShopError } {
+        if !valid_key(code) { fail .Missing }
+        let book = snapshot(path) ?? fail .Unavailable
+        for entry in book.entries {
+            if entry.code == code { return entry.order.clone() }
+        }
+        fail .Missing
+    }
+
+    fn reserve(input: Reservation) -> Ticket fails { ShopError } {
+        let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
+        let book = read_ledger(mut db) ?? fail .Unavailable
+        // A retry can arrive after the last pickup sells out or orders close.
+        for entry in book.entries {
+            if entry.key != input.key { continue }
+            if entry.order.basket != input.basket || entry.order.pickup != input.pickup { fail .Conflict }
+            return Ticket { number: entry.order.number, code: entry.code.clone(), total_pence: entry.order.total_pence }
+        }
+        let total_pence = book.menu.quote(input, std.sys.Clock.wall())?
+        let bytes = std.sys.Random.bytes(16) ?? fail .Unavailable
+        let code = std.enc.hex_str(bytes)
+        let count = db.exec_params("INSERT INTO orders(request_key,code,pickup,loaf,croissant,bun,total_pence) VALUES(?,?,?,?,?,?,?)", [
+            bsqlite.OwnedVal.text(input.key), bsqlite.OwnedVal.text(code), bsqlite.OwnedVal.text(input.pickup),
+            .Int(input.basket.loaf), .Int(input.basket.croissant), .Int(input.basket.bun), .Int(total_pence),
+        ]) ?? fail .Unavailable
+        if count != 1 { fail .Unavailable }
+        let number = db.last_insert_rowid()
+        let _ = db.exec("COMMIT") ?? fail .Unavailable
+        Ticket { number, code, total_pence }
+    }
+}
