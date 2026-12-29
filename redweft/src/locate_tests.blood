@@ -25,6 +25,25 @@ test "only qualified symbols can be compiler arguments" {
     }
 }
 
+test "query hints follow the keys known to the compiled route" {
+    let api = products_api()
+    let bound = query_hints(api.operation("products.count")?)
+    assert bound.contains("@http.Query(") && bound.contains("Api.query_member_name")
+    assert !bound.contains("@http.query_params") && !bound.contains("Api.query_name")
+    let mixed = query_hints(api.operation("products.list")?)
+    assert mixed.contains("@http.query_params") && mixed.contains("Api.query_name") && mixed.contains("Api.invalid_field")
+    assert mixed.contains(bound) && !mixed.contains("QueryRecords")
+    let post = query_hints(Operation { method: "POST", ..api.operation("products.list")? })
+    assert post.contains("form action") && post.contains("@http.query_params") && post.contains("@http.Query(")
+    assert !post.contains("Api.query_name") && !post.contains("Api.query_member_name")
+
+    api.query_records = []
+    let unknown = query_hints(api.operation("products.count")?)
+    assert unknown.contains("QueryRecords") && unknown.contains("query_records")
+    assert !unknown.contains("Api.query_name") && !unknown.contains("Api.query_member_name")
+    assert query_hints(notes().operation("notes.add")?).is_empty()
+}
+
 test "inspection without a project can select a route but never calls a fixture or compiler" {
     let cli = Cli {
         api: sample([get("list", "/tasks")]), fixture: .Some(forbidden_fixture), body_fixture: .Some(reject_body),

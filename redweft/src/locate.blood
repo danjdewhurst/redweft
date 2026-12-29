@@ -49,6 +49,32 @@ priv fn describe_checks(checks: Option<RegisteredChecks>, id: str) -> str {
     std.text.join(lines, "\n")
 }
 
+priv fn query_hints(op: Operation) -> str {
+    let direct = false
+    let record = false
+    let missing = false
+    for input in op.inputs {
+        if input.location != "query" { continue }
+        if !input.fields.is_empty() { record = true }
+        else if direct_query_value(input.required, input.type_name) { direct = true }
+        else { missing = true }
+    }
+    let hints = ""
+    if direct {
+        hints.push("\nDirect keys  Rename with @http.query_params. Use Api.invalid_field for errors.")
+        if op.method == "GET" { hints.push(" Use Api.query_name for GET form inputs.") }
+    }
+    if record {
+        hints.push("\nRecord keys  Rename with @http.Query(name: ...).")
+        if op.method == "GET" { hints.push(" Use Api.query_member_name for GET form inputs.") }
+    }
+    if op.method == "POST" && (direct || record) {
+        hints.push("\nPOST forms  Pass query values to the generated URL builder for the form action.")
+    }
+    if missing { hints.push("\nMissing keys  For records, derive redweft.QueryRecords and set query_records on the API or child binding.") }
+    hints
+}
+
 priv fn project_required(id: str, json: bool) -> Output {
     source_unavailable(id, json, "Use Cli.run_in_project() to enable local source lookup.")
 }
@@ -101,7 +127,10 @@ priv fn locate_layer(op: Operation, checks: Option<RegisteredChecks>, json: bool
     let file = layer_file(op.handler, result.stdout) ?? return source_unavailable(op.id, json)
     let check: Vec<str> = ["verify", "--all", "--operation", op.id.clone(), "--json"]
     let location = Location { operation: op.clone(), file: file.clone(), checks: checks.clone(), verify_args: check }
-    success(json, location, "${describe(op)}\nFile  $file\n${describe_checks(checks, op.id)}")
+    let text = if json { "" } else {
+        "${describe(op)}\nFile  $file${query_hints(op)}\n${describe_checks(checks, op.id)}"
+    }
+    success(json, location, text)
 }
 
 /// Like run, with an optional local lookup through blood map in the current checkout.

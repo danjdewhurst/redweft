@@ -68,6 +68,7 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 |
 | [Check the media type and read an HTML response](cli.md#check-an-html-response) with `html_body` | alpha.40 (development) |
 | [List examples and scenarios by handler](cli.md#check-a-handler-across-routes) without running fixtures | alpha.40 (development) |
+| [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 (development) |
 
 ## Upgrade a standalone application
 
@@ -135,7 +136,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | Blood cannot find `redweft.StaticMounts` or `on_invalid` | Upgrade to alpha.36 or later. See [the mount example](cli.md#generate-a-mount-layer) and [the query error example](cli.md#choose-an-error-page). |
 | Blood cannot find `redweft.PostForm` or `redweft.see_other_target` | Upgrade to alpha.35 or later. Rebuild the CLI. Use [`post_form`](cli.md#submit-a-rendered-post-form) on the POST step and [`target_from`](cli.md#follow-a-303-redirect) on the next GET. |
 | A scenario reports `unresolved_body` | Use [`next_args`](cli.md#follow-a-command-error) to replay the source step. This is the preceding step unless you [set `from_step`](cli.md#use-an-earlier-response). Check the response fields that [`body_from`](cli.md#build-the-next-request-body) reads. The step that needs the body did not run. |
-| `inspect` shows a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
+| `inspect` shows `keys unavailable` or a query record without its fields | With alpha.32 or later, [derive `QueryRecords`](cli.md#share-a-filter-between-two-routes) on the service. Set `query_records` on the API or the mounted child binding. Rebuild after changing an alias. |
 | A grant for a query record returns `unsupported_input` | Use alpha.33 or later. Check that the public GET takes only that record. [Derive `QueryRecords`](actions.md#publish-a-query-record) on the service and rebuild. |
 | A typed query decoder fails at startup | Derive `QueryFields` on the handler’s filter. Check the member names, aliases, types and optional fields against the route. Rebuild the decoder after a change. |
 | An example reports `unexpected_response` without a JSON pointer | Use [`expect_json`](cli.md#find-the-first-json-difference) in alpha.34 or later. Check the status and media type first. A pointer of `""` refers to the whole body. |
