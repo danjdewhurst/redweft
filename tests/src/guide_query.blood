@@ -10,12 +10,15 @@ pub fn query_tool_source() -> str needs { std.sys.Fs }
     let filters = blocks(section, "blood")?
     let guide = actions.split_once("## Publish a query record\n")?.after
     let snippets = blocks(guide, "blood")?
-    if filters.is_empty() || snippets.len() < 2 { fail NotFound {} }
-    let filter = filters[0]
+    if filters.is_empty() || snippets.len() < 3 { fail NotFound {} }
+    let derive = "@derive(http.Query, redweft.QueryFields)"
+    if !guide.contains(derive) { fail NotFound {} }
+    let filter = filters[0].replace("@derive(http.Query)", derive)
     let api = filter.replace("@http.get(path: \"/api/products\")", "@http.get(path: \"/api/products\", public: true)")
     let catalog = snippets[0]
-    let decode = snippets[1]
-    let source = "namespace tracker.filter_guide\n\n$api\n$decode\n"
+    let prepare = snippets[1]
+    let decode = snippets[2]
+    let source = "namespace tracker.filter_guide\n\n$api\n"
     source.push(r#"
 priv fn request(action: redweft.Action, args: str) -> mcp.Tool.Call fails { mcp.Error, NotFound } {
     let tools = mcp.Catalog.new(tools: [redweft.mcp.tool(action)?])?
@@ -30,16 +33,19 @@ priv fn request(action: redweft.Action, args: str) -> mcp.Tool.Call fails { mcp.
 test "decode the documented product filter through MCP" {
 "#)
     source.push(catalog)
+    source.push(prepare)
     source.push(r#"
     assert visible.actions.len() == 1 && spec.get("paths")?.len() == 1
     let action = visible.actions[0]
     let call = request(action, "{\"q\":\"A+B\",\"available\":false}")?
-    let input = product_filter(redweft.mcp.decode(visible, call)?)?
+"#)
+    source.push(decode)
+    source.push(r#"
     assert input.term == .Some("A+B") && input.available == .Some(false)
-    let empty = product_filter(redweft.mcp.decode(visible, request(action, "{}")?)?)?
+    let empty = filters.decode(visible, request(action, "{}")?)?
     assert empty.term is .None && empty.available is .None
-    let revoked = products().catalog([])?
-    assert (try redweft.mcp.decode(revoked, call)) is .Err
+    let revoked = api.catalog([])?
+    assert (try filters.decode(revoked, call)) is .Err
 }
 "#)
     source

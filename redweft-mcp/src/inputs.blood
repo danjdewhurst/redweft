@@ -33,6 +33,33 @@ pub fn get_optional_text_query(visible: redweft.Catalog, id: str) -> OptionalTex
     OptionalTextTool { action: single_text(visible, id, "GET", "query", false)? }
 }
 
+/// Prepare the local record once. A decoder holds no caller grant.
+pub struct QueryDecoder<T> { expected: redweft.Action }
+
+pub fn query_decoder<T: http.Query + redweft.QueryFields>(api: redweft.Api, id: str)
+    -> QueryDecoder<T> fails { redweft.Diagnostic } {
+    let expected = api.query_action<T>(id)?
+    QueryDecoder { expected }
+}
+
+/// Check the current catalog before decoding already parsed JSON arguments as query values.
+pub fn QueryDecoder.decode<T: http.Query>(decoder: QueryDecoder<T>, visible: redweft.Catalog, call: mcp.Tool.Call)
+    -> T fails { redweft.Diagnostic } {
+    let expected = decoder.expected
+    if call.name != expected.id { fail unknown_operation() }
+    let selected = granted(visible, expected.id)?
+    if selected.method != expected.method || selected.path != expected.path || selected.arguments != expected.arguments {
+        fail unsupported(expected.id, "the same GET query record as the current catalog")
+    }
+    let values = call_arguments(selected, call)?
+    let pairs: Vec<(str, str)> = []
+    for arg in selected.arguments {
+        if values.get_cloned(arg.name) is .Some(value) { pairs.push((arg.name.clone(), value)) }
+    }
+    http.Query.from_query_pairs<T>(pairs) ??
+        fail redweft.Diagnostic { code: "invalid_arguments", message: "Check the query record for ${expected.id}." }
+}
+
 /// Bind a POST with one required text path parameter and no body.
 pub fn post_text_path(visible: redweft.Catalog, id: str) -> TextTool fails { redweft.Diagnostic } {
     TextTool { action: single_text(visible, id, "POST", "path", true)? }

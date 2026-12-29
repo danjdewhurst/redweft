@@ -17,6 +17,7 @@ pub struct Action {
 pub enum ArgumentKind { Text, Unsigned64, Boolean }
 
 /// A single path, query or JSON field in a public action.
+@derive(Eq)
 pub struct Argument {
     pub name: str,
     pub location: str,
@@ -153,6 +154,23 @@ priv fn action(op: Operation, endpoint: http.EndpointContract, table: RouteTable
         id: op.id.clone(), summary: op.summary.clone(), method: op.method.clone(),
         path: op.path.clone(), status: op.status, arguments,
     }
+}
+
+/// Prepare the expected input of one public GET from its local record.
+pub fn Api.query_action<T: QueryFields>(api: Api, id: str) -> Action fails { Diagnostic } {
+    let table = validated_routes(api)?
+    let row = table.rows.get_cloned(id) ?? fail Diagnostic {
+        code: "unknown_operation", message: "Check the operation ID $id.",
+    }
+    let op = table.operations[row]
+    if op.method != "GET" || !table.sole_query_records.contains(row) ||
+        op.inputs.len() != 1 || op.inputs[0].type_name != T.query_record_name() ||
+        op.inputs[0].fields != T.query_fields() {
+        fail Diagnostic { code: "unsupported_input", message: "Check $id. Expected a public GET with the declared query record." }
+    }
+    // Apply the same publication rules as Api.catalog, including mount ownership.
+    let selected = build_catalog(api, table, [id.clone()], [])?
+    selected.actions[0].clone()
 }
 
 /// Each grant must match one explicitly public route. Ordering follows the service declaration.
