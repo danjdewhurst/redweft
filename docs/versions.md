@@ -57,9 +57,10 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Build a target from the previous reply](cli.md#use-the-preceding-response), [compare values across replies](cli.md#compare-a-value-across-steps) and [export a static site](static-sites.md) | alpha.31 |
 | [Build a JSON or form body from the previous reply](cli.md#build-the-next-request-body), [share a query filter across routes](cli.md#share-a-filter-between-two-routes) and [save a greeting card](../starter/README.md#export-a-card) | alpha.32 |
 | [Publish a query record and decode it in MCP](actions.md#publish-a-query-record), [try the equipment library](../examples/lending/README.md) and [download the starter](../starter/README.md#make-a-copy) | alpha.33 |
-| [Submit a rendered GET form](cli.md#submit-a-rendered-get-form), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
+| [Read rendered forms and links with `read_get_form` and `read_local_link`](cli.md#read-the-controls-directly), [locate the first JSON difference](cli.md#find-the-first-json-difference) and [report a fixture setup failure](cli.md#share-a-fixture-across-steps) | alpha.34 |
 | [Submit a rendered POST form](cli.md#submit-a-rendered-post-form), [follow a 303 redirect](cli.md#follow-a-303-redirect) and [verify both starter forms with `verify --scenario card-form`](../starter/README.md#submit-the-rendered-form-offline) | alpha.35 |
 | [Require a check for each route](cli.md#require-a-check-for-each-route), [choose an error page](cli.md#choose-an-error-page), [generate a mount layer](cli.md#generate-a-mount-layer) and [return to the same equipment results](../examples/lending/README.md#return-to-the-same-results) | alpha.36 |
+| [Submit a GET form with `get_form`](cli.md#submit-a-rendered-get-form) and [follow an anchor with `follow_link`](cli.md#follow-a-rendered-link) in a scenario | alpha.37 |
 
 ## Upgrade a standalone application
 
