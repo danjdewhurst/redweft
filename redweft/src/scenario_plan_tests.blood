@@ -1,0 +1,70 @@
+namespace redweft
+
+test "scenario plan describes checked routes and request sources without running callbacks" {
+    let create = ScenarioStep { same_key: .Some(same_id()), ..save_step() }
+    let fixed = ScenarioStep { name: "fixed", operation: "notes.edit", target: "/notes/private" }
+    let edit = ScenarioStep {
+        name: "edit", operation: "notes.edit", expected_status: .Some(409),
+        target_from: .Some(forbidden_target), body_from: .Some(forbidden_body),
+        same_key: .Some(same_id()), from_step: .Some("save"),
+    }
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("write", [create, fixed, edit])] }
+    let human = cli.execute(["scenario", "write", "--plan"])
+    assert human.exit == 0 && human.stderr.is_empty()
+    assert human.stdout == "write\n  save  notes.add  POST /notes  expect 201  status and response  same_key note-id\n  fixed  notes.edit  POST /notes/{id}  expect 200  status only\n  edit  notes.edit  POST /notes/{id}  expect 409  status and response  same_key note-id  from save via target_from, body_from\n"
+    let output = cli.execute(["scenario", "write", "--plan", "--json"])
+    assert output.exit == 0 && output.stderr.is_empty()
+    assert !output.stdout.contains("private") && !output.stdout.contains("X-Title")
+    let doc = std.json.Value.parse(output.stdout)?
+    assert doc.get("version")?.as_u64() == .Some(1)
+    let result = doc.get("result")?
+    assert result.get("name")?.as_str() == .Some("write")
+    let steps = result.get("steps")?
+    assert steps.len() == 3
+    assert steps.at(0)? == std.json.Value.parse(
+        r#"{"name":"save","operation":"notes.add","method":"POST","path":"/notes","expected_status":201,"checks_response":true,"same_key":"note-id","sources":[],"replay_args":["scenario","write","--step","save","--json"]}"#)?
+    assert steps.at(1)? == std.json.Value.parse(
+        r#"{"name":"fixed","operation":"notes.edit","method":"POST","path":"/notes/{id}","expected_status":200,"checks_response":false,"sources":[],"replay_args":["scenario","write","--step","fixed","--json"]}"#)?
+    assert steps.at(2)? == std.json.Value.parse(
+        r#"{"name":"edit","operation":"notes.edit","method":"POST","path":"/notes/{id}","expected_status":409,"checks_response":true,"same_key":"note-id","from_step":"save","sources":["target_from","body_from"],"replay_args":["scenario","write","--step","edit","--json"]}"#)?
+}
+
+test "scenario plan identifies rendered requests and earlier replies without form values" {
+    let search = search_cli("private", GetFormInput { input_id: "private-field", value: "private-value" })
+    for (cli, name, source, field) in [
+        (search, "search", "page", "get_form"),
+        (edit_cli([show_form("private"), post_draft("private")]), "edit", "editor", "post_form"),
+        (button_cli("private"), "tasks", "list", "submit_button"),
+        (link_cli(link_page("private")), "browse", "page", "follow_link"),
+    ] {
+        let out = cli.execute(["--json", "scenario", name.clone(), "--plan"])
+        assert out.exit == 0 && out.stderr.is_empty()
+        assert !out.stdout.contains("private") && !out.stdout.contains("archive-3")
+        let steps = std.json.Value.parse(out.stdout)?.get("result")?.get("steps")?
+        let next = steps.at(1)?
+        assert next.get("from_step")?.as_str() == .Some(source.clone())
+        assert next.get("sources")?.encode() == "[\"$field\"]"
+    }
+}
+
+test "scenario plan distinguishes unknown names, bad arguments and invalid registrations" {
+    let cli = Cli { api: notes(), scenarios: [unused_scenario("write", [save_step()])] }
+    let unknown = cli.execute(["scenario", "absent", "--plan", "--json"])
+    assert unknown.stdout == cli.execute(["verify", "--scenario", "absent", "--json"]).stdout
+    assert unknown.exit == 2 && unknown.stderr.is_empty() && unknown.stdout.contains("unknown_scenario")
+    let usage = cli.execute(["--json"])
+    let bad_args: Vec<Vec<str>> = [
+        ["scenario", "--step", "--plan", "--json"],
+        ["scenario", "write", "--plan", "--json", "--json"],
+        ["scenario", "write", "--plan", "--step", "save", "--json"],
+    ]
+    for args in bad_args {
+        let error = cli.execute(args)
+        assert error.exit == 2 && error.stderr.is_empty() && error.stdout == usage.stdout
+    }
+    let invalid = ScenarioStep { name: "broken", target: "/moved/private", ..save_step() }
+    cli.scenarios.push(unused_scenario("other", [invalid]))
+    let out = cli.execute(["scenario", "write", "--plan", "--json"])
+    assert out.exit == 1 && out.stderr.is_empty() && !out.stdout.contains("private")
+    assert out.stdout == cli.execute(["scenarios", "--json"]).stdout
+}

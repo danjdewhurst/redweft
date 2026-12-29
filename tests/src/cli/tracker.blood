@@ -783,6 +783,7 @@ priv fn moved_edit_and_renamed_title_follow_the_same_declaration(root: str)
         "    pub title: str,",
         r#"    @std.Json(rename: "replacement") pub title: str,"#)?
     integration.build(root, "tracker.main", "renamed-edit")?
+    check(root, "renamed-edit", ["scenario", "edit-conflict", "--plan"], 0, "@tracker-plan-moved-edit")?
     check(root, "renamed-edit", ["verify", "editor-actions", "--json"], 0,
         r#"{"version":1,"result":[{"name":"editor-actions","operation":"issues.openapi","status":200,"response_checked":true}]}"#)?
     check(root, "renamed-edit", ["match", "POST", "/tickets/1/rename", "--json"], 0, "@tracker-renamed-edit-match-post-tickets-1-rename")?
@@ -1024,7 +1025,13 @@ priv fn replay_one_scenario_step(root: str)
         r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"id":1,"changed":false}}}"#, "", 0, "pipe")?
     check(root, "app", ["scenario", "close-retry", "--step", "retry"], 0, "@tracker-scenario-close-retry-step-retry")?
     check(root, "app", ["scenario", "create-retry", "--step", "conflicting-title", "--json"], 0, "@tracker-scenario-create-retry-step-conflicting-title")?
-    check(root, "app", ["scenario", "edit-conflict", "--step", "stale-form", "--json"], 0, "@tracker-stale-write-scenario-edit-conflict-step-stale-form")?
+    let preview = checked_output(root, "app", ["scenario", "edit-conflict", "--plan", "--json"], 0,
+        "@tracker-plan-edit-conflict", "", 0, "pipe")?
+    let args = try {
+        let step = std.json.Value.parse(preview)?.get("result")?.get("steps")?.at(3)?
+        std.json.decode<Vec<str>>(step.get("replay_args")?.encode())?
+    } catch { _ => fail integration.Failure { message: "Missing stale-form replay arguments" } }
+    check(root, "app", args, 0, "@tracker-stale-write-scenario-edit-conflict-step-stale-form")?
     check(root, "app", ["scenario", "edit-conflict", "--step", "read", "--json"], 0, "@tracker-scenario-edit-conflict-step-read")?
 }
 
@@ -1219,6 +1226,7 @@ priv fn unknown_scenario_operation_suggests_routes_after_a_rebuild(root: str)
         r#"                name: "retry-form", operation: "removed.submit", target: url.submit(),"#)?
     integration.build(root, "tracker.main", "wrong-scenario")?
     check(root, "wrong-scenario", ["scenarios", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
+    check(root, "wrong-scenario", ["scenario", "edit-conflict", "--plan", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
     check(root, "wrong-scenario", ["scenarios"], 1, "invalid_scenario  Use the same executable with `routes` to check the operation ID of scenario 2 step 2.\n")?
     check(root, "wrong-scenario", ["scenario", "create-retry", "--step", "retry-form", "--json"], 1, "@tracker-wrong-scenario-scenarios")?
     check(root, "wrong-scenario", ["scenario", "create-retry", "--step", "retry-form"], 1, "invalid_scenario  Use the same executable with `routes` to check the operation ID of scenario 2 step 2.\n")?

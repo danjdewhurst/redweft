@@ -1,0 +1,61 @@
+namespace redweft
+
+// Use checked route templates. The fixture's URLs, headers, field values,
+// selectors and expected response bodies stay out of the plan.
+@derive(std.Json)
+priv struct PlannedStep {
+    name: str,
+    operation: str,
+    method: str,
+    path: str,
+    expected_status: u16,
+    checks_response: bool,
+    @std.Json(omit_empty: true) same_key: Option<str>,
+    @std.Json(omit_empty: true) from_step: Option<str>,
+    sources: Vec<str>,
+    replay_args: Vec<str>,
+}
+
+priv fn response_sources(step: ScenarioStep) -> Vec<str> {
+    if step.get_form is .Some { return ["get_form"] }
+    if step.post_form is .Some { return ["post_form"] }
+    if step.submit_button is .Some { return ["submit_button"] }
+    if step.follow_link is .Some { return ["follow_link"] }
+    let sources: Vec<str> = []
+    if step.target_from is .Some { sources.push("target_from") }
+    if step.body_from is .Some { sources.push("body_from") }
+    sources
+}
+
+priv fn describe_plan(cli: Cli, table: RouteTable, selected: CheckedScenario, json: bool) -> Output {
+    let item = cli.scenarios[selected.index]
+    let steps: Vec<PlannedStep> = []
+    for call in selected.calls {
+        let step = item.steps[call.index]
+        let route = table.operations[call.row]
+        let sources = response_sources(step)
+        let from_step: Option<str> = if sources.is_empty() { .None } else {
+            .Some(source_name(item.steps, call.index))
+        }
+        steps.push(PlannedStep {
+            name: step.name.clone(), operation: route.id.clone(), method: route.method.clone(), path: route.path.clone(),
+            expected_status: call.expected,
+            checks_response: step.check is .Some || !step.expectations.is_empty() || step.same_key is .Some,
+            same_key: if step.same_key is .Some(key) { .Some(key.name.clone()) } else { .None },
+            from_step, sources,
+            replay_args: ["scenario", item.name.clone(), "--step", step.name.clone(), "--json"],
+        })
+    }
+    let plan = ScenarioSteps { name: item.name.clone(), steps }
+    let lines: Vec<str> = []
+    if !json {
+        lines.push(plan.name.clone())
+        for step in plan.steps {
+            let scope = if step.checks_response { "status and response" } else { "status only" }
+            let key = if step.same_key is .Some(label) { "  same_key $label" } else { "" }
+            let source = if step.from_step is .Some(name) { "  from $name via ${std.text.join(step.sources, ", ")}" } else { "" }
+            lines.push("  ${step.name}  ${step.operation}  ${step.method} ${step.path}  expect ${step.expected_status}  $scope$key$source")
+        }
+    }
+    success(json, plan, std.text.join(lines, "\n"))
+}
