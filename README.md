@@ -6,7 +6,7 @@ Redweft is a web framework for [Blood](https://github.com/anomalyco/blood). A de
 
 <https://redweft.ddewhurst.com/> · [Quick start](#quick-start) · [Starter app](starter/README.md) · [Issue tracker](#issue-tracker) · [OpenAPI and MCP](docs/actions.md) · [Framework guide](#framework-guide) · [Roadmap](ROADMAP.md) · [MIT licence](LICENSE)
 
-> **Local development only.** The [first beta](BETA.md) targets Linux x86-64 with Blood 0.0.25. See the [supported APIs](docs/versions.md#beta-compatibility) and [local operating limits](docs/local.md). Keep HTTP on loopback. The examples do not authenticate users.
+> **Local development only.** [Download beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for Linux x86-64 with Blood 0.0.25. See the [release checks](BETA.md#publication-checks), [supported APIs](docs/versions.md#beta-compatibility) and [local operating limits](docs/local.md). Keep HTTP on loopback. The examples do not authenticate users.
 
 ## Quick start
 
@@ -146,7 +146,9 @@ blood run integration.guide.main --dev --frozen
 blood run integration.starter.main --dev --frozen
 ```
 
-The [upgrade test](tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar`, SQLite and network access for the initial download. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+The [upgrade test](tests/src/upgrade.blood) takes the tracker source from alpha.42 and installs it outside the workspace. It checks both packages at the current Git commit, then restores the original lock and SQLite backup. Use a checkout with Git history, `tar` and SQLite. In a shallow clone, first run `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+
+Stay online for this test. It uses a separate package cache to fetch alpha.42 and, in published mode, the beta. It runs the rollback offline.
 
 ```sh
 unset BLOOD_OFFLINE
