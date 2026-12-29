@@ -84,10 +84,7 @@ priv fn filter_error(move error: InvalidQuery) -> http.Response {
         """
         return http.Response.html(400, move page)
     }
-    if error.operation == "filterroutes.list" {
-        return http.Response.error_json(400, "bad_filter", "Check the list filter.")
-    }
-    http.Response.error_json(500, "unexpected_operation", "Check the selected routes.")
+    error.json_response()
 }
 
 test "query checks let the selected operation choose the error reply" {
@@ -98,7 +95,11 @@ test "query checks let the selected operation choose the error reply" {
         assert page.body is .Text("<p>Check the summary filter.</p>")
         let list = http.call(.Get, "/issues/7?stale=x")
         assert list.status == 400 && list.content_type.split(";")[0] == "application/json"
-        assert std.text.from_utf8_slice(list.body.as_bytes())?.contains("bad_filter")
+        let expected = http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
+        assert list.body.as_bytes() == expected.body.as_bytes()
+        // A valid key with an invalid value still goes through Blood's decoder.
+        let bad_limit = http.call(.Get, "/summary?limit=two")
+        assert bad_limit.status == 400 && !bad_limit.content_type.starts_with("text/html")
         assert http.call(.Get, "/summary?limit=2").body is .Text("2")
         assert http.call(.Get, "/issues/7?issue-state=closed").body is .Text("7/closed//new")
         assert http.call(.Head, "/summary?stale=x").status == 204

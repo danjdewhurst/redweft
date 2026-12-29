@@ -103,7 +103,7 @@ pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { D
             methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(), names,
         })
     }
-    QueryChecks { rules, reply: invalid_query_json }
+    QueryChecks { rules, reply: InvalidQuery.json_response }
 }
 
 priv fn valid_keys(rule: QueryRule, req: http.Request) -> bool {
@@ -126,7 +126,8 @@ pub fn QueryChecks.check(checks: QueryChecks, req: http.Request) fails { Invalid
     }
 }
 
-priv fn invalid_query_json(move _error: InvalidQuery) -> http.Response {
+/// Use the same HTTP 400 response as CheckedQueries without a custom reply.
+pub fn InvalidQuery.json_response(move _error: InvalidQuery) -> http.Response {
     http.Response.error_json(400, "invalid_query", "Check the query encoding and parameter names.")
 }
 
