@@ -34,6 +34,9 @@ test "static mounts dispatch and identify the same layer on each branch" {
     assert archive.id == "history.list" && archive.handler == "desk.Yesterday"
     assert past.id == "archive.list" && past.handler == "desk.Past"
     assert current.effects is .None && archive.effects is .None && past.effects is .None
+    assert api.catalog([])?.actions.is_empty()
+    let selected = api.catalog(["history.list"])?
+    assert selected.actions.len() == 1 && selected.actions[0].path == previous
     provide { Shelf.Dispatch, Shelf.Http.App } {
         assert http.call(.Get, today).body is .Text("new")
         assert http.call(.Get, previous).body is .Text("yesterday")

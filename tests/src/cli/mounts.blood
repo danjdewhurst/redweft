@@ -191,6 +191,11 @@ priv fn changing_one_static_provider_preserves_both_ids(root: str)
     integration.replace(root, shelf, "dispatch: Current.Http.handle, scope:", "dispatch: Archive.Http.handle, scope:")?
     compiler(root, ["--frozen", "check", "--json"], 1,
         ["[expand] rejected derive_attr: archive: Use desk.Current.Http.handle to dispatch this mount."])?
+    integration.replace(root, shelf, "dispatch: Archive.Http.handle, scope:", "dispatch: redirect, scope:")?
+    integration.replace(root, shelf, "namespace desk",
+        "namespace desk\npriv fn redirect(mut r: http.At<Current.Http.Routes>) -> http.Response {\n    provide { Yesterday } { Current.Http.handle(mut r) }\n}")?
+    compiler(root, ["--frozen", "check", "--json"], 1,
+        ["[expand] rejected derive_attr: archive: Use desk.Current.Http.handle to dispatch this mount."])?
     std.sys.Fs.rename("$src/bindings.blood", "$src/bindings_tests.blood")?
     std.sys.Fs.rename("$src/static.blood", "$src/static_tests.blood")?
     restore(root, "examples/desk/src/static_tests.blood")?
