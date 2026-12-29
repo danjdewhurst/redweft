@@ -24,6 +24,7 @@ pub struct Mismatch {
     @std.Json(omit_empty: true) pub expected_ids: Option<Vec<i64>>,
     @std.Json(omit_empty: true) pub observed_ids: Option<Vec<i64>>,
     @std.Json(omit_empty: true) pub ids_truncated: Option<bool>,
+    @std.Json(omit_empty: true) pub json_difference: Option<JsonDifference> = .None,
 }
 
 priv const ID_LIMIT: u64 = 16
@@ -33,6 +34,7 @@ priv struct Observation {
     expected: Option<Vec<i64>> = .None,
     observed: Option<Vec<i64>> = .None,
     truncated: Option<bool> = .None,
+    difference: Option<JsonDifference> = .None,
 }
 
 priv fn first_ids(ids: Vec<i64>) -> Vec<i64> {
@@ -59,6 +61,21 @@ priv fn observe(expectation: Expectation, response: http.Response) -> Observatio
 }
 
 priv fn detail(sample: Observation) -> str {
+    let location = if sample.difference is .Some(diff) {
+        let path = if diff.pointer.is_empty() { "the root" } else { std.json.encode(diff.pointer) }
+        match diff.reason {
+            "array_length" => " JSON array length differs at $path.",
+            "missing_member" => " Missing JSON member at $path.",
+            "extra_member" => " Extra JSON member in the object at $path.",
+            "duplicate_member" => " Duplicate JSON member in the object at $path.",
+            "invalid_json" => " The response body contains invalid JSON.",
+            _ => " JSON value differs at $path.",
+        }
+    } else { "" }
+    "$location${count_detail(sample)}"
+}
+
+priv fn count_detail(sample: Observation) -> str {
     let n = sample.count ?? return ""
     let size = if n == 1 { " Observed 1 item." } else { " Observed $n items." }
     let expected = sample.expected ?? return size
@@ -90,7 +107,7 @@ priv fn mismatch(name: str, operation: str, expected: u16, status: u16, scenario
         code, message, name: name.clone(), operation: operation.clone(), expected_status: expected,
         status, scenario: scenario.clone(), expectation: expectation.clone(), next_args, replay_args,
         observed_count: sample.count, expected_ids: sample.expected.clone(), observed_ids: sample.observed.clone(),
-        ids_truncated: sample.truncated,
+        ids_truncated: sample.truncated, json_difference: sample.difference.clone(),
     }
 }
 
@@ -109,9 +126,14 @@ priv fn assess(name: str, operation: str, expected: u16, response: http.Response
     }
     for expectation in expectations {
         let predicate = expectation.check
-        if !predicate(response) {
-            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()),
-                observe(expectation, response))
+        let accepted = predicate(response)
+        let difference: Option<JsonDifference> = if accepted && expectation.expected_json is .Some(json) {
+            compare_json(json, response)
+        } else { .None }
+        if !accepted || difference is .Some {
+            let sample = observe(expectation, response)
+            sample.difference = move difference
+            fail mismatch(name, operation, expected, response.status, scenario, .Some(expectation.name.clone()), sample)
         }
     }
     Verified {

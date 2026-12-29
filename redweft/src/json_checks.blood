@@ -1,5 +1,30 @@
 namespace redweft
 
+/// A synthetic reference value. Only its member names and array indexes can appear in diagnostics.
+pub struct ExpectedJson {
+    value: Result<std.json.Value, std.json.Bad>,
+}
+
+priv fn json_media_type(reply: http.Response) -> bool {
+    let media = std.text.ascii_lower_str(reply.content_type.split(";")[0].trim())
+    media == "application/json" || media.ends_with("+json")
+}
+
+/// Require a JSON media type and an exact match. Ignore object order and preserve number spelling.
+pub fn expect_json<T: std.Json>(name: str, expected: T) -> Expectation {
+    let value = try std.json.Value.parse(std.json.encode(expected))
+    Expectation {
+        name: name.clone(), check: json_media_type, expected_json: .Some(ExpectedJson { value }),
+    }
+}
+
+priv fn compare_json(expected: ExpectedJson, response: http.Response) -> Option<JsonDifference> {
+    // check_names rejects an invalid reference before dispatch.
+    let .Ok(value) = expected.value else { return json_mismatch("invalid_json") }
+    let actual = std.json.decode_bytes<std.json.Value>(response.body.as_bytes()) ?? return json_mismatch("invalid_json")
+    json_difference(value, actual)
+}
+
 /// Check the decoded body. Skip the predicate if the bytes cannot decode as T.
 /// The caller decides which HTTP statuses and media types to accept.
 pub fn check_json<T: std.Json>(reply: http.Response, check: T -> bool from { check }) -> bool {

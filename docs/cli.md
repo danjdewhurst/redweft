@@ -420,6 +420,37 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 | `error.status` | `200` |
 | `error.next_args` | `["example","closed-only","--json"]` |
 
+### Find the first JSON difference
+
+Use `redweft.expect_json` when a check should compare the entire body. In the [equipment library](../examples/lending/src/cli.blood) the list must contain exactly one camp lamp on loan. Both the example and the [search scenario](../examples/lending/src/scenarios.blood) use this expectation.
+
+```blood
+priv fn camp_only() -> redweft.Expectation {
+    redweft.expect_json<Vec<Product>>("camp-lamp-only", [Product { name: "Camp lamp", available: false }])
+}
+```
+
+Put `camp_only()` in the step’s `expectations` list. If only the availability changes, `./build/lending verify on-loan --json` exits 1. It reports `unexpected_response` and names `camp-lamp-only`. The following fragment of the error points to the first item’s availability.
+
+```json
+{"json_difference":{"reason":"value","pointer":"/0/available"}}
+```
+
+The HTTP status must match first. A media type other than `application/json` or one ending in `+json` fails the check without a difference. Redweft compares the response to the JSON encoding of your expected value. It ignores object order and compares numbers by their exact spelling. Use [`check_json`](#name-the-check-that-failed) for a partial match or a custom comparison.
+
+| `reason` | Where `pointer` points |
+| --- | --- |
+| `value` | A different value or JSON type |
+| `array_length` | The array, before any item checks |
+| `missing_member` | The missing key in the expected object |
+| `extra_member` | The object with an extra key |
+| `duplicate_member` | The object with a repeated key on either side |
+| `invalid_json` | The root when the body cannot be parsed |
+
+The empty pointer `""` means the root. Array indexes start at zero. Redweft checks duplicate keys first within each object, then visits the expected keys in their encoded order and checks for extra keys last. A key containing `~` or `/` uses `~0` or `~1` in the pointer.
+
+Only expected keys and array indexes can appear in the pointer. Keep expected key names safe to log. The report omits values and unexpected key names. To see a valid JSON response, use [replay](#replay-one-step) or run `./build/lending example on-loan --json` with synthetic data. If the body is malformed, replay also fails. Inspect the handler and its fixture locally.
+
 ### Report a count
 
 Use alpha.22 or later. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
@@ -867,6 +898,8 @@ A [described JSON body](actions.md#describe-a-json-request-body), [form](#inspec
 For `unresolved_target`, `unexpected_target` and `unresolved_body`, the error contains `scenario`, `name` and `operation` for the step that could not start. It omits the target, request body, preceding response and HTTP status fields.
 
 For `unexpected_status` and `unexpected_response`, the error also contains `name`, `operation`, `status` and `expected_status`. A failed [named check](#name-the-check-that-failed) or [key comparison](#compare-a-value-across-steps) adds `error.expectation` to `unexpected_response`. A named check can also [report a count](#report-a-count) in `error.observed_count`, an optional unsigned integer. In a scenario, `error.scenario` names the sequence and `error.name` identifies the failed step. Successful entries before a failure are omitted.
+
+An [exact JSON expectation](#find-the-first-json-difference) can add `error.json_difference` with a `reason` and a `pointer`. The same detail is available on `redweft.Mismatch` when calling `Cli.verify` in Blood.
 
 An application can [report fixture IDs](#report-fixture-ids) in `error.expected_ids` and `error.observed_ids`. Each array contains up to the first 16 signed 64-bit integers, in order, including duplicates. If either list is longer, the report adds `error.ids_truncated: true`. The observed count still covers the whole list. These fields also apply to failed scenario steps.
 

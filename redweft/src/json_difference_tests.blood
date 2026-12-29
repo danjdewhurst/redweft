@@ -1,0 +1,49 @@
+namespace redweft
+
+test "json_difference ignores object order at every depth" {
+    let expected = std.json.Value.parse(r#"{"z":[{"b":true,"a":null},1.0],"a":"text"}"#)?
+    let actual = std.json.Value.parse(r#"{"a":"text","z":[{"a":null,"b":true},1.0]}"#)?
+    assert json_difference(expected, actual) is .None
+}
+
+test "json_difference respects number spelling, type and root pointer" {
+    for actual in ["1.0", "1e0", r#""1""#, "true", "null", "[]", "{}"] {
+        let .Some(diff) = json_difference(std.json.Value.parse("1")?, std.json.Value.parse(actual)?) else { fail std.NotFound {} }
+        assert diff.reason == "value" && diff.pointer == ""
+    }
+}
+
+test "json_difference follows expected order and escapes nested pointer tokens" {
+    let expected = std.json.Value.parse(r#"{"z~/":[0,{"":"expected secret"},2],"a":true}"#)?
+    let actual = std.json.Value.parse(r#"{"a":false,"z~/":[0,{"":"actual secret"},3]}"#)?
+    let .Some(diff) = json_difference(expected, actual) else { fail std.NotFound {} }
+    assert std.json.encode(diff) == r#"{"reason":"value","pointer":"/z~0~1/1/"}"#
+}
+
+test "json_difference reports missing keys before extras and hides unexpected names" {
+    let actual = std.json.Value.parse(r#"{"items":{"private key":"secret"}}"#)?
+    let missing = std.json.Value.parse(r#"{"items":{"a/b~":true}}"#)?
+    let .Some(diff) = json_difference(missing, actual) else { fail std.NotFound {} }
+    assert diff.reason == "missing_member" && diff.pointer == "/items/a~1b~0"
+    let empty = std.json.Value.parse(r#"{"items":{}}"#)?
+    let .Some(extra) = json_difference(empty, actual) else { fail std.NotFound {} }
+    assert std.json.encode(extra) == r#"{"reason":"extra_member","pointer":"/items"}"#
+}
+
+test "json_difference rejects duplicate members on either side at their object" {
+    let repeated = std.json.Value.parse(r#"[{"private":1,"priv\u0061te":2}]"#)?
+    let empty = std.json.Value.parse("[{}]")?
+    let .Some(left) = json_difference(repeated, empty) else { fail std.NotFound {} }
+    let .Some(right) = json_difference(empty, repeated) else { fail std.NotFound {} }
+    let .Some(both) = json_difference(repeated, repeated) else { fail std.NotFound {} }
+    assert left.reason == "duplicate_member" && left.pointer == "/0"
+    assert right.reason == "duplicate_member" && right.pointer == "/0"
+    assert both.reason == "duplicate_member" && both.pointer == "/0"
+}
+
+test "json_difference reports array length before comparing elements" {
+    let expected = std.json.Value.parse("[[1,2]]")?
+    let actual = std.json.Value.parse("[[3]]")?
+    let .Some(diff) = json_difference(expected, actual) else { fail std.NotFound {} }
+    assert diff.reason == "array_length" && diff.pointer == "/0"
+}

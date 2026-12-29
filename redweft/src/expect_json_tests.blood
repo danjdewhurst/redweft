@@ -1,0 +1,74 @@
+namespace redweft
+
+priv fn synthetic_json(body: str, media: str = "application/json") -> http.Response {
+    http.Response { status: 201, content_type: media.clone(), headers: "", body: .Text(body.clone()) }
+}
+
+priv fn created_json(method: http.Method, target: str) -> http.Response {
+    assert method is .Post && target == "/notes"
+    synthetic_json(r#"{"title":"actual title","request-id":"shared ID"}"#, "Application/Vnd.Notes+Json; charset=utf-8")
+}
+
+priv fn exact_note(title: str) -> Expectation {
+    expect_json("saved-note", Draft { request_id: "shared ID", title: title.clone() })
+}
+
+test "expect_json compares typed wire keys in public verification and both CLI formats" {
+    let item = Example { name: "save", operation: "notes.add", target: "/notes", fixture: created_json,
+        expectations: [exact_note("actual title")] }
+    let cli = Cli { api: notes(), examples: [item] }
+    assert cli.verify()?.examples[0].response_checked
+    assert cli.execute(["verify"]).exit == 0
+    cli.examples[0].expectations = [exact_note("expected title")]
+    let .Err(.Failed(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "unexpected_response" && error.expectation == .Some("saved-note")
+    let .Some(diff) = error.json_difference else { fail std.NotFound {} }
+    assert diff.reason == "value" && diff.pointer == "/title"
+    assert error.message.contains("JSON value differs at \"/title\".")
+    let human = cli.execute(["verify", "save"])
+    assert human.exit == 1 && human.stdout.is_empty() && human.stderr == "${error.code}  ${error.message}"
+    let json = cli.execute(["verify", "--all", "--json"])
+    assert json.exit == 1 && json.stderr.is_empty()
+    assert !json.stdout.contains("expected title") && !json.stdout.contains("actual title") && !json.stdout.contains("shared ID")
+    assert std.json.Value.parse(json.stdout)?.get("error")?.encode() == std.json.encode(error)
+    let replay = cli.execute(error.next_args)
+    assert replay.exit == 0 && replay.stdout.contains("actual title")
+}
+
+test "expect_json keeps check order, response metadata and coarse diagnostics" {
+    let expected = exact_note("expected title")
+    let count = Expectation { name: "after", check: forbidden_check }
+    let perfect = r#"{"title":"expected title","request-id":"shared ID"}"#
+    let mismatch = r#"{"title":"expected title","request-id":"other ID"}"#
+    let .Err(key) = try assess("save", "notes.add", 201, synthetic_json(mismatch), .None, [expected.clone(), count])
+        else { fail std.NotFound {} }
+    let .Some(diff) = key.json_difference else { fail std.NotFound {} }
+    assert diff.pointer == "/request-id" && diff.reason == "value"
+    let .Err(media) = try assess("save", "notes.add", 201, synthetic_json(perfect, "text/plain"), .None, [expected.clone()])
+        else { fail std.NotFound {} }
+    assert media.code == "unexpected_response" && media.json_difference is .None
+    let .Err(status) = try assess("save", "notes.add", 200, synthetic_json("{"), .None, [expected.clone()])
+        else { fail std.NotFound {} }
+    assert status.code == "unexpected_status" && status.expectation is .None && status.json_difference is .None
+    let .Err(invalid) = try assess("save", "notes.add", 201, synthetic_json("{"), .None, [expected])
+        else { fail std.NotFound {} }
+    let .Some(bad) = invalid.json_difference else { fail std.NotFound {} }
+    assert bad.reason == "invalid_json" && bad.pointer == ""
+}
+
+test "expect_json escapes the expected pointer and hides response keys in the CLI" {
+    let expected = std.json.Value.parse(r#"{"line\nbreak/~":true}"#)?
+    let .Err(error) = try assess("save", "notes.add", 201, synthetic_json(r#"{"private":true}"#), .None,
+        [expect_json("flag", expected)]) else { fail std.NotFound {} }
+    assert !error.message.contains("private") && error.message.lines().len() == 1
+    assert error.message.contains(r#""/line\nbreak~1~0""#)
+}
+
+test "unreadable JSON expectations fail validation before dispatch" {
+    let item = unused_example("save", "notes.add", "/notes")
+    let invalid = ExpectedJson { value: try std.json.Value.parse("[") }
+    item.expectations = [Expectation { name: "bad", check: forbidden_check, expected_json: .Some(invalid) }]
+    let cli = Cli { api: notes(), examples: [item] }
+    let .Err(.Invalid(error)) = try cli.verify() else { fail std.NotFound {} }
+    assert error.code == "invalid_example" && error.message.contains("expected JSON")
+}

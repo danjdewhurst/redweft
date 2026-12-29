@@ -23,14 +23,9 @@ priv fn both_messages(reply: http.Response) -> bool {
     page.contains("Enter a recipient.") && page.contains("Write a message.")
 }
 
-priv fn trimmed(reply: http.Response) -> bool {
-    redweft.check_json<Draft>(reply) { draft =>
-        draft.recipient_name == "Ada & Lin" && draft.message == "Wish you were here."
-    }
-}
-
 priv fn app() -> redweft.Cli {
     let url = Postcards.Http.Url {}
+    let trimmed = Draft { recipient_name: "Ada & Lin", message: "Wish you were here." }
     let blank = Draft { recipient_name: " ", message: " " }
     let draft = Draft { recipient_name: " Ada & Lin ", message: " Wish you were here. " }
     redweft.Cli {
@@ -47,7 +42,7 @@ priv fn app() -> redweft.Cli {
             }.with_form(blank),
             redweft.ScenarioStep {
                 name: "trimmed-json", operation: "postcards.check", target: url.check(),
-                expectations: [redweft.Expectation { name: "trimmed-fields", check: trimmed }],
+                expectations: [redweft.expect_json("trimmed-fields", trimmed)],
             }.with_json(draft),
         ],
     }

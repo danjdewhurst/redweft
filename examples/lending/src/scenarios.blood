@@ -32,7 +32,7 @@ priv fn search_on_loan() -> redweft.Scenario {
             },
             redweft.ScenarioStep {
                 name: "json", operation: "products.list", target_from: .Some(rendered_list),
-                expectations: [redweft.Expectation { name: "camp-lamp-only", check: camp_only }],
+                expectations: [camp_only()],
             },
         ],
     }

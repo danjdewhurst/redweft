@@ -50,9 +50,22 @@ priv fn missing_message_fails_before_validation(root: str)
     check(root, "app", ["request", "POST", "/api/preview", "--body-stdin", "json", "--json"], 0, "@postcards-request-post-api-preview-body-stdin-json-2", r#"{"recipient": ""}"#)?
 }
 
+priv fn untrimmed_message(root: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let file = "examples/postcards/src/main.blood"
+    integration.replace(root, file, "let message = input.message.trim()", "let message = input.message.clone()")?
+    integration.build(root, "postcards.main", "untrimmed")?
+    let failure = checked_output(root, "untrimmed", ["verify", "trimmed-json", "--json"], 1, "@postcards-untrimmed-message")?
+    check(root, "untrimmed", returned_args(failure, "next_args")?, 0,
+        r#"{"version":1,"result":{"status":200,"content_type":"application/json","body":{"recipient":"Ada & Lin","message":" Wish you were here. "}}}"#)?
+    restore(root, file)?
+}
+
 priv fn postcards(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     form_alias_is_independent_of_json(root)?
     missing_message_fails_before_validation(root)?
+    untrimmed_message(root)?
 }

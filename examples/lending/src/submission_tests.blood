@@ -30,7 +30,7 @@ test "the all items form omits stock and keeps a typed search through the HTML l
             let filter = http.parse_query<ProductFilter>(fields[1])?
             assert filter.term == .Some(term.clone()) && filter.available is .None
         }
-        if term == "lamp" { assert both_lamps(request(.Get, link)) }
+        if term == "lamp" { assert list_at(link)? == both_lamps() }
     }
 }
 
