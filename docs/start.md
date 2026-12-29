@@ -2,6 +2,8 @@
 
 Build a greeting service that accepts a name at `GET /hello`. This guide uses [Redweft alpha.42](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.42) and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). You can run it outside the Redweft checkout.
 
+To use beta.1, first check the [release list](https://github.com/danjdewhurst/redweft/releases). When the release is available, set `tag` below to `"v0.1.0-beta.1"`. Use the same tag for the optional [MCP adapter](greeting-tool.md). If you already have a lock file, follow the [upgrade steps](versions.md#upgrade-a-standalone-application).
+
 For a ready-made application with a browser form and a CLI, [download or copy the starter](../starter/README.md).
 
 ## 1. Declare the dependencies

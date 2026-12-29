@@ -1673,7 +1673,7 @@ Use a direct, non-generic record with public fields and no defaults. A field can
 
 Use `str` for a required text field. For a required Boolean, use `bool` and a select control with values `true` and `false`. Blood also accepts `1` and `0`. Required Booleans need alpha.18 or later.
 
-In the source checkout after alpha.42, `FormBodies` also describes signed and unsigned integers of 8, 16, 32 or 64 bits. Wrap a field in `Option` if the browser can omit it. The [packing form](../redweft/src/integer_form_tests.blood) accepts a required `i64` and an optional `u8`. Blood rejects an out-of-range value such as `bun-count=256` before the handler runs.
+Starting with beta.1, `FormBodies` also describes signed and unsigned integers of 8, 16, 32 or 64 bits. Wrap a field in `Option` if the browser can omit it. The [packing form](../redweft/src/integer_form_tests.blood) accepts a required `i64` and an optional `u8`. Blood rejects an out-of-range value such as `bun-count=256` before the handler runs.
 
 Keep a count as `str` if you need to check how the customer wrote it. Blood decodes both `02` and `2` to the same integer. The [bakery checkout](../examples/bakery/src/storefront.blood) accepts only the spelling on its menu.
 

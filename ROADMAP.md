@@ -2,7 +2,7 @@
 
 Redweft starts with one test. Can a coding agent make a correct, reviewable change to an unfamiliar Blood application? The [quick start](README.md#quick-start) covers the working example.
 
-The next milestone is a [local development beta](BETA.md). The checklist tracks the supported interfaces, upgrades, local operating limits and an application built outside this repository.
+The [first beta checklist](BETA.md) tracks local development with Blood 0.0.25. It covers [compatibility](docs/versions.md#beta-compatibility), upgrades, recovery and an application built outside this repository.
 
 ## 1. Route discovery · implemented
 
@@ -64,4 +64,4 @@ The tracker now [edits a title](docs/tracker.md#edit-a-title) through one operat
 
 The [version guide](docs/versions.md) covers the tested toolchain, package upgrades and compatibility rules for CLI JSON. The [installation test](tests/src/guide.blood) builds a standalone application from published packages with a fresh cache.
 
-Resolve deployment and transport security separately. Blood 0.0.25's HTTP package warns that its TLS and cryptography are unaudited. Keep the prototype local.
+Keep Redweft [on a trusted machine](docs/local.md#public-deployment-is-blocked). A public runtime still needs suitable transport, per-client authentication and authorization, resource limits and deployment and recovery tests. Blood 0.0.25 warns against production use of its TLS and cryptography.
