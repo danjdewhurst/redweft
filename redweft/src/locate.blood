@@ -60,8 +60,17 @@ priv fn query_hints(op: Operation) -> str {
         else { missing = true }
     }
     let hints = ""
-    if direct { hints.push("\nDirect keys  Rename with @http.query_params. Use Api.query_name for forms and Api.invalid_field for errors.") }
-    if record { hints.push("\nRecord keys  Rename with @http.Query(name: ...). Use Api.query_member_name for forms.") }
+    if direct {
+        hints.push("\nDirect keys  Rename with @http.query_params. Use Api.invalid_field for errors.")
+        if op.method == "GET" { hints.push(" Use Api.query_name for GET form inputs.") }
+    }
+    if record {
+        hints.push("\nRecord keys  Rename with @http.Query(name: ...).")
+        if op.method == "GET" { hints.push(" Use Api.query_member_name for GET form inputs.") }
+    }
+    if op.method == "POST" && (direct || record) {
+        hints.push("\nPOST forms  Pass query values to the generated URL builder for the form action.")
+    }
     if missing { hints.push("\nMissing keys  For records, derive redweft.QueryRecords and set query_records on the API or child binding.") }
     hints
 }

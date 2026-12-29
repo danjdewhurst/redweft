@@ -33,6 +33,9 @@ test "query hints follow the keys known to the compiled route" {
     let mixed = query_hints(api.operation("products.list")?)
     assert mixed.contains("@http.query_params") && mixed.contains("Api.query_name") && mixed.contains("Api.invalid_field")
     assert mixed.contains(bound) && !mixed.contains("QueryRecords")
+    let post = query_hints(Operation { method: "POST", ..api.operation("products.list")? })
+    assert post.contains("form action") && post.contains("@http.query_params") && post.contains("@http.Query(")
+    assert !post.contains("Api.query_name") && !post.contains("Api.query_member_name")
 
     api.query_records = []
     let unknown = query_hints(api.operation("products.count")?)
