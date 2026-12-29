@@ -7,6 +7,7 @@ pub struct Project {
     pub binary: str = "./greet",
     pub offline: bool = false,
     pub cache: str = "",
+    pub local_git: bool = false,
 }
 
 pub fn Project.output(p: Project, args: Vec<str>, code: u8, stdin: str = "") -> std.sys.Output
@@ -18,9 +19,11 @@ pub fn Project.output(p: Project, args: Vec<str>, code: u8, stdin: str = "") -> 
     let env: Vec<str> = []
     for (key, value) in std.sys.Env.vars() {
         if key == "BLOOD_OFFLINE" || (key == "BLOOD_PKG_CACHE" && !p.cache.is_empty()) { continue }
+        if key == "BLOOD_PKG_ALLOW_LOCAL" && p.local_git { continue }
         env.push("$key=$value")
     }
     if p.offline { env.push("BLOOD_OFFLINE=1") }
+    if p.local_git && args[0] == "blood" { env.push("BLOOD_PKG_ALLOW_LOCAL=1") }
     if !p.cache.is_empty() { env.push("BLOOD_PKG_CACHE=${p.cache}") }
     cmd.env = .Some(move env)
     let out = if stdin.is_empty() { std.sys.Process.run_status(cmd)? } else { integration.input(cmd, std.bytes.of_str(stdin))? }

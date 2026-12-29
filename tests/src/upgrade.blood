@@ -1,0 +1,120 @@
+namespace integration.tracker
+
+priv const ALPHA: str = "440bd12277098618de594778c9bb470fcc7fd37e"
+priv const REPO: str = "https://github.com/danjdewhurst/redweft.git"
+
+priv fn binaries(p: integration.guide.Project, dir: std.r#test.TempDir, url: str, commit: str, version: str)
+    -> Fixture needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let lock = std.sys.Fs.read_text("${p.path}/package.lock")?
+    for (name, path) in [("redweft", "redweft"), ("redweft.mcp", "redweft-mcp")] {
+        let info = p.info(name)?
+        let source = info.get("source")?
+        integration.require(info.get("name")?.as_str() == .Some(name.clone())
+            && info.get("version")?.as_str() == .Some(version.clone())
+            && source.get("kind")?.as_str() == .Some("git")
+            && source.get("url")?.as_str() == .Some(url.clone())
+            && source.get("path")?.as_str() == .Some(path.clone())
+            && source.get("commit")?.as_str() == .Some(commit.clone()), "Unexpected $name version or source")?
+        if url == REPO {
+            integration.require(source.get("tag")?.as_str() == .Some("v$version"), "Unexpected $name tag")?
+        }
+    }
+    let _ = p.run(["blood", "test", "--frozen"])?
+    p.build("tracker.main")?
+    let _ = p.run(["blood", "build", "tracker.local.main", "--dev", "--frozen", "-o", "./server"])?
+    let _ = p.run(["blood", "build", "tracker.agent.main", "--dev", "--frozen", "-o", "./agent"])?
+    let route = p.cli(["match", "GET", "/issues"])?
+    integration.require(route.get("id")?.as_str() == .Some(LIST) && p.cli(["inspect", LIST])? == route, "CLI route")?
+    let failure = p.cli(["match", "GET", "/absent"], 2)?
+    integration.require(failure.get("code")?.as_str() == .Some("unknown_route"), "CLI diagnostic")?
+    integration.require(std.sys.Fs.read_text("${p.path}/package.lock")? == lock, "Build changed lock")?
+    fixture(dir, "${p.path}/server", "${p.path}/agent")?
+}
+
+priv fn exercise_upgrade(f: Fixture)
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock }
+    fails { integration.Failure, std.sys.IoError, std.Malformed, std.NotFound } {
+    created(f)?
+    {
+        let s = serve(f)?
+        defer integration.server.stop(move s)?
+        integration.require(integration.server.get(s, "/issues")? == issues(FIRST, "open", ADD), "HTTP list")?
+        let _ = integration.server.get(s, "/issues?state=invalid", 400)?
+        integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Retry saved request")?
+    }
+    let replies = session(f, "reader", [(LIST, "{}"), (FINISH, ONE)], true)?
+    integration.require(content(replies[0])? == listing(issues(FIRST, "open", ADD)), "MCP list")?
+    rpc_error(replies[1])?
+    created(f)?
+}
+
+pub fn upgrade(published: bool)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let dir = std.r#test.TempDir.with_prefix("redweft-upgrade-")?
+    defer std.r#test.TempDir.close(move dir)?
+    let app = dir.join("app")?
+    let p = integration.guide.Project { path: app.clone(), cache: dir.join("cache")?, binary: "./cli" }
+    let manifest = std.sys.Fs.read_text("tests/upgrade/package.blood")?
+    let lock = std.sys.Fs.read_text("tests/upgrade/package.lock")?
+    let head = integration.run(".", "git", ["rev-parse", "HEAD"], 0)?.stdout.trim().clone()
+    let workspace = integration.guide.Project { path: ".", offline: true }
+    let version = workspace.info("redweft")?.get("version")?.as_str() ?? fail std.NotFound {}
+    // Freeze the source at the published release even if the in-tree example evolves.
+    std.sys.Fs.make_dir_all(app)?
+    let tar = dir.join("tracker.tar")?
+    let _ = integration.run(".", "git", ["archive", "--output=$tar", "$ALPHA:examples/tracker", "src"], 0)?
+    let _ = integration.run(app, "tar", ["-xf", tar], 0)?
+    std.sys.write_text("$app/package.blood", manifest)?
+    std.sys.write_text("$app/package.lock", lock)?
+    let _ = p.run(["blood", "pkg", "fetch"])?
+    integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Initial fetch changed lock")?
+    p.offline = true
+    let old = binaries(p, dir, REPO, ALPHA, "0.1.0-alpha.42")?
+    seed(old)?
+    {
+        let s = serve(old)?
+        defer integration.server.stop(move s)?
+        integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create before upgrade")?
+    }
+    exercise_upgrade(old)?
+    // No live database users. Save the issue and its create receipt together.
+    let backup = std.sys.Fs.read(old.db)?
+    std.sys.Stdio.eprintln("Verified alpha.42 and saved the database")
+
+    // A checkout path may contain spaces that Blood rejects in a file URL.
+    // Fetch only the commit under test into a private temporary repository.
+    let url = REPO.clone()
+    if !published {
+        let repo = dir.join("candidate.git")?
+        let root = std.sys.Fs.resolve(".")?
+        let _ = integration.run(".", "git", ["init", "--bare", "--quiet", "-b", "candidate", repo.clone()], 0)?
+        let _ = integration.run(repo, "git", ["fetch", "--quiet", "--depth=1", "--no-tags", root, "$head:refs/heads/candidate"], 0)?
+        url = "file://$repo"
+    }
+    let pin = if published { "tag: \"v$version\"" } else { "rev: \"$head\"" }
+    let upgraded = manifest.replace("url: \"$REPO\", tag: \"v0.1.0-alpha.42\"", "url: ${std.json.encode(url)}, $pin")
+    std.sys.write_text("$app/package.blood", upgraded)?
+    p.local_git = !published
+    let stale = p.output(["blood", "check", "--frozen"], 1)?
+    integration.require(stale.stderr.contains("package.lock") && std.sys.Fs.read_text("$app/package.lock")? == lock, "Stale lock")?
+    p.offline = false
+    let _ = p.run(["blood", "pkg", "lock"])?
+    p.offline = true
+    let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
+    let current = binaries(p, dir, url, head, version)?
+    exercise_upgrade(current)?
+    integration.require(content(session(current, "editor", [(FINISH, ONE)], true)?[0])? == CHANGED, "Close after upgrade")?
+    store(current, issues(FIRST, "closed", ADD), "[1]", receipt())?
+    std.sys.Stdio.eprintln("Verified $head and committed a new write")
+
+    // Use the original lock and data, without re-resolving any dependencies.
+    std.sys.write_text("$app/package.blood", manifest)?
+    std.sys.write_text("$app/package.lock", lock)?
+    std.sys.Fs.write(old.db, backup)?
+    p.local_git = false
+    let restored = binaries(p, dir, REPO, ALPHA, "0.1.0-alpha.42")?
+    exercise_upgrade(restored)?
+    std.sys.Stdio.eprintln("Verified offline rollback to alpha.42")
+}
