@@ -28,16 +28,48 @@ priv fn check_shelf(root: str, key: str, session: str, stale: bool)
     let content = call.get("result")?.get("content")?
     let expected = std.json.Value.parse(example)?.get("result")?.get("body")?
     integration.require(content.len() == 1 && content.at(0)?.get("text")?.as_str() == .Some(expected.encode()), "CLI and MCP results disagree")?
-    // The shelf example also checks the form field and the escaped link to this API request.
+    // A request built from the form and its View JSON link must reach the same record.
+    check(root, "app", ["scenario", "search-on-loan", "--step", "json", "--json"], 0, camp)?
+    check(root, "app", ["verify", "--scenario", "search-on-loan", "--json"], 0,
+        r#"{"version":1,"result":{"name":"search-on-loan","steps":[{"name":"shelf","operation":"products.page","status":200,"response_checked":false},{"name":"search","operation":"products.page","status":200,"response_checked":true},{"name":"json","operation":"products.list","status":200,"response_checked":true}]}}"#)?
     let verified = """
     Examples
     lamps  products.list  HTTP 200  status and response
     on-loan  products.list  HTTP 200  status and response
     shelf  products.page  HTTP 200  status and response
     icon  products.icon  HTTP 200  status and response
+
+    Scenario search-on-loan
+    shelf  products.page  HTTP 200  status only
+    search  products.page  HTTP 200  status and response
+    json  products.list  HTTP 200  status and response
     """
     check(root, "app", ["verify", "--all"], 0, "$verified\n")?
     check(root, "app", ["routes", "--unchecked", "--json"], 0, r#"{"version":1,"result":[]}"#)?
+}
+
+priv fn displaced_filter(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.NotFound, integration.Failure, std.json.Bad } {
+    // A hand-built URL still works when the browser would drop the stock filter.
+    let file = "examples/lending/src/shelf.blood"
+    integration.replace(root, file, r#"$stock"#, "")?
+    integration.replace(root, file, "</form>", r#"</form>$stock"#)?
+    integration.build(root, "lending.main", "displaced")?
+    check(root, "displaced", ["verify", "shelf", "--json"], 0,
+        r#"{"version":1,"result":[{"name":"shelf","operation":"products.page","status":200,"response_checked":true}]}"#)?
+    let failure = r#"{"version":1,"error":{"code":"unresolved_target","message":"search-on-loan step search (products.page) could not build a target. Run `scenario search-on-loan --step shelf` to check the preceding response.","next_args":["scenario","search-on-loan","--step","shelf","--json"],"scenario":"search-on-loan","name":"search","operation":"products.page"}}"#
+    let output = checked_output(root, "displaced", ["verify", "--scenario", "search-on-loan", "--json"], 1, failure)?
+    check(root, "displaced", ["verify", "--all", "--operation", "products.list", "--json"], 1, failure)?
+
+    let cmd = integration.server.command("$root/displaced", returned_args(output, "next_args")?, root)
+    cmd.env = .Some(environment(root, false))
+    let reply = integration.input(cmd, [])?
+    integration.require(reply.status == (.Code { code: 0 }) && reply.stderr.is_empty(), "Replay displaced filter")?
+    let result = std.json.Value.parse(reply.stdout)?.get("result")?
+    let page = result.get("body")?.as_str() ?? fail integration.Failure { message: "Missing replay HTML" }
+    let tail = page.split("</form>")
+    integration.require(tail.len() == 2 && tail[1].contains("name=\"available\""), "Replay shows the misplaced input")?
 }
 
 priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
@@ -53,4 +85,5 @@ priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
         r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_query","message":"Check the query encoding and parameter names."}}}"#)?
     check_shelf(root, "search", sample, true)?
     check_shelf(root, "search", sample.replace("\"q\"", "\"search\""), false)?
+    displaced_filter(root)?
 }

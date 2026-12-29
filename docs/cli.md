@@ -637,6 +637,8 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 ```
 
+If setup fails, return `plan.unavailable()` before calling `plan.run()`. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
+
 Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
 Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
@@ -853,7 +855,7 @@ A [described JSON body](actions.md#describe-a-json-request-body), [form](#inspec
 | Exit | Meaning | Codes |
 | --- | --- | --- |
 | 0 | The command completed. A request, example or replay can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
-| 1 | Application or fixture configuration failed. | `missing_fixture`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `invalid_query_record`, `binary_response`, `invalid_json` |
+| 1 | Application or fixture configuration failed. | `missing_fixture`, `fixture_unavailable`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `invalid_query_record`, `binary_response`, `invalid_json` |
 | 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | A scenario could not prepare its next target or body. | `unresolved_target`, `unexpected_target`, `unresolved_body` |
