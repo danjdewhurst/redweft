@@ -20,6 +20,11 @@ pub service Products {
     @http.query_struct(filter)
     fn page(filter: ProductFilter) -> http.Response
 
+    /// Read the loan period and kit contents. The filter leads back to the shelf.
+    @http.get(path: "/equipment/{code}")
+    @http.query_struct(filter)
+    fn item(code: str, filter: ProductFilter) -> http.Response
+
     /// Find equipment by name and availability.
     @http.get(path: "/api/products", public: true)
     @http.query_struct(filter)
@@ -38,7 +43,7 @@ pub fn products() -> redweft.Api {
 }
 
 pub fn checks() -> redweft.QueryChecks fails { redweft.Diagnostic } {
-    let rules = products().query_checks(["products.page", "products.list"])?
+    let rules = products().query_checks(["products.page", "products.item", "products.list"])?
     rules.on_invalid(search_error)
 }
 
@@ -51,26 +56,17 @@ pub fn visible() -> redweft.Catalog fails { redweft.Diagnostic } {
     products().catalog(options.grants, options.json_responses)?
 }
 
-priv fn select_products(filter: ProductFilter) -> Vec<Product> {
-    let stock: Vec<Product> = [
-        Product { name: "Desk lamp", available: true },
-        Product { name: "Camp lamp", available: false },
-        Product { name: "Folding chair", available: true },
-        Product { name: "Field camera", available: false },
-        Product { name: "Binoculars", available: true },
-        Product { name: "Pocket radio", available: false },
-    ]
-    let term = std.text.ascii_lower_str((filter.term ?? "").trim())
-    stock.filter { item =>
-        (filter.available is .None || filter.available == .Some(item.available)) &&
-            std.text.ascii_lower_str(item.name).contains(term)
-    }
-}
-
-// This read-only collection is public to all callers. Neither operation writes to a store.
+// This read-only collection is public to all callers.
 pub layer ProductHandlers: Products {
     fn page(filter: ProductFilter) -> http.Response {
-        shelf(filter, select_products(filter)) ?? return http.Response.status(500)
+        shelf(filter, select_items(filter)) ?? return http.Response.status(500)
+    }
+
+    fn item(code: str, filter: ProductFilter) -> http.Response {
+        for entry in equipment() {
+            if entry.code == code { return item_page(entry, filter) }
+        }
+        missing_item(filter)
     }
 
     fn list(filter: ProductFilter) -> Vec<Product> {

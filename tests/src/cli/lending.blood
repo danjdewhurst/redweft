@@ -43,6 +43,11 @@ priv fn check_shelf(root: str, key: str, session: str, stale: bool)
     shelf  products.page  HTTP 200  status only
     search  products.page  HTTP 200  status and response
     json  products.list  HTTP 200  status and response
+
+    Scenario return-to-shelf
+    results  products.page  HTTP 200  status and response
+    item  products.item  HTTP 200  status and response
+    back  products.page  HTTP 200  status and response
     """
     check(root, "app", ["verify", "--all"], 0, "$verified\n")?
     check(root, "app", ["routes", "--unchecked", "--json"], 0, r#"{"version":1,"result":[]}"#)?
@@ -99,8 +104,11 @@ priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     wrong_availability(root)?
 
     integration.replace(root, "examples/lending/src/main.blood", r#"@http.Query(name: "q")"#, r#"@http.Query(name: "search")"#)?
+    integration.replace(root, "examples/lending/src/main.blood", "/equipment/{code}", "/gear/{code}")?
     integration.build(root, "lending.main", "app")?
     integration.build(root, "lending.agent.main", "agent")?
+    check(root, "app", ["request", "GET", "/equipment/camp-lamp", "--json"], 0,
+        r#"{"version":1,"result":{"status":404,"content_type":"text/plain","body":"Not Found\n"}}"#)?
     check(root, "app", ["request", "GET", "/api/products?q=lamp&available=false", "--json"], 0,
         r#"{"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_query","message":"Check the query encoding and parameter names."}}}"#)?
     check_shelf(root, "search", sample, true)?

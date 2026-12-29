@@ -37,3 +37,28 @@ priv fn search_on_loan() -> redweft.Scenario {
         ],
     }
 }
+
+priv fn camp_detail(reply: http.Response) -> bool {
+    let page = shelf_page(reply) ?? return false
+    page.contains("<h1>Camp lamp</h1>") && page.contains(">On loan</span>") && page.contains("<dd>7 days</dd>")
+}
+
+priv fn return_to_shelf() -> redweft.Scenario {
+    redweft.Scenario {
+        name: "return-to-shelf", fixture: run_search,
+        steps: [
+            redweft.ScenarioStep {
+                name: "results", operation: "products.page", target: Products.Http.Url {}.page(borrowed_lamps()),
+                expectations: [redweft.Expectation { name: "one-camp-lamp-card", check: camp_card }],
+            },
+            redweft.ScenarioStep {
+                name: "item", operation: "products.item", target_from: .Some(rendered_item),
+                expectations: [redweft.Expectation { name: "camp-lamp-loan", check: camp_detail }],
+            },
+            redweft.ScenarioStep {
+                name: "back", operation: "products.page", target_from: .Some(rendered_back),
+                expectations: [redweft.Expectation { name: "same-filters", check: filtered_shelf }],
+            },
+        ],
+    }
+}

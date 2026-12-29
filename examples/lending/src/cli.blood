@@ -33,7 +33,7 @@ priv fn app() -> redweft.Cli {
     let lamps = ProductFilter { term: .Some("lamp"), available: .None }
     redweft.Cli {
         api: products(), fixture: .Some(request), response_catalog: .Some(descriptions),
-        scenarios: [search_on_loan()],
+        scenarios: [search_on_loan(), return_to_shelf()],
         examples: [
             redweft.Example {
                 name: "lamps", operation: "products.list", target: url.list(lamps),
@@ -55,13 +55,14 @@ priv fn app() -> redweft.Cli {
     }
 }
 
-test "lending examples check responses for every route" {
+test "lending examples and scenarios check responses for every route" {
     let cli = app()
     assert cli.execute(["examples"]).stdout == "lamps  products.list\non-loan  products.list\nshelf  products.page\nicon  products.icon\n"
     cli.require_checks()?
     let report = cli.verify()?
     assert report.examples.len() == 4
     for example in report.examples { assert example.response_checked }
+    assert cli.execute(["verify", "--scenario", "return-to-shelf"]).exit == 0
 }
 
 test "lending examples reject missing and extra products" {
