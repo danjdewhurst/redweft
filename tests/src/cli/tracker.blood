@@ -1303,6 +1303,13 @@ priv fn tracker(root: str)
     fixture_writes_do_not_persist(root)?
     record_derivation_rejects_unsupported_fields(root)?
     query_key_follows_the_renamed_record_member(root)?
+    let guide = integration.guide.query_tool_source() ??
+        fail integration.Failure { message: "Check the product filter examples in docs/cli.md and docs/actions.md." }
+    let filter_test = "$root/examples/tracker/src/filter_guide_tests.blood"
+    std.sys.write_text(filter_test, guide)?
+    compiler(root, ["test", "--frozen", "-k", "decode the documented product filter through MCP"], 0,
+        ["picked=1 executed=1 passed=1"])?
+    std.sys.Fs.remove(filter_test)?
     inspect(root)?
     inspect_response(root)?
     inspection_reports_the_body_limit(root)?
