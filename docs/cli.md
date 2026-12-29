@@ -886,6 +886,34 @@ The tracker lists `issues.openapi` and `issues.icon`. It leaves out `issues.edit
 
 The command keeps route declaration order. When every operation has a check, it prints no text or an empty JSON array in `result` and exits 0. A stale example or scenario gives a [configuration error](#follow-a-command-error). Plain `routes` still lists the operations so you can correct the declaration.
 
+### Require a check for each route
+
+With alpha.36 or later, use `routes --require-checks` in CI to catch a new route before running fixtures. Try the tracker from the [quick start](../README.md#quick-start).
+
+```sh
+./build/redweft routes --require-checks --json
+```
+
+The tracker has two gaps. The command exits 1 and reports the first one in declaration order. Look for `unchecked_operation` in `error.code` and `issues.openapi` in `error.operation`. Follow `error.next_args` to see both routes.
+
+To allow just those two gaps, give each full operation ID. Run the checks separately.
+
+```sh
+./build/redweft routes --require-checks --exclude issues.openapi --exclude issues.icon
+./build/redweft verify --all
+```
+
+The first command succeeds silently. If you add a third route without a check, the same command fails on its ID. Register an example or add a step to a scenario. If you register a check for an excluded route, remove that exclusion too. An unknown, repeated or already checked ID gives `invalid_exclusion`. For a mounted service, use the ID shown by `routes` on the parent.
+
+A registration can check just the status. This command never calls the fixture or reads the test suite. In a Blood test, use the same two steps as [Postcards](../examples/postcards/src/cli.blood).
+
+```blood
+cli.require_checks()?
+cli.assert_verified()
+```
+
+Use `cli.require_checks(["issues.openapi", "issues.icon"])?` for the tracker. The method can fail with a `redweft.CliError`. The [verification](#keep-a-fixture-check-as-a-test) then runs all registered checks.
+
 ### Check an operation and its scenarios
 
 With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls that operation. Use `verify --operation ID` for examples alone on alpha.12 or later.
@@ -931,6 +959,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | --- | --- |
 | `routes` | Array of operations in declaration order. |
 | [`routes --unchecked`](#find-routes-without-checks) | The same operation objects for routes with no registered example or scenario step. |
+| [`routes --require-checks`](#require-a-check-for-each-route) | An empty array when every operation has a registration or an explicit exclusion. |
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | [`inspect ID --response`](#inspect-a-json-response) | Operation ID in `operation`, declared success `status` and JSON `schema` or null. |
 | `match METHOD /path` | The operation selected by Blood's router. |
@@ -962,6 +991,7 @@ A [described JSON body](actions.md#describe-a-json-request-body), [form](#inspec
 | 0 | The command completed. A request, example or replay can return HTTP 400, 404 or 500. Verification requires every selected example or step to pass. | See `result.status` on requests. |
 | 1 | Application or fixture configuration failed. | `missing_fixture`, `fixture_unavailable`, `invalid_example`, `invalid_scenario`, `invalid_route`, `duplicate_route`, `duplicate_operation`, `invalid_mount`, `unmatched_mount`, `duplicate_mount`, `invalid_json_body`, `invalid_form_body`, `invalid_query_record`, `binary_response`, `invalid_json` |
 | 1 | Response inspection needs a valid catalog and a published action. | `missing_catalog`, `unpublished_action`, `invalid_json_response` or the catalog’s diagnostic code |
+| 1 | A route lacks a registration or an exclusion is invalid. | `unchecked_operation`, `invalid_exclusion` |
 | 1 | No checks matched or a check failed. | `no_examples`, `no_checks`, `unexpected_status`, `unexpected_response` |
 | 1 | A scenario could not prepare its next target or body. | `unresolved_target`, `unexpected_target`, `unresolved_body` |
 | 1 | Standard input failed during a read. | `stdin_read_failed` |
@@ -994,6 +1024,7 @@ Starting with alpha.12, a version 1 error can include an optional `error.next_ar
 | `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
 | `missing_catalog`, `unpublished_action`, `invalid_json_response` during response inspection | `["inspect","ID","--json"]` for the requested operation |
 | `unknown_example` | `["examples","--json"]` |
+| `unchecked_operation`, `invalid_exclusion` | `["routes","--unchecked","--json"]` lists every gap, including any exclusions. |
 | `unknown_scenario`, `unknown_step`, `fixture_unavailable` | `["scenarios","--json"]` |
 | `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
 | `unresolved_target`, `unresolved_body` | Replay the preceding step with `["scenario","NAME","--step","PREVIOUS","--json"]` to inspect its response. |

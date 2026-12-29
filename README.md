@@ -42,7 +42,9 @@ To test an edit, choose the path you want to check.
 - `./build/redweft verify --scenario create-edit` [follows a new issue’s ID](docs/cli.md#use-the-preceding-response) through a JSON edit, the HTML editor and the final list.
 - `./build/redweft verify --scenario edit-form` [submits the rendered form](docs/cli.md#submit-a-rendered-post-form) and [follows the redirect](docs/cli.md#follow-a-303-redirect) to check the board and both saved issues.
 
-Run `./build/redweft verify --all` to [check seven examples and six scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find handlers with no registered check. You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
+Run `./build/redweft verify --all` to [check seven examples and six scenarios](docs/cli.md#run-all-checks). Use [`routes --unchecked`](docs/cli.md#find-routes-without-checks) to find operations with no registered check. To [catch a new route in CI](docs/cli.md#require-a-check-for-each-route), use `routes --require-checks`.
+
+You can also [send your own JSON or form](docs/cli.md#send-json-or-a-form-from-stdin).
 
 After editing the list handler, use `blood run` to build the current source and [check the filter and every scenario that reads the list](docs/cli.md#check-an-operation-and-its-scenarios) in one command.
 
