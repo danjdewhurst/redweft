@@ -2,15 +2,33 @@
 
 Redweft starts with one test. Can a coding agent make a correct, reviewable change to an unfamiliar Blood application? The [quick start](README.md#quick-start) covers the working example.
 
-The [first beta checklist](BETA.md) tracks local development with Blood 0.0.25. It covers [compatibility](docs/versions.md#beta-compatibility), upgrades, recovery and an application built outside this repository.
+The [first beta](BETA.md#public-downloads) shipped for local development with Blood 0.0.25 on Linux x86-64. Keep the [beta compatibility rules](docs/versions.md#beta-compatibility) as we add frontend tools. The existing route, fixture, OpenAPI and MCP tests must still pass.
 
-## 1. Route discovery · implemented
+## A content site in Blood
+
+Start with a print studio’s catalogue. Add a page for a new edition. A developer should be able to find it by URL, preview the result and publish just that edition without exposing a draft. The same steps must work for a coding agent offline after package setup.
+
+These milestones are planned in order. Each needs a working example and a test that fails when the behavior breaks. The [package study](experiments/frontend/README.md) records the Bloodshot design references and the Blood 0.0.25 checks.
+
+1. **Discover pages by filename.** Map nested pages and indexes under a chosen root. Report both sources of a duplicate URL. Rename and remove a page, then check lookup and the exact [static export](docs/static-sites.md) tree. Publish only selected pages and assets. Give the project skill a searchable local catalogue with source locations, tested API examples and recipes. Check JSON errors, stderr and exit codes from a fresh checkout.
+2. **Share components and layouts.** Render the same typed component on two pages. Find components and handlers by name. Edit preview inputs without changing source. In a browser, check keyboard access and scrolling at 320, 768 and 1440 pixels. Deliberately cause overflow, clipping and overlap. Each check must name the element and viewport.
+3. **Group Markdown into collections.** Validate each edition’s metadata. Report the source, field and constraint on failure. Check ordering, links, escaped content and draft exclusion after a change.
+4. **Optimize assets and images.** Generate only requested sizes. Decode the result and verify dimensions, responsive links and fallback images. Compare bytes, build time and peak memory on the same inputs. Reject oversized or malformed images before publication.
+5. **Refresh a local browser.** Make the development server opt-in and loopback-only. Check edits, renames, removals and recovery from a failed build. A broken edit must leave the last good page available. Confirm that inspection opens no listener and exports contain no refresh code.
+6. **Add optional interactivity.** With scripts disabled, read every edition and follow every link. By default the export ships no JavaScript. Enable one interactive component and verify that only pages using it load the script.
+7. **Rehearse deployment and recovery.** On a clean machine, compare standalone CLI installation, update and rollback with the project-local build. Check versions, download integrity, offline reuse and a failed update. Stage and roll back a complete static site. Keep the [public runtime blockers](#before-a-public-runtime-release) in force.
+
+Local search can show a developer where to edit. It must never add a public action, grant a role, run an example or open a database on its own.
+
+## Completed work and local prototypes
+
+### 1. Route discovery · implemented
 
 The [issue tracker](examples/tracker/src/issues.blood) declares `GET /issues` on a Blood 0.0.25 service. The generated `Issues.Http.contract()` supplies method, path, parameters and response metadata. The same derive supplies the app for `http.call`. Redweft adds a stable operation ID, a resolvable layer symbol and optional service information. [Design notes](docs/cli.md#connect-a-service) explain the limits of the generated metadata.
 
 [An executable test](tests/src/cli/tracker.blood) moves the list to `GET /tickets`. The old `GET /issues` returns 405 because the create operation still uses `POST /issues`. A separate test moves the close operation and checks that the old URL returns 404. Blood rejects duplicate declarations during expansion. Redweft also checks assembled contracts for duplicate paths and IDs.
 
-## 2. A change from the terminal · implemented
+### 2. A change from the terminal · implemented
 
 The [local CLI](docs/cli.md) lists operations, inspects `issues.list` and runs requests against an explicit fixture callback. The [tests](examples/tracker/src/issues_tests.blood) cover both states, an omitted filter, invalid values and repeated parameters. A missing provider refuses the request. HTTP errors remain separate from command errors.
 
@@ -18,7 +36,7 @@ Use [`verify closed-only`](docs/cli.md#verify-examples) to check the result afte
 
 The [close-retry scenario](docs/cli.md#verify-a-retry) runs three local requests in one fixture. The first close must change the issue. Repeating it must leave the issue unchanged. A final read checks both rows. A [CLI test](tests/src/cli/tracker.blood) makes a repeated close report a second change. The single example still passes, and the scenario names the failing retry.
 
-## 3. A persistent issue tracker · implemented
+### 3. A persistent issue tracker · implemented
 
 The [tracker](docs/tracker.md) serves HTML and JSON from one service. Both views use the same operations with an in-memory store or an explicit SQLite file. Migration and seeding are separate commands.
 
@@ -26,7 +44,7 @@ The [HTTP tests](tests/src/tracker_main.blood) create temporary databases, submi
 
 Editors can [create issues](docs/tracker.md#use-the-board), [change titles](docs/tracker.md#edit-in-two-tabs) and close issues in a browser with JavaScript disabled, through JSON or through MCP. The [named examples](docs/cli.md#run-a-named-example) encode a create as a form or JSON offline. A lost edit redirect can be retried through MCP. The [competing edit check](docs/cli.md#check-a-competing-title-edit) opens the editor before a second writer saves a change. It submits the old form and checks both the draft and the final rows.
 
-## 4. Measure the development workflow · ten comparisons complete
+### 4. Measure the development workflow · ten comparisons complete
 
 The [bakery experiment](experiments/bakery/README.md) timed two changes to a Saturday checkout. All 16 submissions passed. Neither task showed a consistent speedup. The pickup menu took fewer application lines with Redweft, but all four sessions using the helper hit the same two compiler errors. The lost receipt fix moved one line in either project.
 
@@ -52,7 +70,7 @@ Use the ID from `match` to [check one operation](docs/cli.md#check-one-operation
 
 A direct request can pass while **View JSON** loses the selected filter. The [closed board scenario](docs/cli.md#check-the-boards-json-link) reads the board and follows its link. Checking either operation runs both steps. The [CLI test](tests/src/cli/tracker.blood) removes the filter from the link and checks the extra IDs in the replay.
 
-## 5. Let agents use the application · local prototype implemented
+### 5. Let agents use the application · local prototype implemented
 
 The [action catalog](docs/actions.md) selects operations from the generated service contract and the process role. OpenAPI describes the tracker’s HTTP routes for a client that already has an HTTP connection. The local MCP process exposes the same operations as tools over standard I/O. Neither description includes local developer navigation.
 
