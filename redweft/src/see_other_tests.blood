@@ -1,0 +1,38 @@
+namespace redweft
+
+test "see other preserves the encoded GET target and leaves the full Location available" {
+    let target = "/tasks/7?q=a+b%20c%23%2F&tag=x&tag=y&empty="
+    let location = "$target#task-7?ignored"
+    let reply = http.Response.text(303, "").with_header("X-Test", "before")
+        .with_header("lOcAtIoN", location).with_header("X-Other", "after")
+    let step = ScenarioStep { name: "read", operation: "tasks.read", target_from: .Some(see_other_target) }
+    let .Some(resolve) = step.target_from else { fail std.NotFound {} }
+    let .Some(path) = resolve(reply) else { fail std.NotFound {} }
+    assert path == target
+    assert reply.header("Location") == .Some(location)
+    let api = sample([get("read", "/tasks/{id}")])
+    assert api.lookup(.Get, path)?.id == step.operation
+    expect_lookup_error(api, .Post, path, "wrong_method")
+}
+
+test "see other requires exactly one nonempty Location on a 303" {
+    let reply = http.Response.text(303, "")
+    assert see_other_target(reply) is .None
+    let empty = reply.clone().with_header("Location", "")
+    assert see_other_target(empty.with_added_header("location", "/")) is .None
+    let one = reply.with_header("Location", "/")
+    assert see_other_target(one) == .Some("/")
+    for value in ["/", "/other", ""] {
+        assert see_other_target(one.clone().with_added_header("LOCATION", value)) is .None
+    }
+    for status in [200u16, 201u16, 301u16, 302u16, 307u16, 308u16] {
+        assert see_other_target(http.Response.text(status, "").with_header("Location", "/")) is .None
+    }
+}
+
+test "see other rejects unsupported local and remote destinations" {
+    for value in ["", "  ", "#only", "?q=x", "tasks", "//example.invalid", "https://example.invalid/",
+        "/\\example.invalid", "/a/%2e./b#id", "/bad path", "/bad%xx", "/?q='"] {
+        assert see_other_target(http.Response.text(303, "").with_header("Location", value)) is .None
+    }
+}
