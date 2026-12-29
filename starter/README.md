@@ -2,16 +2,26 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can also request the greeting as JSON or [save the card to disk](#export-a-card). You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.31](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.31). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
+This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.32](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.32). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
 ## Make a copy
 
-From the root of a current Redweft checkout, copy the starter to an unused directory beside the checkout. If you already have a copy, skip these commands and check its version below.
+If a [Redweft release](https://github.com/danjdewhurst/redweft/releases) lists `redweft-starter.tar.gz`, download it and `redweft-starter.tar.gz.sha256` from that release to an empty directory. Verify the download before unpacking it.
+
+```sh
+sha256sum -c redweft-starter.tar.gz.sha256 &&
+  tar -xzf redweft-starter.tar.gz &&
+  cd redweft-starter
+```
+
+If you already have a checkout, copy its starter to an unused directory beside the checkout instead.
 
 ```sh
 cp -R starter ../greet
 cd ../greet
 ```
+
+If you have an existing project, go straight to the version check below.
 
 ## Run the app
 
@@ -22,7 +32,7 @@ blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
 
-The starter in the alpha.31 tag pins alpha.30. For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.31/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
+The starter in the alpha.32 tag pins alpha.31. For a copy that uses alpha.28 or earlier, [upgrade the package](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.32/docs/versions.md#upgrade-a-standalone-application) before using `inspect ID --response`. Upgrading a dependency leaves your routes unchanged. The `/message` route below comes from this starter’s [source](src/main.blood).
 
 Keep the lock file in your project. You can now build and test offline.
 
@@ -59,7 +69,7 @@ the command reports `static_output_exists`, exits 1 and keeps the first card.
 For scripts, put `--json` before the directory. The version 1 response gives
 the index path in `result` or a diagnostic in `error`. Usage errors exit 2.
 
-The [static site builder](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.31/docs/static-sites.md) requires Redweft alpha.31 or later.
+The [static site builder](https://github.com/danjdewhurst/redweft/blob/v0.1.0-alpha.32/docs/static-sites.md) requires Redweft alpha.31 or later.
 For an older starter, copy the current example to a new directory.
 Updating the package alone leaves your application code unchanged.
 
