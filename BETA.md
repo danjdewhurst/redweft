@@ -10,7 +10,7 @@ Every item under **Before tagging** must pass. A missing result, a failing check
 
 - [x] **Report developer time and failure modes.** The [bakery study](experiments/bakery/README.md) at `afb42d6` kept all 16 attempts. Every change passed independent checks. Neither task showed consistent time savings. All four Redweft menu edits hit the same [two compiler errors](experiments/bakery/results.csv). The interface check below must cover both.
 - [x] **Define the supported interfaces.** The [compatibility policy](docs/versions.md#beta-compatibility) covers both packages, CLI version 1 and data upgrades. The [standalone guide check](tests/src/guide.blood) moves a route and checks the old path and exit code. With Blood 0.0.25, the [menu example](docs/cli.md#render-a-dropdown-from-a-form-field) and the snippet from `blood show redweft.FormControl.select` passed in development and release builds.
-- [ ] **Prove the local operating limits.** Document prerequisites, setup, readiness, shutdown and recovery. Verify the actual loopback binding, permitted and refused writes, persistence after restart and stdio permissions. Check that inspection works without a listener or database. Record the limits of each transport.
+- [x] **Prove the local operating limits.** The [local deployment guide](docs/local.md) covers setup, transport, roles, readiness, shutdown and recovery. The tracker passed HTTP and stdio checks on Linux x86-64. Recheck the release binaries before tagging.
 - [ ] **Upgrade a locked application.** Start with an empty cache. Install `redweft` and `redweft.mcp`. Upgrade a standalone alpha.42 project to the candidate without editing application source. Check package identities and rebuild offline. Compare successful and failing CLI requests, HTTP behavior and MCP results. Verify rollback with the old lock and data backup.
 - [ ] **Try an independent application.** Build a new application outside the repository from published instructions, without copying an example. Keep the source and acceptance checks reproducible. Change a route and verify that the old path disappears. Test invalid input, a repeated write and the resulting state. Have a separate reviewer check it. Record any help needed.
 - [ ] **Test the candidate.** Run frozen check, lint, development and release tests, CLI and application integrations, the standalone install and upgrade checks, and the documentation build. Verify both package versions, release notes, starter archive and checksums. Resolve review findings and check CI before tagging.
@@ -23,6 +23,14 @@ Every item under **Before tagging** must pass. A missing result, a failing check
 ## Interface checks
 
 Run `blood run integration.guide.main --dev --frozen` for the route edit. The standalone guide passed against its alpha.41 pin. For the menu checks we used the alpha.42 workspace at `30bbd98` with [the updated help](redweft/src/select_control.blood) and [CLI guide](docs/cli.md). Their Git blob IDs start with `3f9f743e` and `0398c90f`. We compiled the snippets in the bakery package and checked the wire name, required flag and options. Neither public package changed any signature reported by `blood map --sig --all`.
+
+## Local runtime checks
+
+We used the program sources at `a2f4a9a` with Blood 0.0.25 in a Linux network namespace with only loopback. The [tracker tests](tests/src/tracker_main.blood) and [stdio tests](tests/src/agent_store.blood) passed. Run the [integration commands](README.md#tests) from a matching checkout.
+
+- A system call trace of `inspect` and `match` showed no socket or SQLite open. Serving without a migrated store failed before the listener started.
+- For three launches the process owned one listening socket. Its address in the kernel was `127.0.0.1` and its port matched stdout. We also checked a live GET, refused hosts and origins, and shutdown on SIGINT and SIGTERM.
+- Reader writes failed over HTTP and stdio. An editor closed issue 1. After restart the reader saw both closed issues. Repeating the close through MCP reported `changed: false`. An independent SQLite read confirmed the saved states.
 
 ## Standalone results
 

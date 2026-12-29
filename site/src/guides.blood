@@ -14,6 +14,7 @@ priv fn guides() -> Vec<Guide> {
         Guide { file: "examples/lending/README.md", title: "Equipment library" },
         Guide { file: "examples/bakery/README.md", title: "Saturday bakery" },
         Guide { file: "docs/cli.md", title: "Local CLI" },
+        Guide { file: "docs/local.md", title: "Local deployment" },
         Guide { file: "docs/static-sites.md", title: "Static sites" },
         Guide { file: "docs/tracker.md", title: "Issue tracker" },
         Guide { file: "docs/form-example.md", title: "HTML forms" },
