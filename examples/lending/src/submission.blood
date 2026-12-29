@@ -11,12 +11,3 @@ priv fn submitted_search(reply: http.Response, term: str) -> Option<str> {
     if form.input_type != "search" { return .None }
     .Some(form.target(term) ?? return .None)
 }
-
-priv fn rendered_link(reply: http.Response, name: str) -> Option<str> {
-    let page = shelf_page(reply) ?? return .None
-    .Some(redweft.read_local_link(page, name) ?? return .None)
-}
-
-priv fn rendered_list(reply: http.Response) -> Option<str> { rendered_link(reply, "json") }
-priv fn rendered_item(reply: http.Response) -> Option<str> { rendered_link(reply, "details") }
-priv fn rendered_back(reply: http.Response) -> Option<str> { rendered_link(reply, "back") }

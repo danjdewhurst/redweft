@@ -219,7 +219,7 @@ pub fn read_get_form(page: str, input_id: str) -> GetForm fails { Diagnostic } {
     }
 }
 
-priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str) -> Option<RenderedForm> {
+priv fn rendered_html(method: http.Method, response: http.Response) -> Option<str> {
     // http.call retains a HEAD body to calculate its length. A browser cannot use it.
     let status = response.status
     if method == .Head || status < 200 || status == 204 || status == 205 || (status >= 300 && status < 400) { return .None }
@@ -229,8 +229,17 @@ priv fn rendered_post_form(method: http.Method, response: http.Response, input_i
         let charset = std.text.ascii_lower_str(parts[1].trim())
         if charset != "charset=utf-8" && charset != "charset=\"utf-8\"" { return .None }
     }
-    let page = std.text.from_utf8_slice(response.body.as_bytes()) ?? return .None
+    .Some(std.text.from_utf8_slice(response.body.as_bytes()) ?? return .None)
+}
+
+priv fn rendered_post_form(method: http.Method, response: http.Response, input_id: str) -> Option<RenderedForm> {
+    let page = rendered_html(method, response) ?? return .None
     parse_form(page, input_id, "post")
+}
+
+priv fn rendered_link(method: http.Method, response: http.Response, class_name: str) -> Option<str> {
+    let page = rendered_html(method, response) ?? return .None
+    find_local_link(page, class_name)
 }
 
 priv fn find_local_link(page: str, class_name: str) -> Option<str> {
