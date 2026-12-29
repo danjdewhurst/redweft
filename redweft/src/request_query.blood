@@ -19,7 +19,7 @@ priv fn bind_query(endpoint: http.EndpointContract, mut op: Operation, query: Qu
     }
     if param.location != .Query || direct_query(param) || scalar || param.wildcard || param.wire_name != param.name ||
         query.parameter.is_empty() || query.record.is_empty() || param.type_name != query.record ||
-        !op.inputs[index].fields.is_empty() || !valid_record_fields(query.fields) {
+        !op.inputs[index].fields.is_empty() || !valid_record_fields(query.fields, param.location) {
         fail invalid_query_record(op.id, query.parameter)
     }
     op.inputs[index].fields = query.fields.clone()
