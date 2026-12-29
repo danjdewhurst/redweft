@@ -49,7 +49,7 @@ blood run --dev --frozen tracker.main -- verify --all --operation issues.list
 
 This leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal.
+To start your own project, [download or copy the browser starter](starter/README.md) or [build a greeting service step by step](docs/start.md). Both use the published package. The starter serves the same greeting as a card, plain text and [JSON](starter/README.md#inspect-a-json-greeting). The same routes work from the terminal.
 
 ## Issue tracker
 

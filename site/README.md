@@ -52,6 +52,35 @@ BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
 ./build/sitegen "$releases"
 ```
 
+## Package the starter
+
+Run this from the root of the exact commit you plan to tag. Use Git with `git archive --mtime`, GNU tar, `sha256sum` and the [starter prerequisites](../starter/README.md). The archive includes only the tracked starter and the project licence. The dependency stays pinned to the published version in the starter lock file.
+
+```sh
+set -eu
+rev=$(git rev-parse --verify HEAD)
+out=$(mktemp -d)
+git show "$rev:LICENSE" > "$out/LICENSE"
+git archive --format=tar.gz --mtime="$(git show -s --format=%cI "$rev")" \
+  --prefix=redweft-starter/ --add-file="$out/LICENSE" "$rev:starter" \
+  > "$out/redweft-starter.tar.gz"
+(
+  cd "$out"
+  sha256sum redweft-starter.tar.gz > redweft-starter.tar.gz.sha256
+  sha256sum -c redweft-starter.tar.gz.sha256
+  tar -xzf redweft-starter.tar.gz
+  cd redweft-starter
+  blood pkg fetch
+  export BLOOD_OFFLINE=1
+  blood check --frozen
+  blood lint --frozen
+  blood test --frozen
+)
+printf '%s\n' "$out"
+```
+
+Attach `redweft-starter.tar.gz` and `redweft-starter.tar.gz.sha256` from the printed directory to the same release. The site lists uploaded files on the release page. Check both downloads before announcing the release.
+
 ## Publish
 
 The site workflow tests pull requests without deployment credentials. On
