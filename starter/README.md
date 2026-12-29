@@ -2,7 +2,7 @@
 
 Enter a name in the browser. The server draws a card and generates a link to the same greeting as plain text. You can also request the greeting as JSON or [save the card to disk](#export-a-card). You can inspect the routes from the terminal, run the examples and find routes that still need a check.
 
-Once the card works, [filter two issues](inbox.md) in the same package. Add a second executable, catch a broken filter that returns HTTP 200 and move its route without editing the checks.
+Once the card works, [filter two issues](inbox.md) in the same package. Add a second executable, catch a broken filter that returns HTTP 200 and move its route without editing the checks. Then [close an issue twice](retry.md) to check what happens when a caller misses the first reply.
 
 This is a standalone Blood package. Its [manifest](package.blood) and [lock file](package.lock) pin [Redweft alpha.35](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-alpha.35). Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its `std-store`, Git and Clang 16+ on Linux x86-64.
 
