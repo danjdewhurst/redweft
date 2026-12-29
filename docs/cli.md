@@ -152,7 +152,7 @@ The team edit returns `{"note-id":"7","title":"Art & design"}`. The draft previe
 ./build/notes routes --unchecked
 ```
 
-In the alpha.40 development checkout, `examples --handler desk.Writer` lists `team-edit`, `team-preview`, `draft-edit` and `draft-preview` without making a request. The handler check runs all four across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
+With alpha.40 or later, `examples --handler desk.Writer` lists `team-edit`, `team-preview`, `draft-edit` and `draft-preview` without making a request. The handler check runs all four across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
 
 ### Manual bindings
 
@@ -286,7 +286,7 @@ For an operation with several checks, try the tracker after the [quick start](..
 
 With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the five scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
-In the alpha.40 development checkout, look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a GET form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias and use `Api.query_member_name` for a GET form input. These tips appear only in human-readable `locate` output.
+With alpha.40 or later, look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a GET form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias and use `Api.query_member_name` for a GET form input. These tips appear only in human-readable `locate` output.
 
 For a POST form, keep the query in the action URL. Run `./build/redweft locate POST '/board/1/edit?state=open'`. The [editor](../examples/tracker/src/editor.blood) passes the filter to `url.rename(id, state)`. It sends the original and proposed titles in the body.
 
@@ -490,7 +490,7 @@ By itself, `verify` runs all examples in declaration order. It stops at the firs
 
 ### Check an HTML response
 
-A preview served as `text/plain` can contain every expected tag. A browser will show the markup as text. In the alpha.40 development checkout, use `redweft.html_body` before checking what the page says.
+A preview served as `text/plain` can contain every expected tag. A browser will show the markup as text. With alpha.40 or later, use `redweft.html_body` before checking what the page says.
 
 The [Postcards scenario](../examples/postcards/README.md#retry-a-draft) expects HTTP 400 when the recipient is missing. It then checks the HTML for the right validation message.
 
@@ -1234,7 +1234,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 
 All tracker operations use this layer. The result contains all thirteen examples and six scenarios in this checkout.
 
-In the alpha.40 development checkout, preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
+With alpha.40 or later, preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
 
 ```sh
 ./build/redweft examples --handler tracker.Handlers --json
@@ -1387,7 +1387,7 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 
 Suppose a product page and a JSON endpoint accept the same search term and stock filter. Use one `@http.query_struct` parameter on each route. Derive `redweft.QueryRecords` on the service so local tools can see the URL keys. Packages through alpha.31 lack this derive.
 
-If `inspect`, `match` or `locate` shows `keys unavailable` in the alpha.40 development checkout, check the record binding. In this example, `filter` names the Blood parameter. The URL uses `q` and `available`. After you bind the fields and rebuild, `inspect products.list` shows both keys.
+If `inspect`, `match` or `locate` shows `keys unavailable` with alpha.40 or later, check the record binding. In this example, `filter` names the Blood parameter. The URL uses `q` and `available`. After you bind the fields and rebuild, `inspect products.list` shows both keys.
 
 ```blood
 @derive(http.Query)

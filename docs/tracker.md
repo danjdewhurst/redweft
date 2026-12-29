@@ -124,7 +124,7 @@ After the [quick start](../README.md#quick-start), run `./build/redweft verify -
 
 To see the form the second editor opened, run `./build/redweft scenario edit-conflict --step editor --json` with the tracker from alpha.39 or later. The HTML in `result.body` includes the original title in a hidden field. Run `./build/redweft scenario edit-conflict --step stale-form --json` to see the draft after the conflict.
 
-In the alpha.40 development checkout, `kept-draft` requires an [HTML response](cli.md#check-an-html-response). If the check fails at HTTP 409, inspect `result.content_type` and look for the draft in a read-only text area in `result.body`.
+With alpha.40 or later, `kept-draft` requires an [HTML response](cli.md#check-an-html-response). If the check fails at HTTP 409, inspect `result.content_type` and look for the draft in a read-only text area in `result.body`.
 
 Run `./build/redweft verify --scenario create-edit` to [edit a newly created issue](cli.md#use-the-preceding-response). The scenario takes the ID from each receipt, reopens the form and checks the saved title and both original issues.
 

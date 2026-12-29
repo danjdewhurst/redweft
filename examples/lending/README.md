@@ -22,7 +22,7 @@ Try an old bookmark with `./build/lending request GET '/?term=lamp&available=fal
 
 The four examples check the two lamps, the loan filter, the page and the icon. Two scenarios follow the links a reader would use. No listener or model is required.
 
-In the alpha.40 development checkout, `./build/lending verify shelf` also checks that the browser will [treat the page as HTML](../../docs/cli.md#check-an-html-response). If `search-form-result-and-link` fails, run `./build/lending example shelf --json`. Check `result.content_type` before inspecting the form in `result.body`.
+With alpha.40 or later, `./build/lending verify shelf` also checks that the browser will [treat the page as HTML](../../docs/cli.md#check-an-html-response). If `search-form-result-and-link` fails, run `./build/lending example shelf --json`. Check `result.content_type` before inspecting the form in `result.body`.
 
 ## Follow a search offline
 

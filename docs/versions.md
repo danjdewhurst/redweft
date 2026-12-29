@@ -66,9 +66,9 @@ These are the first 0.1.0 alphas with each feature. Check the [published tags](h
 | [Submit a button with no fields using `submit_button`](cli.md#submit-a-button-with-no-fields) and [keep a field on retry](cli.md#keep-a-field-on-retry) | alpha.38 |
 | [Choose a fixture for one request example](cli.md#choose-a-fixture-for-one-example) | alpha.39 |
 | [Build a request from an earlier step with `from_step`](cli.md#use-an-earlier-response) | alpha.39 |
-| [Check the media type and read an HTML response](cli.md#check-an-html-response) with `html_body` | alpha.40 (development) |
-| [List examples and scenarios by handler](cli.md#check-a-handler-across-routes) without running fixtures | alpha.40 (development) |
-| [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 (development) |
+| [Check the media type and read an HTML response](cli.md#check-an-html-response) with `html_body` | alpha.40 |
+| [List examples and scenarios by handler](cli.md#check-a-handler-across-routes) without running fixtures | alpha.40 |
+| [Find how to rename query keys](cli.md#locate-a-layer-in-the-current-checkout) and see when keys are unavailable | alpha.40 |
 
 ## Upgrade a standalone application
 
@@ -112,7 +112,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | `verify` returns `no_examples` and exits 1 | Register an example in `redweft.Cli.examples` or, with alpha.21 or later, [`request_examples`](cli.md#reuse-a-request-in-an-example). With `--operation ID`, the selected operation needs an example of its own. |
 | `verify --scenario NAME` returns `usage` or `unknown_scenario` and exits 2 | For `usage`, check for alpha.17 or later and supply one name. For `unknown_scenario`, run `scenarios` with the same executable. Each application [registers its own scenarios](cli.md#share-a-fixture-across-steps). |
 | `scenarios --operation ID` returns `usage` and exits 2 | Check for alpha.18 or later and supply one operation ID from `routes`. A known ID without a scenario gives an empty list. |
-| `examples --handler SYMBOL` or `scenarios --handler SYMBOL` returns `usage` | Build the alpha.40 development checkout. On older releases, use `routes --json` to find each operation on the handler and [list checks by ID](cli.md#check-one-operation). |
+| `examples --handler SYMBOL` or `scenarios --handler SYMBOL` returns `usage` | Rebuild with alpha.40 or later. On older releases, use `routes --json` to find each operation on the handler and [list checks by ID](cli.md#check-one-operation). |
 | `verify --all` returns `unknown_example` or `usage` and exits 2 | Alpha.18 treats `--all` as an example name. Rebuild with alpha.19 or later. |
 | `verify --all --operation ID` returns `usage` and exits 2 | Use alpha.21 or later to [check examples and scenarios by ID](cli.md#check-an-operation-and-its-scenarios). With alpha.19 or alpha.20, use `verify --all` for every operation. |
 | `verify --all` returns `no_checks` and exits 1 | Register at least one example or scenario. |
@@ -178,4 +178,6 @@ The [starter in alpha.38](../starter/README.md#make-a-copy) and [installation gu
 
 The [starter in alpha.39](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.38. To try the [seven filter checks](cli.md#check-one-operation) or [submit an older form](cli.md#check-a-competing-title-edit), build the tracker from the alpha.39 checkout. Upgrading a dependency alone leaves the application’s checks unchanged.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.39 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The [starter in alpha.40](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.39. To [list checks by handler](cli.md#check-a-handler-across-routes) or use [`html_body`](cli.md#check-an-html-response) in a copy of the starter, upgrade the dependency and rebuild.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through alpha.40 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
