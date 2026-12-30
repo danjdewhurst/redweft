@@ -79,35 +79,51 @@ priv fn string_value(doc: yaml.Doc, node: yaml.NodeId) -> Option<str> {
 /// access and makes no publication decision. Pass a relative source name.
 pub fn frontmatter(source: str, text: str) -> Document fails { Diagnostic } {
     let (start, end, body) = split_header(source, text)?
+    let page = yaml_document(source, text[start..end], true)?
+    check_mapping(page)?
+    page.body = text[body..].clone()
+    page
+}
+
+// Headers and record files use the same input limits, scalar types and key rules.
+priv fn yaml_document(source: str, text: str, header: bool) -> Document fails { Diagnostic } {
     let options = yaml.Options {
         allow_duplicate_keys: false, max_alias_expansions: 0,
         max_depth: 32, max_nodes: 8192, max_input_bytes: HEADER_LIMIT, max_decoded_bytes: HEADER_LIMIT,
     }
-    let doc = try { yaml.parse_with(text[start..end], options)? } catch {
+    let doc = try { yaml.parse_with(text, options)? } catch {
         yaml.Error { line, col, kind, .. } => {
-            let row = line + 1
+            let row = if header { line + 1 } else { line }
             if kind == .DuplicateKey {
                 fail invalid(source, "frontmatter_duplicate", "Remove the duplicate YAML key at $row, column $col.")
             }
-            fail invalid(source, "frontmatter_yaml", "Check the YAML header at line $row, column $col ($kind).")
+            let input = if header { "YAML header" } else { "YAML" }
+            fail invalid(source, "frontmatter_yaml", "Check the $input at line $row, column $col ($kind).")
         },
     }
     let mapping = invalid(source, "frontmatter_mapping", "Use a YAML mapping with text keys.")
     let root = doc.root_id() ?? fail mapping
-    if doc.kind(root) != .Map { fail mapping }
+    if doc.kind(root) != .Map && (header || doc.kind(root) != .Seq) { fail mapping }
     for i in 0..doc.node_count() {
         let id = yaml.NodeId { idx: i.to_u32() }
         if doc.kind(id) == .Alias || doc.tag(id) is .Some(_) || doc.anchor(id) is .Some(_) {
             fail invalid(source, "frontmatter_reference", "Replace YAML aliases, anchors and explicit tags with literal values.")
         }
     }
+    Document { source: source.clone(), body: "", doc, root }
+}
+
+priv fn check_mapping(page: Document) fails { Diagnostic } {
+    let doc = page.doc
+    let root = page.root
+    let mapping = invalid(page.source, "frontmatter_mapping", "Use a YAML mapping with text keys.")
+    if doc.kind(root) != .Map { fail mapping }
     let key = doc.first_child(root)
     while key is .Some(k) {
         if string_value(doc, k) is .None { fail mapping }
         let value = doc.next_child(root, k) ?? fail mapping
         key = doc.next_child(root, value)
     }
-    Document { source: source.clone(), body: text[body..].clone(), doc, root }
 }
 
 priv fn Document.missing(page: Document, field: str) -> Diagnostic {
@@ -157,4 +173,31 @@ pub fn Document.strings(page: Document, field: str) -> Vec<str> fails { Diagnost
         child = page.doc.next_child(id, item)
     }
     values
+}
+
+/// Trim text and reject blank values. A default applies only to an absent field.
+pub fn Document.nonempty_text(page: Document, field: str, fallback: Option<str> = .None)
+    -> str fails { Diagnostic } {
+    let value = page.optional_text(field)? ?? (fallback.clone() ?? fail page.missing(field))
+    let trimmed = value.trim()
+    if trimmed.is_empty() { fail page.expected(field, "nonempty text") }
+    trimmed
+}
+
+/// Read a strict YYYY-MM-DD calendar date, including the leap-year check.
+pub fn Document.date(page: Document, field: str) -> std.time.Date fails { Diagnostic } {
+    let value = page.text(field)?
+    std.time.parse_date(value) ?? fail page.expected(field, "a valid YYYY-MM-DD date")
+}
+
+/// Require a nonnegative sample timestamp between now - max_age and now,
+/// inclusive. Supply the clock and age limit in the same units as the field.
+pub fn Document.fresh(page: Document, field: str, now: u64, max_age: u64) fails { Diagnostic } {
+    let time = page.optional_integer(field)? ?? fail page.missing(field)
+    if time < 0 || time.to_u64() > now || now - time.to_u64() > max_age {
+        fail Diagnostic {
+            code: "collection_freshness", source: page.source.clone(), field: field.clone(),
+            message: "${page.source}  Use a nonnegative '$field' no later than $now and no older than $max_age.",
+        }
+    }
 }

@@ -1,0 +1,155 @@
+namespace redweft.content
+
+priv layer Fixtures(inputs: Vec<Source>): Loader {
+    fn read(name: str) -> Vec<Source> fails { Diagnostic } {
+        if name == "authors" {
+            return [Source { source: "authors.yaml", text: "- id: a\n  name: Ada\n- id: b\n  name: Bea\n  draft: true" }]
+        }
+        if name == "notes" { return inputs.clone() }
+        fail invalid(name, "fixture_missing", "Supply this fixture.")
+    }
+}
+
+priv struct Note { title: str, author: str, topic: str, date: std.time.Date }
+
+priv fn notes() -> Collection<Note> needs { Loader } fails { Diagnostic } {
+    let authors = load("authors") { page => page.nonempty_text("name")? }?
+    load("notes") { page =>
+        let author = page.reference("author", authors)?
+        Note {
+            title: page.nonempty_text("title")?, author: author.data.clone(),
+            topic: page.nonempty_text("topic", .Some("sea"))?, date: page.date("date")?,
+        }
+    }?
+}
+
+priv fn note(source: str, id: str, extra: str = "") -> Source {
+    Source {
+        source: source.clone(),
+        text: "---\nid: $id\ntitle: '  Note  '\nauthor: a\ndate: 2024-02-29\n$extra---\nEssay",
+    }
+}
+
+test "collections validate references and query nested files with defaults, ordering and pagination" {
+    let inputs: Vec<Source> = [
+        note("posts/z.md", "z"), note("posts/a.mdx", "a"),
+        note("posts/inland.md", "inland", "topic: hills\n"), note("posts/proof.md", "proof", "draft: true\n"),
+    ]
+    let set = provide { Fixtures(inputs) } { notes()? }
+    assert set.get_view("proof") is .None
+    assert set.query { _ => true }.len() == 3
+    let rows = set.query { row => row.data.topic == "sea" }
+    assert rows.len() == 2
+    rows.sort_by { left, right => std.text.cmp(left.id, right.id) }
+    let first = paginate(rows, 1, 1)?
+    assert first.len() == 1 && first[0].id == "a" && first[0].source == "posts/a.mdx"
+    assert first[0].body == "Essay" && first[0].data.title == "Note"
+    assert first[0].data.author == "Ada" && first[0].data.date == std.time.parse_date("2024-02-29")?
+    assert paginate(rows, 2, 1)?[0].id == "z" && paginate(rows, 3, 1)?.is_empty()
+    let original = set.get_view("z") ?? { assert false; return }
+    assert original.source == "posts/z.md"
+}
+
+test "collection pages reject zero and cannot overflow on untrusted numbers" {
+    let rows = [1u64, 2u64, 3u64]
+    assert paginate(rows, 2, 2)?.len() == 1
+    assert paginate(rows, 1, std.u64.MAX)?.len() == 3
+    assert paginate(rows, std.u64.MAX, std.u64.MAX)?.is_empty()
+    assert paginate(rows, std.u64.MAX, 2)?.is_empty()
+    for (number, size, field) in [(0u64, 1u64, "page"), (1u64, 0u64, "size")] {
+        let .Err(error) = try paginate(rows, number, size) else { assert false; return }
+        assert error.code == "collection_pagination" && error.field == field
+    }
+}
+
+test "collection schema errors name the source and field, including invalid drafts" {
+    for (before, after, code, field, hint) in [
+        ("2024-02-29", "2023-02-29", "frontmatter_type", "date", "YYYY-MM-DD"),
+        ("2024-02-29", "2024-02-29T00:00:00Z", "frontmatter_type", "date", "YYYY-MM-DD"),
+        ("author: a", "author: missing", "collection_reference", "author", "published"),
+        ("author: a", "author: b", "collection_reference", "author", "published"),
+        ("title:", "absent:", "frontmatter_required", "title", "required"),
+        ("  Note  ", " ", "frontmatter_type", "title", "nonempty"),
+        ("draft: true", "draft: 'false'", "frontmatter_type", "draft", "true or false"),
+        ("draft: true", "topic: null", "frontmatter_type", "topic", "text"),
+        ("draft: true", "topic: ''", "frontmatter_type", "topic", "nonempty"),
+        ("id: ok", "id: ' '", "collection_id", "id", "nonempty"),
+    ] {
+        let input = note("nested/page.mdx", "ok", "draft: true\n")
+        input.text = input.text.replace(before, after)
+        let result = provide { Fixtures([move input]) } { try notes() }
+        let .Err(error) = result else { assert false; return }
+        assert error.code == code && error.source == "nested/page.mdx" && error.field == field
+        assert error.message.contains(hint) && !error.message.contains("Essay")
+    }
+}
+
+test "collection IDs must be unique even across formats and private entries" {
+    for first in [note("a.md", "same"), note("a.md", "same", "draft: true\n")] {
+        let result = provide { Fixtures([first.clone(), note("b.mdx", "same")]) } { try notes() }
+        let .Err(error) = result else { assert false; return }
+        assert error.code == "collection_duplicate" && error.field == "id"
+        assert error.source == "b.mdx" && error.message.contains("a.md")
+    }
+    let input = Source { source: "authors.yml", text: "- id: a\n- id: a" }
+    provide { Fixtures([move input]) } {
+        let .Err(error) = try load("notes") { page => page.text("id")? } else { assert false; return }
+        assert error.source == "authors.yml[1]" && error.message.contains("authors.yml[0]")
+    }
+}
+
+test "structured records share the frontmatter limits and mapping checks" {
+    for (text, code) in [
+        ("[{}]", "frontmatter_required"), ("- false", "frontmatter_mapping"),
+        ("- id: a\n  true: b", "frontmatter_mapping"), ("id: a\nid: b", "frontmatter_duplicate"),
+        ("id: &name a", "frontmatter_reference"), ("{", "frontmatter_yaml"),
+    ] {
+        let input = Source { source: "records.yaml", text: text.clone() }
+        provide { Fixtures([move input]) } {
+            let .Err(error) = try load("notes") { page => page.text("id")? } else { assert false; return }
+            assert error.code == code && error.source.starts_with("records.yaml")
+        }
+    }
+    provide { Fixtures([Source { source: "records.yaml", text: "[]" }]) } {
+        let empty = load("notes") { page => page.text("id")? }?
+        assert empty.query { _ => true }.is_empty()
+    }
+}
+
+test "a loader error is distinct from an empty or unsupported input" {
+    provide { Fixtures([Source { source: "records.txt", text: "id: text" }]) } {
+        let .Err(error) = try load("notes") { page => page.text("id")? } else { assert false; return }
+        assert error.code == "collection_format" && error.source == "records.txt"
+        let .Err(missing) = try load("unavailable") { page => page.text("id")? } else { assert false; return }
+        assert missing.code == "fixture_missing" && missing.source == "unavailable"
+    }
+}
+
+test "sample freshness uses the supplied clock without underflow or stale fallback" {
+    for (time, valid) in [("-1", false), ("89", false), ("90", true), ("100", true), ("101", false)] {
+        let input = Source { source: "gauge.yaml", text: "id: east\nsampled: $time" }
+        provide { Fixtures([move input]) } {
+            let result = try load("notes") { page =>
+                page.fresh("sampled", 100, 10)?
+                page.text("id")?
+            }
+            if result is .Err(error) {
+                assert !valid && error.code == "collection_freshness" && error.field == "sampled"
+            } else { assert valid }
+        }
+    }
+}
+
+test "loading replaces the complete snapshot without changing an earlier result" {
+    let before = provide { Fixtures([note("one.md", "a"), note("two.md", "b")]) } { notes()? }
+    let edit = note("moved.md", "a")
+    edit.text = edit.text.replace("Note", "Updated")
+    let after = provide { Fixtures([move edit]) } { notes()? }
+    let old = before.get_view("a") ?? { assert false; return }
+    let current = after.get_view("a") ?? { assert false; return }
+    assert old.source == "one.md" && old.data.title == "Note"
+    assert current.source == "moved.md" && current.data.title == "Updated"
+    assert before.get_view("b") is .Some(_) && after.get_view("b") is .None
+    let broken = provide { Fixtures([note("moved.md", "a"), note("bad.md", "a")]) } { try notes() }
+    assert broken is .Err(_) && current.data.title == "Updated"
+}
