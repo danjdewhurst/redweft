@@ -22,11 +22,7 @@ priv fn check_rect(img: image.Image, area: Rect) fails { std.Malformed } {
     }
 }
 
-/// Crop and resize before replacing the destination pixels, including alpha.
-/// Check both rectangles before changing the canvas.
-pub fn place_crop(mut canvas: image.Image, dest: Rect, source: image.Image, crop: Rect)
-    fails { std.Malformed, image.Error } {
-    check_rect(canvas, dest)?
+priv fn crop_region(source: image.Image, crop: Rect) -> image.Image fails { std.Malformed } {
     check_rect(source, crop)?
     let width = crop.w.to_u64()*4
     let pixels = std.bytes.Bytes.zeroed(width*crop.h.to_u64())
@@ -34,7 +30,15 @@ pub fn place_crop(mut canvas: image.Image, dest: Rect, source: image.Image, crop
         let start = ((crop.y.to_u64()+i)*source.w.to_u64()+crop.x.to_u64())*4
         let _ = std.slice.copy_from(mut pixels.slice_mut(i*width, (i+1)*width), source.pixels[start..start+width])
     }
-    let cropped = image.Image { w: crop.w, h: crop.h, pixels: pixels.into_vec() }
+    image.Image { w: crop.w, h: crop.h, pixels: pixels.into_vec() }
+}
+
+/// Crop and resize before replacing the destination pixels, including alpha.
+/// Check both rectangles before changing the canvas.
+pub fn place_crop(mut canvas: image.Image, dest: Rect, source: image.Image, crop: Rect)
+    fails { std.Malformed, image.Error } {
+    check_rect(canvas, dest)?
+    let cropped = crop_region(source, crop)?
     let scaled = image.resize(cropped, dest.w, dest.h)?
     let row = dest.w.to_u64()*4
     for i in 0u64..dest.h.to_u64() {

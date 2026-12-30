@@ -1,10 +1,36 @@
-# Social cards and icons
+# Responsive images, social cards and icons
 
-Add `Dep { name: "redweft.images", caps: [] }` to an application in the Blood 0.0.25 workspace. The package works in memory on trusted SVG, RGBA pixels and font data. The application chooses which files to read and publish.
+Add `Dep { name: "redweft.images", caps: [] }` to an application in the Blood 0.0.25 workspace. The package works in memory. The application chooses which files to read and publish.
 
-For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
+## Render a responsive image
+
+Pass local PNG or JPEG bytes to [`responsive`](src/responsive.blood). This fragment uses an opaque image at least 1280 pixels wide. It creates three WebP files and three JPEGs. Add `Dep { name: "html", source: .Blood, caps: [] }` to use the typed markup.
+
+```blood
+let options = redweft.images.ResponsiveOptions {
+    width: 640, widths: [320, 640, 1280],
+    format: .Jpeg, preferred: .Some(.Webp), priority: true,
+}
+let art = redweft.images.responsive(bytes, options) { _ => .None }?
+let picture = art.render("Two sails off Cape Finch")
+for file in move art.files { site.asset(file.path, move file.bytes)? }
+```
+
+Insert `picture` in a typed HTML template. Omit `preferred` for an `img` alone. The default format is lossless WebP. PNG preserves transparency too. JPEG uses quality 82 and rejects an alpha channel. Supply the alternative text each time you call `render`, with an optional title as the second argument. Use empty text only for decoration.
+
+Choose one to eight strictly increasing candidate widths. Include the fallback `width`. Set `crop` to `.Some(Rect { x, y, w, h })` in source pixels to crop before resizing. No width may exceed the crop. The renderer rounds the height to the nearest pixel with a minimum of one. The default `sizes` assumes a full-width column capped at the fallback width. Override it to match the layout. Set `priority` on the main image for eager loading, synchronous decoding and high fetch priority. Other images load lazily and decode asynchronously.
+
+Limit reads to `MAX_SOURCE_BYTES` (8 MiB). The decoder accepts still images up to 4,194,304 pixels, 4096 pixels per side and 256 chunks. Use source pixel coordinates. The decoder does not apply EXIF orientation. An `ImageDiagnostic` gives a stable code and a correction. See the [codec and cache tests](src/responsive_tests.blood).
+
+### Reuse encoded files
+
+The callback receives a root-relative output path. Return `.None` for a miss. On a miss, save `file.cache_record()` under that key in a private cache. Return the record on later calls. Only publish `file.bytes`. A warm call still validates and decodes the source. It skips resizing when all formats for a width are present and skips encoding on each hit. A damaged or swapped record counts as a miss. Use a trusted cache directory.
+
+The key includes the source bytes, crop, width, format and a recipe version. Changing alternative text, title, priority or sizes leaves the files reusable. Adding a new width leaves existing widths reusable. The application controls cache lifetime and should register each public file once.
 
 ## Render artwork
+
+For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
 
 Use this fragment inside a function that propagates `svg.Error`, `image.Error` and `std.Malformed`. To encode the card, also add `Dep { name: "image", source: .Blood, caps: [] }`.
 
