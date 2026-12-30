@@ -1,0 +1,231 @@
+namespace redweft
+
+/// Collect requirements in layout and component order. Use a fresh page per document.
+pub struct PageAssets {
+    priv entries: Vec<str>,
+    priv rules: Map<str, str>,
+}
+
+pub fn PageAssets.new() -> PageAssets {
+    PageAssets { entries: [], rules: Map.new<str, str>() }
+}
+
+/// Repeated components share the first registration of each stylesheet or module.
+pub fn PageAssets.include(mut page: PageAssets, source: str) {
+    if !page.entries.contains(source) { page.entries.push(source.clone()) }
+}
+
+priv fn style_name(name: str) -> bool {
+    !name.is_empty() && std.text.find_byte_from(name, 0, { b => b != '-' && !std.text.is_ascii_alnum(b) }).is_none()
+}
+
+/// Use the returned class only on elements owned by this component or on an
+/// explicit child prop. The declarations must be trusted, ready-to-serve CSS.
+pub fn PageAssets.scoped_class(mut page: PageAssets, component: str, local: str, declarations: str)
+    -> str fails { Diagnostic } {
+    if !style_name(component) || !style_name(local) {
+        fail Diagnostic { code: "style_name", message: "Use letters, numbers or hyphens for component and class names." }
+    }
+    if declarations.trim().is_empty() || declarations.contains("{") || declarations.contains("}") {
+        fail Diagnostic { code: "style_declarations", message: "Pass CSS declarations without selectors or braces for $component.$local." }
+    }
+    let key = "rw-${component}__$local"
+    if page.rules.get_view(key) is .Some(previous) {
+        if previous != declarations {
+            fail Diagnostic { code: "style_conflict", message: "Choose one declaration block for $component.$local." }
+        }
+    } else {
+        page.rules.insert(key.clone(), declarations.clone())
+    }
+    key
+}
+
+/// One build's explicit, trusted sources. A dependency can only refer to a
+/// registered input. Collecting and linking assets never reads the filesystem.
+pub struct AssetBundle {
+    priv mount: str,
+    priv sources: Map<str, Vec<u8>>,
+    priv urls: Map<str, str>,
+    priv output: StaticSite,
+}
+
+/// Use the full public directory, for example /atlas/assets.
+pub fn AssetBundle.new(mount: str) -> AssetBundle fails { Diagnostic } {
+    if mount != "/" && !static_path(mount) {
+        fail Diagnostic { code: "asset_mount", message: "Use a root-relative directory such as /assets." }
+    }
+    AssetBundle {
+        mount: if mount == "/" { "" } else { mount.clone() },
+        sources: Map.new<str, Vec<u8>>(), urls: Map.new<str, str>(), output: StaticSite.new(),
+    }
+}
+
+priv fn asset_source(name: str) -> bool {
+    static_path("/$name") && asset_extension(std.path.extension(name) ?? "")
+}
+
+priv fn invalid_asset_name() -> Diagnostic {
+    Diagnostic { code: "asset_name", message: "Use a relative, URL-safe filename with an alphanumeric extension." }
+}
+
+/// Register bytes under a relative name. Only reachable inputs will be published.
+pub fn AssetBundle.add(mut assets: AssetBundle, name: str, move bytes: Vec<u8>) fails { Diagnostic } {
+    if !asset_source(name) { fail invalid_asset_name() }
+    if assets.sources.contains(name) || assets.urls.contains(name) {
+        fail Diagnostic { code: "asset_duplicate", message: "Register $name only once per build." }
+    }
+    assets.sources.insert(name.clone(), move bytes)
+}
+
+// A failed page can leave resolved dependencies. Stage them separately until
+// every required reference succeeds. A retry may register a missing source.
+priv struct PendingAssets {
+    stack: Vec<str>,
+    urls: Map<str, str>,
+    output: StaticSite,
+}
+
+priv fn PendingAssets.new() -> PendingAssets {
+    PendingAssets { stack: [], urls: Map.new<str, str>(), output: StaticSite.new() }
+}
+
+priv fn AssetBundle.accept(mut assets: AssetBundle, move pending: PendingAssets) fails { Diagnostic } {
+    let PendingAssets { output, urls, .. } = move pending
+    transfer_assets(mut assets.output, move output)?
+    let entries = Map.into_entries(move urls)
+    for (name, url) in move entries {
+        let _ = assets.sources.remove(name)
+        assets.urls.insert(move name, move url)
+    }
+}
+
+priv fn AssetBundle.emit(assets: AssetBundle, mut pending: PendingAssets, name: str, move bytes: Vec<u8>)
+    -> str fails { Diagnostic } {
+    let ext = std.path.extension(name) ?? ""
+    let stem = "${assets.mount}/${name[0..name.len() - ext.len() - 1]}"
+    let url = fingerprinted_path(stem, ext, bytes)?
+    let previous = if assets.output.paths.contains(url) { assets.output.lookup(url) } else { pending.output.lookup(url) }
+    if previous is .Some(existing) {
+        if !std.bytes.eq(existing, bytes) {
+            fail Diagnostic { code: "static_conflict", message: "Different assets produce $url." }
+        }
+    } else {
+        pending.output.asset(url, move bytes)?
+    }
+    url
+}
+
+/// Resolve an image or other asset for use in typed HTML. Module imports and
+/// CSS references are linked before hashing each importer, from leaves to roots.
+pub fn AssetBundle.url(mut assets: AssetBundle, name: str) -> str fails { Diagnostic } {
+    let pending = PendingAssets.new()
+    let url = assets.resolve_asset(name, mut pending)?
+    assets.accept(move pending)?
+    url
+}
+
+priv fn AssetBundle.resolve_asset(assets: AssetBundle, name: str, mut pending: PendingAssets)
+    -> str fails { Diagnostic } {
+    if assets.urls.get_cloned(name) is .Some(url) { return url }
+    if pending.urls.get_cloned(name) is .Some(url) { return url }
+    if pending.stack.contains(name) {
+        let chain = std.text.join(pending.stack, " -> ")
+        fail Diagnostic { code: "asset_cycle", message: "Break the import cycle $chain -> $name." }
+    }
+    if pending.stack.len() >= 64 {
+        fail Diagnostic { code: "asset_depth", message: "Shorten the asset chain leading to $name to 64 files." }
+    }
+    if !asset_source(name) {
+        if pending.stack.is_empty() { fail invalid_asset_name() }
+        let source = pending.stack[pending.stack.len() - 1]
+        fail Diagnostic { code: "asset_reference", message: "Keep relative file references in $source inside the asset tree." }
+    }
+    let parent = if pending.stack.is_empty() { "page" } else { pending.stack[pending.stack.len() - 1].clone() }
+    let source = assets.sources.get_view(name) ?? fail Diagnostic {
+        code: "asset_missing", message: "Register $name referenced by $parent before rendering.",
+    }
+    let bytes = if name.ends_with(".css") || module_name(name) {
+        let text = std.text.from_utf8_slice(source.view_of()) ?? fail Diagnostic {
+            code: "asset_text", message: "Save $name as UTF-8.",
+        }
+        if text.trim().is_empty() { fail Diagnostic { code: "empty_asset", message: "Add content to $name." } }
+        assets.link_text(name, text, mut pending)?
+    } else {
+        std.slice.to_vec(source.view_of())
+    }
+    let url = assets.emit(mut pending, name, move bytes)?
+    pending.urls.insert(name.clone(), url.clone())
+    url
+}
+
+priv fn AssetBundle.link_text(assets: AssetBundle, name: str, text: str, mut pending: PendingAssets)
+    -> Vec<u8> fails { Diagnostic } {
+    let refs = if module_name(name) { module_imports(name, text)? } else { css_urls(name, text)? }
+    if refs.is_empty() { return std.bytes.of_str(text) }
+    let out = std.bytes.Bytes.new()
+    let offset = 0u64
+    let dir = std.path.parent(name) ?? "."
+    pending.stack.push(name.clone())
+    for reference in refs {
+        let dependency = std.path.normalize(std.path.join(dir, reference.path))
+        out.push_str(text[offset..reference.start])
+        let url = assets.resolve_asset(dependency, mut pending)?
+        if reference.binding.is_empty() {
+            out.push_str(url)
+        } else {
+            // Both the binding and the public URL use restricted ASCII alphabets.
+            out.push_str("const ${reference.binding} = '$url';")
+        }
+        offset = reference.end
+    }
+    let _ = pending.stack.pop() ?? ""
+    out.push_str(text[offset..text.len()])
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Place these tags in the document head after collecting all components.
+/// Global styles retain their order. Scoped rules share one final stylesheet.
+pub fn AssetBundle.head(mut assets: AssetBundle, page: PageAssets) -> html.Html fails { Diagnostic } {
+    let pending = PendingAssets.new()
+    let tags = Vec.new<html.Html>()
+    for name in page.entries {
+        if name.ends_with(".css") {
+            let url = assets.resolve_asset(name, mut pending)?
+            tags.push(html"<link rel=\"stylesheet\" href=\"$url\">")
+        } else if module_name(name) {
+            let url = assets.resolve_asset(name, mut pending)?
+            tags.push(html"<script type=\"module\" src=\"$url\"></script>")
+        } else {
+            fail Diagnostic { code: "asset_entry", message: "Include .css, .js or .mjs files in the head. Use url for $name." }
+        }
+    }
+    if page.rules.len() > 0 {
+        let css = std.text.Builder.new()
+        page.rules.for_each(|key: str, declarations: str| {
+            css.push_str(".$key { $declarations }\n")
+        })
+        let bytes = assets.link_text("components.css", css.finish(), mut pending)?
+        let url = assets.emit(mut pending, "components.css", move bytes)?
+        tags.push(html"<link rel=\"stylesheet\" href=\"$url\">")
+    }
+    assets.accept(move pending)?
+    html.Html.concat(tags)
+}
+
+/// Transfer the linked outputs once, after rendering all pages.
+pub fn StaticSite.add_assets(mut site: StaticSite, move assets: AssetBundle) fails { Diagnostic } {
+    let AssetBundle { output, .. } = move assets
+    transfer_assets(mut site, move output)?
+}
+
+priv fn transfer_assets(mut site: StaticSite, move output: StaticSite) fails { Diagnostic } {
+    if site.files.is_empty() { site = move output; return }
+    // The bundle is internally collision-free. Preflight the whole transfer
+    // against the destination so a late conflict cannot leave a partial plan.
+    for file in output.files { let _ = asset_parents(site, file.path)? }
+    let StaticSite { files, .. } = move output
+    for file in move files {
+        let StaticFile { path, bytes } = move file
+        site.asset(path, move bytes)?
+    }
+}

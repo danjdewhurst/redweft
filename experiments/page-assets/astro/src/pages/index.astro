@@ -1,0 +1,14 @@
+---
+import Layout from '../Layout.astro';
+import Note from '../Note.astro';
+import Key from '../Key.astro';
+import leaf from '../../assets/leaf.svg?url';
+import '../../assets/field.css';
+---
+<Layout>
+  <a href="#key">Skip to field key</a>
+  <div data-guide=""><img src={leaf} alt="" width="48" height="48" /><h1>River plants</h1></div>
+  <Note title="Soft rush" pick="no" />
+  <Note title="Yellow iris" pick="yes" />
+  <Key />
+</Layout>

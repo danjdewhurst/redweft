@@ -32,8 +32,7 @@ priv fn static_path(path: str) -> bool {
     true
 }
 
-/// Add a binary file at a root-relative URL. Reject both file and directory collisions.
-pub fn StaticSite.asset(mut site: StaticSite, path: str, move bytes: Vec<u8>) fails { Diagnostic } {
+priv fn asset_parents(site: StaticSite, path: str) -> Vec<str> fails { Diagnostic } {
     if !static_path(path) {
         fail Diagnostic { code: "invalid_static_path", message: "Use a root-relative file path with URL-safe segments." }
     }
@@ -49,6 +48,12 @@ pub fn StaticSite.asset(mut site: StaticSite, path: str, move bytes: Vec<u8>) fa
         parents.push(parent.clone())
         parent = std.path.parent(parent) ?? "/"
     }
+    parents
+}
+
+/// Add a binary file at a root-relative URL. Reject both file and directory collisions.
+pub fn StaticSite.asset(mut site: StaticSite, path: str, move bytes: Vec<u8>) fails { Diagnostic } {
+    let parents = asset_parents(site, path)?
     for dir in parents { site.directories.insert(dir.clone()) }
     site.paths.insert(path.clone(), site.files.len())
     site.files.push(StaticFile { path: path.clone(), bytes })
@@ -126,18 +131,24 @@ priv fn write_tree(site: StaticSite, root: str, staged: bool) needs { std.sys.Fs
 /// SHA-256 identify the content for cache invalidation, not integrity checks.
 pub fn StaticSite.fingerprinted_asset(mut site: StaticSite, stem: str, extension: str, move bytes: Vec<u8>)
     -> str fails { Diagnostic } {
+    let path = fingerprinted_path(stem, extension, bytes)?
+    site.asset(path, move bytes)?
+    path
+}
+
+priv fn asset_extension(extension: str) -> bool {
+    !extension.is_empty() && std.text.find_byte_from(extension, 0, { b => !std.text.is_ascii_alnum(b) }).is_none()
+}
+
+priv fn fingerprinted_path(stem: str, extension: str, bytes: [u8]) -> str fails { Diagnostic } {
     if !static_path(stem) || extension.is_empty() {
         fail Diagnostic { code: "invalid_static_path", message: "Use a root-relative stem and a nonempty extension." }
     }
-    for i in 0..extension.len() {
-        if !std.text.is_ascii_alnum(extension.byte(i)) {
-            fail Diagnostic { code: "invalid_static_path", message: "Use an alphanumeric extension without a dot." }
-        }
+    if !asset_extension(extension) {
+        fail Diagnostic { code: "invalid_static_path", message: "Use an alphanumeric extension without a dot." }
     }
     let digest = std.enc.hex_str(std.crypto.sha256(bytes))
-    let path = "$stem.${digest[0..16]}.$extension"
-    site.asset(path, move bytes)?
-    path
+    "$stem.${digest[0..16]}.$extension"
 }
 
 /// Read explicit UTF-8 sources in order. Keep a single file byte-for-byte.

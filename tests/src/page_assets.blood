@@ -1,0 +1,95 @@
+namespace integration.page_assets
+
+priv fn layout_assets() -> redweft.PageAssets {
+    let page = redweft.PageAssets.new()
+    page.include("base.css")
+    page.include("theme.css")
+    page
+}
+
+priv fn layout(head: html.Html, body: html.Html) -> http.Response {
+    let document = html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Field guide</title>$head
+      </head>
+      <body><main>
+        <header><strong>Alder &amp; Reed</strong><a href="/atlas/archive/">Archive</a></header>
+        <div class="line">$body</div>
+      </main></body>
+    </html>
+    """
+    http.Response.html(200, move document)
+}
+
+priv fn label(stamp: str) -> html.Html {
+    html"<small class=\"$stamp\"><span class=\"title\">Waterside</span></small>"
+}
+
+priv fn note(mut page: redweft.PageAssets, plant: str, pick: str) -> html.Html fails { redweft.Diagnostic } {
+    page.include("note.js")
+    let title = page.scoped_class("note", "title", "color: #165c53;")?
+    let stamp = page.scoped_class("note", "stamp", "border-left: 3px solid #165c53; padding-left: .5rem;")?
+    html"""
+    <article data-pick="$pick">
+      <h2 class="$title">$plant</h2>
+      ${label(stamp)}
+    </article>
+    """
+}
+
+priv fn key(mut page: redweft.PageAssets) -> html.Html fails { redweft.Diagnostic } {
+    page.include("key.js")
+    let title = page.scoped_class("key", "title", "color: #684579;")?
+    html"""
+    <aside id="key">
+      <h2 class="$title">Reading the bank</h2>
+      <p>Look for new shoots close to the water.</p>
+    </aside>
+    """
+}
+
+priv fn guide(mut assets: redweft.AssetBundle) -> http.Response fails { redweft.Diagnostic } {
+    let page = layout_assets()
+    page.include("field.css")
+    let leaf = assets.url("leaf.svg")?
+    let first = note(mut page, "Soft rush", "no")?
+    let second = note(mut page, "Yellow iris", "yes")?
+    let legend = key(mut page)?
+    let body = html"""
+    <a href="#key">Skip to field key</a>
+    <div data-guide=""><img src="$leaf" alt="" width="48" height="48"><h1>River plants</h1></div>
+    $first$second$legend
+    """
+    layout(assets.head(page)?, body)
+}
+
+priv fn build() needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let assets = redweft.AssetBundle.new("/atlas/assets")?
+    for name in ["base.css", "theme.css", "field.css", "leaf.svg", "water.svg",
+        "note.js", "key.js", "lib/shared.js", "lib/edition.js"] {
+        assets.add(name, std.sys.Fs.read("assets/$name")?)?
+    }
+    let site = redweft.StaticSite.new()
+    site.page("/atlas/", guide(mut assets)?)?
+    let archive = html"""
+    <h1 class="title">Archive</h1>
+    <p>Field guides from our riverside surveys.</p>
+    <a href="/atlas/">River plants</a>
+    """
+    site.page("/atlas/archive/", layout(assets.head(layout_assets())?, archive))?
+    site.add_assets(move assets)?
+    site.write("native")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { build()?; 0 } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("asset_io  Check access to $path."); 1 },
+        }
+    }
+}
