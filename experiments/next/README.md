@@ -53,7 +53,7 @@ All results below use the same [Redweft base revision](https://github.com/danjde
 | `node compare.mjs dev` | `next dev` with the tracker Route Handlers added | Development binaries with `serve_local` for the catalogue and tracker. No file watcher. |
 | `node compare.mjs production` | `next build` then `next start` with the same handlers | Release binaries with `serve_local`. This exercises a local preview only. |
 
-**Unsupported modes.** Neither static output can accept a persistent edit or retry without a server. The export report says so. This runner has no Edge target, public deployment, or native Fast Refresh. Cache Components enabled is untested.
+**Unsupported modes.** Neither static output can accept a persistent edit or retry without a server. The export report says so. This runner has no Edge target, public deployment, or native Fast Refresh. The separate [regeneration comparison](../../docs/revalidation.md#nextjs-comparison) tests both cache configurations.
 
 ## Native behaviour
 
@@ -69,6 +69,10 @@ Verified applies only to the stated check. Partial means that the results differ
 | Cache-Control on successful page requests | Export and dev | Verified | [Response results](#response-results). The static host supplies no cache policy. Both development servers use `no-store`. |
 | Cache-Control on successful page requests | Production | Partial | [Response results](#response-results). A local listener and a self-hosted static render use different cache policies. See [#276](https://github.com/danjdewhurst/redweft/issues/276). |
 | Typed JSON title edit, rejection, restart, retry and conflict | Dev and production | Verified | [Edit results](#edit-results). The [Next handler](tracker/issues/%5Bid%5D/title/route.ts) implements the tested subset of the [tracker operation](../../examples/tracker/src/edit.blood). Both use explicit SQLite stores. |
+
+### Shared page regeneration
+
+[Two workers](../../docs/revalidation.md#observed-results) tested both the default production cache and Cache Components with the same pins. This row is partial. Both systems recovered after a restart, bypassed drafts and retried failed renders. The Blood file store allowed a single refresh and rejected late commits after path or tag invalidation. The two stock Next.js workers both rendered and retained a late result across restart. Reproduce the [native tests](../../docs/revalidation.md#check-independent-workers) and [Next.js requests](regeneration/compare.mjs) separately. These tests cover one host.
 
 ## Developer experience
 
@@ -138,7 +142,7 @@ node compare.mjs production --inject=duplicate-write
 
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
-- Rendering and data include [partial prerendering](https://github.com/danjdewhurst/redweft/issues/279), [Cache Components](https://github.com/danjdewhurst/redweft/issues/280), [shared regeneration](https://github.com/danjdewhurst/redweft/issues/260), [streaming](https://github.com/danjdewhurst/redweft/issues/261) and [nested recovery](https://github.com/danjdewhurst/redweft/issues/306).
+- Rendering and data include [partial prerendering](https://github.com/danjdewhurst/redweft/issues/279), [Cache Components](https://github.com/danjdewhurst/redweft/issues/280), [streaming](https://github.com/danjdewhurst/redweft/issues/261) and [nested recovery](https://github.com/danjdewhurst/redweft/issues/306).
 - Navigation includes [segment reuse](https://github.com/danjdewhurst/redweft/issues/281), [prefetch policies](https://github.com/danjdewhurst/redweft/issues/282), [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
 - Routing includes [other Route Handler cases](https://github.com/danjdewhurst/redweft/issues/304), precedence, [Proxy](https://github.com/danjdewhurst/redweft/issues/283), [redirects and rewrites](https://github.com/danjdewhurst/redweft/issues/284), [locales](https://github.com/danjdewhurst/redweft/issues/285), [metadata inheritance](https://github.com/danjdewhurst/redweft/issues/286) and [draft access](https://github.com/danjdewhurst/redweft/issues/287).
 - Publishing includes [CSS and asset splitting](https://github.com/danjdewhurst/redweft/issues/270), [responsive images](https://github.com/danjdewhurst/redweft/issues/271), [image optimisation](https://github.com/danjdewhurst/redweft/issues/288), [fonts](https://github.com/danjdewhurst/redweft/issues/289) and [script lifecycle](https://github.com/danjdewhurst/redweft/issues/290).
