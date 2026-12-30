@@ -182,6 +182,10 @@ make -j4 test
 
 This runs `blood check`, `blood lint` and `blood test` alongside the example CLI, HTTP and MCP tests. Each suite runs with `BLOOD_OFFLINE=1`. Use `-j2` to limit concurrency or omit `-j4` to run one job at a time. Make schedules the commands in the [Makefile](../Makefile). Blood decides what needs rebuilding. Only one compiler can update the checkout at a time. The isolated projects can run together.
 
+For repeated local runs, use `make -j4 test-incremental`. The first run executes `test`. On an exact match, it reruns `blood check`, `blood lint` and `blood test` and reports reuse of the previous integration results. The [selector](../tests/incremental.sh) hashes source and fixture contents, including untracked files, the guides, manifests, build rules, Blood and SQLite executables and Blood settings. A change during a run prevents it from recording success. This shortcut also needs Bash, GNU tar, grep and Coreutils.
+
+Use `make -j4 test` to force all integration checks, including after a system library or host configuration change. Delete `build/integration.sha256` to reset reuse. Run `bash tests/incremental_test.sh` to check invalidation and failure handling.
+
 For a shorter check, choose the part you changed.
 
 | Command | What it checks |
@@ -193,7 +197,9 @@ For a shorter check, choose the part you changed.
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-[Compare test times](../experiments/test-time/README.md) for a fresh checkout, a warm build and the five required GitHub checks.
+GitHub runs the guide, starter and Press recovery on separate runners. The required `Blood / standalone` check waits for all seven [test jobs](../.github/workflows/test.yml) and fails if any job fails or is cancelled. Every new commit runs all suites. When rerunning the same workflow on the same commit, each job checks the previous attempt. Only suites that passed can reuse a result. Enable debug logging on the rerun to force fresh tests.
+
+[Compare earlier test times](../experiments/test-time/README.md) for a fresh checkout, a warm build and the previous five-job workflow.
 
 ### Check a clean installation and rollback
 

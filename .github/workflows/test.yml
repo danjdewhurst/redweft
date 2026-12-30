@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   blood:
@@ -25,9 +26,15 @@ jobs:
           - suite: example CLIs
             target: examples
             jobs: 2
-          - suite: standalone
-            target: standalone
-            jobs: 2
+          - suite: guide
+            target: guide
+            jobs: 1
+          - suite: starter
+            target: starter
+            jobs: 1
+          - suite: Press recovery
+            target: press-recovery
+            jobs: 1
           - suite: upgrade
             target: upgrade
             jobs: 1
@@ -51,16 +58,58 @@ jobs:
           git diff --exit-code -- package.lock
           BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
       - name: Fetch the beta.2 tracker and print catalogue
-        if: matrix.target == 'upgrade'
+        if: matrix.target == 'upgrade' || matrix.target == 'press-recovery'
         run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
-      - name: Rehearse the offline CLI update and static site rollback
-        if: matrix.target == 'upgrade'
+      - name: Test local result invalidation
+        if: matrix.target == 'ci-workspace'
+        run: bash tests/incremental_test.sh
+      - name: Identify test inputs
+        id: inputs
+        run: |
+          # The same run ID pins the event and workflow. Recheck the runner,
+          # checked-out commit and release tags before reusing a passing job.
+          set -eo pipefail
+          key=$({
+            git rev-parse HEAD
+            echo "${ImageVersion:?}"
+            git ls-remote --tags origin
+          } | sha256sum)
+          echo "key=${key%% *}" >> "$GITHUB_OUTPUT"
+      - name: Check the previous attempt
+        if: github.run_attempt != '1' && runner.debug != '1'
+        id: previous
         env:
-          # The optional script must survive local tar defaults.
-          TAR_OPTIONS: --exclude=compare-inks.js
-        run: make press-recovery
+          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ matrix.suite }}
+          KEY: ${{ steps.inputs.outputs.key }}
+        run: |
+          attempt=$((GITHUB_RUN_ATTEMPT - 1))
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs"
+          if gh api "$endpoint" | jq -e '
+            any(.jobs[]; .name == ("Blood / " + env.SUITE) and .conclusion == "success"
+              and any(.steps[]; .name == ("Verified " + env.KEY) and .conclusion == "success"))
+          ' >/dev/null; then
+            echo "Reusing $SUITE from successful attempt $attempt" >> "$GITHUB_STEP_SUMMARY"
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Test ${{ matrix.suite }}
+        if: steps.previous.outputs.passed != 'true'
         env:
           TARGET: ${{ matrix.target }}
           JOBS: ${{ matrix.jobs }}
-        run: make -j"$JOBS" "$TARGET"
+        run: |
+          # The optional script must survive local tar defaults.
+          if [ "$TARGET" = press-recovery ]; then export TAR_OPTIONS=--exclude=compare-inks.js; fi
+          make -j"$JOBS" "$TARGET"
+      - name: Verified ${{ steps.inputs.outputs.key }}
+        run: echo "Verified $GITHUB_SHA"
+
+  # Keep the existing required status and cover every new matrix entry.
+  standalone:
+    name: Blood / standalone
+    needs: blood
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every suite to pass
+        run: test "${{ needs.blood.result }}" = success

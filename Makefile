@@ -73,3 +73,7 @@ cli-driver:
 $(CLI): cli-driver
 	./build/cli-tests $(@:cli-%=%)
 	@echo "Passed $@"
+
+.PHONY: test-incremental
+test-incremental:
+	+bash tests/incremental.sh $(MAKE)
