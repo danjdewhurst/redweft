@@ -53,7 +53,7 @@ The checks include [following **View JSON** from the closed board](cli.md#check-
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both use [beta.2](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2) in this checkout. To [practise upgrading](versions.md#upgrade-a-standalone-application), use the [starter in the beta.2 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/starter). It pins beta.1.
+To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both use [beta.3](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3) in this checkout. To [practise upgrading](versions.md#upgrade-a-standalone-application), copy the [starter from the beta.3 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3/starter). It pins beta.2.
 
 Use this checkout to [build a standalone copy of Tidemark Press](../examples/press/README.md#install-a-standalone-copy). The earlier beta.2 example provides the original catalogue for the rollback test.
 

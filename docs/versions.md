@@ -128,7 +128,7 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 
 ## Upgrade a standalone application
 
-**From beta.2 to beta.3.** Keep your routes, package grants and tracker database. Use the [upgrade test](workspace.md#check-a-clean-installation-and-rollback) to check a saved request and roll back. If you copied the Press example, [convert the publication list](../examples/press/README.md#move-a-beta2-catalogue) before building the new catalogue. The format belongs to that example.
+**From beta.2 to beta.3.** Use [`v0.1.0-beta.3`](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3) for every Redweft package in your app. Keep your routes, package grants and tracker database. Use the [upgrade test](workspace.md#check-a-clean-installation-and-rollback) to check a saved request and roll back. If you copied the Press example, [convert the publication list](../examples/press/README.md#move-a-beta2-catalogue) before building the new catalogue. The format belongs to that example.
 
 **From beta.1 to beta.2.** Use [`v0.1.0-beta.2`](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.2) for each Redweft package you use. Keep your existing routes, grants and tracker database. [Replay the upgrade and offline rollback](../BETA.md#replay-the-beta2-upgrade) with the unchanged beta.1 tracker. Add the [content reader](static-sites.md#check-page-metadata) only if you need YAML. Browser navigation requires a separate [opt-in](static-sites.md#enable-client-side-navigation).
 
@@ -251,6 +251,6 @@ The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrad
 
 The **beta.2 source tree** keeps the starter and greeting guides on beta.1 for upgrade practice. The [starter attached to beta.2](../BETA.md#beta2-release-checks) pins beta.2. Use the workspace to run the [print catalogue](../examples/press/README.md). Upgrade a standalone project to beta.2 or later before using page discovery.
 
-The **beta.3 source tree** keeps the starter and greeting guides on beta.2. Use the beta.3 workspace to [build a standalone print catalogue](../examples/press/README.md#install-a-standalone-copy). Check the full source commit in `VERSION` before switching builds.
+The **beta.3 source tree** keeps the [starter](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3/starter) and greeting guides on beta.2 for upgrade practice. The [starter in this checkout](../starter/README.md) pins beta.3. Use the beta.3 workspace to [build a standalone print catalogue](../examples/press/README.md#install-a-standalone-copy). Check the full source commit in `VERSION` before switching builds.
 
 **Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.3 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
