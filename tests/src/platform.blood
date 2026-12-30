@@ -1,0 +1,149 @@
+namespace integration.platform
+
+// Two editions of a local railway timetable. Each edition moves both a
+// public stop guide and a live service. A cookie selects a synthetic ticket.
+priv fn guide(east: bool) -> str { if east { "/stops/beck/" } else { "/stops/vale/" } }
+priv fn service(east: bool) -> str { if east { "/trains/" } else { "/services/" } }
+
+priv fn handlers(mixed: bool, east: bool) -> http.ApiContract {
+    let contract = http.ApiContract { name: "Platform" }
+    if mixed {
+        contract.endpoints = [
+            http.EndpointContract { method: .Get, operation: "train", path: "${service(east)}{number}/" },
+            http.EndpointContract { method: .Get, operation: "today", path: "/today/" },
+            http.EndpointContract { method: .Get, operation: "board", path: "/board/" },
+            http.EndpointContract { method: .Get, operation: "departures", path: "/api/times" },
+            http.EndpointContract { method: .Post, operation: "ticket", path: "/api/times", max_body: .Some(0) },
+            http.EndpointContract { method: .Get, operation: "problem", path: "/problem/" },
+        ]
+    }
+    contract
+}
+
+priv fn layout(title: str, body: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en"><head><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <link rel="stylesheet" href="/line.css"><title>$title · Bramble Line</title>
+    </head><body><main><header><a href="/">Bramble Line</a><span>Local services</span></header>
+      <h1>$title</h1>$body
+    </main></body></html>
+    """)
+}
+
+priv fn build(mixed: bool, east: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    let stop = if east { "Beck Mill" } else { "The Vale" }
+    let route = guide(east)
+    let live = if mixed { html"<a href=\"/today/\">View train 08 <span aria-hidden=\"true\">→</span></a>" }
+        else { html"<span>Printed timetable</span>" }
+    site.page("/", layout("Departures", html"""
+        <section>
+          <p class="time">10:20</p>
+          <div><p class="destination">$stop</p><p>Local · Platform 2</p></div>
+        </section>
+        <nav><a href="$route">Station guide</a>$live</nav>
+    """))?
+    site.page(route, layout(stop, html"<p>Step-free access from the market square.</p>"))?
+    site.asset("/line.css", std.sys.Fs.read("public/line.css")?)?
+    let release = redweft.Deployment.new(move site, handlers(mixed, east))?
+    release.write("release")?
+    std.sys.Stdio.write_out(release.manifest())?
+}
+
+priv layer Signals: redweft.AppBoundary needs { std.sys.Clock } {
+    fn render(meta: http.RequestMeta) -> redweft.AppChunk {
+        if std.sys.Clock.now() < meta.start_ns + 450_000_000 { return .Pending }
+        .Ready(html"<p>Platform 2 confirmed</p>")
+    }
+}
+
+@derive(std.Json)
+priv struct Times { departure: str }
+
+priv fn respond(req: http.Request, id: str, east: bool) -> http.Response {
+    match id {
+        "platform.train" => {
+            if req.param(0) != .Some("8") { return http.Response.status(404) }
+            let ticket = http.cookie_str_opt(req.wire(), req.rx.view_of(), "seat")
+            let seat = if ticket == .Some("elm") { "Window 16" } else { "Open seating" }
+            layout("Train 08", html"<p class=\"destination\">$seat</p><p>10:20 · Platform 2</p>")
+        }
+        "platform.today" => http.Response.status(307).with_header("Location", "${service(east)}8/"),
+        "platform.departures" => http.Response.json(200, Times { departure: "10:20" }).with_header("X-Line", "Bramble"),
+        "platform.ticket" => http.Response.status(201).with_header("Set-Cookie", "seat=elm; Path=/; HttpOnly; SameSite=Lax"),
+        "platform.problem" => http.Response.text(503, "Signal offline").with_header("Retry-After", "30"),
+        _ => http.Response.status(500),
+    }
+}
+
+priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.Exchange needs { redweft.AppBoundary } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { plan.routes(mut builder)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.header("Host") != .Some(authority.clone()) { return .Reply(http.Response.status(403)) }
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let row = plan.route(meta.route_id) ?? return .Reply(http.Response.status(500))
+        if row.file is .Some(file) {
+            let bytes = plan.bytes(meta.route_id) ?? return .Reply(http.Response.status(500))
+            let kind = if file.ends_with(".css") { "text/css" } else { "text/html; charset=utf-8" }
+            return .Reply(http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind)
+                .with_header("Cache-Control", "public, max-age=60"))
+        }
+        if row.id == "platform.board" {
+            let start = html.Html.raw_trusted("<!doctype html><html lang=\"en\"><title>Live board</title><link rel=\"stylesheet\" href=\"/line.css\"><main><h1>Live board</h1>")
+            let board = redweft.AppStream.new(move start, html"<p>Checking platform…</p>", html.Html.raw_trusted("</main></html>"))
+            return streams.start(meta, move board)
+        }
+        .Reply(respond(req, row.id, east).with_header("Cache-Control", "private, no-store"))
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        streams.pull(meta, flight, mut out)
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        streams.on_close(meta)
+    }
+}
+
+priv fn serve(mixed: bool, east: bool) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Stdio
+} fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict } {
+    let plan = redweft.Deployment.open(".", handlers(mixed, east))?
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig { tick_ms: .Some(10) })?
+    defer http.ServerHandle.release(move handle)
+    let authority = "127.0.0.1:${server.port()}"
+    provide { Platform(authority, plan, east), Signals, http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        try { std.sys.Stdio.write_out("http://$authority/\n")? } catch {
+            error => { http.BoundServer.close(move server); fail error },
+        }
+        http.BoundServer.run_on_signals(move server, signals)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 3 || (args[0] != "build" && args[0] != "serve") ||
+            (args[1] != "static" && args[1] != "mixed") || (args[2] != "east" && args[2] != "west") {
+            std.sys.Stdio.eprintln("usage  Choose build or serve, static or mixed, then east or west.")
+            return 2
+        }
+        try {
+            if args[0] == "build" { build(args[1] == "mixed", args[2] == "east")? }
+            else { serve(args[1] == "mixed", args[2] == "east")? }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("platform_io  Check the release directory and local listener."); 1 },
+            _ => { std.sys.Stdio.eprintln("platform_routes  Check the release route declarations."); 1 },
+        }
+    }
+}
