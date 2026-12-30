@@ -89,6 +89,7 @@ In the [issue tracker](docs/tracker.md#use-the-board), choose **Closed** and fol
 ## Build your own
 
 - [Build a greeting service](docs/start.md) or [start with HTML and JSON](starter/README.md).
+- [Install the Redweft skill](docs/workspace.md#install-the-redweft-skill) to trace routes and check page moves in your own app.
 - [Export a static site](docs/static-sites.md) from pages and assets you select.
 - [Expose selected operations](docs/actions.md) through OpenAPI and the Model Context Protocol (MCP).
 - [Explore the examples and tests](docs/workspace.md) or check the [roadmap](ROADMAP.md).
