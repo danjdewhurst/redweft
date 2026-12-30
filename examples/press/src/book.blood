@@ -180,9 +180,12 @@ priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Pr
     site.page(book.home, home(book, section(list.home)?))?
     site.page(book.catalogue, cover(book, section(list.catalogue)?))?
     site.page(book.studio, studio(book, section(list.studio)?))?
-    for print in book.prints {
+    for i in 0..book.prints.len() {
+        let print = book.prints[i]
         asset(mut site, "${print.id}.svg")?
         site.page(print.path, detail(book, print, markdown(print.body)))?
+        // Cross-links need the metadata only. Release the essay as the site buffers its HTML.
+        book.prints[i].body = ""
     }
     site.write(dest)?
 }

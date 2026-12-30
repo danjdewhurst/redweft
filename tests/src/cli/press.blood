@@ -91,7 +91,12 @@ priv fn press_collection(root: str)
     let link = "href=\"/editions/night-ferry/\""
     integration.require(feature.contains(link) && !feature.contains("low-water"), "Check the first published print")?
     integration.require(cover.split_once(link)?.after.contains("href=\"/editions/low-water/\""), "Check edition order")?
-    integration.require(first.contains("&lt;boat&gt; The last boat") && !first.contains("draft:"), "Render only the escaped body")?
+    let ferry = "&lt;boat&gt; The last boat"
+    let curlew = "A curlew probes"
+    integration.require(first.contains(ferry) && !first.contains(curlew) && !first.contains("draft:") &&
+        first.contains("href=\"/editions/low-water/\""), "Check the escaped ferry essay and its link to Low Water")?
+    integration.require(second.contains(curlew) && !second.contains(ferry) && second.contains(link),
+        "Check the curlew essay and its link back to Night Ferry")?
     for text in [feature, cover, first, second] {
         integration.require(text.contains("Moon &amp; &lt;Sky&gt;") && !text.contains("winter"), "Check the edited title and draft links")?
     }
