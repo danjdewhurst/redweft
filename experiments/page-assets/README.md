@@ -82,7 +82,7 @@ On all four targets the later `.line` rule won over an equally specific rule in 
 
 Compare edits within one run. Each target reuses its project directory for all three edits. Running `node experiments/page-assets/check.mjs next` again creates a different directory. On this pin, moving the unchanged project changed CSS Modules class names and both guide chunk URLs. Clean builds in the same directory reproduced the guide CSS and JavaScript bytes.
 
-All 11 focused [Blood tests](../../redweft/src/page_assets_tests.blood) passed in development and guarded release builds. They also cover removal of the last consumer, cycles, invalid paths, duplicate declarations, failed builds, retry and output collisions. Changing an import to an unregistered path in the example produces `asset_missing` with the importer and dependency. The command exits 1, writes only to stderr and creates no output tree.
+All 12 focused [Blood tests](../../redweft/src/page_assets_tests.blood) passed in development and guarded release builds. They also cover removal of the last consumer, cycles, invalid paths, duplicate declarations, failed builds, retry and output collisions. Changing an import to an unregistered path in the example produces `asset_missing` with the importer and dependency. The command exits 1, writes only to stderr and creates no output tree.
 
 ## Boundaries
 
