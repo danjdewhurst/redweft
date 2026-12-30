@@ -1,0 +1,176 @@
+namespace redweft
+
+priv fn stream_fixture() -> AppStream {
+    AppStream.new(html.Html.raw_trusted("<main>"), html"<p>Loading</p>", html.Html.raw_trusted("</main>"))
+}
+
+priv layer StreamFixture(waiting: bool): AppBoundary {
+    fn render(meta: http.RequestMeta) -> AppChunk {
+        if waiting { return .Pending }
+        if meta.route_id == 2 { return .Failed(html"<p>Unavailable</p>") }
+        let name = "Lake & <River>"
+        .Ready(html"<p>$name</p>")
+    }
+}
+
+priv layer StreamRoutes: http.Exchange needs { AppBoundary } {
+    let streams: AppStreams = AppStreams.new()
+    defer AppStreams.close(move streams)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/prints", 1)?
+        b.add(http.Method.Get, "/failure", 2)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        streams.start(meta, stream_fixture())
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        streams.pull(meta, flight, mut out)
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        streams.on_close(meta)
+    }
+}
+
+test "stream sends loading markup first, waits without repeating it and completes once" {
+    let stream = stream_fixture()
+    let out = std.bytes.Bytes.new()
+    let meta = http.RequestMeta { request_id: 41 }
+    provide { StreamFixture(true) } {
+        assert stream.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<main><div data-redweft-loading role=\"status\"><p>Loading</p></div>"
+        out.clear()
+        assert stream.pull(meta, mut out) is .Wait
+        assert out.len() == 0
+    }
+    provide { StreamFixture(false) } {
+        assert stream.pull(meta, mut out) is .Done
+        assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div></main>"
+        out.clear()
+        assert stream.pull(meta, mut out) is .Done
+        assert out.len() == 0
+    }
+}
+
+test "stream transport preserves status, headers, escaping and late failure" {
+    provide { StreamFixture(false), StreamRoutes } {
+        let server = http.TestServer.new()?
+        let ok = server.get("/prints")
+        assert ok.error is .None && ok.status == 200
+        assert ok.header("content-type") == .Some("text/html; charset=utf-8")
+        assert ok.header("cache-control") == .Some("private, no-store")
+        assert ok.header("transfer-encoding") == .Some("chunked")
+        assert ok.body_text()? == "<main><div data-redweft-loading role=\"status\"><p>Loading</p></div><div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div></main>"
+        let failed = server.get("/failure")
+        assert failed.error is .None && failed.status == 200
+        assert failed.body_text()? == "<main><div data-redweft-loading role=\"status\"><p>Loading</p></div><div data-redweft-error role=\"alert\"><p>Unavailable</p></div></main>"
+        assert server.get("/missing").status == 404
+    }
+}
+
+test "cancellation, mismatched flights and disconnects cannot expose another stream" {
+    provide { StreamFixture(false) } {
+        let streams = AppStreams.new()
+        defer AppStreams.close(move streams)
+        let first = http.RequestMeta { request_id: 1 }
+        let second = http.RequestMeta { request_id: 2 }
+        let out = std.bytes.Bytes.new()
+        let one = http.FlightId.new(1)
+        let two = http.FlightId.new(2)
+        let _ = streams.start(first, stream_fixture())
+        let _ = streams.start(second, stream_fixture())
+        assert streams.pull(first, two, mut out) is .Abort
+        assert out.len() == 0
+        assert streams.pull(first, one, mut out) is .More
+        streams.on_close(first)
+        out.clear()
+        assert streams.pull(first, one, mut out) is .Abort
+        assert out.len() == 0
+        assert streams.pull(second, two, mut out) is .More
+        out.clear()
+        second.cancelled = true
+        assert streams.pull(second, two, mut out) is .Abort
+        second.cancelled = false
+        assert streams.pull(second, two, mut out) is .Abort
+        assert out.len() == 0
+    }
+}
+
+test "streamed layout chain opens before loading and closes after the result" {
+    provide { std.sys.Host, StreamFixture(false) } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/prints")?
+        std.sys.write_text("$root/prints/page.md", "Prints")?
+        std.sys.write_text("$root/layout.html", "<main><!--children--></main>")?
+        std.sys.write_text("$root/prints/layout.html", "<section><!--children--></section>")?
+        let hit = discover_app(root)?.resolve("/prints/") ?? fail std.Malformed { at: 0 }
+        let stream = hit.stream(root, html"<p>Loading</p>")?
+        let out = std.bytes.Bytes.new()
+        let meta = http.RequestMeta {}
+        assert stream.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<main><section><div data-redweft-loading role=\"status\"><p>Loading</p></div>"
+        out.clear()
+        assert stream.pull(meta, mut out) is .Done
+        assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div></section></main>"
+        std.sys.write_text("$root/layout.html", "<main>Missing slot</main>")?
+        assert (try hit.stream(root, html"<p>Loading</p>")) is .Err(_)
+    }
+}
+
+priv layer IndependentRegions(turn: u64): AppBoundary {
+    fn render(_meta: http.RequestMeta) -> AppChunk {
+        if turn < 3 { return .Pending }
+        .Ready(html"<p>First</p>")
+    }
+
+    fn render_region(_meta: http.RequestMeta, index: u64) -> AppChunk {
+        if index == 1 {
+            if turn < 2 { return .Pending }
+            assert turn == 2
+            return .Failed(html"<p>Unavailable</p>")
+        }
+        assert index == 2 && turn <= 1
+        if turn == 0 { return .Pending }
+        .Ready(html"<p>Third</p>")
+    }
+}
+
+test "stream independent regions finish in reverse order and isolate a failure" {
+    let stream = stream_fixture()
+    assert stream.add_region(html"<p>Second pending</p>") == .Some(1)
+    assert stream.add_region(html"<p>Third pending</p>") == .Some(2)
+    let meta = http.RequestMeta { request_id: 4 }
+    let out = std.bytes.Bytes.new()
+    provide { IndependentRegions(0) } {
+        assert stream.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<main><div data-redweft-stream><div data-redweft-slot=\"0\" role=\"status\"><p>Loading</p></div><div data-redweft-slot=\"1\" role=\"status\"><p>Second pending</p></div><div data-redweft-slot=\"2\" role=\"status\"><p>Third pending</p></div>"
+        assert stream.add_region(html"<p>Late</p>") is .None
+        out.clear()
+        assert stream.pull(meta, mut out) is .Wait
+        assert out.len() == 0
+    }
+    provide { IndependentRegions(1) } {
+        assert stream.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-ready><p>Third</p></div><redweft-swap hidden data-slot=\"2\"></redweft-swap>"
+        out.clear()
+        assert stream.pull(meta, mut out) is .Wait
+        assert out.len() == 0
+    }
+    provide { IndependentRegions(2) } {
+        assert stream.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-error role=\"alert\"><p>Unavailable</p></div><redweft-swap hidden data-slot=\"1\"></redweft-swap>"
+        out.clear()
+    }
+    provide { IndependentRegions(3) } {
+        assert stream.pull(meta, mut out) is .Done
+        assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-ready><p>First</p></div><redweft-swap hidden data-slot=\"0\"></redweft-swap><span hidden data-redweft-end></span></div></main>"
+        out.clear()
+        assert stream.pull(meta, mut out) is .Done
+        assert out.len() == 0
+    }
+}

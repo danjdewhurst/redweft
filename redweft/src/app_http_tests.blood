@@ -1,0 +1,59 @@
+namespace redweft
+
+priv layer SamplePages: AppRenderer {
+    fn render(hit: AppMatch, req: http.Request) -> PageResult {
+        let slug = hit.params.get_cloned("id") ?? return .Failed
+        if slug == "absent" || slug == "draft" { return .Missing }
+        if slug == "broken" { return .Failed }
+        let name = req.header("X-Test-Name") ?? "Guest"
+        let query = std.text.from_utf8_slice(req.query()) ?? return .Failed
+        .Ready(html"<p>$slug $name $query</p>")
+    }
+}
+
+test "HTTP dispatch shares discovery, escapes per-request data and isolates failures" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        let group = "$root/(catalogue)"
+        std.sys.Fs.make_dir_all("$group/prints/[id]")?
+        std.sys.Fs.write("$group/prints/[id]/page.md", [])?
+        std.sys.write_text("$root/layout.html", "<main><!--children--></main>")?
+        std.sys.write_text("$root/not-found.html", "Unknown")?
+        std.sys.write_text("$root/error.html", "Unavailable")?
+        std.sys.write_text("$group/prints/not-found.html", "No print")?
+        std.sys.write_text("$group/prints/error.html", "Try later")?
+        std.sys.write_text("$group/prints/layout.html", "<div><!--children--></div>")?
+        std.sys.write_text("$group/prints/[id]/layout.html", "<b><!--children--></b>")?
+        let app = discover_app(root)?
+        provide { SamplePages, AppPages(app) } {
+            let ok = http.call(.Get, "/prints/a/?a=b&c=d", "X-Test-Name: <Ink>")
+            assert ok.status == 200
+            assert ok.header("Cache-Control") == .Some("private, no-store")
+            assert std.text.from_utf8_slice(ok.body.as_bytes())? == "<main><div><b><p>a &lt;Ink&gt; a=b&amp;c=d</p></b></div></main>"
+            assert http.call(.Head, "/prints/a/").status == 200
+            assert http.call(.Post, "/prints/a/").status == 405
+            let miss = http.call(.Get, "/unknown/")
+            assert miss.status == 404 && std.text.from_utf8_slice(miss.body.as_bytes())? == "<main>Unknown</main>"
+            for id in ["absent", "draft"] {
+                let reply = http.call(.Get, "/prints/$id/")
+                assert reply.status == 404
+                assert std.text.from_utf8_slice(reply.body.as_bytes())? == "<main><div>No print</div></main>"
+            }
+            let error = http.call(.Get, "/prints/broken/")
+            assert error.status == 500
+            assert std.text.from_utf8_slice(error.body.as_bytes())? == "<main><div>Try later</div></main>"
+            std.sys.write_text("$group/prints/layout.html", "bad")?
+            let bad = http.call(.Get, "/prints/live/")
+            assert bad.status == 500 && std.text.from_utf8_slice(bad.body.as_bytes())? == "<main>Unavailable</main>"
+        }
+        std.sys.write_text("$group/prints/layout.html", "<article><!--children--></article>")?
+        std.sys.Fs.rename("$group/prints", "$group/archive")?
+        let moved = discover_app(root)?
+        provide { SamplePages, AppPages(moved) } {
+            assert http.call(.Get, "/prints/a/").status == 404
+            assert http.call(.Get, "/archive/a/").status == 200
+        }
+    }
+}

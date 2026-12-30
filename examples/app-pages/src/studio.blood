@@ -1,0 +1,84 @@
+namespace apppages
+
+// Synthetic studio. A real provider supplies the authenticated role per request,
+// durable compare-and-set and monotonic time.
+@derive(std.Json, std.JsonSchema, http.Query)
+pub struct Caption { pub expected: str, pub copy: str }
+
+@derive(http.Api, redweft.FormBodies)
+pub service Edits {
+    @http.post(path: "/studio/{slug}/caption", status: 303, max_body: 1024)
+    @http.form(input)
+    fn save(slug: str, input: Caption) -> http.Response
+}
+
+priv fn edits_api() -> redweft.Api {
+    redweft.Api {
+        contract: Edits.Http.contract(), handler: "apppages.Editor", form_bodies: Edits.form_bodies(),
+    }
+}
+
+priv struct Studio {
+    captions: Map<str,str>,
+    cache: redweft.PageCache,
+    renders: u64 = 0,
+    writes: u64 = 0,
+}
+
+priv fn caption_page(mut studio: Studio, hit: redweft.AppMatch, next: str, now: u64) -> redweft.PageResult {
+    let slug = hit.params.get_cloned("slug") ?? return .Missing
+    let copy = studio.captions.get_cloned(slug) ?? return .Missing
+    let policy = redweft.PagePolicy { fresh_ms: 60000, stale_ms: 10000, tags: ["print-$slug"] }
+    let read = studio.cache.read_through(hit.path, policy, now) ?? return .Failed
+    if read.body is .Some(saved) { return .Ready(move saved) }
+    let token = read.refresh ?? return .Failed
+    let body = print_body(hit, copy, next)
+    studio.renders += 1
+    let _ = studio.cache.commit(move token, body.clone(), now)
+    .Ready(move body)
+}
+
+priv layer Catalogue(app: redweft.AppRouter, state: std.sync.Shared<std.sync.Mutex<Studio>>, now: u64): redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
+        if hit.source != SOURCE { return .Missing }
+        let next = print_page(app, if hit.params.get_cloned("slug") == .Some("ebb") { "flood" } else { "ebb" }) ?? return .Failed
+        std.sync.Shared.with_mutex(state, { mut studio => caption_page(mut studio, hit, next.path, now) })
+    }
+}
+
+priv fn update_caption(mut studio: Studio, slug: str, input: Caption, path: str) -> http.Response {
+    let current = studio.captions.get_cloned(slug) ?? return http.Response.status(404)
+    if current != input.copy {
+        if current != input.expected { return http.Response.status(409) }
+        let _ = studio.captions.put(slug.clone(), input.copy.clone())
+        studio.writes += 1
+        let _ = studio.cache.invalidate_tag("print-$slug")
+    }
+    http.Response.status(303).with_header("Location", path)
+}
+
+priv layer Editor(app: redweft.AppRouter, state: std.sync.Shared<std.sync.Mutex<Studio>>, authorised: bool): Edits {
+    fn save(slug: str, input: Caption) -> http.Response {
+        if !authorised { return http.Response.status(403) }
+        if input.copy.trim().is_empty() || input.copy.len() > 200 {
+            return http.Response.error_json(422, "invalid_caption", "Use 1 to 200 bytes of nonblank text for copy.")
+        }
+        let target = print_page(app, slug) ?? return http.Response.status(404)
+        std.sync.Shared.with_mutex(state, { mut studio => update_caption(mut studio, slug, input, target.path) })
+    }
+}
+
+
+// One tick of the fixture worker. Capture a snapshot under the lock, render
+// outside it, then let the token guard publication against concurrent edits.
+priv fn refresh_print(app: redweft.AppRouter, state: std.sync.Shared<std.sync.Mutex<Studio>>, now: u64) -> bool {
+    let pending = std.sync.Shared.with_mutex(state, { mut studio => try studio.cache.next_refresh(now) })
+    let .Ok(.Some(job)) = pending else { return false }
+    defer { let _ = std.sync.Shared.with_mutex(state, { mut studio => studio.cache.cancel(job.refresh) }) }
+    let hit = app.resolve(job.path) ?? return false
+    let slug = hit.params.get_cloned("slug") ?? return false
+    let copy = std.sync.Shared.with_mutex(state, { studio => studio.captions.get_cloned(slug) })
+    let next = print_page(app, if slug == "ebb" { "flood" } else { "ebb" }) ?? return false
+    let body = print_body(hit, copy ?? return false, next.path)
+    std.sync.Shared.with_mutex(state, { mut studio => studio.cache.commit(job.refresh, move body, now) })
+}

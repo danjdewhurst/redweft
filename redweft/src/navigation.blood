@@ -5,7 +5,9 @@ namespace redweft
 /// a shell (styles and persistent scripts). Mark links or subtrees with
 /// data-redweft-reload for native navigation. Listen on document for
 /// redweft:before-swap to dispose page handlers and redweft:after-swap to
-/// initialise the new body. Before the swap, event.newDocument is editable and
+/// initialise the new body. Matching data-redweft-layout bodies may opt into
+/// named outlets and intercepted links as described in docs/app-navigation.md.
+/// Before the swap, event.newDocument is editable and
 /// event.navigationType is 'push' or 'traverse'. Run initial setup separately on first load.
 pub fn navigation_script() -> str {
     r#"(() => {
@@ -16,9 +18,14 @@ pub fn navigation_script() -> str {
 
   const page = url => url.origin + url.pathname + url.search;
   const positions = new WeakMap();
+  // Only keep the URLs of active outlets that differ from the page URL.
+  // Never retain a response body or a detached layout in history.
+  const slots = new WeakMap();
+  let retained = new Map();
   let rendered = page(location);
   let intent;
   let active;
+  let traversedFrom;
 
   // A traversal changes the URL before the body. Relative links and forms
   // must stay inactive even if the fetch falls back to a slow native reload.
@@ -57,6 +64,14 @@ pub fn navigation_script() -> str {
   });
   // A filter can replace the query without replacing the current body.
   navigation.addEventListener('currententrychange', event => {
+    traversedFrom = event.navigationType === 'traverse' ? event.from.key : undefined;
+    if (event.navigationType === 'replace' || (event.navigationType === 'push' &&
+        page(location) === rendered)) slots.set(navigation.currentEntry, retained);
+    // Native fragment jumps within a dialog create additional entries for
+    // the same preview. An earlier canonical visit may share its URL.
+    if (modal && event.navigationType === 'push' && page(location) === rendered) {
+      previews.set(navigation.currentEntry, modal.preview);
+    }
     if (event.navigationType !== 'replace') return;
     const previous = new URL(event.from.url);
     if (page(previous) !== rendered) return;
@@ -148,7 +163,128 @@ pub fn navigation_script() -> str {
     else scrollTo({ left: position?.[0] ?? 0, top: position?.[1] ?? 0, behavior: 'instant' });
   }
 
-  async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined) {
+  // Validate the entire set before moving a single node. Nested outlets
+  // would detach one of the targets during the swap.
+  function outlets(body) {
+    const result = new Map();
+    for (const node of body.querySelectorAll('[data-redweft-outlet]')) {
+      const name = node.dataset.redweftOutlet;
+      if (!name.trim() || result.has(name) || node.parentElement.closest('[data-redweft-outlet]')) return;
+      result.set(name, node);
+    }
+    return result;
+  }
+
+  function parsePage(html) {
+    if (!html) throw new Error();
+    const next = new DOMParser().parseFromString(html, 'text/html');
+    if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
+        !next.head.querySelector('title') || next.querySelector('base, meta[http-equiv]') ||
+        !(next.body instanceof HTMLBodyElement)) throw new Error();
+    return next;
+  }
+
+  function matchingOutlets(next, sources) {
+    const layout = next.dataset.redweftLayout;
+    if (!sources?.size || !layout?.trim() || layout !== document.body.dataset.redweftLayout) return;
+    const targets = outlets(document.body);
+    if (targets?.size === sources.size && [...targets.keys()].every(name => sources.has(name))) return targets;
+  }
+
+  // A traversal can return to a composition whose active slots no longer
+  // exist in the live document. Fetch each missing source once per visit.
+  async function restoreSlots(next, saved, controller, previous) {
+    const layout = next.dataset.redweftLayout;
+    const sources = outlets(next);
+    const restored = new Map();
+    if (!layout || !sources) return restored;
+    const live = matchingOutlets(next, sources);
+    const requests = new Map();
+    await Promise.all([...saved].map(async ([name, url]) => {
+      const fallback = sources.get(name);
+      if (!fallback?.hasAttribute('data-redweft-default')) return;
+      restored.set(name, url);
+      if (live && (retained.get(name) ?? previous) === url) return;
+      if (!requests.has(url)) requests.set(url, load(url, controller).then(parsePage));
+      const source = (await requests.get(url)).body;
+      const outlet = outlets(source)?.get(name);
+      if (source.dataset.redweftLayout !== layout || !outlet || outlet.hasAttribute('data-redweft-default')) {
+        throw new Error();
+      }
+      fallback.replaceWith(outlet);
+    }));
+    return restored;
+  }
+
+  function swapBody(next, saved, previous, traversal) {
+    const body = document.body;
+    const sources = outlets(next);
+    const targets = matchingOutlets(next, sources);
+    const activeSlots = saved ?? new Map();
+    if (targets) {
+      for (const name of body.getAttributeNames()) body.removeAttribute(name);
+      for (const attr of next.attributes) body.setAttribute(attr.name, attr.value);
+      for (const [name, target] of targets) {
+        const source = sources.get(name);
+        const current = retained.get(name) ?? previous;
+        if (!traversal && source.hasAttribute('data-redweft-default') &&
+            !target.hasAttribute('data-redweft-default')) activeSlots.set(name, current);
+        if (activeSlots.get(name) === current) continue;
+        // Back to the matched URL of a still-mounted outlet keeps its inputs.
+        if (traversal && retained.get(name) === rendered && !activeSlots.has(name) &&
+            !source.hasAttribute('data-redweft-default')) continue;
+        target.replaceWith(source);
+      }
+    } else body.replaceWith(next);
+    retained = activeSlots;
+    slots.set(navigation.currentEntry, retained);
+  }
+
+  // Intercept only a push from a live launcher or Forward from the exact
+  // background entry. A direct visit always displays the canonical page.
+  const previews = new WeakMap();
+  let modal;
+  function dismiss() {
+    if (!modal) return;
+    const { dialog, title, close } = modal;
+    modal = null;
+    dialog.removeEventListener('close', close);
+    dialog.close();
+    dialog.replaceChildren();
+    document.title = title;
+    document.dispatchEvent(new Event('redweft:modal-close'));
+  }
+
+  function showPreview(next, url, traversal, preview) {
+    if (!preview || modal || preview.background !== rendered || !preview.link.deref()?.isConnected ||
+        preview.entry !== (traversal ? traversedFrom : navigation.currentEntry.key)) return false;
+    const { name } = preview;
+    const dialog = outlets(document.body)?.get(name);
+    if (!(dialog instanceof HTMLDialogElement) || dialog.open || !dialog.showModal) return false;
+    const templates = [...next.querySelectorAll('template[data-redweft-modal]')]
+      .filter(node => node.dataset.redweftModal === name);
+    if (templates.length !== 1) return false;
+    if (!traversal) history.pushState(null, '', url);
+    previews.set(navigation.currentEntry, preview);
+    rendered = page(url);
+    syncInteraction();
+    const close = () => {
+      if (dialog.open || rendered !== page(location)) return;
+      navigation.traverseTo(preview.entry).committed.catch(() => {
+        if (modal?.preview === preview && rendered === page(location)) location.reload();
+      });
+    };
+    modal = { dialog, title: document.title, close, preview };
+    dialog.replaceChildren(templates[0].content);
+    document.title = next.title;
+    dialog.addEventListener('close', close);
+    dialog.showModal();
+    if (!dialog.open) throw new Error();
+    document.dispatchEvent(new Event('redweft:modal-open'));
+    return true;
+  }
+
+  async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined, preview) {
     cancelVisit();
     const key = page(url);
     const pending = intent?.key === key && performance.now() < intent.until ? intent : null;
@@ -162,20 +298,21 @@ pub fn navigation_script() -> str {
       if (controller.signal.aborted) return;
       if (html === undefined) html = await load(key, controller);
       if (controller.signal.aborted) return;
-      if (!html) throw new Error();
-      const next = new DOMParser().parseFromString(html, 'text/html');
-      if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
-          !next.head.querySelector('title') || next.querySelector('base, meta[http-equiv]') ||
-          !(next.body instanceof HTMLBodyElement)) throw new Error();
+      const next = parsePage(html);
+      const saved = traversal && slots.get(navigation.currentEntry);
+      const background = modal?.preview.background ?? rendered;
+      const restored = saved?.size ? await restoreSlots(next.body, saved, controller, background) : null;
 
       function swap() {
         if (controller.signal.aborted) return;
         // A late replaceState during Back can change the destination while
         // the old body is visible. Keep the position of the original entry.
         if (traversal && url.href !== location.href) {
-          visit(new URL(location.href), true, position);
+          visit(new URL(location.href), true, position, preview);
           return;
         }
+        if (showPreview(next, url, traversal, preview)) return;
+        dismiss();
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: traversal ? 'traverse' : 'push'
         }));
@@ -205,7 +342,7 @@ pub fn navigation_script() -> str {
         }
         document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
-        document.body.replaceWith(next.body);
+        swapBody(next.body, restored, background, traversal);
         syncInteraction();
         document.dispatchEvent(new Event('redweft:after-swap'));
         restore(url, position);
@@ -228,17 +365,39 @@ pub fn navigation_script() -> str {
   }
 
   document.addEventListener('click', event => {
+    if (modal?.dialog.contains(event.target.closest?.('[data-redweft-close]'))) {
+      event.preventDefault();
+      modal.dialog.close();
+      return;
+    }
     const url = eligible(event);
     if (!url || rendered !== page(location)) return;
     event.preventDefault();
-    visit(url, false);
+    const link = event.target.closest('a[href]');
+    const name = link.dataset.redweftIntercept;
+    const preview = name && !modal && !url.hash && window.WeakRef && document.body.dataset.redweftLayout?.trim()
+      ? { name, link: new WeakRef(link), background: rendered, entry: navigation.currentEntry.key } : null;
+    visit(url, false, undefined, preview);
   });
   addEventListener('popstate', () => {
     cancelVisit();
     syncInteraction();
     const url = new URL(location.href);
-    if (page(url) !== rendered) return visit(url, true);
     const entry = navigation.currentEntry;
+    if (modal && entry.key === modal.preview.entry && page(url) === modal.preview.background) {
+      const { link } = modal.preview;
+      rendered = page(url);
+      syncInteraction();
+      dismiss();
+      link.deref()?.focus({ preventScroll: true });
+      const position = positions.get(entry);
+      if (position) scrollTo({ left: position[0], top: position[1], behavior: 'instant' });
+      return;
+    }
+    const saved = slots.get(entry);
+    if (page(url) !== rendered || (modal && previews.get(entry) !== modal.preview) || (saved !== retained && (saved?.size || retained.size) && !modal)) {
+      return visit(url, true, positions.get(entry), previews.get(entry));
+    }
     // New same-page anchors retain the browser's native fragment behaviour.
     if (positions.has(entry)) restore(url, positions.get(entry));
   });

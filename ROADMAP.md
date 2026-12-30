@@ -20,6 +20,20 @@ Each milestone needs a working example and a test that fails when the behavior b
 
 Local search can show a developer where to edit. It must never add a public action, grant a role, run an example or open a database on its own.
 
+## App Router capabilities
+
+Use developer-visible behaviour as the comparison with Next.js. Redweft applications continue to use Blood and typed HTML. The following work is local to this checkout.
+
+1. **Parameterised static pages · implemented.** [Tidal studies](examples/app-pages/README.md) combines [dynamic segments](https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes), [route groups](https://nextjs.org/docs/app/api-reference/file-conventions/route-groups), nested HTML layouts and [explicit static parameters](https://nextjs.org/docs/app/api-reference/functions/generate-static-params). [Route tests](redweft/src/app_pages_tests.blood) check precedence, collisions, moves and generation. [Layout tests](redweft/src/app_layout_tests.blood) check escaping and diagnostics.
+2. **Request-time pages and [error handling](https://nextjs.org/docs/app/getting-started/error-handling) · local implementation.** [Page dispatch](docs/app-pages.md) uses the same route tree as static export. [HTTP tests](redweft/src/app_http_tests.blood) cover moves, unpublished records, request-specific data and broken layouts.
+3. **[Loading boundaries](https://nextjs.org/docs/app/api-reference/file-conventions/loading) · local implementation.** [Stream independent regions](docs/streaming.md) through Blood HTTP/1.1. [Pull tests](redweft/src/app_stream_tests.blood) cover cancellation and failures. [Chrome checks](tests/app_stream.cjs) replay the exported chunks.
+4. **Persistent layouts and navigation · local implementation.** [Keep inputs mounted](docs/app-navigation.md) during client-side navigation. The client waits for complete documents during a soft visit.
+5. **[Incremental regeneration](https://nextjs.org/docs/app/guides/incremental-static-regeneration) · in-memory implementation.** [Cache public renders](docs/revalidation.md) with a refresh lease, expiry and path or tag invalidation. Redweft queues stale renders. Applications run the worker. Persistence across workers and restarts remains open.
+6. **Server mutations · local implementation.** [Tidal studies](examples/app-pages/src/studio_tests.blood) exercises typed POST actions, permission checks, validation, retries, conflicts, redirects and invalidation.
+7. **[Parallel](https://nextjs.org/docs/app/api-reference/file-conventions/parallel-routes) and [intercepting routes](https://nextjs.org/docs/app/api-reference/file-conventions/intercepting-routes) · local implementation.** [Named slots](redweft/src/app_slots_tests.blood) match independently. [Chrome checks](tests/app_navigation.cjs) exercise defaults, dialog interception, history, direct visits and keyboard controls.
+
+These are native Blood features. The comparison covers the scenarios above. It does not establish full Next.js compatibility. Redweft uses HTML, explicit providers and typed HTTP actions. It does not run React Server Components, the Flight protocol or existing Next.js projects. Live deployment, network timing and cross-worker regeneration need separate evidence. Follow [the Next.js parity tracker](https://github.com/danjdewhurst/redweft/issues/264) for acceptance criteria and open work.
+
 ## Completed work and local prototypes
 
 ### 1. Route discovery · implemented

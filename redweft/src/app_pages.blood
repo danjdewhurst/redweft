@@ -1,0 +1,214 @@
+namespace redweft
+
+/// A single parameter holds one segment. Catch-alls use slash-separated
+/// segments. An omitted optional catch-all has no entry in params.
+pub struct AppMatch {
+    pub source: str,
+    pub path: str,
+    pub params: Map<str, str>,
+    pub layouts: Vec<str>,
+}
+
+@derive(Copy)
+priv enum SegmentKind { Literal, Param, Tail, Optional }
+priv struct AppSegment { key: str, kind: SegmentKind }
+
+pub struct AppPage {
+    pub source: str,
+    pub pattern: str,
+    pub layouts: Vec<str>,
+    segments: Vec<AppSegment>,
+    priority: str,
+    pub slot: str,
+    pub fallback: bool,
+}
+
+pub struct AppRouter {
+    pub pages: Vec<AppPage>,
+    pub slots: Vec<AppPage>,
+    root: str,
+    templates: Set<str>,
+}
+
+priv fn app_pattern_error(source: str, part: str) -> PageDiagnostic {
+    PageDiagnostic { code: "invalid_app_segment", source: source.clone(),
+        message: "Check '$part' in $source. Use a URL-safe name, (group), [name] or a final [...name] or [[...name]]." }
+}
+
+priv fn app_segment(source: str, part: str) -> AppSegment fails { PageDiagnostic } {
+    if static_path("/$part") { return AppSegment { key: part.clone(), kind: .Literal } }
+    let error = app_pattern_error(source, part)
+    let optional = part.starts_with("[[...") && part.ends_with("]]")
+    let tail = part.starts_with("[...")
+    if !part.starts_with("[") || !part.ends_with("]") { fail error }
+    let start = if optional { 5u64 } else if tail { 4u64 } else { 1u64 }
+    let end = part.len() - (if optional { 2u64 } else { 1u64 })
+    if end <= start { fail error }
+    let key = part[start..end]
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !std.text.is_ascii_alpha(c) && c != '_' && !(i > 0 && std.text.is_ascii_alnum(c)) { fail error }
+    }
+    AppSegment { key: key.clone(), kind: if optional { .Optional } else if tail { .Tail } else { .Param } }
+}
+
+/// Scan filenames only. No page, layout or parameter is published by discovery.
+pub fn discover_app(root: str) -> AppRouter needs { std.sys.Fs } fails { PageDiagnostic } {
+    let files = page_sources(root,true)?
+    files.sort_by(|a: str, b: str| -> Ordering { std.text.cmp(a,b) })
+    let layouts = Set.new<str>()
+    for name in files {
+        if name.ends_with(".html") { layouts.insert(name.clone()) }
+    }
+    let pages = Vec.new<AppPage>()
+    let owners = Map.new<str,str>()
+    for source in files {
+        if source.ends_with(".html") { continue }
+        let fallback = source.ends_with("default.md") || source.ends_with("default.mdx")
+        if fallback && !source.contains("@") { continue }
+        let slot = ""
+        let segments = Vec.new<AppSegment>()
+        let chain = Vec.new<str>()
+        let names = Set.new<str>()
+        let prefix = ""
+        let pattern = "/"
+        let shape = "/"
+        let priority = ""
+        let terminal = false
+        let optional_tail = false
+        let parts = source.split("/")
+        for i in 0..parts.len() {
+            let layout = "${prefix}layout.html"
+            if layouts.contains(layout) { chain.push(layout) }
+            if i + 1 == parts.len() { break }
+            let part = parts[i]
+            prefix.push("$part/")
+            if part.starts_with("@") {
+                if !slot.is_empty() || !static_path("/${part[1..]}") || (fallback && i + 2 != parts.len()) {
+                    fail PageDiagnostic { code: "invalid_slot", source: source.clone(),
+                        message: "Use one @name directory in $source. Put its default.md directly inside it." }
+                }
+                slot = prefix.clone()
+                chain = []
+                continue
+            }
+            if part.starts_with("(") && part.ends_with(")") && part.len() > 2 &&
+                static_path("/${part[1..part.len()-1]}") { continue }
+            if terminal { fail app_pattern_error(source,part) }
+            let segment = app_segment(source,part)?
+            pattern.push("$part/")
+            match segment.kind {
+                .Literal => { shape.push("$part/"); priority.push("0") },
+                .Param => { shape.push("[]/"); priority.push("1") },
+                .Tail => { shape.push("[...]/"); priority.push("2"); terminal = true },
+                .Optional => { priority.push("3"); terminal = true; optional_tail = true },
+            }
+            if !(segment.kind is .Literal) && !names.insert(segment.key.clone()) {
+                fail PageDiagnostic { code: "repeated_param", source: source.clone(),
+                    message: "Rename the repeated parameter '${segment.key}' in $source." }
+            }
+            segments.push(move segment)
+        }
+        // An optional tail claims the bare parent and the nonempty tail.
+        let claims = Vec.new<str>()
+        if optional_tail && !fallback { claims.push("${shape}[...]/") }
+        claims.push(shape)
+        for route in claims {
+            let claim = if fallback { "${slot}default" } else { "$slot$route" }
+            if owners.get_cloned(claim) is .Some(first) {
+                fail PageDiagnostic { code: "duplicate_page", source: first.clone(), other_source: .Some(source.clone()),
+                    path: .Some(pattern.clone()), message: "Both $first and $source claim URLs under $pattern. Rename or remove one page." }
+            }
+            owners.insert(claim.clone(),source.clone())
+        }
+        pages.push(AppPage { source: source.clone(), pattern, layouts: move chain, segments: move segments, priority, slot, fallback })
+    }
+    pages.sort_by(|a: AppPage, b: AppPage| -> Ordering {
+        match std.text.cmp(a.priority,b.priority) {
+            .Equal => std.text.cmp(a.pattern,b.pattern),
+            other => other,
+        }
+    })
+    let primary = Vec.new<AppPage>()
+    let slots = Vec.new<AppPage>()
+    for page in pages {
+        if page.slot.is_empty() { primary.push(page.clone()) } else { slots.push(page.clone()) }
+    }
+    AppRouter { pages: move primary, slots: move slots, root: root.clone(), templates: move layouts }
+}
+
+priv fn match_app(page: AppPage, path: str, parts: [str]) -> Option<AppMatch> {
+    let params = Map.new<str,str>()
+    let at = 0u64
+    for segment in page.segments {
+        match segment.kind {
+            .Literal => {
+                if at >= parts.len() || parts[at] != segment.key { return .None }
+                at += 1
+            },
+            .Param => {
+                if at >= parts.len() { return .None }
+                params.insert(segment.key.clone(),parts[at].clone())
+                at += 1
+            },
+            .Tail | .Optional => {
+                if at == parts.len() {
+                    if segment.kind is .Tail { return .None }
+                } else {
+                    let rest = parts[at].clone()
+                    at += 1
+                    while at < parts.len() { rest.push("/${parts[at]}"); at += 1 }
+                    params.insert(segment.key.clone(),rest)
+                }
+            },
+        }
+    }
+    if at != parts.len() { return .None }
+    .Some(AppMatch { source: page.source.clone(), path: path.clone(), params: move params, layouts: page.layouts.clone() })
+}
+
+/// Match canonical site paths. Literal segments take precedence over parameters,
+/// then required catch-alls, then optional catch-alls.
+pub fn AppRouter.resolve(app: AppRouter, path: str) -> Option<AppMatch> {
+    if !path.ends_with("/") || !static_path("${path}index.html") { return .None }
+    let parts = Vec.new<str>()
+    for part in path.split("/") {
+        if !part.is_empty() { parts.push(part.clone()) }
+    }
+    for page in app.pages {
+        if match_app(page,path,parts) is .Some(hit) { return .Some(move hit) }
+    }
+    .None
+}
+
+/// Materialise one explicit parameter set, then check it against lookup.
+pub fn AppRouter.generate(app: AppRouter, source: str, params: Map<str,str>) -> AppMatch fails { PageDiagnostic } {
+    for page in app.pages {
+        if page.source != source { continue }
+        let path = "/"
+        let used = 0u64
+        for segment in page.segments {
+            let key = segment.key
+            if segment.kind is .Literal { path.push("$key/"); continue }
+            let .Some(value) = params.get_view(key) else {
+                if segment.kind is .Optional { continue }
+                fail PageDiagnostic { code: "missing_param", source: source.clone(), message: "Supply '$key' for $source." }
+            }
+            if !static_path("/$value") || (segment.kind is .Param && value.contains("/")) {
+                fail PageDiagnostic { code: "invalid_param", source: source.clone(), message: "Use URL-safe segments for '$key' in $source." }
+            }
+            used += 1
+            path.push("$value/")
+        }
+        if used != params.len() {
+            fail PageDiagnostic { code: "extra_param", source: source.clone(), message: "Supply only the parameters in ${page.pattern}." }
+        }
+        let hit = app.resolve(path) ?? fail app_pattern_error(source,path)
+        if hit.source != source {
+            fail PageDiagnostic { code: "shadowed_page", source: source.clone(), other_source: .Some(hit.source.clone()),
+                path: .Some(path.clone()), message: "$path resolves to ${hit.source}. Choose different parameters for $source." }
+        }
+        return move hit
+    }
+    fail PageDiagnostic { code: "missing_source", source: source.clone(), message: "Choose a discovered page instead of $source." }
+}

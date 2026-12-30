@@ -1,0 +1,55 @@
+namespace redweft
+
+test "parallel routes select the nearest named outlet with independent matches and defaults" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["@info", "shop/@info/[id]", "shop/@info/new", "shop/[slug]", "shop/@extra/help"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        std.sys.Fs.write("$root/page.md", [])?
+        std.sys.Fs.write("$root/shop/page.md", [])?
+        std.sys.Fs.write("$root/shop/@info/default.md", [])?
+        std.sys.write_text("$root/layout.html", "Outer <!--children-->")?
+        std.sys.write_text("$root/shop/@info/layout.html", "Inner <!--children-->")?
+        std.sys.write_text("$root/loading.html", "Global")?
+        std.sys.write_text("$root/shop/loading.html", "Local")?
+        let app = discover_app(root)?
+        assert app.pages.len() == 3 && app.slots.len() == 5
+        let shop = app.resolve("/shop/") ?? fail std.Malformed { at: 1 }
+        let empty = app.resolve_slot(shop, "info") ?? fail std.Malformed { at: 2 }
+        assert app.loading(shop)? == .Some(html"Local")
+        assert empty.outlet(root, html"Choose")?.as_str().contains("data-redweft-default")
+        assert empty.fallback && empty.hit.source == "shop/@info/default.md"
+        assert app.resolve_slot(shop, "extra") is .None
+        let item = app.resolve("/shop/ebb/") ?? fail std.Malformed { at: 3 }
+        let detail = app.resolve_slot(item, "info") ?? fail std.Malformed { at: 4 }
+        assert !detail.fallback && detail.hit.params.get_cloned("id") == .Some("ebb")
+        assert detail.hit.wrap(root, html"<p>Ebb</p>")?.as_str() == "Inner <p>Ebb</p>"
+        let fresh = app.resolve("/shop/new/") ?? fail std.Malformed { at: 5 }
+        assert (app.resolve_slot(fresh, "info") ?? fail std.Malformed { at: 6 }).hit.source == "shop/@info/new/page.md"
+        assert app.resolve("/shop/@info/") is .None
+        std.sys.Fs.write("$root/shop/@info/default.mdx", [])?
+        let .Err(problem) = try discover_app(root) else { assert false; return }
+        assert problem.code == "duplicate_page"
+    }
+}
+
+test "an optional tail claims its default slot once" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/[[...path]]/@info")?
+        std.sys.Fs.write("$root/[[...path]]/page.md", [])?
+        std.sys.Fs.write("$root/[[...path]]/@info/default.md", [])?
+        let app = discover_app(root)?
+        for path in ["/", "/a/b/"] {
+            let hit = app.resolve(path) ?? fail std.Malformed { at: 0 }
+            let slot = app.resolve_slot(hit, "info") ?? fail std.Malformed { at: 1 }
+            assert slot.fallback && slot.hit.path == path
+        }
+    }
+}

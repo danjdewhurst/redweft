@@ -113,6 +113,15 @@ pub fn RequestBody.json_problem_field(body: RequestBody, reply: http.Response) -
     .None
 }
 
+priv fn body_problem_response(problem: BodyProblem) -> http.Response {
+    match problem {
+        .WrongRoute => http.Response.status(500),
+        .TooLarge => http.Response.status(413),
+        .UnsupportedMedia => http.Response.status(415),
+        .InvalidForm => http.Response.status(400),
+    }
+}
+
 /// Prepare checks once with api.body_checks()? for the same service before
 /// installing this layer. Body check failures return only the HTTP status and reason phrase.
 /// This layer does not authorize callers or redact decoder or handler responses.
@@ -124,12 +133,7 @@ pub layer CheckedBodies(checks: BodyChecks): http.App needs { http.App } {
     fn handle(mut req: http.Request) -> http.Response {
         if checks.select(req) is .Some(body) {
             if (try body.check(req)) is .Err(problem) {
-                return match problem {
-                    .WrongRoute => http.Response.status(500),
-                    .TooLarge => http.Response.status(413),
-                    .UnsupportedMedia => http.Response.status(415),
-                    .InvalidForm => http.Response.status(400),
-                }
+                return body_problem_response(problem)
             }
         }
         http.App.handle(mut req)

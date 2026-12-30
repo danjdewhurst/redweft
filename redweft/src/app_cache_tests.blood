@@ -1,0 +1,157 @@
+namespace redweft
+
+test "page revalidation grants a single refresh and bounds stale reads from commit" {
+    let cache = PageCache.new(2, 100)?
+    let policy = PagePolicy { fresh_ms: 10, stale_ms: 5 }
+    let first = cache.begin("/", policy, 2)?
+    assert first.body is .None
+    let owner = first.refresh ?? fail std.Malformed { at: 0 }
+    let waiting = cache.begin("/", policy, 3)?
+    assert waiting.body is .None && waiting.refresh is .None
+    assert cache.commit(move owner, html"<p>First</p>", 5)
+    let hit = cache.begin("/", policy, 14)?
+    assert hit.body == .Some(html"<p>First</p>") && hit.refresh is .None
+    let stale = cache.begin("/", policy, 15)?
+    assert stale.body == .Some(html"<p>First</p>")
+    let refresh = stale.refresh ?? fail std.Malformed { at: 1 }
+    let reader = cache.begin("/", policy, 19)?
+    assert reader.body == .Some(html"<p>First</p>") && reader.refresh is .None
+    let expired = cache.begin("/", policy, 20)?
+    assert expired.body is .None && expired.refresh is .None
+    assert cache.commit(move refresh, html"<p>Second</p>", 21)
+    assert cache.begin("/", policy, 21)?.body == .Some(html"<p>Second</p>")
+}
+
+test "tag and path invalidation also revoke outstanding renders" {
+    let cache = PageCache.new(4, 100)?
+    let policy = PagePolicy { fresh_ms: 10, stale_ms: 50, tags: ["stock", "shop"] }
+    let product = cache.begin("/prints/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(move product, html"<p>Two</p>", 0)
+    let home = cache.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 1 }
+    let other = PagePolicy { fresh_ms: 100, tags: ["news"] }
+    let news = cache.begin("/news/", other, 1)?.refresh ?? fail std.Malformed { at: 2 }
+    assert cache.commit(move news, html"<p>News</p>", 1)
+    let stale = cache.begin("/prints/", policy, 10)?.refresh ?? fail std.Malformed { at: 3 }
+    assert cache.invalidate_tag("sto") == 0
+    assert cache.invalidate_tag("stock") == 2
+    let new_home = cache.begin("/", policy, 11)?.refresh ?? fail std.Malformed { at: 4 }
+    assert !cache.commit(move home, html"<p>Two</p>", 11)
+    assert !cache.commit(move stale, html"<p>Two</p>", 11)
+    assert cache.invalidate_path("/") == 1
+    assert !cache.commit(move new_home, html"<p>Two</p>", 12)
+    assert cache.begin("/news/", other, 12)?.body == .Some(html"<p>News</p>")
+}
+
+test "abandoned refreshes expire and late or foreign commits cannot replace a newer render" {
+    let cache = PageCache.new(1, 100)?
+    let other = PageCache.new(1, 100)?
+    let policy = PagePolicy { fresh_ms: 1 }
+    let first = cache.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    let foreign = other.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 1 }
+    assert !cache.commit(move foreign, html"<p>Elsewhere</p>", std.u64.MAX)
+    assert cache.begin("/", policy, 29999)?.refresh is .None
+    assert cache.begin("/other/", policy, 29999)?.refresh is .None
+    let retry = cache.begin("/", policy, 30000)?.refresh ?? fail std.Malformed { at: 2 }
+    assert !cache.commit(move first, html"<p>Old</p>", 30001)
+    assert !cache.commit(move retry, html"<p>Late</p>", 60000)
+    let next = cache.begin("/", policy, 60001)?.refresh ?? fail std.Malformed { at: 3 }
+    let duplicate = next
+    assert cache.commit(move next, html"<p>Current</p>", 60002)
+    assert !cache.commit(move duplicate, html"<p>Duplicate</p>", 60002)
+    assert cache.begin("/", policy, 60002)?.body == .Some(html"<p>Current</p>")
+}
+
+test "cancel and oversized renders keep stale HTML only until its hard expiry" {
+    let cache = PageCache.new(1, 8)?
+    let policy = PagePolicy { fresh_ms: 0, stale_ms: 10 }
+    let owner = cache.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(move owner, html"<p>A</p>", 0)
+    let failed = cache.begin("/", policy, 1)?.refresh ?? fail std.Malformed { at: 1 }
+    assert cache.cancel(move failed)
+    let large = cache.begin("/", policy, 2)?.refresh ?? fail std.Malformed { at: 2 }
+    assert !cache.commit(move large, html"<p>AB</p>", 3)
+    let retry = cache.begin("/", policy, 9)?
+    assert retry.body == .Some(html"<p>A</p>") && retry.refresh is .Some(_)
+    assert cache.begin("/", policy, 10)?.body is .None
+}
+
+test "least recently used eviction and a policy change both protect unrelated pages" {
+    let cache = PageCache.new(2, 100)?
+    let policy = PagePolicy { fresh_ms: std.u64.MAX, stale_ms: std.u64.MAX }
+    for path in ["/one/", "/two/"] {
+        let owner = cache.begin(path, policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(move owner, html"<p>First</p>", 0)
+    }
+    assert cache.begin("/one/", policy, 1)?.body is .Some(_)
+    let third = cache.begin("/three/", policy, 2)?.refresh ?? fail std.Malformed { at: 1 }
+    assert cache.invalidate_path("/two/") == 0
+    assert cache.begin("/one/", policy, 3)?.body is .Some(_)
+    let revised = PagePolicy { fresh_ms: 10, tags: ["new"] }
+    let replacement = cache.begin("/three/", revised, 4)?.refresh ?? fail std.Malformed { at: 2 }
+    assert !cache.commit(move third, html"<p>Old</p>", 4)
+    assert cache.commit(move replacement, html"<p>New</p>", 5)
+    assert cache.invalidate_tag("new") == 1
+    let last = cache.begin("/one/", policy, std.u64.MAX)?
+    assert last.body is .Some(_) && last.refresh is .Some(_)
+}
+
+test "invalid page policies, ambiguous paths and backwards clocks fail before cache lookup" {
+    let .Err(limits) = try PageCache.new(0, 10) else { assert false; return }
+    assert limits.code == "page_cache_limits"
+    let cache = PageCache.new(1, 100)?
+    let policy = PagePolicy { fresh_ms: 10 }
+    for path in ["", "//", "relative/", "/x", "/../", "/x/?user=a/", "/%2e/", "/#frag/"] {
+        let .Err(problem) = try cache.begin(path, policy, 0) else { assert false; return }
+        assert problem.code == "page_cache_path"
+    }
+    let invalid = PagePolicy { fresh_ms: 10, tags: [""] }
+    let .Err(tag) = try cache.begin("/", invalid, 0) else { assert false; return }
+    assert tag.code == "page_cache_tag"
+    let token = cache.begin("/", policy, 5)?.refresh ?? fail std.Malformed { at: 0 }
+    let .Err(clock) = try cache.begin("/", policy, 4) else { assert false; return }
+    assert clock.code == "page_cache_clock"
+    assert !cache.commit(move token, html"<p>Earlier</p>", 4)
+    assert cache.begin("/", policy, 5)?.refresh is .Some(_)
+}
+
+test "queued regeneration deduplicates work and drops invalidated jobs before and during rendering" {
+    let cache = PageCache.new(4, 100)?
+    let policy = PagePolicy { fresh_ms: 10, stale_ms: 60000 }
+    for path in ["/a/", "/b/", "/c/", "/d/"] {
+        let miss = cache.read_through(path, policy, 0)?
+        let owner = miss.refresh ?? fail std.Malformed { at: 1 }
+        assert cache.commit(move owner, html"Original", 0)
+    }
+    for path in ["/c/", "/b/", "/c/", "/a/", "/d/"] {
+        let stale = cache.read_through(path, policy, 10)?
+        assert stale.body == .Some(html"Original") && stale.refresh is .None
+    }
+    assert cache.invalidate_path("/a/") == 1
+    let first = cache.next_refresh(11)? ?? fail std.Malformed { at: 2 }
+    let second = cache.next_refresh(11)? ?? fail std.Malformed { at: 3 }
+    let third = cache.next_refresh(11)? ?? fail std.Malformed { at: 4 }
+    assert cache.next_refresh(11)? is .None
+    assert first.path != second.path && second.path != third.path && first.path != third.path
+    assert first.path != "/a/" && second.path != "/a/" && third.path != "/a/"
+    assert cache.invalidate_path(first.path) == 1
+    assert !cache.commit(first.refresh, html"Obsolete", 12)
+    assert cache.commit(second.refresh, html"Updated", 12)
+    assert cache.cancel(third.refresh)
+    assert cache.read_through(second.path, policy, 13)?.body == .Some(html"Updated")
+    assert cache.read_through(third.path, policy, 13)?.body == .Some(html"Original")
+    assert cache.next_refresh(30013)? is .None
+    assert cache.read_through(third.path, policy, 30014)?.body == .Some(html"Original")
+    assert (cache.next_refresh(30015)? ?? fail std.Malformed { at: 5 }).path == third.path
+}
+
+test "eviction respects access order within one millisecond" {
+    let cache = PageCache.new(2, 100)?
+    let policy = PagePolicy { fresh_ms: 10 }
+    for path in ["/a/", "/b/", "/c/", "/d/"] {
+        let owner = cache.begin(path, policy, 5)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(move owner, html"Saved", 5)
+        assert cache.begin(path, policy, 5)?.body is .Some(_)
+    }
+    assert cache.begin("/c/", policy, 5)?.body is .Some(_)
+    assert cache.begin("/d/", policy, 5)?.body is .Some(_)
+}

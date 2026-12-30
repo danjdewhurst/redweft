@@ -38,36 +38,8 @@ priv fn page_route(source: str) -> PageRoute fails { PageDiagnostic } {
 /// Use index.md for / and prints/index.md or prints.md for /prints/.
 /// Select public pages separately before calling StaticSite.page.
 pub fn discover_pages(root: str) -> Vec<PageRoute> needs { std.sys.Fs } fails { PageDiagnostic } {
-    let end = root.len()
-    while end > 1 && root.byte(end - 1) == 47 { end -= 1 }
-    // Blood 0.0.25 requires an owned path for this stat call with MemFs.
-    let base = root[0..end].clone()
-    let invalid = PageDiagnostic { code: "page_root", source: ".", message: "Choose a readable page directory without a symlink at its root." }
-    if base.is_empty() || base.ends_with("/.") || base.ends_with("/..") ||
-        (std.sys.Fs.stat(base) ?? fail invalid).kind != .Dir { fail invalid }
-
     let pages: Vec<PageRoute> = []
-    let dirs: Vec<str> = [""]
-    loop {
-        let prefix = dirs.pop() ?? break
-        let here = if prefix.is_empty() { "." } else { prefix.clone() }
-        let listing = std.sys.Fs.list_lossless("$base/$prefix") ?? fail PageDiagnostic {
-            code: "page_directory", source: here.clone(), message: "Check read access to page directory '$here'.",
-        }
-        if !listing.invalid.is_empty() {
-            fail PageDiagnostic {
-                code: "page_directory", source: here.clone(), message: "Use UTF-8 filenames in '$here'.",
-            }
-        }
-        for entry in listing.entries {
-            if entry.hidden || entry.name.starts_with(".") || entry.name.starts_with("_") { continue }
-            let source = "$prefix${entry.name}"
-            if entry.kind == .Dir { dirs.push("$source/") }
-            if entry.kind == .File && (entry.name.ends_with(".md") || entry.name.ends_with(".mdx")) {
-                pages.push(page_route(source)?)
-            }
-        }
-    }
+    for source in page_sources(root, false)? { pages.push(page_route(source)?) }
     pages.sort_by(|a: PageRoute, b: PageRoute| -> Ordering {
         match std.text.cmp(a.path, b.path) {
             .Equal => std.text.cmp(a.source, b.source),
@@ -85,4 +57,45 @@ pub fn discover_pages(root: str) -> Vec<PageRoute> needs { std.sys.Fs } fails { 
         }
     }
     pages
+}
+
+priv fn page_sources(root: str, app: bool) -> Vec<str> needs { std.sys.Fs } fails { PageDiagnostic } {
+    let end = root.len()
+    while end > 1 && root.byte(end - 1) == 47 { end -= 1 }
+    // Blood 0.0.25 requires an owned path for this stat call with MemFs.
+    let base = root[0..end].clone()
+    let invalid = PageDiagnostic { code: "page_root", source: ".", message: "Choose a readable page directory without a symlink at its root." }
+    if base.is_empty() || base.ends_with("/.") || base.ends_with("/..") ||
+        (std.sys.Fs.stat(base) ?? fail invalid).kind != .Dir { fail invalid }
+
+    let files: Vec<str> = []
+    let dirs: Vec<str> = [""]
+    loop {
+        let prefix = dirs.pop() ?? break
+        let here = if prefix.is_empty() { "." } else { prefix.clone() }
+        let listing = std.sys.Fs.list_lossless("$base/$prefix") ?? fail PageDiagnostic {
+            code: "page_directory", source: here.clone(), message: "Check read access to page directory '$here'.",
+        }
+        if !listing.invalid.is_empty() {
+            fail PageDiagnostic {
+                code: "page_directory", source: here.clone(), message: "Use UTF-8 filenames in '$here'.",
+            }
+        }
+        for entry in listing.entries {
+            if entry.hidden || entry.name.starts_with(".") || entry.name.starts_with("_") { continue }
+            let source = "$prefix${entry.name}"
+            if entry.kind == .Dir { dirs.push("$source/") }
+            if entry.kind != .File { continue }
+            if app {
+                if entry.name == "page.md" || entry.name == "page.mdx" || entry.name == "layout.html" ||
+                    entry.name == "loading.html" || entry.name == "error.html" || entry.name == "not-found.html" ||
+                    entry.name == "default.md" || entry.name == "default.mdx" {
+                    files.push(source)
+                }
+            } else if entry.name.ends_with(".md") || entry.name.ends_with(".mdx") {
+                files.push(source)
+            }
+        }
+    }
+    files
 }

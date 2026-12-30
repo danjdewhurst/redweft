@@ -1,0 +1,179 @@
+namespace redweft
+
+/// One deferred region. The application supplies safe public markup on failure.
+pub enum AppChunk {
+    Pending,
+    Ready(html.Html),
+    Failed(html.Html),
+}
+
+/// Poll without blocking the HTTP reactor. Key any work by request_id.
+pub service AppBoundary {
+    fn render(meta: http.RequestMeta) -> AppChunk
+
+    /// Poll a region added with add_region. Region zero always uses render.
+    fn render_region(_meta: http.RequestMeta, _index: u64) -> AppChunk {
+        .Failed(html"<p>Content unavailable</p>")
+    }
+}
+
+@derive(Copy)
+priv enum StreamStage { Shell, Loading, Finished, Cancelled }
+
+/// Per-request markup around deferred regions in ordinary HTML flow content.
+pub struct AppStream {
+    priv prefix: html.Html,
+    priv loading: Vec<html.Html>,
+    priv pending: Vec<u64>,
+    priv suffix: html.Html,
+    priv stage: StreamStage,
+}
+
+pub fn AppStream.new(move prefix: html.Html, move loading: html.Html, move suffix: html.Html) -> AppStream {
+    AppStream { prefix: move prefix, loading: [move loading], pending: [0], suffix: move suffix, stage: .Shell }
+}
+
+/// Append another placeholder before the first pull. The original region is zero.
+pub fn AppStream.add_region(mut stream: AppStream, move loading: html.Html) -> Option<u64> {
+    if !(stream.stage is .Shell) { return .None }
+    let index = stream.loading.len()
+    stream.loading.push(move loading)
+    stream.pending.push(index)
+    .Some(index)
+}
+
+/// Stop a pending response without writing another byte.
+pub fn AppStream.cancel(mut stream: AppStream) {
+    if !(stream.stage is .Finished) { stream.stage = .Cancelled }
+}
+
+/// Append body bytes only. Blood handles HTTP framing and backpressure.
+pub fn AppStream.pull(mut stream: AppStream, meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep
+    needs { AppBoundary } {
+    if meta.cancelled { stream.cancel() }
+    match stream.stage {
+        .Finished => return .Done
+        .Cancelled => return .Abort
+        .Shell => {
+            out.push_str(stream.prefix.as_str())
+            if stream.loading.len() > 1 { out.push_str("<div data-redweft-stream>") }
+            for index in stream.pending {
+                if stream.loading.len() > 1 {
+                    out.push_str("<div data-redweft-slot=\"$index\" role=\"status\">")
+                } else {
+                    out.push_str("<div data-redweft-loading role=\"status\">")
+                }
+                out.push_str(stream.loading[index].as_str())
+                out.push_str("</div>")
+            }
+            stream.stage = .Loading
+            return .More
+        }
+        .Loading => ()
+    }
+    // A slow region cannot block a later one. Yield after each completed
+    // region so the HTTP layer can apply backpressure between writes.
+    for i in 0..stream.pending.len() {
+        let index = stream.pending[i]
+        let chunk = if index == 0 { AppBoundary.render(meta) } else { AppBoundary.render_region(meta, index) }
+        match chunk {
+            .Pending => continue
+            .Ready(content) => {
+                out.push_str("<div data-redweft-ready>")
+                out.push_str(content.as_str())
+            }
+            .Failed(fallback) => {
+                out.push_str("<div data-redweft-error role=\"alert\">")
+                out.push_str(fallback.as_str())
+            }
+        }
+        out.push_str("</div>")
+        let _ = stream.pending.remove(i) ?? return .Abort
+        if stream.loading.len() > 1 {
+            out.push_str("<redweft-swap hidden data-slot=\"$index\"></redweft-swap>")
+            if !stream.pending.is_empty() { return .More }
+            out.push_str("<span hidden data-redweft-end></span></div>")
+        }
+        out.push_str(stream.suffix.as_str())
+        stream.stage = .Finished
+        return .Done
+    }
+    .Wait
+}
+
+/// Publish as an external script in the document head. The marker follows
+/// the complete result so the parser never moves a partially parsed subtree.
+pub fn stream_script() -> str {
+    r#"if (!customElements.get('redweft-swap')) {
+  customElements.define('redweft-swap', class extends HTMLElement {
+    connectedCallback() {
+      const group = this.parentElement;
+      const result = this.previousElementSibling;
+      if (!group?.hasAttribute('data-redweft-stream') ||
+          !result?.matches('[data-redweft-ready], [data-redweft-error]')) return;
+      const slot = Array.from(group.children).find(el =>
+        el.hasAttribute('data-redweft-slot') && el.dataset.redweftSlot === this.dataset.slot);
+      if (!slot) return;
+      slot.replaceWith(result);
+      this.remove();
+    }
+  });
+}"#
+}
+
+/// Request-local state for one http.Exchange session. Do not share across listeners.
+pub struct AppStreams {
+    priv active: std.sync.Mutex<Map<u64, AppStream>>,
+}
+
+pub fn AppStreams.new() -> AppStreams {
+    AppStreams { active: std.sync.Mutex.new<Map<u64, AppStream>>(Map.new()) }
+}
+
+pub fn AppStreams.start(streams: AppStreams, meta: http.RequestMeta, move stream: AppStream) -> http.Outcome {
+    let head = http.ResponseHead.ok().with_content_type("text/html; charset=utf-8") ?? return .Reply(http.Response.status(500))
+    head.headers.set("Cache-Control", "private, no-store") ?? return .Reply(http.Response.status(500))
+    head.headers.set("X-Accel-Buffering", "no") ?? return .Reply(http.Response.status(500))
+    std.sync.Mutex.with<Map<u64, AppStream>, ()>(streams.active, |mut active: Map<u64, AppStream>| {
+        let _ = active.put(meta.request_id, move stream)
+    })
+    http.Outcome.Pull { head: move head, flight: http.FlightId.new(meta.request_id) }
+}
+
+priv fn AppStreams.take(streams: AppStreams, id: u64) -> Option<AppStream> {
+    std.sync.Mutex.with<Map<u64, AppStream>, Option<AppStream>>(streams.active, |mut active: Map<u64, AppStream>| -> Option<AppStream> {
+        active.remove(id)
+    })
+}
+
+/// Release the lock before polling application code. A session serializes callbacks.
+pub fn AppStreams.pull(streams: AppStreams, meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep
+    needs { AppBoundary } {
+    if flight.raw() != meta.request_id { return .Abort }
+    let stream = streams.take(meta.request_id) ?? return .Abort
+    let step = stream.pull(meta, mut out)
+    if step is .More || step is .Wait {
+        std.sync.Mutex.with<Map<u64, AppStream>, ()>(streams.active, |mut active: Map<u64, AppStream>| {
+            let _ = active.put(meta.request_id, move stream)
+        })
+    }
+    step
+}
+
+/// Call from http.Exchange.on_close, including disconnects and HEAD responses.
+pub fn AppStreams.on_close(streams: AppStreams, meta: http.RequestMeta) {
+    let _ = streams.take(meta.request_id)
+}
+
+/// Release session state when the Exchange layer goes out of scope.
+pub fn AppStreams.close(move streams: AppStreams) {
+    let AppStreams { active } = move streams
+    let _ = std.sync.Mutex.into_inner<Map<u64, AppStream>>(move active)
+}
+
+/// Validate the entire layout chain before committing a response.
+pub fn AppMatch.stream(hit: AppMatch, root: str, move loading: html.Html) -> AppStream
+    needs { std.sys.Fs } fails { PageDiagnostic } {
+    let (prefix, suffix) = hit.layout_parts(root)?
+    AppStream.new(html.Html.raw_trusted(move prefix), move loading, html.Html.raw_trusted(move suffix))
+}

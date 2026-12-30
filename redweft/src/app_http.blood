@@ -1,0 +1,99 @@
+namespace redweft
+
+/// The provider decides which records are visible. Missing also covers private
+/// records whose existence must not be disclosed.
+pub enum PageResult { Ready(html.Html), Missing, Failed }
+
+pub service AppRenderer {
+    fn render(hit: AppMatch, req: http.Request) -> PageResult
+}
+
+priv fn page_scopes(source: str) -> Vec<str> {
+    let scopes: Vec<str> = [""]
+    let prefix = ""
+    let parts = source.split("/")
+    for i in 1..parts.len() {
+        prefix.push("${parts[i-1]}/")
+        scopes.push(prefix.clone())
+    }
+    scopes
+}
+
+/// Read the closest loading fragment from the discovered stable tree.
+pub fn AppRouter.loading(app: AppRouter, hit: AppMatch) -> Option<html.Html>
+    needs { std.sys.Fs } fails { PageDiagnostic } {
+    let scopes = page_scopes(hit.source)
+    loop {
+        let scope = scopes.pop() ?? return .None
+        let file = "${scope}loading.html"
+        if !app.templates.contains(file) { continue }
+        let problem = PageDiagnostic {
+            code: "loading_text", source: file.clone(), path: .Some(hit.path.clone()),
+            message: "Save $file as a readable UTF-8 loading fragment.",
+        }
+        let bytes = std.sys.Fs.read("${app.root}/$file") ?? fail problem
+        let text = std.text.from_utf8_slice(bytes) ?? fail problem
+        return .Some(html.Html.raw_trusted(text.clone()))
+    }
+}
+
+priv fn page_failure(app: AppRouter, path: str, source: str, status: u16) -> http.Response needs { std.sys.Fs } {
+    let kind = if status == 404 { "not-found.html" } else { "error.html" }
+    let scopes = page_scopes(source)
+    // A broken boundary or layout falls through to the next outer scope.
+    loop {
+        let scope = scopes.pop() ?? break
+        let file = "$scope$kind"
+        if !app.templates.contains(file) { continue }
+        let bytes = std.sys.Fs.read("${app.root}/$file") ?? continue
+        let text = std.text.from_utf8_slice(bytes) ?? continue
+        let layouts = Vec.new<str>()
+        for parent in scopes {
+            let layout = "${parent}layout.html"
+            if app.templates.contains(layout) { layouts.push(layout) }
+        }
+        let own = "${scope}layout.html"
+        if app.templates.contains(own) { layouts.push(own) }
+        let boundary = AppMatch { source: file, path: path.clone(), params: Map.new<str,str>(), layouts }
+        let document = boundary.wrap(app.root, html.Html.raw_trusted(text.clone())) ?? continue
+        return http.Response.html(status, move document)
+    }
+    http.Response.status(status)
+}
+
+priv fn render_request(app: AppRouter, req: http.Request) -> http.Response needs { AppRenderer, std.sys.Fs } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+    let hit = app.resolve(path) ?? return page_failure(app, path, "", 404)
+    if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+    match AppRenderer.render(hit, req) {
+        .Ready(body) => {
+            let result = try hit.wrap(app.root, move body)
+            match result {
+                .Ok(document) => http.Response.html(200, move document),
+                .Err(problem) => page_failure(app, path, problem.source, 500),
+            }
+        },
+        .Missing => page_failure(app, path, hit.source, 404),
+        .Failed => page_failure(app, path, hit.source, 500),
+    }
+}
+
+pub fn AppRouter.respond(app: AppRouter, req: http.Request) -> http.Response needs { AppRenderer, std.sys.Fs } {
+    render_request(app, req).with_header("Cache-Control", "private, no-store")
+}
+
+/// Use with http.call or http.serve. Blood dispatch calls handle on misses too.
+/// The tree owns page matching, including groups and optional catch-alls.
+pub layer AppPages(app: AppRouter): http.App needs { AppRenderer, std.sys.Fs } {
+    fn routes(mut _builder: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response { app.respond(req) }
+}
+
+/// Keep explicitly registered endpoints (including method mismatches) ahead of pages.
+pub layer WithPages(app: AppRouter): http.App needs { http.App, AppRenderer, std.sys.Fs } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.match_status == 404 { return app.respond(req) }
+        http.App.handle(mut req)
+    }
+}

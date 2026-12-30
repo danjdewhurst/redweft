@@ -1,0 +1,57 @@
+namespace apppages.browser
+
+// Reproduce a slow print and a failed stock lookup without a live listener.
+priv layer Prints(turn: u64): redweft.AppBoundary {
+    fn render(meta: http.RequestMeta) -> redweft.AppChunk {
+        if turn < 3 { return .Pending }
+        .Ready(html"<p>Ebb tide</p>")
+    }
+    fn render_region(meta: http.RequestMeta, index: u64) -> redweft.AppChunk {
+        if index == 2 { return .Ready(html"<p>Flood tide</p>") }
+        if turn < 2 { return .Pending }
+        .Failed(html"<p>Stock unavailable</p>")
+    }
+}
+
+priv fn assets() -> redweft.StaticSite fails { redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+    site.asset("/stream.js", std.bytes.of_str(redweft.stream_script()))?
+    let shell = html.Html.raw_trusted(r#"<!doctype html><html lang="en"><head>
+<title>Tidal studies</title><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { max-width: 35rem; margin: 2rem auto; padding: 0 1rem; font: 18px/1.5 Georgia,serif; background: #faf7ee; color: #183f48 }
+[data-redweft-stream]:has(> [data-redweft-end]) > [data-redweft-slot] { display: none }
+</style></head><body><h1>Tidal studies</h1><label>Notes <input></label><main>"#)
+    let stream = redweft.AppStream.new(move shell, html"<p>Loading ebb…</p>", html.Html.raw_trusted("</main></body></html>"))
+    let _ = stream.add_region(html"<p>Checking stock…</p>") ?? fail redweft.Diagnostic { code: "stock", message: "Add stock before pulling." }
+    let _ = stream.add_region(html"<p>Loading flood…</p>") ?? fail redweft.Diagnostic { code: "print", message: "Add prints before pulling." }
+    for turn in 0..4 {
+        let out = std.bytes.Bytes.new()
+        provide { Prints(turn) } {
+            let step = stream.pull(http.RequestMeta { request_id: 1 }, mut out)
+            if !(step is .More || step is .Done) {
+                fail redweft.Diagnostic { code: "stream", message: "Check the fixture at pull $turn." }
+            }
+        }
+        site.asset("/chunk-$turn.txt", std.slice.to_vec(out.view_of()))?
+    }
+    site
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("Choose one new browser fixture directory.")
+            return 2
+        }
+        try {
+            assets()?.write(args[0])?
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("site_io  Check permissions for $path."); 1 },
+        }
+    }
+}
