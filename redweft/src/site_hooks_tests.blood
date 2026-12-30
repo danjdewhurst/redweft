@@ -1,0 +1,86 @@
+namespace redweft
+
+priv fn sample_hook(phase: SitePhase, mode: SiteRun, title: str, prior: StaticSite, mut site: StaticSite)
+    -> Result<(), Diagnostic> {
+    try {
+        match phase {
+            .Configure => site.asset("/gallery.css", [97u8])?,
+            .Routes => {
+                assert prior.lookup("/gallery.css") is .Some
+                site.page("/hours/", http.Response.html(200, html"<p>$title</p>"))?
+            },
+            .Refresh => {
+                let .Refresh(path) = mode else { assert false; return .Ok(()) }
+                assert prior.lookup("/hours/") is .Some
+                site.asset("/refreshed.txt", std.bytes.of_str(path))?
+            },
+            .Complete => {
+                let page = prior.lookup("/hours/") ?? fail Diagnostic { code: "missing_page", message: "Missing hours." }
+                site.asset("/index.txt", std.slice.to_vec(page))?
+                if title.is_empty() { fail Diagnostic { code: "title", message: "Supply a title." } }
+            },
+        }
+        ()
+    }
+}
+
+priv fn broken_hook(_phase: SitePhase, _mode: SiteRun, _title: str, _prior: StaticSite, mut _site: StaticSite)
+    -> Result<(), Diagnostic> {
+    .Err(Diagnostic { code: "unexpected_run", message: "Inspection must never call this." })
+}
+
+test "site hook inspection checks names and orders calls without executing the callbacks" {
+    let hooks = [SiteHook<str> { name: "museum", run: broken_hook }, SiteHook<str> { name: "hours", run: sample_hook }]
+    let steps = site_steps(.Build, hooks)?
+    assert steps.len() == 6
+    assert steps[0].phase == .Configure && steps[0].name == "museum"
+    assert steps[1].phase == .Configure && steps[1].name == "hours"
+    assert steps[2].phase == .Routes && steps[2].name == "museum"
+    assert steps[5].phase == .Complete && steps[5].name == "hours"
+    assert site_steps(.Dev, hooks)?.len() == 4
+    assert site_steps(.Refresh("title"), hooks)?[5].phase == .Refresh
+    let .Err(failed) = try StaticSite.new().integrate(.Build, "", hooks) else { assert false; return }
+    assert failed.code == "unexpected_run" && failed.message.starts_with("museum:")
+    let duplicate = [SiteHook<str> { name: "hours", run: broken_hook }, SiteHook<str> { name: "hours", run: sample_hook }]
+    let .Err(bad) = try StaticSite.new().integrate(.Build, "", duplicate) else { assert false; return }
+    assert bad.code == "site_hook_name"
+}
+
+test "site hooks rebuild in development without publishing completion-only assets" {
+    let hooks = [SiteHook<str> { name: "hours", run: sample_hook }]
+    let dev = StaticSite.new().integrate(.Dev, "Open", hooks)?
+    assert dev.lookup("/hours/") is .Some
+    assert dev.lookup("/refreshed.txt") is .None && dev.lookup("/index.txt") is .None
+    let next = StaticSite.new().integrate(.Refresh("title"), "Closed", hooks)?
+    assert std.bytes.eq(next.lookup("/refreshed.txt") ?? "", "title")
+    assert std.bytes.eq(next.lookup("/hours/") ?? "", "<p>Closed</p>")
+    assert next.lookup("/index.txt") is .None
+    assert std.bytes.eq(dev.lookup("/hours/") ?? "", "<p>Open</p>")
+}
+
+test "site hooks fail as a unit and removing one retires every contributed path" {
+    let hooks = [SiteHook<str> { name: "hours", run: sample_hook }]
+    let current = StaticSite.new().integrate(.Build, "Today", hooks)?
+    assert std.bytes.eq(current.lookup("/index.txt") ?? "", "<p>Today</p>")
+    let .Err(rejected) = try StaticSite.new().integrate(.Build, "", hooks) else { assert false; return }
+    assert rejected.code == "title" && rejected.message.contains("hours")
+    assert std.bytes.eq(current.lookup("/hours/") ?? "", "<p>Today</p>")
+    let next = StaticSite.new().integrate(.Build, "Tomorrow", hooks)?
+    assert std.bytes.eq(next.lookup("/index.txt") ?? "", "<p>Tomorrow</p>")
+    let empty: Vec<SiteHook<str>> = []
+    let retired = StaticSite.new().integrate(.Build, "Tomorrow", empty)?
+    assert retired.same_files(StaticSite.new())
+}
+
+test "site hook conflicts name the application or both integrations" {
+    let original = StaticSite.new()
+    original.page("/hours/", http.Response.html(200, html"<p>Existing</p>"))?
+    let hooks = [SiteHook<str> { name: "schedule", run: sample_hook }]
+    let .Err(page) = try original.integrate(.Build, "Open", hooks) else { assert false; return }
+    assert page.code == "site_hook_conflict" && page.message.contains("GET /hours/")
+    assert page.message.contains("application") && page.message.contains("schedule")
+    let both = [SiteHook<str> { name: "first", run: sample_hook }, SiteHook<str> { name: "second", run: sample_hook }]
+    let .Err(asset) = try StaticSite.new().integrate(.Build, "Open", both) else { assert false; return }
+    assert asset.code == "site_hook_conflict" && asset.message.contains("/gallery.css")
+    assert asset.message.contains("first") && asset.message.contains("second")
+}
