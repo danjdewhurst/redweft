@@ -22,44 +22,68 @@ priv fn invalid(source: str, code: str, hint: str) -> Diagnostic {
     Diagnostic { source: source.clone(), code: code.clone(), message: "$source  $hint" }
 }
 
-priv fn split_header(source: str, text: str) -> (str, str) fails { Diagnostic } {
+priv const HEADER_LIMIT: u64 = 262144
+
+priv fn split_header(source: str, text: str) -> (u64, u64, u64) fails { Diagnostic } {
     let start = if text.starts_with("\u{feff}") { 3u64 } else { 0u64 }
     let header = if text[start..].starts_with("---\n") { start + 4 }
         else if text[start..].starts_with("---\r\n") { start + 5 }
         else { fail invalid(source, "frontmatter_missing", "Start the file with --- on its own line.") }
     let pos = header
-    while pos < text.len() {
-        let end = pos + (text[pos..].find("\n") ?? (text.len() - pos))
-        let next = if end < text.len() { end + 1 } else { end }
-        let line = text[pos..end]
-        if line.starts_with("---") {
-            let i = 3u64
-            while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
-            if i == line.len() || (i + 1 == line.len() && line.byte(i) == 13 && next > end) {
-                return (text[header..pos].clone(), text[next..].clone())
+    // Scan byte offsets, never a string slice that might end inside a scalar.
+    let stop = std.num.min(text.len(), header + HEADER_LIMIT + 1)
+    while pos < stop {
+        if text[pos..].starts_with("---") {
+            let i = pos + 3
+            while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 9) {
+                if i - pos > HEADER_LIMIT { fail invalid(source, "frontmatter_limit", "Shorten the closing delimiter line.") }
+                i += 1
+            }
+            if i == text.len() { return (header, pos, i) }
+            if text.byte(i) == 10 { return (header, pos, i + 1) }
+            if text.byte(i) == 13 && i + 1 < text.len() && text.byte(i + 1) == 10 {
+                return (header, pos, i + 2)
             }
         }
-        pos = next
+        let end = std.text.find_byte_in(text, pos, stop, 10)
+        pos = if end < stop { end + 1 } else { end }
+    }
+    if pos - header > HEADER_LIMIT {
+        fail invalid(source, "frontmatter_limit", "Keep the YAML header within 256 KiB.")
     }
     fail invalid(source, "frontmatter_unclosed", "End the YAML header with --- on its own line.")
 }
 
+// yaml's integer accessors cannot distinguish overflow from a non-number.
+// Its decimal float accessor also recognises decimal integers of any width.
+priv fn based_integer(s: str) -> bool {
+    if s.len() < 3 || !(s.starts_with("0x") || s.starts_with("0o")) { return false }
+    let hex = s.byte(1) == 'x'
+    for i in 2..s.len() {
+        let b = s.byte(i)
+        if hex {
+            if !std.text.is_ascii_hexdigit(b) { return false }
+        } else if b < '0' || b > '7' { return false }
+    }
+    true
+}
+
 priv fn string_value(doc: yaml.Doc, node: yaml.NodeId) -> Option<str> {
-    if doc.kind(node) != .Scalar || doc.is_null(node) ||
-        doc.as_bool(node) is .Some(_) || doc.as_i64(node) is .Some(_) ||
-        doc.as_u64(node) is .Some(_) || doc.as_f64(node) is .Some(_) { return .None }
-    doc.as_str(node)
+    let s = doc.as_str(node) ?? return .None
+    if doc.scalar_style(node) == .Plain && (doc.is_null(node) || doc.as_bool(node) is .Some(_) ||
+        doc.as_f64(node) is .Some(_) || based_integer(s)) { return .None }
+    .Some(move s)
 }
 
 /// Read one YAML mapping between --- lines. This function has no filesystem
 /// access and makes no publication decision. Pass a relative source name.
 pub fn frontmatter(source: str, text: str) -> Document fails { Diagnostic } {
-    let (header, body) = split_header(source, text)?
+    let (start, end, body) = split_header(source, text)?
     let options = yaml.Options {
         allow_duplicate_keys: false, max_alias_expansions: 0,
-        max_depth: 32, max_nodes: 8192, max_input_bytes: 262144,
+        max_depth: 32, max_nodes: 8192, max_input_bytes: HEADER_LIMIT,
     }
-    let doc = try { yaml.parse_with(header, options)? } catch {
+    let doc = try { yaml.parse_with(text[start..end], options)? } catch {
         yaml.Error { line, col, kind, .. } => {
             let row = line + 1
             if kind == .DuplicateKey {
@@ -83,7 +107,7 @@ pub fn frontmatter(source: str, text: str) -> Document fails { Diagnostic } {
         let value = doc.next_child(root, k) ?? fail mapping
         key = doc.next_child(root, value)
     }
-    Document { source: source.clone(), body, doc, root }
+    Document { source: source.clone(), body: text[body..].clone(), doc, root }
 }
 
 priv fn Document.missing(page: Document, field: str) -> Diagnostic {

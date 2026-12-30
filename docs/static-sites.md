@@ -64,7 +64,8 @@ to read YAML frontmatter. It needs no capabilities. A project that uses only
 `redweft` does not pull in the YAML parser. Both page discovery and the
 frontmatter reader are available in this checkout after beta.1.
 
-For example, start `pages/prints/ebb.mdx` with this text.
+Start in a fresh directory with one file, `pages/prints/ebb.mdx`.
+Give it this text.
 
 ```markdown
 ---

@@ -8,6 +8,29 @@ test "quoted false cannot accidentally publish a draft" {
     assert !error.message.contains("Private")
 }
 
+test "plain integers remain numbers even outside the machine integer range" {
+    for n in ["0x10000000000000000", "0o2000000000000000000000", "18446744073709551616"] {
+        let p = frontmatter("page.md", "---\ntitle: $n\ntags: [$n]\nlabel: '$n'\n---")?
+        assert (try p.text("title")) is .Err(_)
+        assert (try p.strings("tags")) is .Err(_)
+        assert p.text("label")? == n
+        assert (try frontmatter("page.md", "---\n$n: text\n---")) is .Err(_)
+    }
+    let labels = frontmatter("page.md", "---\ntags: [0x, 0o8, 0xhello, '0o7']\n---")?
+    assert labels.strings("tags")? == ["0x", "0o8", "0xhello", "0o7"]
+}
+
+test "the header byte limit excludes delimiter lines and the body" {
+    let prefix = "title: Test\n#"
+    let fill = std.text.repeat("a", 262144 - prefix.len() - 1)
+    let page = frontmatter("a.md", "---\n$prefix$fill\n---\t\r\n$fill$fill")?
+    assert page.text("title")? == "Test" && page.body.len() == 2 * fill.len()
+    for end in ["b\n---", "🌄\n---", "🌄", "\nmore\n"] {
+        let .Err(e) = try frontmatter("a.md", "---\n$prefix$fill$end") else { assert false; return }
+        assert e.code == "frontmatter_limit"
+    }
+}
+
 test "the reader preserves the Markdown body and returns decoded YAML values" {
     let body = "\r\n# Still here\r\n\r\n---\r\nEnd"
     let input = "\u{feff}---\r\ntitle: 'Café: today'\r\ndraft: false\r\ntags: [one, '2']\r\norder: -3\r\ndate: 2026-01-09\r\n--- \t\r\n$body"
