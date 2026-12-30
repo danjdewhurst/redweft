@@ -1,0 +1,27 @@
+namespace redweft.publication
+
+test "sitemaps preserve selection order, escape query strings and omit absent dates" {
+    let time = "2024-02-29T12:00:01.000Z"
+    let pages = sitemap("https://example.test", [
+        Entry { path: "/prints/?b=2&a=1", date: time.clone() }, Entry { path: "/" },
+    ])?
+    assert pages.ends_with("<url><loc>https://example.test/prints/?b=2&amp;a=1</loc><lastmod>$time</lastmod></url><url><loc>https://example.test/</loc></url></urlset>")
+    let index = sitemap_index("http://localhost:1234", [
+        Entry { path: "/one.xml" }, Entry { path: "/two.xml", date: time.clone() },
+    ])?
+    assert index.ends_with("<sitemap><loc>http://localhost:1234/one.xml</loc></sitemap><sitemap><loc>http://localhost:1234/two.xml</loc><lastmod>$time</lastmod></sitemap></sitemapindex>")
+}
+
+test "sitemaps reject invalid origins, nonlocal paths, duplicates and invalid dates" {
+    let origin = "https://example.test"
+    for path in ["", "//other.test/", "foo", "/a b", "/x#anchor", "/\\other.test"] {
+        let result = try sitemap(origin, [Entry { path: path.clone() }])
+        assert result.is_err()
+    }
+    let repeated = try sitemap_index(origin, [Entry { path: "/a" }, Entry { path: "/a" }])
+    assert repeated.is_err()
+    let invalid = try sitemap(origin, [Entry { path: "/", date: "2025-02-29T00:00:00Z" }])
+    assert invalid.is_err()
+    let wrong = try sitemap("https://example.test/path", [])
+    assert wrong.is_err()
+}

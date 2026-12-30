@@ -1,0 +1,61 @@
+namespace redweft.images
+
+test "outlines apply nested scale, translation and rotation in component order" {
+    let data: Vec<u8> = [
+        0,1, 0,0,0,0,0,0,0,0, 0,0, 0,0, 55, 4,6,
+        255,255, 0,0,0,0,0,0,0,0, 0,10, 0,0, 2,255, 32,0,
+        255,255, 0,0,0,0,0,0,0,0, 0,130, 0,1, 0,0, 0,0,64,0,192,0,0,0,
+    ]
+    let offsets: Vec<u64> = [0,17,35,59,59]
+    assert decode_path(data, offsets, 0)? == "M8 12L8 12Z"
+    assert decode_path(data, offsets, 1)? == "M8 4L8 4Z"
+    assert decode_path(data, offsets, 2)? == "M-4 8L-4 8Z"
+    assert decode_path(data, offsets, 3)? == ""
+    assert (try decode_path(data, offsets, 4)).is_err()
+    for end in 1u64..17 {
+        assert (try decode_path(data, [0u64,end], 0)).is_err()
+    }
+    for end in 36u64..59 {
+        assert (try decode_path(data, [0u64,17,35,end], 2)).is_err()
+    }
+}
+
+test "outlines preserve implied midpoints and reject excessive flag repeats" {
+    let data: Vec<u8> = [0,1, 0,0,0,0,0,0,0,0, 0,1, 0,0, 62,1, 1,2, 2,3]
+    assert decode_path(data, [0u64,20], 0)? == "M4 7Q2 4 4 7Q6 10 4 7Z"
+    data[15] = 2
+    assert (try decode_path(data, [0u64,20], 0)).is_err()
+    data[11] = 0
+    data[13] = 255
+    assert (try decode_path(data, [0u64,20], 0)).is_err()
+}
+
+test "outlines bound recursive composites and reject invalid component references" {
+    let data: Vec<u8> = [255,255, 0,0,0,0,0,0,0,0, 0,2, 0,0, 0,0]
+    assert (try decode_path(data, [0u64,16], 0)).is_err()
+    data[13] = 1
+    assert (try decode_path(data, [0u64,16], 0)).is_err()
+    data[11] = 0
+    assert (try decode_path(data, [0u64,16,16], 0)).is_err()
+    data[11] = 74
+    assert (try decode_path(data, [0u64,16,16], 0)).is_err()
+}
+
+test "component offsets can scale with independent horizontal and vertical factors" {
+    let data: Vec<u8> = [
+        0,1, 0,0,0,0,0,0,0,0, 0,0, 0,0, 1, 255,254,0,3,
+        255,255, 0,0,0,0,0,0,0,0, 8,67, 0,0, 0,1,255,254, 16,0,32,0,
+    ]
+    assert decode_path(data, [0u64,19,41], 1)? == "M-0.5 1L-0.5 1Z"
+    data[10] = 64
+    assert (try decode_path(data, [0u64,19], 0)).is_err()
+}
+
+test "a shallow component list is bounded even with empty children" {
+    let data: Vec<u8> = [255,255, 0,0,0,0,0,0,0,0]
+    for _ in 0u64..256 {
+        for byte in [0u8,34,0,1,0,0] { data.push(byte) }
+    }
+    data[data.len()-5] = 2
+    assert (try decode_path(data, [0u64,data.len(),data.len()], 0)).is_err()
+}

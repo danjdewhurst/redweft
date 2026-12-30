@@ -121,3 +121,41 @@ priv fn write_tree(site: StaticSite, root: str, staged: bool) needs { std.sys.Fs
         }
     }
 }
+
+/// Register an asset and return its cacheable URL. The first 16 hex digits of
+/// SHA-256 identify the content for cache invalidation, not integrity checks.
+pub fn StaticSite.fingerprinted_asset(mut site: StaticSite, stem: str, extension: str, move bytes: Vec<u8>)
+    -> str fails { Diagnostic } {
+    if !static_path(stem) || extension.is_empty() {
+        fail Diagnostic { code: "invalid_static_path", message: "Use a root-relative stem and a nonempty extension." }
+    }
+    for i in 0..extension.len() {
+        if !std.text.is_ascii_alnum(extension.byte(i)) {
+            fail Diagnostic { code: "invalid_static_path", message: "Use an alphanumeric extension without a dot." }
+        }
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(bytes))
+    let path = "$stem.${digest[0..16]}.$extension"
+    site.asset(path, move bytes)?
+    path
+}
+
+/// Read explicit UTF-8 sources in order. Keep a single file byte-for-byte.
+/// Join multiple files with a newline, without rewriting URLs or resolving imports.
+pub fn read_text_assets(paths: [str]) -> Vec<u8>
+    needs { std.sys.Fs } fails { Diagnostic, std.sys.IoError, std.Malformed } {
+    if paths.len() == 0 {
+        fail Diagnostic { code: "empty_asset_list", message: "Choose at least one text file." }
+    }
+    let content = std.text.Builder.new()
+    for i in 0..paths.len() {
+        let path = paths[i]
+        let text = std.sys.Fs.read_text(path)?
+        if text.trim().is_empty() {
+            fail Diagnostic { code: "empty_asset", message: "Add content to $path or remove it from the asset list." }
+        }
+        if i > 0 { content.push_str("\n") }
+        content.push_str(text)
+    }
+    std.bytes.of_str(content.finish())
+}

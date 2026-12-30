@@ -1,0 +1,47 @@
+namespace redweft.publication
+
+pub struct Item {
+    pub path: str,
+    pub title: str,
+    pub description: str,
+    pub published: str,
+    pub tags: Vec<str>,
+    pub html: str,
+}
+
+// The HTML text escaper uses only XML's predefined entities and &#39;.
+priv fn xml_text(value: str) -> str {
+    let clean = ""
+    for c in value.chars() {
+        if c == 9 || c == 10 || c == 13 || (c >= 32 && c != 65534 && c != 65535) {
+            std.text.push_char(mut clean, c)
+        }
+    }
+    html.escape_text(clean)
+}
+
+/// Render the caller's ordered, published selection.
+/// Use only trusted, balanced HTML fragments. This does not sanitise untrusted input.
+pub fn rss(origin: str, name: str, description: str, items: [Item],
+    options: FeedOptions = FeedOptions {}) -> str fails { std.Malformed } {
+    let site = std.url.resolve(origin, "/")?
+    let out = r#"<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>"#
+    out.push("<title>${xml_text(name)}</title><description>${xml_text(description)}</description>")
+    out.push("<link>${xml_text(site.href())}</link>")
+    for item in items {
+        let post = site.resolve(item.path)?
+        let link = xml_text(post.href())
+        let date = std.time.utc(std.time.parse_rfc3339(item.published)?)
+        out.push("<item><title>${xml_text(item.title)}</title><link>$link</link>")
+        out.push("<guid isPermaLink=\"true\">$link</guid><description>${xml_text(item.description)}</description>")
+        out.push("<pubDate>")
+        std.time.push_civil(mut out, date, "%a, %d %b %Y %T GMT")
+        out.push("</pubDate><content:encoded>")
+        out.push(xml_text(feed_html(item.html, post, options)?))
+        out.push("</content:encoded>")
+        for tag in item.tags { out.push("<category>${xml_text(tag)}</category>") }
+        out.push("</item>")
+    }
+    out.push("</channel></rss>")
+    out
+}

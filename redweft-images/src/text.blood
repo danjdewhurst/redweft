@@ -1,0 +1,153 @@
+namespace redweft.images
+
+/// Supply trusted font callbacks. Advances and kerning are in thousandths
+/// of an em. Glyph zero is the missing glyph and breaks kerning pairs.
+/// Outline data uses path_units per em, with positive Y pointing up.
+@derive(Copy)
+pub struct TextFont<T> {
+    pub glyph: fn(T, u32) -> u64,
+    pub advance: fn(T, u64) -> i64,
+    pub kern: fn(T, u64, u64) -> i64,
+    pub outline: fn(T, u64) -> str,
+    pub path_units: u64 = 1000,
+}
+
+// Lay out words by their unkerned advances. On wrapped lines the pen
+// rounds each word's origin to pixels. Keep the running width in thousandths
+// so rounding the current origin cannot shift subsequent words.
+@derive(Copy)
+pub struct TextPen {
+    pub width: i64
+    adjustment: i64
+    last: u64
+}
+
+pub fn text_pen() -> TextPen { TextPen { width: 0, adjustment: 0, last: 0 } }
+
+/// Advance the pen and return the glyph origin in thousandths of a pixel.
+/// Size and tracking are in pixels. Snap rounds each new word's origin.
+pub fn place_glyph<T>(mut pen: TextPen, font: TextFont<T>, f: T, id: u64, size: i64, tracking: i64, snap: bool) -> i64 {
+    let kern = font.kern
+    let glyph = font.glyph
+    let advance = font.advance
+    // Skip kerning across spaces and missing glyphs.
+    if pen.last != 0 && id != 0 { pen.adjustment += kern(f, pen.last, id)*size }
+    let x = pen.width + pen.adjustment
+    pen.width += advance(f, id)*size + tracking*1000
+    pen.last = id
+    if id == glyph(f, 32) {
+        pen.adjustment = if snap { ((pen.width+500)/1000)*1000-pen.width } else { 0i64 }
+        pen.last = 0
+    }
+    x
+}
+
+priv fn fits(pen: TextPen, width: i64) -> bool {
+    pen.width <= width*1000 && pen.width+pen.adjustment <= width*1000
+}
+
+/// Append a group of trusted glyph paths at a pixel baseline. Supply six
+/// hexadecimal digits for the fill. Invalid sizes and colours draw nothing.
+pub fn text_line<T>(mut doc: str, font: TextFont<T>, f: T, text: str, x: i64, baseline: i64, size: i64, tracking: i64, color: str, snap: bool) {
+    let glyph = font.glyph
+    if size <= 0 || font.path_units == 0 || color.len() != 6 { return }
+    for c in color.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return }
+    }
+    let outline = font.outline
+    let scale = size.to_f64()/font.path_units.to_f64()
+    doc.push("<g fill=\"#$color\" transform=\"translate($x $baseline)\">")
+    let pen = text_pen()
+    for c in text.chars() {
+        let id = glyph(f, c)
+        let pos = place_glyph(mut pen, font, f, id, size, tracking, snap)
+        let path = outline(f, id)
+        if !path.is_empty() && !path.contains("\"") && !path.contains("<") && !path.contains("&") {
+            let offset = pos.to_f64()/1000.0
+            doc.push("<path transform=\"translate($offset 0) scale($scale -$scale)\" d=\"")
+            doc.push(path)
+            doc.push("\"/>")
+        }
+    }
+    doc.push("</g>")
+}
+
+/// Keep the last whole scalar that leaves room for an ellipsis.
+/// Pass more=true when further rows have already been omitted.
+pub fn shorten_text<T>(font: TextFont<T>, f: T, text: str, size: i64, tracking: i64, width: i64, more: bool) -> str {
+    if size <= 0 || width <= 0 { return "" }
+    let pen = text_pen()
+    let out = ""
+    let end = 0u64
+    let glyph = font.glyph
+    let dots = glyph(f, 8230)
+    for c in text.chars() {
+        let _ = place_glyph(mut pen, font, f, glyph(f, c), size, tracking, more)
+        // Tracking follows the last character too.
+        if !fits(pen, width+tracking) { return "${out[0..end]}…" }
+        std.text.push_char(mut out, c)
+        let check = pen
+        let _ = place_glyph(mut check, font, f, dots, size, tracking, more)
+        if c != 32 && fits(check, width+tracking) { end = out.len() }
+    }
+    if more { "${out[0..end]}…" } else { out }
+}
+
+/// Wrap at whitespace and hyphens before splitting oversized tokens.
+/// Width and size are in pixels. Allow at least one glyph per nonempty row,
+/// even when an individual glyph is wider than the requested width.
+pub fn wrap_text<T>(font: TextFont<T>, f: T, text: str, size: i64, width: i64, limit: u64) -> Vec<str> {
+    let lines = Vec.new<str>()
+    if limit == 0 || width <= 0 || size <= 0 { return lines }
+    let glyph = font.glyph
+    let row = ""
+    let pen = text_pen()
+    let gap = false
+    let token = ""
+    for ch in "$text ".chars() {
+        let blank = ch == 32 || ch == 9 || ch == 10 || ch == 13
+        if !blank {
+            std.text.push_char(mut token, ch)
+            if ch != 45 { continue }
+        }
+        if token.is_empty() {
+            gap = true
+            continue
+        }
+        let next = pen
+        if gap && !row.is_empty() { let _ = place_glyph(mut next, font, f, glyph(f, 32), size, 0, true) }
+        for c in token.chars() {
+            let _ = place_glyph(mut next, font, f, glyph(f, c), size, 0, true)
+            if !fits(next, width) { break }
+        }
+        if fits(next, width) {
+            if gap && !row.is_empty() { row.push(" ") }
+            row.push(token)
+            pen = next
+        } else {
+            // Prefer a word or hyphen break. Split an oversized token
+            // only after moving it to a fresh line.
+            let fresh = !row.is_empty()
+            for c in token.chars() {
+                let id = glyph(f, c)
+                let _ = place_glyph(mut pen, font, f, id, size, 0, true)
+                if fresh || (!row.is_empty() && !fits(pen, width)) {
+                    if lines.len()+1 == limit {
+                        lines.push(shorten_text(font, f, row, size, 0, width, true))
+                        return lines
+                    }
+                    lines.push(move row)
+                    row = ""
+                    pen = text_pen()
+                    let _ = place_glyph(mut pen, font, f, id, size, 0, true)
+                    fresh = false
+                }
+                std.text.push_char(mut row, c)
+            }
+        }
+        token = ""
+        gap = blank
+    }
+    if !row.is_empty() { lines.push(move row) }
+    lines
+}

@@ -1,0 +1,206 @@
+namespace redweft.images
+
+priv fn gv_byte(d: [u8], mut at: u64) -> u64 fails { std.Malformed } {
+    if at >= d.len() { fail std.Malformed { at } }
+    at += 1
+    d[at-1].to_u64()
+}
+
+// An empty list means all points, including the four phantom points.
+priv fn gv_points(d: [u8], mut at: u64, n: u64) -> Vec<u64> fails { std.Malformed } {
+    let count = gv_byte(d, mut at)?
+    if count >= 128 {
+        count = (count-128)*256 + gv_byte(d, mut at)?
+        if count == 0 { fail std.Malformed { at } }
+    }
+    let points = Vec.new<u64>()
+    let point = 0u64
+    while points.len() < count {
+        let run = gv_byte(d, mut at)?
+        let size = (run & 127)+1
+        if size > count-points.len() { fail std.Malformed { at } }
+        for _ in 0u64..size {
+            if run >= 128 { point += 256*gv_byte(d, mut at)? }
+            point += gv_byte(d, mut at)?
+            if point >= n { fail std.Malformed { at } }
+            points.push(point)
+        }
+    }
+    points
+}
+
+priv fn gv_zeros(n: u64) -> Vec<f64> {
+    let values = Vec.with_capacity<f64>(n)
+    for _ in 0u64..n { values.push(0.0) }
+    values
+}
+
+priv fn gv_deltas(d: [u8], mut at: u64, points: [u64], n: u64) -> Vec<f64> fails { std.Malformed } {
+    let count = if points.is_empty() { n } else { points.len() }
+    let values = gv_zeros(n)
+    let i = 0u64
+    while i < count {
+        let run = gv_byte(d, mut at)?
+        let size = (run & 63)+1
+        if size > count-i { fail std.Malformed { at } }
+        for _ in 0u64..size {
+            let point = if points.is_empty() { i } else { points[i] }
+            if run < 128 {
+                let v = gv_byte(d, mut at)?
+                if run >= 64 {
+                    values[point] += signed16(256*v+gv_byte(d, mut at)?).to_f64()
+                } else {
+                    values[point] += (if v >= 128 { v.to_i64()-256 } else { v.to_i64() }).to_f64()
+                }
+            }
+            i += 1
+        }
+    }
+    values
+}
+
+priv fn gv_between(x: i64, a: i64, b: i64, da: f64, db: f64) -> f64 {
+    if a == b { return if da == db { da } else { 0.0 } }
+    if (a < b && x <= a) || (a > b && x >= a) { return da }
+    if (a < b && x >= b) || (a > b && x <= b) { return db }
+    da + (db-da)*(x.to_f64()-a.to_f64())/(b.to_f64()-a.to_f64())
+}
+
+// Walk each contour cyclically, interpolating between consecutive explicit
+// points. An untouched contour stays put. A sole reference moves it as a unit.
+priv fn gv_iup(base: [i64], ends: [u64], points: [u64], mut delta: Vec<f64>) {
+    let first = 0u64
+    let p = 0u64
+    for end in ends {
+        if p < points.len() && points[p] < end {
+            let start = points[p]
+            let a = start
+            loop {
+                while p < points.len() && points[p] == a { p += 1 }
+                let b = if p < points.len() && points[p] < end { points[p] } else { start }
+                let i = a
+                loop {
+                    i += 1
+                    if i == end { i = first }
+                    if i == b { break }
+                    delta[i] = gv_between(base[i], base[a], base[b], delta[a], delta[b])
+                }
+                if b == start { break }
+                a = b
+            }
+        }
+        first = end
+    }
+}
+
+priv fn gv_fixed(d: [u8], at: u64) -> f64 { signed16(u16_at(d, at)).to_f64()/16384.0 }
+
+priv fn gv_scalar(coords: [f64], peak: [u8], range_data: [u8]) -> f64 fails { std.Malformed } {
+    let scale = 1.0
+    for i in 0u64..coords.len() {
+        let x = coords[i]
+        let p = gv_fixed(peak, 2*i)
+        let lo = if p < 0.0 { p } else { 0.0 }
+        let hi = if p > 0.0 { p } else { 0.0 }
+        if !range_data.is_empty() {
+            lo = gv_fixed(range_data, 2*i)
+            hi = gv_fixed(range_data, 2*(coords.len()+i))
+        }
+        scale *= axis_factor(x, lo, p, hi, 2*i)?
+    }
+    scale
+}
+
+priv fn gv_round(x: f64) -> i64 {
+    let v = x+0.5
+    let i = v.to_i64()
+    if i.to_f64() > v { i-1 } else { i }
+}
+
+priv fn vary_points(gvar: [u8], coords: [f64], id: u64, ends: [u64], mut xs: Vec<i64>, mut ys: Vec<i64>)
+    fails { std.Malformed } {
+    if gvar.is_empty() { return }
+    let n = xs.len()
+    if gvar.len() < 20 || u32_at(gvar, 0) != 65536 || u16_at(gvar, 4) != coords.len()
+        || coords.is_empty() || coords.len() > 64 || n < 4 || n > 16388 || ys.len() != n {
+        fail std.Malformed { at: 0 }
+    }
+    let previous = 0u64
+    for end in ends {
+        if end <= previous || end > n-4 { fail std.Malformed { at: 0 } }
+        previous = end
+    }
+    if previous != 0 && previous != n-4 { fail std.Malformed { at: 0 } }
+    let stride = 2*coords.len()
+    let shared = u32_at(gvar, 8)
+    let peaks = u16_at(gvar, 6)
+    let glyphs = u16_at(gvar, 12)
+    let flags = u16_at(gvar, 14)
+    let base = u32_at(gvar, 16)
+    let width = if flags == 1 { 4u64 } else { 2u64 }
+    let header = 20+width*(glyphs+1)
+    if id >= glyphs || flags > 1 || base < header || base > gvar.len() || peaks > 4096
+        || (peaks > 0 && (shared < header || shared+peaks*stride > gvar.len())) {
+        fail std.Malformed { at: 6 }
+    }
+    let off = 20+width*id
+    let from = base + (if width == 4 { u32_at(gvar, off) } else { 2*u16_at(gvar, off) })
+    let to = base + (if width == 4 { u32_at(gvar, off+4) } else { 2*u16_at(gvar, off+2) })
+    if from > to || to > gvar.len() { fail std.Malformed { at: off } }
+    if from == to { return }
+    let d = gvar[from..to]
+    if d.len() < 4 { fail std.Malformed { at: from } }
+    let tuples = u16_at(d, 0)
+    let count = tuples & 4095
+    let split = u16_at(d, 2)
+    if (tuples & 0x7000) != 0 || split < 4+4*count || split > d.len() || count*n > 1048576 {
+        fail std.Malformed { at: from }
+    }
+    let at = split
+    let common = if tuples >= 32768 { gv_points(d, mut at, n)? } else { Vec.new<u64>() }
+    let dx = gv_zeros(n)
+    let dy = gv_zeros(n)
+    let h = 4u64
+    let work = 0u64
+    for _ in 0u64..count {
+        if h+4 > split { fail std.Malformed { at: h } }
+        let size = u16_at(d, h)
+        let bits = u16_at(d, h+2)
+        h += 4
+        let index = bits & 4095
+        let peak = if bits >= 32768 {
+            if h+stride > split { fail std.Malformed { at: h } }
+            h += stride
+            d[h-stride..h]
+        } else {
+            if index >= peaks { fail std.Malformed { at: h } }
+            gvar[shared+index*stride..shared+(index+1)*stride]
+        }
+        let extra = if (bits & 16384) != 0 { 2*stride } else { 0u64 }
+        if h+extra > split || at+size > d.len() { fail std.Malformed { at } }
+        let scale = gv_scalar(coords, peak, d[h..h+extra])?
+        h += extra
+        let part = d[at..at+size]
+        at += size
+        let cursor = 0u64
+        let own = (bits & 8192) != 0
+        let local = if own { gv_points(part, mut cursor, n)? } else { Vec.new<u64>() }
+        let points = if own { local.view_of() } else { common.view_of() }
+        work += points.len()
+        if work > 1048576 { fail std.Malformed { at } }
+        let x = gv_deltas(part, mut cursor, points, n)?
+        let y = gv_deltas(part, mut cursor, points, n)?
+        if !points.is_empty() {
+            gv_iup(xs, ends, points, mut x)
+            gv_iup(ys, ends, points, mut y)
+        }
+        for i in 0u64..n {
+            dx[i] += scale*x[i]
+            dy[i] += scale*y[i]
+        }
+    }
+    for i in 0u64..n {
+        xs[i] += gv_round(dx[i])
+        ys[i] += gv_round(dy[i])
+    }
+}

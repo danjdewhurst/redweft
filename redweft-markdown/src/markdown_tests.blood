@@ -1,0 +1,217 @@
+namespace redweft.markdown
+
+test "headings use one document slug namespace and expose only reader headings" {
+    let page = render("# Intro\n\n## **Intro**\n\n### Intro\n\n## Use `x` & [y](/guide)\n\n## Footnote label", false)?
+    assert page.headings.len() == 3
+    assert page.headings[0].slug == "intro-1"
+    assert page.headings[1].depth == 3
+    assert page.headings[1].slug == "intro-2"
+    assert page.headings[2].text == "Use x & y"
+    assert page.html.contains("<h2 id=\"intro-1\"><strong>Intro</strong></h2>")
+    assert !page.html.contains("href=\"#footnote-label\"")
+}
+
+test "smart punctuation stays out of code attributes and URLs" {
+    let page = render("\"It's...\" -- \"`x`\" [site](/a--b?q=1&b=2) `\"...\"`", false)?
+    assert page.html.contains("“It’s…” – “<code class=\"code-short\">x</code>”")
+    assert page.html.contains("href=\"/a--b?q=1&amp;b=2\"")
+    assert page.html.contains("&quot;...&quot;")
+}
+
+test "GFM extensions and references" {
+    let page = render("| x | y |\n|---|---:|\n| ~~old~~ | a\\|b |\n\n- [x] [item][id]\n\n[id]: /guide", false)?
+    assert page.html.contains("<td><del>old</del></td><td style=\"text-align:right\">a|b</td>")
+    assert page.html.contains("checked disabled")
+    assert page.html.contains("<a href=\"/guide\">item</a>")
+}
+
+test "alerts preserve formatting and do not replace ordinary quotes" {
+    let page = render("> [!TIP]\n> **Check** this\n\n> Other", true)?
+    assert page.html.contains("data-callout=\"tip\" role=\"note\"")
+    assert page.html.contains("<p><strong>Check</strong> this</p>")
+    assert page.html.contains("<blockquote>\n<p>Other</p>")
+}
+
+test "images and static JSX are escaped and balanced" {
+    let page = render("<figure>\n  <a href=\"/a\"><img src=\"/x\" alt=\"A &amp; B\" /></a>\n  <figcaption><span class='small'>Text</span></figcaption>\n</figure>\n\n![alt](/pic \"title\")", true)?
+    assert page.html.contains("<figure><a href=\"/a\"><img src=\"/x\" alt=\"A &amp; B\"/></a>")
+    assert page.html.contains("<figcaption><span class=\"small\">Text</span></figcaption></figure>")
+    assert page.html.contains("<img src=\"/pic\" alt=\"alt\" title=\"title\"/>")
+}
+
+test "reject dynamic MDX invalid markup and forbidden protocols" {
+    let bad = ["{1 + 1}", "x {name}", "export const a = 1", "import x from 'y'", "<Widget />",
+        "<span class={x}>hi</span>", "<span onclick=\"x\">hi</span>", "<span>open",
+        "<div></span>", "<script>alert(1)</script>", "<img src=\"data:x\" />",
+        "[link](javascript:run)", "![x](data:image/png)", "<a href=\"JaVaScript:x\">x</a>"]
+    for body in bad {
+        let result = try render(body, true)
+        assert result.is_err()
+    }
+    let raw = try render("<span>text</span>", false)
+    assert raw.is_err()
+    let ok = render("`{code}` [phone](tel:123)", true)?
+    assert ok.html.contains("href=\"tel:123\"")
+}
+
+test "loose lists and tables in a static container" {
+    let page = render("1. first\n\n2. second\n\n<div class=\"scroll\">\n\nx | y\n--|--\na | b\n\n</div>", true)?
+    assert page.html.contains("<ol>\n<li>\n<p>first</p>\n</li>")
+    assert page.html.contains("<div class=\"scroll\">\n<table>")
+    assert page.html.contains("</table></div>")
+}
+
+test "inline code width counts UTF-16 units and plain code keeps empty lines" {
+    let page = render("`123456789012345678901234567890123456789😀`\n\n```text\n<safe>\n\nlast\n```", true)?
+    assert !page.html.contains("code-short")
+    assert page.html.contains("<span>&lt;safe&gt;</span></span>\n<span class=\"line\"><span></span></span>")
+}
+
+test "MDX permits escaped examples without allowing live expressions" {
+    let page = render("<span>&lt;script&gt; &amp; \\<b> \\{name}</span>\n\n![&#60;ok&#62;](/pic)", true)?
+    assert page.html.contains("<span>&lt;script&gt; &amp; &lt;b&gt; {name}</span>")
+    assert page.html.contains("alt=\"&lt;ok&gt;\"")
+    let table = render("| example |\n|---|\n| &lt;img&gt; |", true)?
+    assert table.html.contains("<td>&lt;img&gt;</td>")
+    for body in ["&lt;x&gt; {run()}", "\\\\{run()}", "\\<x> <Widget/>", "![{name}](/pic)",
+        "<div>\nexport const value = 1\n</div>", "<div>\nimport x from 'module'\n</div>"] {
+        let result = try render(body, true)
+        assert result.is_err()
+    }
+}
+
+test "module keywords in quoted attributes and inline code remain literal" {
+    for source in ["<figure>\n<img alt=\"How to\nimport files\" src='/a'/>\n</figure>", "Text <img alt=\"How to\nimport files\" src='/a'/> here."] {
+        assert render(source, true)?.html.contains("alt=\"How to\nimport files\"")
+    }
+    assert render("See `how to\nexport files` here.", true)?.html.contains("how to export files")
+    for source in ["before\nexport const a = 1", "before\nimport x from 'y'", "<div>\nimport x from 'y'\n</div>"] {
+        assert (try render(source, true)).is_err()
+    }
+}
+
+test "unwrap standalone MDX elements but preserve prose and whitespace between them" {
+    for source in ["<span>One</span> and <span>two</span>", "<span>One</span> <span>two</span>"] {
+        assert render(source, true)?.html == "<p>$source</p>"
+    }
+    let parent = "<a href=\"/one\"><span>one</span> words</a>"
+    assert render(parent, true)?.html == parent
+}
+
+test "paragraph boundaries are relative to their surrounding container" {
+    let page = render("<div>\n\nFirst\n\nSecond\n\n<span>A</span> and <span>B</span>\n\n</div>", true)?
+    assert page.html.contains("<p>First</p>\n<p>Second</p>")
+    assert page.html.contains("<p><span>A</span> and <span>B</span></p>")
+    assert render("<div>\n\n<span>Only</span>\n\n</div>", true)?.html == "<div>\n<span>Only</span></div>"
+}
+
+test "module guards use authored spelling for entities" {
+    let page = render("import&#32;files\n\n&#105;mport files\n\nexport&#9;files", true)?
+    assert page.html == "<p>import files</p>\n<p>import files</p>\n<p>export\tfiles</p>"
+    assert (try render("import&#32;files\nexport const x = 1", true)).is_err()
+}
+
+test "static containers separate consecutive prose lines" {
+    let page = render("<div>\n  **First**\n  second\n</div>", true)?
+    assert page.html == "<div><strong>First</strong>\nsecond</div>"
+}
+
+test "shell commands flags and arguments use separate reader colours" {
+    let page = render("```sh\nNAME=demo tool --input a.txt | sort -u\n```", false)?
+    assert page.html.contains("#B392F0\"> tool</span>")
+    assert page.html.contains("#79B8FF\"> --input</span>")
+    assert page.html.contains("#9ECBFF\"> a.txt</span>")
+    assert page.html.contains("#B392F0\"> sort</span>")
+}
+
+test "XML code remains escaped through adjacent tags and multiline comments" {
+    let page = render("```xml\n<root><item>😀 & x</item></root>\n<!-- one\ntwo -->\n```", true)?
+    assert page.html.contains("#85E89D\">item</span>")
+    assert page.html.contains("&gt;😀 &amp; x&lt;/")
+    assert page.html.contains("#6A737D\">two --&gt;</span>")
+    assert !page.html.contains("<root>")
+}
+
+test "reader highlights config keys and preserves quoted comment markers" {
+    let page = render("```yaml\nhost: example.test\n```\n\n```jsonc\n{\"url\": \"https://example.test\"} // note\n```", false)?
+    assert page.html.contains("#85E89D\">host</span>")
+    assert page.html.contains("#9ECBFF\">example.test</span>")
+    assert page.html.contains("&quot;https://example.test&quot;")
+    assert page.html.contains("#6A737D\">// note</span>")
+}
+
+test "Markdown examples wrap and keep literal markup and indentation" {
+    let page = render("```md\n## Sample\n  - <b> & {value}\n\nend  \n```", true)?
+    assert page.html.contains("<pre data-language=\"md\"><code>")
+    assert page.html.contains("--shiki-dark-font-weight:bold\">## Sample</span>")
+    assert page.html.contains("--hang:4ch")
+    assert page.html.contains("#FFAB70\">  -</span>")
+    assert page.html.contains(" &lt;b&gt; &amp; {value}</span>")
+    assert page.html.contains(">end  </span>")
+}
+
+test "literal attributes decode once in attribute context" {
+    let page = render("<a class='photo&#45;link' href='/a?x=1&amp;y=2&copy=3' title='&copy; &#39; &#x22; &amp;lt; &amp;#65;'>A</a>", true)?
+    assert page.html == "<a class=\"photo-link\" href=\"/a?x=1&amp;y=2&amp;copy=3\" title=\"© ' &quot; &amp;lt; &amp;#65;\">A</a>"
+}
+
+test "literal URL checks follow entity decoding" {
+    for body in ["<a href='javascript&colon;x'>x</a>", "<img src='d&#97;ta&#x3a;x' />", "<a href='java&Tab;script:x'>x</a>"] {
+        let result = try render(body, true)
+        assert result.is_err()
+    }
+}
+
+test "literal multiline tags preserve surrounding prose" {
+    let page = render("<figure>\n  <a\n    href='/a?x=1&amp;y=2'\n    class='photo'><img\n    alt=\"A > B &copy;\"\n    src='/pic'\n  /></a>\n  first\n  second\n</figure>", true)?
+    assert page.html == "<figure><a href=\"/a?x=1&amp;y=2\" class=\"photo\"><img alt=\"A &gt; B ©\" src=\"/pic\"/></a>first\nsecond</figure>"
+}
+
+test "multiline containers use the same literal grammar as links and images" {
+    let body = "<div\nclass='outer'>\n<figure\nclass='sample'>\n<picture\nclass='frame'><img\nsrc='/p.jpg'/></picture>\n<figcaption\nclass='caption'><span\nclass='note'>A<br\n/>B</span></figcaption>\n</figure>\n</div>"
+    assert render(body, true)?.html == render(body.replace("\nclass", " class").replace("\nsrc", " src").replace("\n/>", "/>"), true)?.html
+    assert (try render(body.replace("'note'", "{note}"), true)).is_err()
+}
+
+test "literal multiline tags reject dynamic unsafe and incomplete markup" {
+    for tag in ["<img\nsrc={value} />", "<Widget\nsrc='/pic' />", "<a\nhref='/pic'>", "<img\nsrc='data&colon;x' />", "<img\nalt='broken\n/>", "<img\nsrc='/pic' />{run()}"] {
+        let result = try render("<div>\n$tag\n</div>", true)
+        assert result.is_err()
+    }
+}
+
+test "smart punctuation follows visible inline text" {
+    let page = render("## **Example**'s \"*word*\" [link](/a--b)'s \"`x`\"", false)?
+    assert page.headings[0].text == "Example’s “word” link’s “x”"
+    assert page.html.contains("<a href=\"/a--b\">link</a>’s “<code class=\"code-short\">x</code>”")
+    let after = render("**Word** —*\"next\"* [\"text\"](/path) `(`'inside'", false)?
+    assert after.html.contains("—<em>“next”</em> <a href=\"/path\">“text”</a> <code class=\"code-short\">(</code>’inside’")
+    let table = render("| \"Name\" | More |\n|---|---|\n| \"Test\" | **word**'s |", false)?
+    assert table.html.contains("<th>“Name”</th>")
+    assert table.html.contains("<td>”Test”</td><td><strong>word</strong>’s</td>")
+}
+
+test "literal tag examples do not join separate prose lines" {
+    let page = render("<div>\n  `<img src`\n  second\n  \\<a href\n  fourth\n</div>", true)?
+    assert page.html == "<div><code class=\"code-short\">&lt;img src</code>\nsecond\n&lt;a href\nfourth</div>"
+}
+
+priv fn permalink(slug: str) -> str {
+    "<a href=\"#$slug\">#</a>"
+}
+
+priv fn sample_code(language: str, source: str, highlighted: str) -> str {
+    "<pre title=\"$language\" data-size=\"${source.len()}\"><code>$highlighted</code></pre>"
+}
+
+test "applications can supply anchors and code wrappers without replacing the parser" {
+    let source = "## Example\n\n```plain\"\n<sample>\n```"
+    let plain = render(source)?
+    assert plain.html.contains("<h2 id=\"example\">Example</h2>")
+    assert plain.html.contains("<pre data-language=\"plain&quot;\">")
+    let wrapped = render(source, false, Options { anchor: .Some(permalink), code: .Some(sample_code) })?
+    assert wrapped.html.contains("<h2 id=\"example\">Example<a href=\"#example\">#</a></h2>")
+    assert wrapped.html.contains("<pre title=\"plain&quot;\" data-size=")
+    assert wrapped.html.contains("&lt;sample&gt;")
+    assert !wrapped.html.contains("<sample>")
+}

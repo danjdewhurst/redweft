@@ -1,0 +1,58 @@
+namespace redweft.images
+
+@derive(Copy)
+priv struct HorizontalDelta { advance: i64, left: Option<i64>, right: Option<i64> }
+
+@derive(Copy)
+priv struct HvarMap { start: u64, count: u64, width: u64, bits: u64 }
+
+priv fn hvar_map(d: [u8], at: u64, minimum: u64 = 20) -> HvarMap fails { std.Malformed } {
+    if at == 0 { return HvarMap { start: 0, count: 0, width: 0, bits: 0 } }
+    if at < minimum || at+4 > d.len() { fail std.Malformed { at } }
+    let format = d[at]
+    let entry = d[at+1].to_u64()
+    let start = at+4+2*format.to_u64()
+    if format > 1 || start > d.len() || entry >= 64 { fail std.Malformed { at } }
+    let count = if format == 0 { u16_at(d, at+2) } else { u32_at(d, at+2) }
+    let width = (entry >> 4)+1
+    let bits = (entry & 15)+1
+    if count == 0 || bits > 8*width || start+count*width > d.len() { fail std.Malformed { at } }
+    HvarMap { start, count, width, bits }
+}
+
+// Only the advance map has an implicit (outer=0, inner=glyph) mapping.
+// A short explicit map repeats its final entry for all remaining glyphs.
+priv fn hvar_lookup(d: [u8], map: HvarMap, store: [Vec<i64>], glyph: u64) -> i64 fails { std.Malformed } {
+    let outer = 0u64
+    let inner = glyph
+    let at = 8u64
+    if map.start != 0 {
+        at = map.start + map.width*std.num.min(glyph, map.count-1)
+        let packed = 0u64
+        for i in 0u64..map.width { packed = 256*packed + d[at+i].to_u64() }
+        outer = packed >> map.bits
+        inner = packed & ((1u64 << map.bits)-1)
+        if outer == 65535 && inner == 65535 { return 0 }
+    }
+    if outer >= store.len() || inner >= store[outer].len() { fail std.Malformed { at } }
+    store[outer][inner]
+}
+
+priv fn hvar_deltas(d: [u8], coords: [f64], count: u64) -> Vec<HorizontalDelta> fails { std.Malformed } {
+    if d.is_empty() || coords.is_empty() { return Vec.new<HorizontalDelta>() }
+    if d.len() < 20 || u32_at(d, 0) != 65536 || count > 65535 { fail std.Malformed { at: 0 } }
+    let offset = u32_at(d, 4)
+    if offset < 20 || offset >= d.len() { fail std.Malformed { at: 4 } }
+    let advances = hvar_map(d, u32_at(d, 8))?
+    let lefts = hvar_map(d, u32_at(d, 12))?
+    let rights = hvar_map(d, u32_at(d, 16))?
+    let store = variation_store(d, offset, coords)?
+    let deltas = Vec.with_capacity<HorizontalDelta>(count)
+    for glyph in 0u64..count {
+        let advance = hvar_lookup(d, advances, store, glyph)?
+        let left: Option<i64> = if lefts.start == 0 { .None } else { .Some(hvar_lookup(d, lefts, store, glyph)?) }
+        let right: Option<i64> = if rights.start == 0 { .None } else { .Some(hvar_lookup(d, rights, store, glyph)?) }
+        deltas.push(HorizontalDelta { advance, left, right })
+    }
+    deltas
+}

@@ -1,0 +1,66 @@
+namespace redweft.publication
+
+/// An absolute path on the supplied origin. Leave date empty to omit lastmod,
+/// or supply an RFC 3339 timestamp.
+pub struct Entry { pub path: str, pub date: str = "" }
+
+// The caller supplies a canonical origin. Limit interpolation to XML-safe bytes.
+priv fn check_origin(origin: str) fails { std.Malformed } {
+    let start = if origin.starts_with("https://") { 8u64 }
+        else if origin.starts_with("http://") { 7u64 }
+        else { fail std.Malformed { at: 0 } }
+    if start == origin.len() { fail std.Malformed { at: start } }
+    let port = false
+    for i in start..origin.len() {
+        let c = origin.byte(i)
+        if port {
+            if !std.text.is_ascii_digit(c) { fail std.Malformed { at: i } }
+        } else if c == ':' {
+            if i == start || i+1 == origin.len() { fail std.Malformed { at: i } }
+            port = true
+        } else if !(std.text.is_ascii_alnum(c) || c == '-' || c == '.') {
+            fail std.Malformed { at: i }
+        }
+    }
+}
+
+priv fn write_entries(mut xml: str, origin: str, entries: [Entry], element: str) fails { std.Malformed } {
+    check_origin(origin)?
+    let seen = Set.new<str>()
+    for item in entries {
+        let path = item.path
+        if !path.starts_with("/") || path.starts_with("//") || path.contains("#") ||
+            path.contains("\\") || !seen.insert(path.clone()) {
+            fail std.Malformed { at: 0 }
+        }
+        for c in path.chars() {
+            if c <= 32 || c >= 127 { fail std.Malformed { at: 0 } }
+        }
+        xml.push("<$element><loc>$origin${xml_text(path)}</loc>")
+        if !item.date.is_empty() {
+            let _ = std.time.parse_rfc3339(item.date)?
+            xml.push("<lastmod>${xml_text(item.date)}</lastmod>")
+        }
+        xml.push("</$element>")
+    }
+}
+
+priv const XML_HEADER: str = r#"<?xml version="1.0" encoding="UTF-8"?>"#
+priv const SCHEMA: str = r#"xmlns="http://www.sitemaps.org/schemas/sitemap/0.9""#
+
+/// Write a URL set in caller order. Supply an HTTP(S) origin without a trailing slash.
+pub fn sitemap(origin: str, pages: [Entry]) -> str fails { std.Malformed } {
+    let xml = "$XML_HEADER<urlset $SCHEMA"
+    xml.push(r#" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">"#)
+    write_entries(mut xml, origin, pages, "url")?
+    xml.push("</urlset>")
+    xml
+}
+
+/// Write the index of a caller-selected set of sitemap files.
+pub fn sitemap_index(origin: str, maps: [Entry]) -> str fails { std.Malformed } {
+    let xml = "$XML_HEADER<sitemapindex $SCHEMA>"
+    write_entries(mut xml, origin, maps, "sitemap")?
+    xml.push("</sitemapindex>")
+    xml
+}

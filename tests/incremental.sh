@@ -23,7 +23,7 @@ fingerprint() {
         # timestamps so a checkout of identical sources can reuse its result.
         tar --sort=name --mtime=@0 --dereference --anchored --exclude=site/node_modules \
             --exclude=site/dist --exclude=site/.wrangler -cf - \
-            Makefile workspace.blood package.lock redweft redweft-mcp redweft-content \
+            Makefile workspace.blood package.lock redweft redweft-*/ \
             examples site tests docs experiments/bakery .agents/skills/redweft
     } | sha256sum
 }

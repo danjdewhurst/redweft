@@ -1,0 +1,286 @@
+namespace redweft.search
+
+/// Repeat a key to assign several public values to the same filter.
+@derive(std.Json)
+pub struct Filter { pub key: str, pub value: str }
+
+/// Supply the decoded display title and rendered HTML of each published page.
+@derive(std.Json)
+pub struct Page {
+    pub path: str, pub title: str, pub rendered: str,
+    @std.Json(omit_empty: true) pub filters: Vec<Filter> = [],
+    @std.Json(omit_empty: true) pub sort: Map<str, str> = Map.new<str, str>(),
+}
+
+@derive(std.Show, Copy)
+pub enum Error { InvalidPath { page: u64 }, MalformedPage { page: u64, at: u64 } }
+
+/// Select the first non-ignored element of this kind in each supplied page.
+@derive(Copy)
+pub enum Scope { Article, Main }
+
+@derive(std.Json)
+priv struct Section { id: str, heading: str, text: str }
+@derive(std.Json)
+priv struct Document {
+    path: str, title: str, published: str, sections: Vec<Section>,
+    @std.Json(omit_empty: true) filters: Map<str, Vec<str>>,
+    @std.Json(omit_empty: true) sort: Map<str, str>,
+}
+@derive(std.Json)
+priv struct Index { version: u64, pages: Vec<Document> }
+
+/// Gzip-compressed version of index_json. Pages retain their input order.
+pub fn build(pages: [Page], scope: Scope = .Article) -> Vec<u8> fails { Error } {
+    std.compress.gzip.compress_level(index_json(pages, scope)?, 6)
+}
+
+/// Uncompressed search data for inspection and tests.
+pub fn index_json(pages: [Page], scope: Scope = .Article) -> str fails { Error } {
+    let index = Index { version: 1, pages: [] }
+    for i in 0..pages.len() {
+        let path = pages[i].path.clone()
+        if (try html.Url.parse_local(path)).is_err() || path.contains("#") || path.contains("?") {
+            fail .InvalidPath { page: i }
+        }
+        let result = try { extract(pages[i], scope)? } catch {
+            std.Malformed { at } => { fail .MalformedPage { page: i, at } }
+        }
+        if result is .Some(doc) { index.pages.push(move doc) }
+    }
+    std.json.encode(index)
+}
+
+priv struct Tag {
+    name: str, closing: bool, empty: bool, ignore: bool, published: bool, id: str, end: u64,
+    filter: str = "", sort: str = "", attrs: Map<str, str> = Map.new<str, str>(),
+}
+
+priv fn space(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn name_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        if std.text.is_ascii_space(c) || c == 47 || c == 61 || c == 62 { break }
+        i += 1
+    }
+    i
+}
+
+// For balanced, renderer-produced markup. Consume quoted attributes before looking
+// for the end of a tag, so a '>' inside a value cannot expose ignored content.
+priv fn tag(s: str, start: u64) -> Tag fails { std.Malformed } {
+    let closing = s[start..s.len()].starts_with("</")
+    let begin = start + (if closing { 2u64 } else { 1u64 })
+    let i = name_end(s, begin)
+    let name = std.text.ascii_lower_str(s[begin..i].clone())
+    let empty = match name {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" |
+        "link" | "meta" | "param" | "source" | "track" | "wbr" => true,
+        _ => false,
+    }
+    let t = Tag { name: move name, closing, empty, ignore: false, published: false, id: "", end: 0 }
+    while i < s.len() {
+        i = space(s, i)
+        if i == s.len() { break }
+        if s.byte(i) == 62 { t.end = i + 1; return move t }
+        if s.byte(i) == 47 { t.empty = true; i += 1; continue }
+        let a = i
+        i = name_end(s, a)
+        if a == i { fail std.Malformed { at: i } }
+        let key = std.text.ascii_lower_str(s[a..i].clone())
+        i = space(s, i)
+        let value = ""
+        if i < s.len() && s.byte(i) == 61 {
+            i = space(s, i + 1)
+            if i == s.len() { break }
+            let quote = s.byte(i)
+            if quote == 34 || quote == 39 {
+                i += 1
+                let b = i
+                while i < s.len() && s.byte(i) != quote { i += 1 }
+                if i == s.len() { break }
+                value = s[b..i].clone()
+                i += 1
+            } else {
+                let b = i
+                while i < s.len() && !std.text.is_ascii_space(s.byte(i)) && s.byte(i) != 62 { i += 1 }
+                value = s[b..i].clone()
+            }
+        }
+        if key == "data-pagefind-filter" { t.filter = html.decode_entities_in(value, .Attribute) }
+        if key == "data-pagefind-sort" { t.sort = html.decode_entities_in(value, .Attribute) }
+        t.attrs.insert(key.clone(), value.clone())
+        if key == "id" { t.id = html.decode_entities_in(value, .Attribute) }
+        if key == "data-pagefind-meta" && value == "published" { t.published = true }
+        if key == "data-pagefind-ignore" || key == "hidden" || (key == "aria-hidden" && value == "true") {
+            t.ignore = true
+        }
+    }
+    fail std.Malformed { at: start }
+}
+
+priv fn clean(s: str) -> str { std.text.join(std.text.split_whitespace(s), " ") }
+
+@derive(Copy)
+priv enum FieldKind { Filter, Sort }
+
+priv fn add_field(mut doc: Document, kind: FieldKind, key: str, value: str) {
+    let name = key.trim()
+    let text = clean(value)
+    if name.is_empty() || text.is_empty() { return }
+    if kind is .Sort {
+        // The application takes precedence. Keep the first nonempty HTML value.
+        let _ = doc.sort.ensure(name.clone(), text.clone())
+        return
+    }
+    let index = doc.filters.ensure(name.clone(), [])
+    doc.filters.with_value_mut(index, { mut values =>
+        if !values.contains(text) { values.push(text.clone()) }
+    })
+}
+
+// Text fields close with their element. Keep a single buffer so nested
+// markup does not require copying every text node into every open field.
+priv struct Capture { kind: FieldKind, key: str, depth: u64, start: u64 }
+
+priv fn open_fields(mut doc: Document, mut captures: Vec<Capture>, t: Tag, depth: u64, start: u64) {
+    if !t.filter.is_empty() { read_fields(mut doc, mut captures, t, depth, start, .Filter, t.filter) }
+    if !t.sort.is_empty() { read_fields(mut doc, mut captures, t, depth, start, .Sort, t.sort) }
+}
+
+priv fn read_fields(mut doc: Document, mut captures: Vec<Capture>, t: Tag, depth: u64, start: u64, kind: FieldKind, specs: str) {
+    for spec in specs.split(",") {
+        let item = spec.trim()
+        if (try item.split_once(":")) is .Ok(pair) {
+            add_field(mut doc, kind, pair.before, pair.after)
+        } else if (try item.split_once("[")) is .Ok(pair) {
+            if !pair.after.ends_with("]") { continue }
+            let attr = std.text.ascii_lower_str(pair.after[0..pair.after.len()-1].clone())
+            if (try t.attrs.get(attr)) is .Ok(value) {
+                add_field(mut doc, kind, pair.before, html.decode_entities_in(value, .Attribute))
+            }
+        } else if !t.empty && !item.is_empty() {
+            captures.push(Capture { kind, key: item.clone(), depth, start })
+        }
+    }
+}
+
+priv fn flush(mut doc: Document, mut part: Section) {
+    part.text = clean(part.text)
+    part.heading = clean(part.heading)
+    if !part.heading.is_empty() || !part.text.is_empty() {
+        doc.sections.push(std.mem.replace(mut part, Section { id: "", heading: "", text: "" }))
+    }
+}
+
+priv fn extract(page: Page, scope: Scope = .Article) -> Option<Document> fails { std.Malformed } {
+    let root = match scope { .Article => "article", .Main => "main" }
+    let s = page.rendered.clone()
+    let doc = Document {
+        path: page.path.clone(), title: page.title.clone(), published: "", sections: [],
+        filters: Map.new<str, Vec<str>>(), sort: Map.new<str, str>(),
+    }
+    for key in page.sort.keys() { add_field(mut doc, .Sort, key, page.sort.get(key) ?? "") }
+    for filter in page.filters { add_field(mut doc, .Filter, filter.key, filter.value) }
+    let captures = Vec.new<Capture>()
+    let captured = ""
+    let part = Section { id: "", heading: "", text: "" }
+    let i = 0u64
+    let depth = 0u64
+    let ignored = 0u64
+    let date = 0u64
+    let heading = false
+    let header = 0u64
+    while i < s.len() {
+        if s.byte(i) != 60 {
+            let end = s.find_from("<", i) ?? s.len()
+            if !captures.is_empty() && ignored == 0 { captured.push(html.decode_entities(s[i..end].clone())) }
+            if date > 0 { doc.published.push(html.decode_entities(s[i..end].clone())) }
+            else if depth > 0 && ignored == 0 {
+                let text = html.decode_entities(s[i..end].clone())
+                if heading { part.heading.push(text) } else { part.text.push(text) }
+            }
+            i = end
+            continue
+        }
+        if s[i..s.len()].starts_with("<!--") {
+            let end = s.find_from("-->", i + 4) ?? s.len()
+            if end == s.len() { fail std.Malformed { at: i } }
+            i = end + 3
+            continue
+        }
+        let t = tag(s, i)?
+        i = t.end
+        let n = t.name.clone()
+        if !t.closing && (n == "script" || n == "style" || n == "textarea" || n == "title") {
+            let end = std.text.find_fold_from(s, "</$n>", i) ?? s.len()
+            if end == s.len() { fail std.Malformed { at: i } }
+            i = end + n.len() + 3
+            continue
+        }
+        if depth == 0 {
+            // Do not select a root inside an ignored subtree (for example, a template).
+            if ignored > 0 {
+                if t.closing { ignored -= 1 } else if !t.empty { ignored += 1 }
+            } else if !t.closing && !t.empty {
+                if t.ignore || n == "template" || n == "noscript" || n == "dialog" { ignored = 1 }
+                else if n == root {
+                    depth = 1
+                    open_fields(mut doc, mut captures, t, depth, 0)
+                }
+            }
+            continue
+        }
+        if t.closing {
+            while !captures.is_empty() && captures[captures.len()-1].depth == depth {
+                let capture = captures.pop() ?? break
+                add_field(mut doc, capture.kind, capture.key, captured[capture.start..captured.len()].clone())
+            }
+            if captures.is_empty() { captured = "" }
+            if depth == 1 {
+                if n != root { fail std.Malformed { at: i } }
+                flush(mut doc, mut part)
+                doc.published = clean(doc.published)
+                return .Some(move doc)
+            }
+            if date == depth { date = 0 }
+            if header == depth { header = 0 }
+            if ignored == depth { ignored = 0 }
+            depth -= 1
+            if ignored == 0 && (n == "h1" || n == "h2" || n == "h3" || n == "h4" || n == "h5" || n == "h6") { heading = false }
+            continue
+        }
+        if !t.empty {
+            depth += 1
+            if n == "time" && t.published { date = depth }
+            if n == "header" && depth == 2 { header = depth }
+            // The page title is supplied separately. A body H1 is a searchable section.
+            if ignored == 0 && (t.ignore || (n == "h1" && header != 0) || n == "nav" || n == "footer" ||
+                n == "template" || n == "noscript" || n == "svg" || n == "dialog") {
+                ignored = depth
+            }
+        }
+        if ignored > 0 { continue }
+        if !t.ignore { open_fields(mut doc, mut captures, t, depth, captured.len()) }
+        match n {
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                flush(mut doc, mut part)
+                part.id = t.id.clone()
+                heading = true
+            },
+            "p" | "div" | "br" | "li" | "tr" | "td" | "th" | "pre" | "blockquote" |
+            "aside" | "hr" | "section" | "figcaption" | "dt" | "dd" => {
+                if heading { part.heading.push(" ") } else { part.text.push(" ") }
+            },
+            _ => {},
+        }
+    }
+    if depth != 0 { fail std.Malformed { at: i } }
+    .None
+}

@@ -1,0 +1,47 @@
+namespace redweft.woff2
+
+// Original synthetic font with an empty .notdef and a triangular A.
+// The compressed stream includes transformed glyf and loca tables.
+priv fn triangle() -> Vec<u8> {
+    [
+        119,79,70,50,0,1,0,0,0,0,1,32,0,10,0,0,0,0,
+        2,112,0,0,0,218,0,1,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,6,96,0,52,10,24,
+        54,1,54,2,36,3,6,11,6,0,4,32,5,99,7,38,27,210,
+        1,0,174,10,120,50,52,158,67,44,222,213,42,116,181,239,139,160,
+        57,79,189,16,81,181,106,89,211,115,239,227,127,161,177,196,41,197,
+        227,196,233,117,30,148,71,130,113,128,108,110,60,90,30,243,67,61,
+        230,31,131,136,32,15,194,139,167,55,255,235,129,43,165,43,113,180,
+        138,221,224,56,162,0,36,160,112,80,95,120,25,38,89,112,48,28,
+        28,135,111,100,68,116,220,109,84,25,50,24,233,196,0,175,42,60,
+        44,125,103,160,161,112,164,4,71,186,51,116,93,240,248,199,148,4,
+        64,3,29,65,97,12,232,128,212,226,173,252,114,29,8,194,231,143,
+        115,167,167,85,127,240,219,249,65,200,179,125,163,52,16,234,12,25,
+        204,205,243,20,0,64,50,96,46,104,74,64,3,0,64,247,66,64,
+        76,17,208,76,76,149,244,153,216,178,233,121,179,118,210,78,123,81,
+        254,25,117,7,170,37,243,132,226,54,23,190,98,218,16,222,196,29,
+    ]
+}
+
+priv fn rejected(data: [u8]) -> bool needs { FreeType } {
+    let value: Option<Vec<u8>> = try decode(data)
+    value.is_none()
+}
+
+test "expand a transformed WOFF2 and reject invalid headers and compressed data" {
+    provide { FreeType } {
+        let data = triangle()
+        let sfnt = decode(data)?
+        assert sfnt.len() == std.bytes.load_u32_be(data, 16).to_u64()
+        assert std.bytes.load_u32_be(sfnt, 0) == 65536
+        assert std.bytes.load_u16_be(sfnt, 4) == std.bytes.load_u16_be(data, 12)
+        for n in 0u64..data.len() { assert rejected(data[0..n]) }
+        for pos in [0u64,4,8,16] {
+            let bad = triangle()
+            bad[pos] = 255
+            assert rejected(bad)
+        }
+        for i in 48u64..data.len() { data[i] = 0 }
+        assert rejected(data)
+    }
+}

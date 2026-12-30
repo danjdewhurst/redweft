@@ -10,6 +10,33 @@ of the public directory. For a smaller example you can open from disk,
 [export a greeting card](../starter/README.md#export-a-card). The starter
 uses the same handlers for its live requests and static files.
 
+## Build a publication
+
+These additions are available in the development workspace. The beta.3 release does not contain them. Use trusted local sources. Decide which pages are public before you generate HTML, search data, feeds or sitemaps. Each output can reveal a draft.
+
+| Task | Package and entry points |
+| --- | --- |
+| Validate shared HTML against your own element and attribute rules | [redweft.content](../redweft-content/src/fragment.blood) · `check_fragment` |
+| Render a body after reading its frontmatter | [redweft.markdown](../redweft-markdown/src/markdown.blood) · `render` returns HTML and headings |
+| Combine text assets in order and register a URL that changes with the bytes | [redweft](../redweft/src/static.blood) · `read_text_assets` and `StaticSite.fingerprinted_asset` |
+| Index published articles or main elements | [redweft.search](../redweft-search/src/search.blood) · `index_json` for inspection and `build` for gzip output |
+| Write feeds and sitemaps | [redweft.publication](../redweft-publication/src) · `rss`, `sitemap` and `sitemap_index` |
+| Render artwork and icons | [redweft.images](../redweft-images/src/images.blood) · `social_card`, `place_crop`, `icon` and `favicon` |
+
+Pass `true` as the second argument to `render` for the [literal MDX subset](../redweft-markdown/src/markdown_tests.blood). Keep executable JSX, imports and expressions out of the input. Tidemark Press still accepts Markdown only.
+
+For interactive search, publish the [browser script](../redweft-search/src/browser.blood) returned by `browser_script()` alongside the compressed index. After the script loads, use `new RedweftSearch({ element: '#search', indexUrl: '/finder.bin' })` with an existing container. The optional Pagefind adapters implement a subset of its API.
+
+### Font test dependencies
+
+The two native packages are optional for applications. Set `allow_ffi: true` only on the dependencies you use. Supply trusted font files. [redweft.woff2](../redweft-woff2/src/woff2.blood) uses FreeType with Brotli to decode compressed fonts. [redweft.shaping](../redweft-shaping/src/shaping.blood) uses HarfBuzz 11.2 or later for glyph layout, FriBidi for bidirectional text and ICU for line breaks. Colour glyphs use Cairo 1.18 or later, librsvg, zlib and libxml2. These bridges cover font formats and layout operations outside the Blood image renderer.
+
+The full workspace tests exercise both bridges with fixture fonts. On Ubuntu 26.04 x86-64, install the following packages before running the [contributor checks](../CONTRIBUTING.md#reproduce-the-change).
+
+```sh
+sudo apt-get install -y zlib1g-dev libfreetype6 libharfbuzz0b libfribidi0 libicu78 libcairo2 librsvg2-2 libxml2-16
+```
+
 ## Find pages by filename
 
 In beta.2 and later, `redweft.discover_pages("pages")` returns a list of

@@ -114,3 +114,49 @@ test "staged output preserves bytes and refuses to reuse a tree" {
         }
     }
 }
+
+test "fingerprinted assets hash the exact bytes and retain static path checks" {
+    let site = StaticSite.new()
+    let path = site.fingerprinted_asset("/assets/main", "css", std.bytes.of_str("abc"))?
+    assert path == "/assets/main.ba7816bf8f01cfea.css"
+    let first = site.lookup(path) ?? { assert false; return }
+    assert first.eq(b"abc")
+    let changed = site.fingerprinted_asset("/assets/main", "css", [0, 255])?
+    assert changed != path
+    let second = site.lookup(changed) ?? { assert false; return }
+    assert second.len() == 2 && second[0] == 0 && second[1] == 255
+    let .Err(duplicate) = try site.fingerprinted_asset("/assets/main", "css", std.bytes.of_str("abc")) else {
+        assert false; return
+    }
+    assert duplicate.code == "static_conflict"
+    for stem in ["relative", "/../bad", "/dir/"] {
+        assert (try site.fingerprinted_asset(stem, "js", [])).is_err()
+    }
+    for ext in ["", ".js", "js/other"] {
+        assert (try site.fingerprinted_asset("/main", ext, [])).is_err()
+    }
+}
+
+test "text assets follow the explicit list and preserve a standalone module" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let first = dir.join("z.css")?
+        let second = dir.join("a.css")?
+        let script = dir.join("app.js")?
+        std.sys.write_text(first, "/* α */")?
+        std.sys.write_text(second, "/* β */\n")?
+        std.sys.write_text(script, "export const x = 1;\r\n")?
+        assert read_text_assets([first.clone(), second.clone()])? == std.bytes.of_str("/* α */\n/* β */\n")
+        assert read_text_assets([script.clone()])? == std.sys.Fs.read(script)?
+        try { let _ = read_text_assets([])?; assert false } catch {
+            Diagnostic { code, .. } => assert code == "empty_asset_list",
+            _ => ?,
+        }
+        std.sys.write_text(second, " \n")?
+        try { let _ = read_text_assets([first, second.clone()])?; assert false } catch {
+            Diagnostic { code, message } => assert code == "empty_asset" && message.contains(second),
+            _ => ?,
+        }
+    }
+}

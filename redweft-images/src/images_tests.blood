@@ -1,0 +1,66 @@
+namespace redweft.images
+
+priv fn rgba(img: image.Image, x: u64, y: u64) -> u32 {
+    std.bytes.load_u32_be(img.pixels, (y*img.w.to_u64()+x)*4)
+}
+
+test "card crop uses source coordinates and leaves adjacent pixels unchanged" {
+    let canvas = social_card(r#"<svg viewBox="0 0 1200 630"><rect width="1200" height="630" fill="white"/></svg>"#)?
+    assert canvas.w == 1200 && canvas.h == 630
+    let source = image.Image { w: 2, h: 2, pixels: [
+        0u8,0,0,0, 0,0,0,0, 0,0,0,0, 123,45,67,255,
+    ] }
+    let dest = Rect { x: 1197, y: 628, w: 3, h: 2 }
+    let crop = Rect { x: 1, y: 1, w: 1, h: 1 }
+    place_crop(mut canvas, dest, source, crop)?
+    assert rgba(canvas, 1197, 628) == 0x7b2d43ff
+    assert rgba(canvas, 1199, 629) == 0x7b2d43ff
+    assert rgba(canvas, 1196, 629) == 0xffffffff
+    assert rgba(canvas, 1197, 627) == 0xffffffff
+    let before = canvas.pixels.clone()
+    for invalid in [Rect { x: 0, y: 0, w: 0, h: 1 }, Rect { x: 4294967295, y: 1, w: 1, h: 1 }] {
+        try { place_crop(mut canvas, invalid, source, crop)?; assert false } catch {
+            std.Malformed { at } => assert at == 0, _ => ?,
+        }
+        try { place_crop(mut canvas, dest, source, invalid)?; assert false } catch {
+            std.Malformed { at } => assert at == 0, _ => ?,
+        }
+    }
+    assert canvas.pixels == before
+}
+
+priv const MARK: str = r##"<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="#123456"/></svg>"##
+
+test "app icons fit artwork of another size and reserve maskable margins" {
+    let plain = image.decode(icon(MARK, 96)?, image.Caps.default())?
+    let mask = image.decode(icon(MARK, 96, true)?, image.Caps.default())?
+    assert plain.w == 96 && mask.h == 96
+    assert rgba(plain, 0, 0) == 0xffffffff
+    assert rgba(plain, 48, 15) == 0x123456ff
+    assert rgba(mask, 48, 15) == 0xffffffff
+    assert rgba(mask, 48, 48) == 0x123456ff
+    for n in [0u64, 2049u64] {
+        let invalid: Option<std.bytes.Bytes> = try icon(MARK, n)
+        assert invalid.is_none()
+    }
+    let bad: Option<std.bytes.Bytes> = try icon("<svg width='12'></svg>", 16)
+    assert bad.is_none()
+}
+
+test "favicon stores three complete decodable PNG frames" {
+    let ico = favicon(MARK)?
+    assert std.bytes.load_u16_le(ico, 2) == 1 && std.bytes.load_u16_le(ico, 4) == 3
+    let end = 54u64
+    for i in 0u64..3 {
+        let p = 6+16*i
+        let n = 16*(i+1)
+        assert std.bytes.load_u16_le(ico, p).to_u64() == 257*n
+        assert std.bytes.load_u32_le(ico, p+12).to_u64() == end
+        let offset = end
+        end += std.bytes.load_u32_le(ico, p+8).to_u64()
+        let img = image.decode(ico.view_range(offset, end), image.Caps.default())?
+        assert img.w.to_u64() == n && img.h.to_u64() == n
+        assert rgba(img, 0, 0) == 0x123456ff
+    }
+    assert end == ico.len()
+}

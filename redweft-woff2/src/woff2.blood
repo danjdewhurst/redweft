@@ -1,0 +1,71 @@
+namespace redweft.woff2
+
+pub extern service FreeType {
+    priv fn unpack(data: [u8], mut output: [u8]) -> i32 = "rw_unpack_woff2";
+}
+
+@derive(Copy)
+pub struct Unavailable {}
+
+/// Expand one TrueType or OpenType WOFF2 file for the font readers.
+pub fn decode(data: [u8]) -> Vec<u8> needs { FreeType } fails { std.Malformed, Unavailable } {
+    if data.len() < 48 || data.len() > 33554432 || std.bytes.cmp(data[0..4], b"wOF2") != .Equal {
+        fail std.Malformed { at: 0 }
+    }
+    let flavor = std.bytes.load_u32_be(data, 4)
+    if flavor != 65536 && flavor != 0x4f54544f { fail std.Malformed { at: 4 } }
+    if std.bytes.load_u32_be(data, 8).to_u64() != data.len() { fail std.Malformed { at: 8 } }
+    let tables = std.bytes.load_u16_be(data, 12).to_u64()
+    let size = std.bytes.load_u32_be(data, 16).to_u64()
+    if tables == 0 || size < 12+16*tables || size > 33554432 { fail std.Malformed { at: 16 } }
+    let output = std.bytes.Bytes.zeroed(size)
+    let read = FreeType.unpack(data, mut output.slice_mut(0, size))
+    if read < 0 { fail Unavailable {} }
+    if read < 12 || read.to_u64() != size { fail std.Malformed { at: 48 } }
+    let bytes = output.into_vec()
+    if std.bytes.load_u32_be(bytes,0) != flavor { fail std.Malformed { at: 4 } }
+    if flavor == 65536 { repair_end(mut bytes)? }
+    bytes
+}
+
+// Some FreeType builds write the absolute end of glyf into the final
+// loca entry. Normalise that one sentinel to a table-relative offset.
+// Keep standalone TrueType validation strict.
+priv fn repair_end(mut d: Vec<u8>) fails { std.Malformed } {
+    let count = std.bytes.load_u16_be(d, 4).to_u64()
+    if 12+16*count > d.len() { fail std.Malformed { at: 4 } }
+    let start = 0u64
+    let length = 0u64
+    let loca = 0u64
+    let size = 0u64
+    let stride = 0u64
+    let entries = 0u64
+    for i in 0u64..count {
+        let p = 12+16*i
+        let offset = std.bytes.load_u32_be(d, p+8).to_u64()
+        let n = std.bytes.load_u32_be(d, p+12).to_u64()
+        if offset+n > d.len() { fail std.Malformed { at: p } }
+        let tag = std.bytes.load_u32_be(d, p)
+        if tag == 0x676c7966 { start = offset; length = n } // glyf
+        if tag == 0x6c6f6361 { loca = offset; size = n } // loca
+        if tag == 0x68656164 && n >= 54 { // head
+            stride = 2+2*std.bytes.load_u16_be(d, offset+50).to_u64()
+        }
+        if tag == 0x6d617870 && n >= 6 { // maxp
+            entries = 1+std.bytes.load_u16_be(d, offset+4).to_u64()
+        }
+    }
+    if (stride != 2 && stride != 4) || entries < 2 || entries*stride > size || length == 0 {
+        fail std.Malformed { at: loca }
+    }
+    let last = loca+(entries-1)*stride
+    let end = if stride == 2 { 2*std.bytes.load_u16_be(d, last).to_u64() }
+        else { std.bytes.load_u32_be(d, last).to_u64() }
+    if end == start+length && end > length {
+        let value = if stride == 2 { length/2 } else { length }
+        for i in 0u64..stride {
+            d[last+stride-1-i] = (value%256).to_u8()
+            value /= 256
+        }
+    }
+}

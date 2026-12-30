@@ -1,0 +1,69 @@
+namespace redweft.markdown
+
+priv fn decoded(bytes: [u8]) -> str {
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn escape(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+priv fn attr(s: str) -> str {
+    s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv fn length(s: str) -> u64 {
+    let units = 0u64
+    for c in s.chars() { units += if c > 65535 { 2u64 } else { 1u64 } }
+    units
+}
+
+priv fn opens_quote(c: u32) -> bool {
+    c <= 32 || c == 40 || c == 91 || c == 8212 || c == 8211
+}
+
+priv fn smart(s: str, initial_open: bool) -> str {
+    let t = s.replace("---", "—").replace("--", "–").replace("...", "…")
+    if !t.contains("'") && !t.contains("\"") { return t }
+    let out = ""
+    let open = initial_open
+    for c in t.chars() {
+        if c == 39 { out.push(if open { "‘" } else { "’" }) }
+        else if c == 34 { out.push(if open { "“" } else { "”" }) }
+        else { std.text.push_char(mut out, c) }
+        open = opens_quote(c)
+    }
+    out
+}
+
+priv fn slugify(text: str, mut seen: Set<str>) -> str {
+    let base = ""
+    for c in std.text.lower(text).chars() {
+        if c == 32 { base.push("-") }
+        else if c == 45 || c == 95 || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+            || (c >= 192 && c < 8192) || (c >= 12288 && c < 65536) {
+            std.text.push_char(mut base, c)
+        }
+    }
+    let slug = base.clone()
+    let n = 0u64
+    while seen.contains(slug) {
+        n += 1
+        slug = "$base-$n"
+    }
+    let _ = seen.insert(slug.clone())
+    slug
+}
+
+priv fn allowed_url(value: str) -> bool {
+    let scheme = ""
+    for c in value.chars() {
+        if c == 47 || c == 63 || c == 35 { return true }
+        if c == 58 {
+            let name = std.text.ascii_lower_str(scheme)
+            return name == "http" || name == "https" || name == "mailto" || name == "tel"
+        }
+        if c > 32 { std.text.push_char(mut scheme, c) }
+    }
+    true
+}

@@ -1,0 +1,51 @@
+namespace redweft.images
+
+test "MVAR applies signed adjustments to existing global metrics only" {
+    let d: Vec<u8> = [
+        0,1,0,0, 0,0,0,8, 0,2,0,28,
+        104,100,115,99, 0,0,0,0,
+        120,104,103,116, 0,0,0,1,
+        0,1, 0,0,0,12, 0,1, 0,0,0,22,
+        0,1,0,1, 0,0,64,0,64,0,
+        0,2,0,0,0,1,0,0, 236,10,
+    ]
+    let values = Map.new<str,i64>()
+    values.insert("hdsc",-200)
+    apply_mvar(mut values,d,[0.5])?
+    assert values.get("hdsc")? == -210 && values.len() == 1
+    for end in 1u64..d.len() { assert (try apply_mvar(mut values,d[0..end],[1.0])).is_err() }
+    d[27] = 2
+    assert (try apply_mvar(mut values,d,[1.0])).is_err()
+}
+
+test "long and short signed deltas combine across regions before rounding" {
+    let store: Vec<u8> = [
+        0,1, 0,0,0,12, 0,1, 0,0,0,28,
+        0,1,0,2, 0,0,64,0,64,0, 0,0,64,0,64,0,
+        0,1,128,1,0,2,0,0,0,1, 255,254,255,255, 0,1,
+    ]
+    let values = variation_store(store,0,[0.5])?
+    assert values[0][0] == -32768
+    assert (try variation_store(store,0,[0.5,0.5])).is_err()
+    store[37] = 2
+    assert (try variation_store(store,0,[1.0])).is_err()
+}
+
+test "explicit HVAR deltas replace phantom advances and side bearings" {
+    let d = variable_sample()
+    // Relocate maxp to free one more directory entry.
+    d[5] = 10
+    d[38] = 1
+    d[39] = 198
+    for i in 178u64..184 { d.push(d[i]) }
+    let entry: Vec<u8> = [72,86,65,82, 0,0,0,0, 0,0,1,204, 0,0,0,92]
+    let _ = std.slice.copy_from(mut d.slice_mut(156,172), entry)
+    for b in hvar_sample() { d.push(b) }
+    let axes = Map.new<str,f64>()
+    axes.insert("wght",600.0)
+    let face = variable_truetype(d,axes)?
+    let glyph = horizontal_metrics(face,1) ?? fail std.Malformed { at: 0 }
+    assert glyph.advance == 1014 && glyph.left == 15 && glyph.right == 1024
+    assert horizontal_metrics(face,2).is_none()
+    assert units_per_em(face) == 2048 && font_metric(face,"xhgt").is_none()
+}

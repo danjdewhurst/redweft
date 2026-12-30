@@ -1,0 +1,269 @@
+namespace redweft.images
+
+// Keep offsets into a single owned table. GPOS supersedes legacy kern.
+// The text renderer only consumes a horizontal adjustment to the first glyph.
+priv struct Kerning {
+    data: Vec<u8>
+    tables: Vec<u64>
+    legacy: bool
+    deltas: Vec<Vec<i64>> = []
+}
+
+priv fn k_word(d: [u8], at: u64) -> u64 { std.bytes.load_u16_be(d, at).to_u64() }
+
+priv fn k_signed(d: [u8], at: u64) -> i64 {
+    let n = k_word(d, at).to_i64()
+    if n >= 32768 { n - 65536 } else { n }
+}
+
+priv fn k_need(d: [u8], at: u64, size: u64) fails { std.Malformed } {
+    if at+size > d.len() { fail std.Malformed { at } }
+}
+
+priv fn k_check_index(d: [u8], p: u64, coverage: bool) fails { std.Malformed } {
+    k_need(d, p, 4)?
+    let format = k_word(d, p)
+    if format == 2 {
+        k_need(d, p+4, 6*k_word(d, p+2))?
+    } else if format != 1 {
+        fail std.Malformed { at: p }
+    } else if coverage {
+        k_need(d, p+4, 2*k_word(d, p+2))?
+    } else {
+        k_need(d, p+4, 2)?
+        k_need(d, p+6, 2*k_word(d, p+4))?
+    }
+}
+
+// XAdvance, XAdvDevice or both. The device offset is relative to the
+// PairSet for explicit pairs and the PairPos subtable for class pairs.
+priv fn k_size(format: u64) -> u64 { if format == 0x44 { 4 } else { 2 } }
+
+priv fn k_delta(d: [u8], base: u64, offset: u64, deltas: [Vec<i64>]) -> i64 fails { std.Malformed } {
+    if offset == 0 { return 0 }
+    let p = base+offset
+    k_need(d, p, 6)?
+    if k_word(d, p+4) != 0x8000 { return 0 } // Pixel device adjustments do not apply.
+    let outer = k_word(d, p)
+    let inner = k_word(d, p+2)
+    if outer == 65535 && inner == 65535 { return 0 }
+    if outer >= deltas.len() || inner >= deltas[outer].len() { fail std.Malformed { at: p } }
+    deltas[outer][inner]
+}
+
+priv fn k_check_values(d: [u8], base: u64, start: u64, count: u64, stride: u64,
+    format: u64, deltas: [Vec<i64>], mut budget: u64) fails { std.Malformed } {
+    k_need(d, start, count*stride)?
+    if format == 4 || deltas.is_empty() { return }
+    if count > budget { fail std.Malformed { at: start } }
+    budget -= count
+    for i in 0u64..count {
+        let offset = k_word(d, start+(i+1)*stride-2)
+        let _ = k_delta(d, base, offset, deltas)?
+    }
+}
+
+priv fn k_advance(k: Kerning, base: u64, p: u64, format: u64) -> i64 {
+    let d = k.data.view_of()
+    let advance = if format == 0x40 { 0i64 } else { k_signed(d, p) }
+    if format == 4 || k.deltas.is_empty() { return advance }
+    let offset = k_word(d, p+k_size(format)-2)
+    advance + (k_delta(d, base, offset, k.deltas) ?? 0)
+}
+
+priv fn k_check_pair(d: [u8], p: u64, deltas: [Vec<i64>], mut budget: u64) -> bool fails { std.Malformed } {
+    k_need(d, p, 8)?
+    let value = k_word(d, p+4)
+    if (value != 4 && value != 0x40 && value != 0x44) || k_word(d, p+6) != 0 { return false }
+    let format = k_word(d, p)
+    if format == 1 {
+        k_need(d, p+8, 2)?
+        let count = k_word(d, p+8)
+        k_need(d, p+10, 2*count)?
+        if count > budget { fail std.Malformed { at: p } }
+        budget -= count
+        for i in 0u64..count {
+            let set = p+k_word(d, p+10+2*i)
+            k_need(d, set, 2)?
+            k_check_values(d, set, set+2, k_word(d, set), 2+k_size(value), value, deltas, mut budget)?
+        }
+    } else if format == 2 {
+        k_need(d, p+8, 8)?
+        k_check_index(d, p+k_word(d, p+8), false)?
+        k_check_index(d, p+k_word(d, p+10), false)?
+        k_check_values(d, p, p+16, k_word(d, p+12)*k_word(d, p+14), k_size(value), value, deltas, mut budget)?
+    } else { return false }
+    k_check_index(d, p+k_word(d, p+2), true)?
+    true
+}
+
+// Collect distinct lookups in kern feature order. Preserve the first match
+// where explicit pairs and class adjustments cover the same glyphs.
+priv fn k_gpos(d: [u8], deltas: [Vec<i64>]) -> Vec<u64> fails { std.Malformed } {
+    let tables = Vec.new<u64>()
+    if d.is_empty() { return tables }
+    k_need(d, 0, 10)?
+    if k_word(d, 0) != 1 { return tables }
+    let features = k_word(d, 6)
+    let list = k_word(d, 8)
+    k_need(d, features, 2)?
+    k_need(d, list, 2)?
+    let count = k_word(d, features)
+    let lookups = k_word(d, list)
+    k_need(d, features+2, 6*count)?
+    k_need(d, list+2, 2*lookups)?
+    let seen = std.bytes.Bytes.zeroed(lookups).into_vec()
+    // Aliased offsets must not multiply the work of walking the table.
+    let budget = d.len()
+    for i in 0u64..count {
+        let rec = features+2+6*i
+        if std.bytes.cmp(d[rec..rec+4], "kern") != .Equal { continue }
+        let feature = features+k_word(d, rec+4)
+        k_need(d, feature, 4)?
+        let n = k_word(d, feature+2)
+        k_need(d, feature+4, 2*n)?
+        if n > budget { fail std.Malformed { at: feature } }
+        budget -= n
+        for j in 0u64..n {
+            let id = k_word(d, feature+4+2*j)
+            if id >= lookups { fail std.Malformed { at: feature } }
+            if seen[id] != 0 { continue }
+            seen[id] = 1
+            let lookup = list+k_word(d, list+2+2*id)
+            k_need(d, lookup, 6)?
+            let kind = k_word(d, lookup)
+            if kind != 2 && kind != 9 { continue }
+            let m = k_word(d, lookup+4)
+            k_need(d, lookup+6, 2*m)?
+            if m > budget { fail std.Malformed { at: lookup } }
+            budget -= m
+            for k in 0u64..m {
+                let p = lookup+k_word(d, lookup+6+2*k)
+                if kind == 9 {
+                    k_need(d, p, 8)?
+                    if k_word(d, p) != 1 || k_word(d, p+2) != 2 { continue }
+                    p += std.bytes.load_u32_be(d, p+4).to_u64()
+                }
+                if k_check_pair(d, p, deltas, mut budget)? {
+                    if tables.len() == 1024 { fail std.Malformed { at: p } }
+                    tables.push(p)
+                }
+            }
+        }
+    }
+    tables
+}
+
+priv fn k_variations(gdef: [u8], coords: [f64]) -> Vec<Vec<i64>> fails { std.Malformed } {
+    if coords.is_empty() || gdef.is_empty() { return [] }
+    k_need(gdef, 0, 4)?
+    if k_word(gdef, 0) != 1 || k_word(gdef, 2) < 3 { return [] }
+    k_need(gdef, 14, 4)?
+    let offset = std.bytes.load_u32_be(gdef, 14).to_u64()
+    if offset == 0 { return [] }
+    if offset < 18 || offset >= gdef.len() { fail std.Malformed { at: 14 } }
+    variation_store(gdef, offset, coords)?
+}
+
+priv fn read_kerning(gpos: [u8], legacy: [u8], gdef: [u8] = [], coords: [f64] = []) -> Kerning fails { std.Malformed } {
+    let deltas = if gpos.is_empty() { Vec.new<Vec<i64>>() } else { k_variations(gdef, coords)? }
+    let tables = k_gpos(gpos, deltas)?
+    if !tables.is_empty() {
+        return Kerning { data: std.slice.to_vec(gpos), tables: move tables, legacy: false, deltas: move deltas }
+    }
+    if !legacy.is_empty() {
+        k_need(legacy, 0, 4)?
+        if k_word(legacy, 0) == 0 {
+            let p = 4u64
+            for _ in 0u64..k_word(legacy, 2) {
+                k_need(legacy, p, 6)?
+                let len = k_word(legacy, p+2)
+                if len < 6 { fail std.Malformed { at: p } }
+                k_need(legacy, p, len)?
+                let flags = k_word(legacy, p+4)
+                if flags == 1 || flags == 9 {
+                    if len < 14 || 14+6*k_word(legacy, p+6) > len || tables.len() == 1024 {
+                        fail std.Malformed { at: p }
+                    }
+                    tables.push(p)
+                }
+                p += len
+            }
+        }
+    }
+    Kerning { data: std.slice.to_vec(legacy), tables: move tables, legacy: true }
+}
+
+// Lower bound on the last glyph in a range or the ID in a sorted pair set.
+priv fn k_lower(d: [u8], p: u64, count: u64, stride: u64, id: u64) -> u64 {
+    let low = 0u64
+    let high = count
+    while low < high {
+        let mid = (low+high)/2
+        if k_word(d, p+stride*mid) < id { low = mid+1 } else { high = mid }
+    }
+    low
+}
+
+priv fn k_index(d: [u8], p: u64, id: u64, coverage: bool) -> u64 {
+    let miss = if coverage { 65536u64 } else { 0u64 }
+    let n = k_word(d, p+2)
+    if k_word(d, p) == 1 {
+        if !coverage {
+            if id < n || id-n >= k_word(d, p+4) { return miss }
+            return k_word(d, p+6+2*(id-n))
+        }
+        let i = k_lower(d, p+4, n, 2, id)
+        if i < n && k_word(d, p+4+2*i) == id { return i }
+    } else {
+        let i = k_lower(d, p+6, n, 6, id)
+        if i < n {
+            let r = p+4+6*i
+            let first = k_word(d, r)
+            if first <= id {
+                let base = k_word(d, r+4)
+                return if coverage { base+id-first } else { base }
+            }
+        }
+    }
+    miss
+}
+
+priv fn pair_adjustment(k: Kerning, left: u64, right: u64) -> i64 {
+    if left > 65535 || right > 65535 { return 0 }
+    let d = k.data.view_of()
+    let total = 0i64
+    for p in k.tables {
+        if k.legacy {
+            let n = k_word(d, p+6)
+            let a = k_lower(d, p+14, n, 6, left)
+            let b = k_lower(d, p+14, n, 6, left+1)
+            if b <= a { continue }
+            let i = a+k_lower(d, p+16+6*a, b-a, 6, right)
+            let r = p+14+6*i
+            if i < b && k_word(d, r) == left && k_word(d, r+2) == right {
+                if k_word(d, p+4) == 9 { total = 0 }
+                total += k_signed(d, r+4)
+            }
+            continue
+        }
+        let i = k_index(d, p+k_word(d, p+2), left, true)
+        if i >= 65536 { continue }
+        let value = k_word(d, p+4)
+        if k_word(d, p) == 1 {
+            if i >= k_word(d, p+8) { continue }
+            let set = p+k_word(d, p+10+2*i)
+            let n = k_word(d, set)
+            let stride = 2+k_size(value)
+            let j = k_lower(d, set+2, n, stride, right)
+            let r = set+2+stride*j
+            if j < n && k_word(d, r) == right { return k_advance(k, set, r+2, value) }
+        } else {
+            let x = k_index(d, p+k_word(d, p+8), left, false)
+            let y = k_index(d, p+k_word(d, p+10), right, false)
+            let cols = k_word(d, p+14)
+            if x < k_word(d, p+12) && y < cols { return k_advance(k, p, p+16+k_size(value)*(x*cols+y), value) }
+        }
+    }
+    total
+}

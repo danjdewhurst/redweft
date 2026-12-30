@@ -1,0 +1,582 @@
+namespace redweft.search
+
+/// A standalone browser script. Mount a control with new RedweftSearch({element, indexUrl}).
+pub fn browser_script() -> str {
+    let out = r#"(() => {
+  'use strict';
+"#
+    out.push(search_core())
+    out.push(r#"  window.RedweftSearch = class {
+    constructor({ element, indexUrl, prefix = 'redweft-search', debounceTimeoutMs = 25,
+                  showSubResults = true, pageSize = 5, processTerm, translations = {},
+                  filters = {}, showFilters = false, sort, sortOptions = [] }) {
+      const root = typeof element === 'string' ? document.querySelector(element) : element;
+      if (!(root instanceof Element)) throw Error('Expected a search container');
+      if (typeof indexUrl !== 'string' || !indexUrl.startsWith('/') ||
+          new URL(indexUrl, location.href).origin !== location.origin) {
+        throw Error('Expected a local index URL starting with /');
+      }
+      if (!Number.isSafeInteger(pageSize) || pageSize < 1) throw Error('Expected a positive pageSize');
+      const { node, result } = controls(prefix);
+      const countFormat = new Intl.NumberFormat(translations.language);
+      function label(key, fallback, term, count) {
+        return (translations[key] ?? fallback).replace(/\[(SEARCH_TERM|COUNT)\]/g,
+          (_, token) => token === 'COUNT' ? countFormat.format(count) : term);
+      }
+      const form = node(root, 'form', 'form');
+      form.role = 'search';
+      form.setAttribute('aria-label', translations.search_label ?? 'Search');
+      const input = node(form, 'input', 'search-input');
+      input.placeholder = translations.placeholder ?? 'Search';
+      input.setAttribute('aria-label', input.placeholder);
+      input.autocomplete = 'off';
+      input.maxLength = 160;
+      const clear = node(form, 'button', 'search-clear', translations.clear_search ?? 'Clear');
+      clear.type = 'button';
+      clear.hidden = true;
+      const drawer = node(root, 'div', 'drawer');
+      let order = sortOrder(sort);
+      if (sortOptions.length) {
+        const label = node(drawer, 'label', 'sort-label', (translations.sort_label ?? 'Sort by') + ' ');
+        const select = node(label, 'select', 'sort');
+        const orders = [null];
+        node(select, 'option', '', translations.relevance ?? 'Relevance').value = '';
+        for (const option of sortOptions) {
+          const next = sortOrder(option.sort);
+          if (!next || !option.label) throw Error('Expected a sort option with a label and order');
+          orders.push(next);
+          const item = node(select, 'option', '', option.label);
+          item.value = next.key + ':' + next.direction;
+          item.selected = next.key === order?.key && next.direction === order.direction;
+        }
+        order = orders[select.selectedIndex];
+        select.onchange = () => { order = orders[select.selectedIndex]; change(); };
+      }
+      const collapsed = showFilters === 'collapsed';
+      const panel = showFilters ? node(drawer, collapsed ? 'details' : 'div', 'filters') : null;
+      const summary = collapsed ? node(panel, 'summary', 'filter-toggle', translations.filters ?? 'Filters') : null;
+      const fixed = filterTest(filters);
+      let selected = new Map();
+      const boxes = [];
+      function updateFilters(index, hits) {
+        const counts = filterCounts(index, hits);
+        if (!boxes.length) {
+          for (const [key, values] of Object.entries(counts)) {
+            const group = node(panel, 'fieldset', 'filter-group');
+            node(group, 'legend', 'filter-name', key);
+            for (const value of Object.keys(values)) {
+              const label = node(node(group, 'div', 'filter-option'), 'label', 'filter-label');
+              const box = node(label, 'input', 'filter-checkbox');
+              box.type = 'checkbox';
+              const text = node(label, 'span', 'filter-value');
+              box.onchange = () => {
+                const group = selected.get(key) ?? new Set();
+                if (box.checked) group.add(value);
+                else group.delete(value);
+                if (group.size) selected.set(key, group);
+                else selected.delete(key);
+                change();
+              };
+              boxes.push({ box, text, key, value });
+            }
+          }
+        }
+        for (const { box, text, key, value } of boxes) {
+          box.checked = selected.get(key)?.has(value) ?? false;
+          text.textContent = value + ' (' + counts[key][value] + ')';
+        }
+      }
+      const status = node(drawer, 'p', 'message');
+      status.role = 'status';
+      const area = node(drawer, 'div', 'results-area');
+      let timer, version = 0;
+      function change() {
+        clearTimeout(timer);
+        const request = ++version;
+        if (summary) {
+          const values = [...selected.values()].flatMap(group => [...group]);
+          summary.textContent = (translations.filters ?? 'Filters') + (values.length ? ' · ' + values.join(', ') : '');
+        }
+        clear.hidden = !input.value && !selected.size;
+        area.replaceChildren();
+        status.textContent = '';
+        const term = input.value;
+        const browsing = selected.size || Object.keys(filters).length;
+        if (!term && !browsing && (!panel || (collapsed && !panel.open && !boxes.length))) return;
+        timer = setTimeout(async () => {
+          const terms = query(term && processTerm ? processTerm(term) : term);
+          if (!terms.length && !browsing && !panel) return;
+          status.textContent = label('searching', 'Searching…', term);
+          let corpus;
+          try { corpus = await load(indexUrl); }
+          catch {
+            if (request !== version) return;
+            status.textContent = 'Search could not load.';
+            node(area, 'button', 'button', 'Retry').onclick = () => { input.focus(); change(); };
+            return;
+          }
+          if (request !== version) return;
+          const ranked = rank(corpus, terms);
+          const active = filterTest(Object.fromEntries(Array.from(selected, ([key, values]) => [key, [...values]])));
+          const filtered = browsing ? ranked.hits.filter(hit => fixed(hit) && active(hit)) : ranked.hits;
+          const matches = ranked.matches;
+          if (panel) updateFilters(corpus, filtered);
+          if (!terms.length && !browsing) { status.textContent = ''; return; }
+          const hits = sortHits(corpus, filtered, order);
+          status.textContent = hits.length === 0 ? label('zero_results', term ? 'No results for [SEARCH_TERM]' : 'No results', term.trim(), 0)
+            : hits.length === 1 ? label('one_result', '[COUNT] result', term, 1)
+            : label('many_results', '[COUNT] results', term, hits.length);
+          const list = node(area, 'ul', 'results');
+          const more = node(area, 'button', 'button', translations.load_more ?? 'Show more results');
+          let count = 0;
+          function append() {
+            const batch = hits.slice(count, count + pageSize);
+            for (const hit of batch) result(list, hit, matches, showSubResults);
+            count += batch.length;
+            more.hidden = count === hits.length;
+          }
+          more.onclick = () => {
+            const first = count;
+            append();
+            list.children[first].querySelector('a').focus();
+          };
+          append();
+        }, debounceTimeoutMs);
+      }
+      input.oninput = change;
+      clear.onclick = () => {
+        input.value = '';
+        selected.clear();
+        for (const { box } of boxes) box.checked = false;
+        change();
+        input.focus();
+      };
+      form.onsubmit = e => { e.preventDefault(); area.querySelector('a')?.click(); };
+      function move(e) {
+        if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        const links = [input, ...area.querySelectorAll('a')];
+        const current = links.indexOf(e.target);
+        if (current < 0) return;
+        e.preventDefault();
+        links[Math.max(0, Math.min(links.length - 1, current + (e.key === 'ArrowDown' ? 1 : -1)))].focus();
+      }
+      root.addEventListener('keydown', move);
+      let destroyed = false;
+      this.triggerSearch = term => {
+        if (destroyed) return;
+        input.value = term;
+        change();
+      };
+      this.triggerFilters = values => {
+        if (destroyed) return;
+        selected = new Map();
+        for (const [key, value] of Object.entries(values)) {
+          const group = new Set(Array.isArray(value) ? value : [value]);
+          if (group.size) selected.set(key, group);
+        }
+        change();
+      };
+      if (collapsed) panel.ontoggle = () => { if (panel.open && !boxes.length) change(); };
+      if ((panel && !collapsed) || Object.keys(filters).length) change();
+      this.destroy = () => {
+        destroyed = true;
+        clearTimeout(timer);
+        version++;
+        root.removeEventListener('keydown', move);
+        form.remove();
+        drawer.remove();
+      };
+    }
+  };
+})();
+"#)
+    out
+}
+
+/// Opt in to the default UI constructor for sites migrating to Redweft indexes.
+pub fn pagefind_ui_script() -> str {
+    let script = browser_script()
+    script.push(r#"(() => {
+  const src = document.currentScript?.src;
+  const directory = src && /\/(?:pagefind-)?ui\.js$/.test(new URL(src).pathname)
+    ? new URL('.', src).pathname : '/pagefind/';
+  window.PagefindUI = class {
+    constructor(options = {}) {
+      const element = options.element ?? '[data-pagefind-ui]';
+      const target = typeof element === 'string' ? document.querySelector(element) : element;
+      if (!(target instanceof HTMLElement)) throw Error('Expected a Pagefind UI container');
+      const base = options.bundlePath ?? directory;
+      const root = document.createElement('div');
+      root.className = 'pagefind-ui';
+      if (options.resetStyles ?? true) root.classList.add('pagefind-ui--reset');
+      const control = new RedweftSearch({
+        element: root,
+        prefix: 'pagefind-ui',
+        indexUrl: options.indexUrl ?? base.replace(/\/?$/, '/finder.bin'),
+        pageSize: options.pageSize ?? 5,
+        showSubResults: options.showSubResults ?? false,
+        debounceTimeoutMs: options.debounceTimeoutMs ?? 300,
+        processTerm: options.processTerm,
+        filters: options.filters,
+        showFilters: options.showFilters,
+        sort: options.sort,
+        sortOptions: options.sortOptions,
+        translations: options.translations ?? {}
+      });
+      target.append(root);
+      if (options.autofocus) root.querySelector('input').focus();
+      this.triggerSearch = control.triggerSearch;
+      this.triggerFilters = control.triggerFilters;
+      this.destroy = () => { control.destroy(); root.remove(); };
+    }
+  };
+})();
+"#)
+    script
+}
+
+
+priv fn search_core() -> str {
+    r#"  const indexes = new Map();
+  function load(url) {
+    if (indexes.has(url)) return indexes.get(url);
+    const pending = fetch(url, { mode: 'same-origin' }).then(async response => {
+      if (!response.ok) throw Error();
+      const stream = response.body.pipeThrough(new DecompressionStream('gzip'));
+      const data = await new Response(stream).json();
+      const string = value => typeof value === 'string';
+      const valid = p => string(p.path) && p.path.startsWith('/') &&
+        new URL(p.path, location.href).origin === location.origin && string(p.title) &&
+        (p.sort === undefined || (p.sort && typeof p.sort === 'object' && !Array.isArray(p.sort) &&
+          Object.values(p.sort).every(string))) &&
+        (p.filters === undefined || (p.filters && typeof p.filters === 'object' && !Array.isArray(p.filters) &&
+          Object.values(p.filters).every(values => Array.isArray(values) && values.every(string)))) &&
+        string(p.published) && Array.isArray(p.sections) && p.sections.every(s =>
+          string(s.id) && string(s.heading) && string(s.text));
+      if (data.version !== 1 || !Array.isArray(data.pages) || !data.pages.every(valid)) throw Error();
+      return index(data.pages);
+    }).catch(error => {
+      indexes.delete(url);
+      throw error;
+    });
+    indexes.set(url, pending);
+    return pending;
+  }
+
+  const word = /[\p{L}\p{M}\p{N}]+/gu;
+  const capitals = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})/u;
+  const vowel = /[aeiouy]/;
+  const derivations = [
+    [/ational$|ation$|ator$/, 'ate'], [/tional$/, 'tion'],
+    [/enci$/, 'ence'], [/anci$/, 'ance'], [/abli$/, 'able'],
+    [/izer$|ization$/, 'ize'], [/alli$|alism$|aliti$/, 'al'],
+    [/entli$/, 'ent'], [/ousli$|ousness$/, 'ous'], [/iveness$|iviti$/, 'ive'],
+    [/fulness$|fulli$/, 'ful'], [/biliti$|bli$/, 'ble'], [/lessli$/, 'less']
+  ];
+
+  // Porter-style English stemming. Derivational suffixes require a
+  // vowel followed by a consonant, sometimes twice (regions R1 and R2).
+  function region(s, from) {
+    const i = s.slice(from).search(/[aeiouy][^aeiouy]/);
+    return i < 0 ? s.length : from + i + 2;
+  }
+
+  function shortSyllable(s) {
+    return /[^aeiouy][aeiouy][^aeiouywxY]$|^[aeiouy][^aeiouy]$/.test(s);
+  }
+
+  function stem(s) {
+    if (!/^[a-z]{3,}$/.test(s)) return s;
+    s = s.replace(/^y|(?<=[aeiouy])y/g, 'Y');
+    const r1 = s.match(/^(gener|commun|arsen)/)?.[0].length ?? region(s, 0);
+    const r2 = region(s, r1);
+    if (s.endsWith('sses')) s = s.slice(0, -2);
+    else if (/ie[ds]$/.test(s)) s = s.slice(0, -3) + (s.length > 4 ? 'i' : 'ie');
+    else if (!/(ss|us)$/.test(s) && s.endsWith('s') && vowel.test(s.slice(0, -2))) s = s.slice(0, -1);
+
+    const verb = s.match(/(eedly|eed|ingly|edly|ing|ed)$/);
+    if (verb) {
+      const base = s.slice(0, verb.index);
+      if (verb[0].startsWith('ee')) {
+        // Keep the same stem in -ceed, -ceeded and -ceeding.
+        if (verb.index >= r1 && !base.endsWith('c')) s = base + 'ee';
+      } else if (vowel.test(base)) {
+        s = base;
+        if (/(at|bl|iz)$/.test(s)) s += 'e';
+        else if (/([bdgmnprt])\1$/.test(s)) s = s.slice(0, -1);
+        else if (r1 >= s.length && shortSyllable(s)) s += 'e';
+      }
+    }
+    s = s.replace(/(?<=.[^aeiouy])[yY]$/, 'i');
+    for (const [pattern, ending] of derivations) {
+      const i = s.search(pattern);
+      if (i < 0) continue;
+      if (i >= r1) s = s.slice(0, i) + ending;
+      break;
+    }
+    s = s.replace(/(?<=[cdeghkmnrt])li$/, (m, i) => i >= Math.max(3, r1) ? '' : m);
+    s = s.replace(/(icate|iciti|ical|ful|ness|ative)$/, (m, _, i) =>
+      i < (m === 'ative' ? r2 : r1) ? m : m.startsWith('ic') ? 'ic' : '');
+    s = s.replace(/(al|ance|ence|er|ic|able|ible|ant|ement|ment|ent|(?<=[st])ion|ism|ate|iti|ous|ive|ize)$/,
+      (m, _, i) => i >= r2 ? '' : m);
+    if (s.endsWith('e') && (s.length > r2 || (s.length > r1 && !shortSyllable(s.slice(0, -1))))) s = s.slice(0, -1);
+    else if (s.endsWith('ll') && s.length > r2) s = s.slice(0, -1);
+    return s.toLowerCase();
+  }
+
+  function query(value) {
+    return [...new Set((value.normalize().toLowerCase().match(word) || []).map(stem))];
+  }
+
+  // English endings can change the stem. Filter by the first two letters
+  // before stemming, and cache only the words examined by this query.
+  function candidates(terms) {
+    const prefixes = terms.map(t => /^[a-z]+$/.test(t) ? t.slice(0, 2) : t);
+    // Consume one code point so the engine can skip unrelated text.
+    // Keep the rest in lookahead for overlapping compound starts.
+    const pattern = new RegExp(prefixes.map(p => p.replace(/^(.)(.+)$/u, '$1(?=$2)')).join('|'), 'giu');
+    const boundary = /(?<![\p{L}\p{M}\p{N}])/uy;
+    const compound = new RegExp(capitals, 'uy');
+    const token = new RegExp(word, 'uy');
+    const cache = new Map();
+    return function* matches(text) {
+      for (const {index} of text.matchAll(pattern)) {
+        // An interior lowercase letter cannot start a compound part.
+        if (index && text[index] >= 'a' && text[index] <= 'z' && /[a-z0-9]/i.test(text[index - 1])) continue;
+        boundary.lastIndex = compound.lastIndex = token.lastIndex = index;
+        const internal = !boundary.test(text);
+        if (internal && !compound.test(text)) continue;
+        const full = token.exec(text)[0];
+        const raw = internal ? full.split(capitals)[0] : full;
+        const key = raw.toLowerCase();
+        if (!cache.has(key)) {
+          const root = stem(key);
+          // A partial word can extend past the stem of a completed word.
+          const match = terms.some(t => root.startsWith(t)) ? root : key;
+          cache.set(key, terms.some(t => match.startsWith(t)) ? match : null);
+        }
+        const root = cache.get(key);
+        if (root) yield { index, length: raw.length, root };
+        else if (!internal && text[token.lastIndex] === '-') {
+          // A prefix can span a hyphen even when the search omits it.
+          token.lastIndex++;
+          const next = token.exec(text)?.[0];
+          if (!next) continue;
+          const joined = key + next.toLowerCase();
+          if (terms.some(t => joined.startsWith(t))) {
+            yield { index, length: raw.length + 1 + next.length, root: joined };
+          }
+        }
+      }
+    };
+  }
+
+  function index(pages) {
+    function size(text) {
+      const runs = /\S+/g;
+      let n = 0;
+      while (runs.test(text)) n++;
+      return n;
+    }
+    let total = 0;
+    for (const page of pages) {
+      page.title = page.title.normalize();
+      let length = size(page.title);
+      for (const s of page.sections) {
+        s.heading = s.heading.normalize();
+        s.text = s.text.normalize();
+        length += size(s.heading) + size(s.text);
+      }
+      page.length = length;
+      total += length;
+    }
+    const facets = new Map();
+    const numeric = new Map();
+    for (const page of pages) {
+      // Infer the type across the entire index so filtering never changes the order.
+      for (const [key, value] of Object.entries(page.sort ?? {})) {
+        const number = /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value) && Number.isFinite(Number(value));
+        numeric.set(key, numeric.get(key) !== false && number);
+      }
+      for (const [key, values] of Object.entries(page.filters ?? {})) {
+        if (!facets.has(key)) facets.set(key, new Set());
+        for (const value of values) facets.get(key).add(value);
+      }
+    }
+    return { pages, facets, numeric, average: total / pages.length || 1 };
+  }
+
+  function sortOrder(sort) {
+    const [entry] = Object.entries(sort ?? {});
+    if (!entry) return null;
+    const [key, direction] = entry;
+    if (direction !== 'asc' && direction !== 'desc') throw Error('Expected asc or desc for sort key ' + key);
+    return { key, direction };
+  }
+
+  function sortHits({ numeric }, hits, order) {
+    if (!order || !numeric.has(order.key)) return hits;
+    const { key, direction } = order;
+    const sign = direction === 'asc' ? 1 : -1;
+    const numbers = numeric.get(key);
+    // A known sort excludes pages missing the field. Equal values keep relevance order.
+    return hits.filter(hit => hit.sort && Object.hasOwn(hit.sort, key)).sort((a, b) => {
+      const x = a.sort[key], y = b.sort[key];
+      if (numbers) return sign * (Number(x) - Number(y));
+      return x === y ? 0 : x < y ? -sign : sign;
+    });
+  }
+
+  function filterCounts({ facets }, pages) {
+    const counts = Object.create(null);
+    for (const [key, values] of facets) {
+      counts[key] = Object.create(null);
+      for (const value of values) counts[key][value] = 0;
+    }
+    for (const page of pages) {
+      for (const [key, values] of Object.entries(page.filters ?? {})) {
+        for (const value of new Set(values)) counts[key][value]++;
+      }
+    }
+    return counts;
+  }
+
+  // Arrays require every value. Explicit operators can combine values or groups.
+  function filterTest(filters) {
+    const tests = Object.entries(filters).map(([key, condition]) => {
+      if (['any', 'all', 'none', 'not'].includes(key) && typeof condition === 'object' &&
+          (!Array.isArray(condition) || typeof condition[0] === 'object')) {
+        const groups = [condition].flat().map(filterTest);
+        return page => combine(key, groups, test => test(page));
+      }
+      const rules = typeof condition === 'string' || Array.isArray(condition)
+        ? [['all', condition]] : Object.entries(condition);
+      return page => {
+        const values = page.filters && Object.hasOwn(page.filters, key) ? page.filters[key] : [];
+        return rules.every(([op, wanted]) => combine(op, Array.isArray(wanted) ? wanted : [wanted], v => values.includes(v)));
+      };
+    });
+    return page => tests.every(test => test(page));
+  }
+
+  function combine(op, items, test) {
+    if (op === 'any') return items.some(test);
+    if (op === 'all') return items.every(test);
+    if (op === 'not' || op === 'none') return !items.some(test);
+    throw Error('Unsupported filter operator: ' + op);
+  }
+
+  function rank({pages, average}, terms) {
+    if (!terms.length) return {
+      hits: pages.map(page => ({ ...page, score: 0 })),
+      matches: function* () {}
+    };
+    const matches = candidates(terms);
+    const postings = new Map();
+    for (const page of pages) {
+      function add(text, boost, section) {
+        for (const {root} of matches(text)) {
+          if (!postings.has(root)) postings.set(root, new Map());
+          const docs = postings.get(root);
+          if (!docs.has(page)) docs.set(page, { count: 0, sections: new Map() });
+          const entry = docs.get(page);
+          entry.count += boost;
+          if (section) entry.sections.set(section, (entry.sections.get(section) || 0) + boost);
+        }
+      }
+      add(page.title, 7);
+      for (const s of page.sections) {
+        add(s.heading, 6, s);
+        add(s.text, 1, s);
+      }
+    }
+    // Intersect page sets across terms. Distinct completions contribute
+    // independently, so a rare match can outrank many common mentions.
+    const scores = new Map(pages.map(page => [page, 0]));
+    const weights = new Map();
+    for (const term of terms) {
+      const found = new Set();
+      for (const [root, docs] of postings) {
+        if (!root.startsWith(term)) continue;
+        // BM25 with a discount for longer prefix completions.
+        const rarity = Math.log((pages.length + 1) / (docs.size + 0.5));
+        const value = rarity / (1 + 0.15 * (root.length - term.length));
+        for (const [page, {count, sections}] of docs) {
+          if (!scores.has(page)) continue;
+          const norm = 2 * (0.25 + 0.75 * page.length / average);
+          const score = value * count / (count + norm);
+          scores.set(page, scores.get(page) + score);
+          for (const [section, n] of sections) {
+            weights.set(section, (weights.get(section) || 0) + value * n / (n + 2));
+          }
+          found.add(page);
+        }
+      }
+      for (const page of scores.keys()) if (!found.has(page)) scores.delete(page);
+      if (!scores.size) break;
+    }
+    const hits = [];
+    for (const [page, score] of scores) {
+      const sections = page.sections.filter(s => weights.has(s));
+      sections.sort((a, b) => weights.get(b) - weights.get(a));
+      if (!sections.length && page.sections.length) sections.push(page.sections[0]);
+      hits.push({ ...page, score, sections });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return { hits, matches };
+  }
+
+  function controls(prefix) {
+    function node(parent, tag, name, text) {
+      const el = document.createElement(tag);
+      if (name) el.className = prefix + '__' + name;
+      if (text) el.textContent = text;
+      parent.append(el);
+      return el;
+    }
+
+    function highlight(el, text, matches, excerpt = false) {
+      let start = 0, end = text.length;
+      if (excerpt && end > 195) {
+        start = Math.max(0, (matches(text).next().value?.index || 0) - 65);
+        if (start && /[\uDC00-\uDFFF]/.test(text[start])) start--;
+        end = Math.min(end, start + 190);
+        if (/[\uD800-\uDBFF]/.test(text[end - 1])) end++;
+      }
+      let pos = start;
+      if (start) el.append('…');
+      for (const match of matches(text)) {
+        if (match.index >= end) break;
+        if (match.index < pos) continue;
+        el.append(text.slice(pos, match.index));
+        pos = Math.min(end, match.index + match.length);
+        node(el, 'mark', '', text.slice(match.index, pos));
+      }
+      el.append(text.slice(pos, end));
+      if (end < text.length) el.append('…');
+    }
+
+    function result(list, hit, matches, nested) {
+      const inner = node(node(list, 'li', 'result'), 'div', 'result-inner');
+      function link(parent, title, id) {
+        const a = node(node(parent, 'p', 'result-title'), 'a', 'result-link');
+        a.href = hit.path + (id ? '#' + encodeURIComponent(id) : '');
+        highlight(a, title, matches);
+      }
+      link(inner, hit.title);
+      if (hit.published) {
+        node(node(inner, 'div', 'result-tags'), 'span', '', hit.published)
+          .setAttribute('data-' + prefix + '-meta', 'published');
+      }
+      for (const section of hit.sections.slice(0, nested ? 3 : 1)) {
+        const parent = nested && section.heading && section.id ? node(inner, 'div', 'result-nested') : inner;
+        if (parent !== inner) link(parent, section.heading, section.id);
+        if (section.text) highlight(node(parent, 'p', 'result-excerpt'), section.text, matches, true);
+      }
+    }
+
+    return { node, result, highlight };
+  }
+
+"#
+}

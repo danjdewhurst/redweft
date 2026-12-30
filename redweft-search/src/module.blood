@@ -1,0 +1,55 @@
+namespace redweft.search
+
+/// Browser ES module for custom Pagefind clients. Publish next to finder.bin.
+pub fn pagefind_module() -> str {
+    let out = search_core()
+    out.push(r#"
+const url = new URL('finder.bin', import.meta.url);
+const { highlight } = controls('redweft-search');
+function excerpt(text, matches) {
+  const el = document.createElement('div');
+  highlight(el, text, matches, true);
+  return el.innerHTML;
+}
+export async function init() { await load(url); }
+export async function preload() { await init(); }
+export async function filters() {
+  const index = await load(url);
+  return filterCounts(index, index.pages);
+}
+export async function search(term, options = {}) {
+  if (Object.keys(options).some(key => key !== 'filters' && key !== 'sort')) throw Error('Unsupported Pagefind search option');
+  const index = await load(url);
+  const terms = query(term ?? '');
+  if (!terms.length && term !== null) {
+    return { results: [], unfilteredResultCount: 0, filters: {}, totalFilters: {} };
+  }
+  const { hits: ranked, matches } = rank(index, terms);
+  const hits = ranked.filter(filterTest(options.filters ?? {}));
+  const unfiltered = term === null ? [] : ranked;
+  const results = sortHits(index, hits, sortOrder(options.sort)).map(hit => ({
+    id: hit.path,
+    score: hit.score,
+    async data() {
+      const page = index.pages.find(p => p.path === hit.path);
+      const meta = { title: hit.title };
+      if (hit.published) meta.published = hit.published;
+      return {
+        url: hit.path, raw_url: hit.path, meta, filters: structuredClone(page.filters ?? {}),
+        content: page.sections.map(s => [s.heading, s.text].filter(Boolean).join(' ')).join(' '),
+        excerpt: excerpt(hit.sections[0]?.text || hit.title, matches),
+        sub_results: hit.sections.filter(s => s.id && s.heading).map(s => ({
+          title: s.heading, url: hit.path + '#' + encodeURIComponent(s.id),
+          excerpt: excerpt(s.text, matches)
+        }))
+      };
+    }
+  }));
+  return {
+    results, unfilteredResultCount: unfiltered.length,
+    filters: filterCounts(index, hits), totalFilters: filterCounts(index, unfiltered)
+  };
+}
+"#)
+    out
+}

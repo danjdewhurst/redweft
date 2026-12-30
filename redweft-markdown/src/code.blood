@@ -1,0 +1,198 @@
+namespace redweft.markdown
+
+priv fn hang(line: str) -> u64 {
+    let i = 0u64
+    let width = 0u64
+    while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) {
+        width += if line.byte(i) == 9 { 8u64 } else { 1u64 }
+        i += 1
+    }
+    let start = i
+    while i < line.len() && std.text.is_ascii_digit(line.byte(i)) { i += 1 }
+    if i + 1 < line.len() && line.byte(i+1) == 32 {
+        let c = line.byte(i)
+        if (i == start && (c == 45 || c == 42 || c == 43)) || (i > start && (c == 46 || c == 41)) {
+            width += i - start + 2
+        }
+    }
+    width
+}
+
+priv fn palette(tone: syntax.Tone) -> str {
+    match tone {
+        .Keyword | .Operator => "color:#D73A49;--shiki-dark:#F97583"
+        .StringLit | .Info => "color:#032F62;--shiki-dark:#9ECBFF"
+        .Function | .Type => "color:#6F42C1;--shiki-dark:#B392F0"
+        .Parameter | .Variable => "color:#E36209;--shiki-dark:#FFAB70"
+        .Number | .Constant | .Property => "color:#005CC5;--shiki-dark:#79B8FF"
+        .Comment => "color:#6A737D;--shiki-dark:#6A737D"
+        .Addition => "color:#22863A;--shiki-dark:#85E89D"
+        .Deletion => "color:#B31D28;--shiki-dark:#FDAEB7"
+        _ => "color:#24292E;--shiki-dark:#E1E4E8"
+    }
+}
+
+// Keep the official lexer's token boundaries. The reader theme treats
+// identifiers differently across languages, especially in shell commands.
+@derive(Copy)
+priv struct Theme {
+    command: bool = true
+    assignment: bool = false
+    word: syntax.Tone = .Plain
+    xml_comment: bool = false
+    xml_tag: bool = false
+}
+
+priv fn shell_tone(mut theme: Theme, line: str, span: syntax.Span) -> syntax.Tone {
+    let token = line[span.start..span.end]
+    let tone = span.tone
+    let first = span.start == 0 || line.byte(span.start-1) <= 32
+    if token == "|" || token == "||" || token == "&&" || token == ";" {
+        theme.command = true
+        return .Operator
+    }
+    if first && theme.assignment { theme.command = true }
+    if first || theme.command {
+        theme.assignment = tone is .Variable && span.end < line.len() && line.byte(span.end) == 61
+        theme.word = if theme.assignment { .StringLit }
+            else if theme.command { .Function }
+            else if token.starts_with("-") { .Constant }
+            else { .StringLit }
+        theme.command = false
+        if theme.assignment { return .Plain }
+    }
+    if theme.assignment && token == "=" { return .Operator }
+    if tone is .Variable && token.starts_with("$") { return .Plain }
+    if tone is .Keyword | .StringLit { return tone }
+    if token == "\\" { return .Constant }
+    theme.word
+}
+
+priv fn reader_tone(mut theme: Theme, line: str, span: syntax.Span, lang: str, grammar: syntax.Lang) -> syntax.Tone {
+    let tone = span.tone
+    let token = line[span.start..span.end]
+    if lang == "xml" {
+        if token.starts_with("<!--") { theme.xml_comment = true }
+        if theme.xml_comment {
+            if token.ends_with("-->") { theme.xml_comment = false }
+            return .Comment
+        }
+        // Adjacent tags can share a single operator span (e.g. "></").
+        if tone is .Operator {
+            for c in token.chars() {
+                if c == 60 { theme.xml_tag = true }
+                if c == 62 { theme.xml_tag = false }
+            }
+            return .Plain
+        }
+        if !theme.xml_tag || tone is .Punctuation { return .Plain }
+        if tone is .StringLit { return tone }
+        if span.start > 0 && (line.byte(span.start-1) == 60 || line.byte(span.start-1) == 47) { return .Addition }
+        return .Type
+    }
+    if tone is .Comment { return tone }
+    if grammar is .Shell {
+        return shell_tone(mut theme, line, span)
+    }
+    if lang == "yaml" || lang == "yml" {
+        if tone is .Property { return .Addition }
+        if tone is .Plain || (tone is .Operator && token != "-") || token == "." { return .StringLit }
+        if token == "-" { return .Plain }
+    }
+    if lang == "ini" || lang == "toml" {
+        if tone is .Property { return if lang == "ini" { .Keyword } else { .Plain } }
+        if tone is .Operator || (lang == "ini" && tone is .Number) { return .Plain }
+    }
+    if grammar is .Python | .Sql {
+        if tone is .Function | .Type { return .Plain }
+    }
+    if (grammar is .Python | .WebScript) && tone is .Property { return .Plain }
+    if (grammar is .Python | .Sql | .WebScript | .Rust) && tone is .Variable { return .Plain }
+    tone
+}
+
+priv fn styled(mut out: str, value: str, style: str) {
+    out.push("<span style=\"$style\">${escape(value)}</span>")
+}
+
+priv fn markdown_line(mut out: str, line: str) {
+    let body = line.trim_start()
+    let level = std.text.skip_bytes(body, 0, |b| b == 35)
+    if level > 0 && level <= 6 && level < body.len() && body.byte(level) == 32 {
+        styled(mut out, line, "color:#005CC5;--shiki-light-font-weight:bold;--shiki-dark:#79B8FF;--shiki-dark-font-weight:bold")
+    } else if body.starts_with("- ") || body.starts_with("+ ") || body.starts_with("* ") {
+        let end = line.len() - body.len() + 1
+        styled(mut out, line[0..end], palette(.Variable))
+        styled(mut out, line[end..line.len()], palette(.Plain))
+    } else if !line.is_empty() { styled(mut out, line, palette(.Plain)) }
+}
+
+priv fn highlight(mut out: str, text: str, lang: str) {
+    let grammar = if lang == "ini" || lang == "env" { "toml" }
+        else if lang == "xml" { "generic" }
+        else { lang.clone() }
+    let lexer = syntax.start(grammar)
+    let spans = Vec.new<syntax.Span>()
+    let theme = Theme {}
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if i != 0 { out.push("\n") }
+        let width = hang(line)
+        out.push("<span class=\"line\"")
+        if width > 0 { out.push(" style=\"--hang:${width}ch\"") }
+        out.push(">")
+        if lang == "markdown" || lang == "md" || lang == "mdx" {
+            markdown_line(mut out, line)
+            out.push("</span>")
+            continue
+        }
+        if lexer.language is .Plain {
+            out.push("<span>${escape(line)}</span></span>")
+            continue
+        }
+        syntax.lex_line(mut lexer, line, mut spans)
+        // Merge runs of equal colour. Attach spaces to adjoining text
+        // without dropping indentation, trailing spaces or empty lines.
+        let pos = 0u64
+        let end = 0u64
+        let last = ""
+        let section = (lang == "ini" || lang == "toml") && line.trim_start().starts_with("[")
+        let comment = false
+        for span in spans {
+            if span.tone is .Space {
+                if last == palette(.Plain) { end = span.end }
+                continue
+            }
+            if lang == "jsonc" && span.tone is .Operator && line[span.start..span.end].starts_with("//") { comment = true }
+            let tone = if comment { syntax.Tone.Comment } else if section { syntax.Tone.Type }
+                else { reader_tone(mut theme, line, span, lang, lexer.language) }
+            let style = palette(tone)
+            if !last.is_empty() && last != style {
+                styled(mut out, line[pos..end], last)
+                pos = end
+            }
+            last = style
+            end = span.end
+        }
+        if !last.is_empty() { styled(mut out, line[pos..line.len()], last) }
+        else { out.push(escape(line)) }
+        theme.command = !line.ends_with("\\")
+        out.push("</span>")
+    }
+}
+
+priv fn code_block(mut out: str, info: str, body: str, options: Options) {
+    let stop = std.text.skip_bytes(info, 0, |b| b > 32)
+    let lang = if stop == 0 { "plaintext" } else { std.text.ascii_lower_str(info[0..stop].clone()) }
+    let end = if body.ends_with("\n") { body.len()-1 } else { body.len() }
+    let html = ""
+    highlight(mut html, body[0..end], lang)
+    let language = attr(lang)
+    if options.code is .Some(wrapper) {
+        out.push(wrapper(language, body, html))
+    } else {
+        out.push("<pre data-language=\"$language\"><code>$html</code></pre>")
+    }
+    out.push("\n")
+}

@@ -1,0 +1,229 @@
+namespace redweft.images
+
+/// Ink bounds relative to the baseline in thousandths of an em.
+@derive(Copy)
+pub struct VerticalBounds { pub bottom: i64, pub top: i64 }
+
+/// Horizontal metrics in original design units.
+@derive(Copy)
+pub struct HorizontalMetrics { pub advance: i64, pub left: i64, pub right: i64 }
+
+pub fn horizontal_metrics(f: TrueType, id: u64) -> Option<HorizontalMetrics> {
+    if id >= f.horizontal.len() { return .None }
+    .Some(f.horizontal[id])
+}
+
+pub struct TrueType {
+    priv units: i64
+    priv cmap: Vec<u8>
+    priv horizontal: Vec<HorizontalMetrics>
+    priv metrics: Map<str,i64>
+    priv bounds: Vec<VerticalBounds>
+    priv paths: Vec<str>
+    priv pairs: Kerning
+}
+
+priv fn u16_at(d: [u8], p: u64) -> u64 { std.bytes.load_u16_be(d, p).to_u64() }
+priv fn u32_at(d: [u8], p: u64) -> u64 { std.bytes.load_u32_be(d, p).to_u64() }
+priv fn signed16(n: u64) -> i64 { if n >= 32768 { n.to_i64()-65536 } else { n.to_i64() } }
+priv fn em(n: i64, units: i64) -> i64 {
+    (n*1000 + (if n < 0 { -units/2 } else { units/2 }))/units
+}
+
+@derive(Copy)
+priv struct Span { start: u64, end: u64 }
+
+priv fn sfnt(d: [u8], tag: str, minimum: u64) -> Span fails { std.Malformed } {
+    for i in 0u64..u16_at(d, 4) {
+        let p = 12+16*i
+        if std.bytes.cmp(d[p..p+4], tag) != .Equal { continue }
+        let start = u32_at(d, p+8)
+        let size = u32_at(d, p+12)
+        if size < minimum || start+size > d.len() { fail std.Malformed { at: p } }
+        return Span { start, end: start+size }
+    }
+    if minimum > 0 { fail std.Malformed { at: 0 } }
+    Span { start: 0, end: 0 }
+}
+
+// Prefer full Unicode over BMP. Check all indirect reads once before
+// exposing the infallible glyph callback to the layout engine.
+priv fn unicode_map(d: [u8]) -> Vec<u8> fails { std.Malformed } {
+    let count = u16_at(d, 2)
+    if 4+8*count > d.len() { fail std.Malformed { at: 2 } }
+    let pos = 0u64
+    for i in 0u64..count {
+        let p = 4+8*i
+        let platform = u16_at(d, p)
+        let encoding = u16_at(d, p+2)
+        if platform != 0 && !(platform == 3 && (encoding == 1 || encoding == 10)) { continue }
+        let start = u32_at(d, p+4)
+        if start+2 > d.len() { fail std.Malformed { at: p } }
+        if u16_at(d, start) == 12 { pos = start; break }
+        if u16_at(d, start) == 4 { pos = start }
+    }
+    if pos == 0 || pos+16 > d.len() { fail std.Malformed { at: pos } }
+    let full = u16_at(d, pos) == 12
+    let size = if full { u32_at(d, pos+4) } else { u16_at(d, pos+2) }
+    if size < 16 || pos+size > d.len() { fail std.Malformed { at: pos } }
+    let map = d[pos..pos+size]
+    let count2 = u16_at(map, 6)
+    let n = if full { u32_at(map, 12) } else { count2/2 }
+    if n == 0 || (if full { 16+12*n > size } else { count2%2 != 0 || 16+8*n > size }) {
+        fail std.Malformed { at: pos }
+    }
+    let next = 0u64
+    for i in 0u64..n {
+        let p = if full { 16+12*i } else { 14+2*i }
+        let start = if full { u32_at(map, p) } else { u16_at(map, p+2*n+2) }
+        let end = if full { u32_at(map, p+4) } else { u16_at(map, p) }
+        if start < next || end < start || end > 0x10ffff { fail std.Malformed { at: pos+p } }
+        next = end+1
+        if !full {
+            let r = p+6*n+2
+            let off = u16_at(map, r)
+            if off != 0 && (off%2 != 0 || r+off < 16+8*n || r+off+2*(next-start) > size) {
+                fail std.Malformed { at: pos+r }
+            }
+        }
+    }
+    std.slice.to_vec(map)
+}
+
+pub fn glyph_id(f: TrueType, scalar: u32) -> u64 {
+    let d = f.cmap.view_of()
+    let code = scalar.to_u64()
+    let full = u16_at(d, 0) == 12
+    let n = if full { u32_at(d, 12) } else { u16_at(d, 6)/2 }
+    let lo = 0u64
+    let hi = n
+    while lo < hi {
+        let i = (lo+hi)/2
+        let p = if full { 16+12*i } else { 14+2*i }
+        let end = if full { u32_at(d, p+4) } else { u16_at(d, p) }
+        if code > end { lo = i+1; continue }
+        let start = if full { u32_at(d, p) } else { u16_at(d, p+2*n+2) }
+        if code < start { hi = i; continue }
+        let id = 0u64
+        if full {
+            id = u32_at(d, p+8)+code-start
+        } else {
+            let r = p+6*n+2
+            let off = u16_at(d, r)
+            id = if off == 0 { code } else { u16_at(d, r+off+2*(code-start)) }
+            if off != 0 && id == 0 { return 0 }
+            id = (id+u16_at(d, p+4*n+2))%65536
+        }
+        return if id < f.paths.len() { id } else { 0u64 }
+    }
+    0
+}
+
+pub fn vertical_bounds(f: TrueType, id: u64) -> VerticalBounds {
+    if id < f.bounds.len() { f.bounds[id] } else { VerticalBounds { bottom: 0, top: 0 } }
+}
+priv fn font_advance(f: TrueType, id: u64) -> i64 {
+    if id < f.horizontal.len() { em(f.horizontal[id].advance, f.units) } else { 0i64 }
+}
+pub fn font_kern(f: TrueType, left: u64, right: u64) -> i64 {
+    if left >= f.paths.len() || right >= f.paths.len() { return 0 }
+    em(pair_adjustment(f.pairs, left, right), f.units)
+}
+priv fn font_path(f: TrueType, id: u64) -> str {
+    if id < f.paths.len() { f.paths[id].clone() } else { "" }
+}
+pub fn text_font(f: TrueType) -> TextFont<TrueType> {
+    TextFont { glyph: glyph_id, advance: font_advance, kern: font_kern, outline: font_path, path_units: 2*f.units.to_u64() }
+}
+
+pub fn truetype(d: [u8]) -> TrueType fails { std.Malformed } {
+    variable_truetype(d, Map.new<str, f64>())?
+}
+
+pub fn variable_truetype(d: [u8], axes: Map<str, f64>) -> TrueType fails { std.Malformed } {
+    if d.len() < 12 || d.len() > 33554432 || (u32_at(d, 0) != 65536 && u32_at(d, 0) != 0x74727565) ||
+        12+16*u16_at(d, 4) > d.len() { fail std.Malformed { at: 0 } }
+    let head = sfnt(d, "head", 54)?.start
+    let units = u16_at(d, head+18).to_i64()
+    let format = u16_at(d, head+50)
+    let count = u16_at(d, sfnt(d, "maxp", 6)?.start+4)
+    let metrics = u16_at(d, sfnt(d, "hhea", 36)?.start+34)
+    if units < 16 || units > 16384 || format > 1 || metrics == 0 || metrics > count {
+        fail std.Malformed { at: head }
+    }
+    let horizontal = Vec.new<HorizontalMetrics>()
+    let hmtx = sfnt(d, "hmtx", 2*(count+metrics))?.start
+    let loca = sfnt(d, "loca", (2+2*format)*(count+1))?.start
+    let glyf = sfnt(d, "glyf", 1)?
+    let map = sfnt(d, "cmap", 4)?
+    let cmap = unicode_map(d[map.start..map.end])?
+    let g = sfnt(d, "GPOS", 0)?
+    let k = sfnt(d, "kern", 0)?
+    let coords = design_coordinates(d, axes)?
+    let gd = sfnt(d, "GDEF", 0)?
+    let pairs = read_kerning(d[g.start..g.end], d[k.start..k.end], d[gd.start..gd.end], coords)?
+    let hv = sfnt(d, "HVAR", 0)?
+    let deltas = hvar_deltas(d[hv.start..hv.end], coords, count)?
+    let globals = global_metrics(d, coords)?
+    let offsets = Vec.new<u64>()
+    for i in 0u64..(count+1) {
+        let off = if format == 0 { 2*u16_at(d, loca+2*i) } else { u32_at(d, loca+4*i) }
+        let p = glyf.start+off
+        if p > glyf.end || (i > 0 && p < offsets[i-1]) { fail std.Malformed { at: loca } }
+        offsets.push(p)
+    }
+    let gvar = if coords.is_empty() { Span { start: 0, end: 0 } } else { sfnt(d, "gvar", 20)? }
+    if !coords.is_empty() && u16_at(d, gvar.start+12) != count { fail std.Malformed { at: gvar.start } }
+    let paths = Vec.new<str>()
+    let bounds = Vec.new<VerticalBounds>()
+    let bytes = 0u64
+    for i in 0u64..count {
+        let p = offsets[i]
+        let xmin = 0i64
+        let xmax = 0i64
+        let bottom = 0i64
+        let top = 0i64
+        if p != offsets[i+1] {
+            if p+10 > offsets[i+1] { fail std.Malformed { at: p } }
+            xmin = signed16(u16_at(d, p+2))
+            xmax = signed16(u16_at(d, p+6))
+            bottom = em(signed16(u16_at(d, p+4)), units)
+            top = em(signed16(u16_at(d, p+8)), units)
+        }
+        let advance = u16_at(d, hmtx+4*std.num.min(i, metrics-1)).to_i64()
+        let bearing = if i < metrics { hmtx+4*i+2 } else { hmtx+4*metrics+2*(i-metrics) }
+        let left = signed16(u16_at(d,bearing))
+        let right = advance-left-(xmax-xmin)
+        let path = ""
+        if coords.is_empty() {
+            path = decode_path(d, offsets, i)?
+        } else {
+            let metrics = InstanceMetrics {}
+            let budget = OutlineBudget {}
+            outline_append(mut path, d, offsets, i, OutlineTransform {}, 0, mut budget,
+                d[gvar.start..gvar.end], coords, mut metrics)?
+            // HVAR and the phantom points describe the same advance.
+            // A missing side-bearing map still uses the varied outline.
+            let derived_left = left+metrics.xmin-xmin-metrics.origin
+            if deltas.is_empty() {
+                advance += metrics.advance
+                left = derived_left
+            } else {
+                advance += deltas[i].advance
+                left = if deltas[i].left is .Some(delta) { left+delta } else { derived_left }
+            }
+            if !deltas.is_empty() && deltas[i].right is .Some(delta) {
+                right += delta
+            } else { right = advance-left-(metrics.xmax-metrics.xmin) }
+            if advance < 0 || advance > 65535 { fail std.Malformed { at: p } }
+            bottom = em(metrics.bottom, units)
+            top = em(metrics.top, units)
+        }
+        bounds.push(VerticalBounds { bottom, top })
+        horizontal.push(HorizontalMetrics { advance, left, right })
+        bytes += path.len()
+        if bytes > 33554432 { fail std.Malformed { at: p } }
+        paths.push(move path)
+    }
+    TrueType { units, cmap: move cmap, horizontal: move horizontal, metrics: move globals, bounds: move bounds, paths: move paths, pairs: move pairs }
+}

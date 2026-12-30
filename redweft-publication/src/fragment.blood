@@ -1,0 +1,169 @@
+namespace redweft.publication
+
+/// Omit elements with any listed class. For a code wrapper, keep only
+/// the first direct pre child, reducing highlighted code to plain text.
+pub struct FeedOptions {
+    pub omit_classes: Vec<str> = []
+    pub code_wrapper: str = ""
+}
+
+// Expect balanced fragments. Parse their tags and quoted attributes without
+// treating a '>' inside an attribute as the end of a tag.
+priv struct Tag {
+    name: str
+    attrs: str = ""
+    language: Option<str> = .None
+    omit: bool = false
+    wrapper: bool = false
+    empty: bool = false
+}
+
+priv fn void_tag(name: str) -> bool {
+    match name {
+        "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" |
+        "link" | "meta" | "param" | "source" | "track" | "wbr" => true,
+        _ => false,
+    }
+}
+
+priv fn space(s: str, at: u64) -> u64 {
+    std.text.skip_bytes(s, at, |b| std.text.is_ascii_space(b))
+}
+
+priv fn word(s: str, mut at: u64) -> str fails { std.Malformed } {
+    let start = at
+    at = std.text.skip_bytes(s, start, |b| std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)
+        || b == '-' || b == ':' || b == '_' || b == '.')
+    if start == at { fail std.Malformed { at } }
+    std.text.ascii_lower_str(s[start..at].clone())
+}
+
+priv fn attr_value(s: str, mut at: u64) -> str fails { std.Malformed } {
+    at = space(s, at)
+    if at == s.len() { fail std.Malformed { at } }
+    let quote = s.byte(at)
+    if quote == 34 || quote == 39 {
+        let start = at + 1
+        let end = s.find_from(s[at..start], start) ?? s.len()
+        if end == s.len() { fail std.Malformed { at } }
+        at = end + 1
+        return html.decode_entities_in(s[start..end].clone(), .Attribute)
+    }
+    let start = at
+    at = std.text.skip_bytes(s, start, |b| !std.text.is_ascii_space(b) && b != '>')
+    if start == at { fail std.Malformed { at } }
+    html.decode_entities_in(s[start..at].clone(), .Attribute)
+}
+
+priv fn open_tag(s: str, mut at: u64, base: std.url.Url, options: FeedOptions) -> Tag fails { std.Malformed } {
+    let name = word(s, mut at)?
+    let omit = name == "button" || name == "script" || name == "style"
+    let tag = Tag { empty: void_tag(name), omit, name }
+    loop {
+        at = space(s, at)
+        if at == s.len() { fail std.Malformed { at } }
+        if s.byte(at) == '/' {
+            at += 1
+            tag.empty = true
+            if at == s.len() || s.byte(at) != '>' { fail std.Malformed { at } }
+        }
+        if s.byte(at) == '>' {
+            at += 1
+            return tag
+        }
+        let key = word(s, mut at)?
+        at = space(s, at)
+        tag.attrs.push(" $key")
+        let value = ""
+        if at < s.len() && s.byte(at) == '=' {
+            at += 1
+            value = attr_value(s, mut at)?
+            tag.attrs.push("=\"${html.escape_attr(attribute(base, key, value))}\"")
+        }
+        if key == "data-language" { tag.language = .Some(value.clone()) }
+        if key == "class" {
+            for cls in value.split_whitespace() {
+                for omit in options.omit_classes { if cls == omit { tag.omit = true } }
+                if cls == options.code_wrapper { tag.wrapper = true }
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Mode { Body, Wrapper, Code, Skip }
+
+priv fn code_start(mut out: str, language: Option<str>) {
+    out.push("<pre><code")
+    if language is .Some(lang) {
+        if lang != "text" && lang != "plaintext" && lang != "txt" && lang != "plain" {
+            out.push(" class=\"language-${html.escape_attr(lang)}\"")
+        }
+    }
+    out.push(">")
+}
+
+// Only the first direct pre child survives a wrapper. Code retains text,
+// including newlines, but loses the site's syntax colouring and controls.
+priv fn children(s: str, mut at: u64, base: std.url.Url, parent: str, mode: Mode,
+    depth: u64, options: FeedOptions, mut out: str) fails { std.Malformed } {
+    if depth > 256 { fail std.Malformed { at } }
+    let found = false
+    while at < s.len() {
+        let end = s.find_from("<", at) ?? s.len()
+        if end > at && (mode == .Body || mode == .Code) {
+            out.push(html.escape_text(html.decode_entities(s[at..end].clone())))
+        }
+        at = end
+        if at == s.len() { break }
+        at += 1
+        if s[at..s.len()].starts_with("!--") {
+            at = s.find_from("-->", at + 3) ?? s.len()
+            if at == s.len() { fail std.Malformed { at } }
+            at += 3
+            continue
+        }
+        if at < s.len() && s.byte(at) == '/' {
+            at += 1
+            let closing = word(s, mut at)?
+            at = space(s, at)
+            if closing != parent || at == s.len() || s.byte(at) != '>' { fail std.Malformed { at } }
+            at += 1
+            return
+        }
+        let tag = open_tag(s, mut at, base, options)?
+        if !tag.empty && (tag.name == "script" || tag.name == "style") {
+            let close = "</${tag.name}>"
+            at = s.find_from(close, at) ?? s.len()
+            if at == s.len() { fail std.Malformed { at } }
+            at += close.len()
+            continue
+        }
+        let plain = tag.name == "pre" && ((mode == .Wrapper && !found) ||
+            (mode == .Body && tag.language.is_some() && !tag.omit))
+        let next = if plain { Mode.Code }
+            else if tag.omit || mode == .Wrapper || mode == .Skip { Mode.Skip }
+            else if mode == .Code { Mode.Code }
+            else if tag.wrapper { Mode.Wrapper }
+            else { Mode.Body }
+        if plain {
+            found = true
+            code_start(mut out, tag.language)
+        } else if next == .Body {
+            out.push("<${tag.name}${tag.attrs}>")
+        } else if next == .Code && tag.name == "br" {
+            out.push("\n")
+        }
+        if !tag.empty { children(s, mut at, base, tag.name, next, depth + 1, options, mut out)? }
+        if plain { out.push("</code></pre>") }
+        else if next == .Body && !void_tag(tag.name) { out.push("</${tag.name}>") }
+    }
+    if !parent.is_empty() { fail std.Malformed { at } }
+}
+
+priv fn feed_html(s: str, base: std.url.Url, options: FeedOptions = FeedOptions {}) -> str fails { std.Malformed } {
+    let out = ""
+    let at = 0u64
+    children(s, mut at, base, "", .Body, 0, options, mut out)?
+    out
+}

@@ -1,0 +1,20 @@
+namespace redweft.content
+
+priv fn sample_element(name: str, closed: bool) -> bool {
+    if closed { name == "br" } else { name == "p" || name == "span" }
+}
+
+priv fn sample_attribute(tag: str, name: str, value: str, supplied: bool) -> bool {
+    (name == "hidden" && !supplied) || (tag == "p" && name == "title" && supplied && !value.is_empty())
+}
+
+test "static fragments check nesting, literal attributes and the site vocabulary" {
+    let rules = FragmentRules { element: sample_element, attribute: sample_attribute }
+    check_fragment("intro.html", "<p title='a > b'>α &amp; <br /><span hidden></span></p>\n<p>Two</p>", rules)?
+    for text in ["", " ", "<p/>", "<br>", "<p>unclosed", "<p><span></p></span>", "<p>{x}</p>",
+        "<p title='a' title='b'></p>", "<p title></p>", "<span title='a'></span>", "<p title='{'></p>",
+        "<p title='unfinished", "<p hidden='true'></p>", "<div></div>", "<p></p>tail"] {
+        let .Err(error) = try check_fragment("intro.html", text, rules) else { assert false; return }
+        assert error.source == "intro.html" && error.code == "fragment_invalid" && error.message.contains("byte")
+    }
+}

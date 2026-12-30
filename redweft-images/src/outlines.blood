@@ -1,0 +1,248 @@
+namespace redweft.images
+
+// All positions are absolute and each read is confined to one loca interval.
+priv fn outline_byte(d: [u8], mut at: u64, end: u64) -> u8 fails { std.Malformed } {
+    if at >= end { fail std.Malformed { at } }
+    at += 1
+    d[at-1]
+}
+
+priv fn outline_word(d: [u8], mut at: u64, end: u64) -> u64 fails { std.Malformed } {
+    if at+2 > end { fail std.Malformed { at } }
+    at += 2
+    std.bytes.load_u16_be(d, at-2).to_u64()
+}
+
+priv fn outline_signed(d: [u8], mut at: u64, end: u64, wide: bool = true) -> i64 fails { std.Malformed } {
+    if !wide {
+        let n = outline_byte(d, mut at, end)?.to_i64()
+        return if n >= 128 { n-256 } else { n }
+    }
+    let n = outline_word(d, mut at, end)?.to_i64()
+    if n >= 32768 { n-65536 } else { n }
+}
+
+priv fn outline_skip_code(d: [u8], mut at: u64, end: u64) fails { std.Malformed } {
+    let len = outline_word(d, mut at, end)?
+    if len > end-at { fail std.Malformed { at } }
+    at += len
+}
+
+// Keep the TrueType 2.14 fractional precision through component composition.
+// Depth eight bounds matrix growth by 4^8. Point coordinates must fit i16.
+@derive(Copy)
+priv struct OutlineTransform {
+    a: i64 = 16384, b: i64 = 0, c: i64 = 0, d: i64 = 16384,
+    x: i64 = 0, y: i64 = 0,
+}
+
+priv fn outline_compose(p: OutlineTransform, n: OutlineTransform) -> OutlineTransform {
+    OutlineTransform {
+        a: (p.a*n.a+p.c*n.b)/16384, b: (p.b*n.a+p.d*n.b)/16384,
+        c: (p.a*n.c+p.c*n.d)/16384, d: (p.b*n.c+p.d*n.d)/16384,
+        x: p.x+(p.a*n.x+p.c*n.y)/16384, y: p.y+(p.b*n.x+p.d*n.y)/16384,
+    }
+}
+
+priv fn outline_component(d: [u8], mut at: u64, end: u64, bits: u64) -> OutlineTransform fails { std.Malformed } {
+    // Point attachment needs both components' original point arrays.
+    // Refuse it instead of misinterpreting point numbers as translations.
+    if (bits & 2) == 0 || (bits & 0x1800) == 0x1800 || (bits & 0xe000) != 0 {
+        fail std.Malformed { at }
+    }
+    let x = outline_signed(d, mut at, end, (bits & 1) != 0)?
+    let y = outline_signed(d, mut at, end, (bits & 1) != 0)?
+    let t = OutlineTransform {}
+    match bits & 0xc8 {
+        0 => (),
+        8 => { t.a = outline_signed(d, mut at, end)?; t.d = t.a },
+        64 => { t.a = outline_signed(d, mut at, end)?; t.d = outline_signed(d, mut at, end)? },
+        128 => {
+            t.a = outline_signed(d, mut at, end)?
+            t.b = outline_signed(d, mut at, end)?
+            t.c = outline_signed(d, mut at, end)?
+            t.d = outline_signed(d, mut at, end)?
+        },
+        _ => fail std.Malformed { at },
+    }
+    if (bits & 0x800) != 0 {
+        t.x = t.a*x+t.c*y
+        t.y = t.b*x+t.d*y
+    } else {
+        t.x = 16384*x
+        t.y = 16384*y
+    }
+    t
+}
+
+priv fn outline_axis(d: [u8], mut at: u64, end: u64, flags: [u8], axis: u8)
+    -> Vec<i64> fails { std.Malformed } {
+    let values = Vec.with_capacity<i64>(flags.len())
+    let x = 0i64
+    for flag in flags {
+        let positive = (flag & (axis << 4)) != 0
+        if (flag & (axis << 1)) != 0 {
+            let delta = outline_byte(d, mut at, end)?.to_i64()
+            x += if positive { delta } else { -delta }
+        } else if !positive {
+            x += outline_signed(d, mut at, end)?
+        }
+        if x < -32768 || x > 32767 { fail std.Malformed { at } }
+        values.push(x)
+    }
+    values
+}
+
+priv fn outline_number(n: i64) -> str {
+    if n % 16384 == 0 { "${n/16384}" } else { "${n.to_f64()/16384.0}" }
+}
+
+// Doubled coordinates retain the implied midpoint between off-curve points.
+priv fn outline_contour(mut path: str, flags: [u8], x: [i64], y: [i64]) {
+    let last = flags.len()-1
+    let start = if (flags[0] & 1) != 0 { 0u64 } else { last }
+    if (flags[start] & 1) != 0 {
+        path.push("M${outline_number(2*x[start])} ${outline_number(2*y[start])}")
+    } else {
+        path.push("M${outline_number(x[0]+x[last])} ${outline_number(y[0]+y[last])}")
+    }
+    let control = false
+    for i in 0u64..flags.len() {
+        if (flags[i] & 1) != 0 {
+            path.push(if control { " " } else { "L" })
+            control = false
+        } else {
+            if control { path.push(" ${outline_number(x[i-1]+x[i])} ${outline_number(y[i-1]+y[i])}") }
+            path.push("Q")
+            control = true
+        }
+        path.push("${outline_number(2*x[i])} ${outline_number(2*y[i])}")
+    }
+    if control {
+        if start == 0 { path.push(" ${outline_number(2*x[0])} ${outline_number(2*y[0])}") }
+        else { path.push(" ${outline_number(x[0]+x[last])} ${outline_number(y[0]+y[last])}") }
+    }
+    path.push("Z")
+}
+
+@derive(Copy)
+priv struct OutlineBudget { glyphs: u64 = 256, points: u64 = 16384 }
+
+// The final four gvar points are metric deltas. Only the root glyph
+// contributes to the horizontal advance, including when it has no contours.
+@derive(Copy)
+priv struct InstanceMetrics { advance: i64 = 0, origin: i64 = 0, xmin: i64 = 0, xmax: i64 = 0, bottom: i64 = 0, top: i64 = 0, ink: bool = false }
+
+priv fn vary_outline(gvar: [u8], coords: [f64], id: u64, ends: [u64], depth: u64,
+    mut xs: Vec<i64>, mut ys: Vec<i64>, mut metrics: InstanceMetrics) fails { std.Malformed } {
+    let n = xs.len()
+    for _ in 0u64..4 { xs.push(0); ys.push(0) }
+    vary_points(gvar, coords, id, ends, mut xs, mut ys)?
+    if depth == 0 { metrics.advance = xs[n+1]-xs[n]; metrics.origin = xs[n] }
+    for i in 0u64..n {
+        if xs[i] < -32768 || xs[i] > 32767 || ys[i] < -32768 || ys[i] > 32767 {
+            fail std.Malformed { at: 0 }
+        }
+    }
+}
+
+priv fn outline_append(mut path: str, d: [u8], offsets: [u64], id: u64, t: OutlineTransform,
+    depth: u64, mut budget: OutlineBudget, gvar: [u8], coords: [f64], mut metrics: InstanceMetrics) fails { std.Malformed } {
+    if offsets.len() < 2 || id >= offsets.len()-1 || depth > 8 || budget.glyphs == 0 {
+        fail std.Malformed { at: 0 }
+    }
+    budget.glyphs -= 1
+    let at = offsets[id]
+    let end = offsets[id+1]
+    if at > end || end > d.len() { fail std.Malformed { at } }
+    if at != end && end-at < 10 { fail std.Malformed { at } }
+    let count = if at == end { 0u64 } else { outline_word(d, mut at, end)? }
+    if count == 0 {
+        if !coords.is_empty() && depth == 0 {
+            let x = Vec.new<i64>()
+            let y = Vec.new<i64>()
+            vary_outline(gvar, coords, id, [], depth, mut x, mut y, mut metrics)?
+        }
+        return
+    }
+    at += 8
+    if count == 65535 {
+        let instructions = false
+        let children = Vec.new<u64>()
+        let parts = Vec.new<OutlineTransform>()
+        let xs = Vec.new<i64>()
+        let ys = Vec.new<i64>()
+        loop {
+            let bits = outline_word(d, mut at, end)?
+            let child = outline_word(d, mut at, end)?
+            let part = outline_component(d, mut at, end, bits)?
+            instructions = instructions || (bits & 256) != 0
+            if children.len() >= budget.glyphs { fail std.Malformed { at } }
+            children.push(child)
+            parts.push(part)
+            xs.push(0)
+            ys.push(0)
+            if (bits & 32) == 0 { break }
+        }
+        if instructions { outline_skip_code(d, mut at, end)? }
+        if !coords.is_empty() { vary_outline(gvar, coords, id, [], depth, mut xs, mut ys, mut metrics)? }
+        for i in 0u64..children.len() {
+            let part = parts[i]
+            part.x += xs[i]*16384
+            part.y += ys[i]*16384
+            outline_append(mut path, d, offsets, children[i], outline_compose(t, part), depth+1,
+                mut budget, gvar, coords, mut metrics)?
+        }
+        return
+    }
+    if count > budget.points { fail std.Malformed { at } }
+    let ends = Vec.with_capacity<u64>(count)
+    let points = 0u64
+    for _ in 0u64..count {
+        let next = outline_word(d, mut at, end)?+1
+        if next <= points || next > budget.points { fail std.Malformed { at } }
+        ends.push(next)
+        points = next
+    }
+    budget.points -= points
+    outline_skip_code(d, mut at, end)?
+    let flags = Vec.with_capacity<u8>(points)
+    while flags.len() < points {
+        let flag = outline_byte(d, mut at, end)?
+        if (flag & 128) != 0 { fail std.Malformed { at } }
+        let repeat = if (flag & 8) != 0 { outline_byte(d, mut at, end)?.to_u64() } else { 0u64 }
+        if repeat >= points-flags.len() { fail std.Malformed { at } }
+        for _ in 0u64..repeat+1 { flags.push(flag) }
+    }
+    let xs = outline_axis(d, mut at, end, flags, 1)?
+    let ys = outline_axis(d, mut at, end, flags, 2)?
+    if !coords.is_empty() { vary_outline(gvar, coords, id, ends, depth, mut xs, mut ys, mut metrics)? }
+    for i in 0u64..points {
+        let x = xs[i]
+        let y = ys[i]
+        xs[i] = t.a*x+t.c*y+t.x
+        ys[i] = t.b*x+t.d*y+t.y
+        if !coords.is_empty() {
+            let horizontal = xs[i]/16384
+            if !metrics.ink || horizontal < metrics.xmin { metrics.xmin = horizontal }
+            if !metrics.ink || horizontal > metrics.xmax { metrics.xmax = horizontal }
+            let height = ys[i]/16384
+            if !metrics.ink || height < metrics.bottom { metrics.bottom = height }
+            if !metrics.ink || height > metrics.top { metrics.top = height }
+            metrics.ink = true
+        }
+    }
+    let first = 0u64
+    for stop in ends {
+        outline_contour(mut path, flags[first..stop], xs[first..stop], ys[first..stop])
+        first = stop
+    }
+}
+
+priv fn decode_path(d: [u8], offsets: [u64], id: u64) -> str fails { std.Malformed } {
+    let path = ""
+    let budget = OutlineBudget {}
+    let metrics = InstanceMetrics {}
+    outline_append(mut path, d, offsets, id, OutlineTransform {}, 0, mut budget, [], [], mut metrics)?
+    path
+}

@@ -1,0 +1,117 @@
+namespace redweft.images
+
+// Move the first table to make room for two more directory entries.
+priv fn variable_sample() -> Vec<u8> {
+    let d = sample_ttf()
+    d[5] = 9
+    d[22] = 1
+    d[23] = 64
+    for i in 124u64..178 { d.push(d[i]) }
+    let entries: Vec<u8> = [
+        102,118,97,114, 0,0,0,0, 0,0,1,118, 0,0,0,36,
+        103,118,97,114, 0,0,0,0, 0,0,1,154, 0,0,0,44,
+    ]
+    let _ = std.slice.copy_from(mut d.slice_mut(124,156), entries)
+    let tables: Vec<u8> = [
+        0,1,0,0, 0,16,0,2, 0,1,0,20, 0,0,0,8,
+        119,103,104,116, 0,200,0,0, 1,144,0,0, 3,32,0,0, 0,0,1,0,
+        0,1,0,0, 0,1,0,0, 0,0,0,0, 0,2,0,0, 0,0,0,26, 0,0,0,0,0,9,
+        0,1,0,10, 0,7,160,0,64,0,
+        0, 2,20,0,100,129,132,0,
+    ]
+    for b in tables { d.push(b) }
+    d
+}
+
+test "a design weight changes the glyph and its advance together" {
+    let d = variable_sample()
+    let axes = font_axes(d)?
+    assert axes.len() == 1 && axes[0].tag == "wght" && axes[0].initial == 400.0
+    let values = Map.new<str,f64>()
+    values.insert("wght", 600.0)
+    let face = variable_truetype(d, values)?
+    assert font_path(face,1) == "M28 12L28 12Z"
+    assert font_advance(face,1) == 524
+    assert (try variable_truetype(sample_ttf(), values)).is_err()
+    values.insert("wght", 801.0)
+    assert (try variable_truetype(d, values)).is_err()
+    values.insert("wght", 400.0)
+    assert font_path(variable_truetype(d, values)?,1) == font_path(truetype(d)?,1)
+    values.insert("wdth", 100.0)
+    assert (try variable_truetype(d, values)).is_err()
+}
+
+test "avar interpolates between ordered knots and rejects missing anchors" {
+    let map: Vec<u8> = [
+        0,1,0,0, 0,0,0,1, 0,4, 192,0,192,0, 0,0,0,0, 32,0,16,0, 64,0,64,0,
+    ]
+    let coords: Vec<f64> = [0.75]
+    remap_axes(map, mut coords)?
+    assert coords[0] == 0.625
+    map[15] = 1
+    assert (try remap_axes(map, mut coords)).is_err()
+}
+
+// A two-axis OTTO directory. The weight segment maps 0.5 to 0.25.
+// The store adds half the mapped weight to width and removes a quarter
+// from weight itself. The explicit map reverses the two delta rows.
+priv fn cross_axis_sample() -> Vec<u8> {
+    [
+        79,84,84,79, 0,2,0,32,0,1,0,0,
+        102,118,97,114, 0,0,0,0, 0,0,0,44, 0,0,0,56,
+        97,118,97,114, 0,0,0,0, 0,0,0,100, 0,0,0,94,
+        0,1,0,0, 0,16,0,2, 0,2,0,20, 0,0,0,12,
+        119,103,104,116, 0,200,0,0, 1,144,0,0, 3,32,0,0, 0,0,1,0,
+        119,100,116,104, 0,75,0,0, 0,100,0,0, 0,125,0,0, 0,0,1,1,
+        0,2,0,0, 0,0,0,2,
+        0,4, 192,0,192,0, 0,0,0,0, 32,0,16,0, 64,0,64,0,
+        0,3, 192,0,192,0, 0,0,0,0, 64,0,64,0,
+        0,0,0,48, 0,0,0,54,
+        0,0,0,2, 1,0,
+        0,1, 0,0,0,12, 0,1, 0,0,0,28,
+        0,2,0,1, 0,0,64,0,64,0, 0,0,0,0,0,0,
+        0,2,0,1,0,1,0,0, 32,0,240,0,
+    ]
+}
+
+test "avar2 applies cross-axis deltas simultaneously after segment mapping" {
+    let d = cross_axis_sample()
+    let values = Map.new<str,f64>()
+    let defaults = normalized_axes(d, values)?
+    assert defaults.len() == 2 && defaults[0] == 0.0 && defaults[1] == 0.0
+    values.insert("wght", 400.0)
+    assert design_coordinates(d, values)?.is_empty()
+    values.insert("wght", 600.0)
+    let mapped = normalized_axes(d, values)?
+    assert mapped[0] == 0.1875 && mapped[1] == 0.125
+    values.insert("wdth", 125.0)
+    assert normalized_axes(d, values)?[1] == 1.0
+    d[143] = 0
+    let implicit = normalized_axes(d, values)?
+    assert implicit[0] == 0.375 && implicit[1] == 0.9375
+}
+
+test "avar2 rejects truncated offsets, overlapping headers and invalid indices" {
+    let d = cross_axis_sample()
+    let values = Map.new<str,f64>()
+    values.insert("wght", 800.0)
+    for size in 40u8..94 {
+        d[43] = size
+        assert (try normalized_axes(d, values)).is_err()
+    }
+    d[43] = 94
+    d[143] = 40
+    assert (try normalized_axes(d, values)).is_err()
+    d[143] = 48
+    d[152] = 2
+    assert (try normalized_axes(d, values)).is_err()
+}
+
+test "avar2 can omit all segment maps and place the index map at byte 16" {
+    let sample = cross_axis_sample()
+    let table: Vec<u8> = [0,2,0,0, 0,0,0,0, 0,0,0,16, 0,0,0,22]
+    for byte in sample[148..] { table.push(byte) }
+    let coords: Vec<f64> = [0.5,0.0]
+    remap_axes(table, mut coords)?
+    assert coords[0] == 0.375 && coords[1] == 0.25
+}

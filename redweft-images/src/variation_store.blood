@@ -1,0 +1,80 @@
+namespace redweft.images
+
+// Both tuple variations and item variation regions use this support curve.
+priv fn axis_factor(x: f64, lo: f64, peak: f64, hi: f64, at: u64) -> f64 fails { std.Malformed } {
+    if lo < -1.0 || hi > 1.0 || lo > peak || peak > hi { fail std.Malformed { at } }
+    if peak == 0.0 || x == peak || (lo < 0.0 && hi > 0.0) { return 1.0 }
+    if x <= lo || x >= hi { return 0.0 }
+    if x < peak { (x-lo)/(peak-lo) } else { (hi-x)/(hi-peak) }
+}
+
+// Shared OpenType ItemVariationStore. Resolve the deltas once per face so
+// layout never has to parse font offsets or interpolate a pair on demand.
+priv fn variation_store(d: [u8], offset: u64, coords: [f64]) -> Vec<Vec<i64>> fails { std.Malformed } {
+    if offset > d.len() || d.len()-offset < 8 || u16_at(d, offset) != 1 ||
+        coords.is_empty() || coords.len() > 64 { fail std.Malformed { at: offset } }
+    let regions = offset+u32_at(d,offset+2)
+    let count = u16_at(d,offset+6)
+    let header = offset+8+4*count
+    if header > d.len() || regions < header || regions+4 > d.len() ||
+        u16_at(d,regions) != coords.len() { fail std.Malformed { at: offset } }
+    let n = u16_at(d,regions+2)
+    if regions+4+6*n*coords.len() > d.len() { fail std.Malformed { at: regions } }
+    let scales = Vec.new<f64>()
+    let p = regions+4
+    for _ in 0u64..n {
+        let scale: f64 = 1.0
+        for x in coords {
+            let lo = gv_fixed(d,p)
+            let peak = gv_fixed(d,p+2)
+            let hi = gv_fixed(d,p+4)
+            p += 6
+            scale *= axis_factor(x, lo, peak, hi, p-6)?
+        }
+        scales.push(scale)
+    }
+    let rows = Vec.new<Vec<i64>>()
+    let budget = 8388608u64
+    let remaining = 1048576u64
+    for i in 0u64..count {
+        let pos = offset+u32_at(d,offset+8+4*i)
+        if pos < header || pos+6 > d.len() { fail std.Malformed { at: pos } }
+        let items = u16_at(d,pos)
+        let flags = u16_at(d,pos+2)
+        let wide = flags & 32767
+        let cols = u16_at(d,pos+4)
+        let unit = if flags >= 32768 { 2u64 } else { 1u64 }
+        let work = (items+1)*cols
+        let at = pos+6+2*cols
+        if wide > cols || at+items*(cols+wide)*unit > d.len() || work > budget || items > remaining {
+            fail std.Malformed { at: pos }
+        }
+        budget -= work
+        remaining -= items
+        let factors = Vec.new<f64>()
+        for j in 0u64..cols {
+            let region_id = u16_at(d,pos+6+2*j)
+            if region_id >= n { fail std.Malformed { at: pos } }
+            factors.push(scales[region_id])
+        }
+        let values = Vec.new<i64>()
+        for _ in 0u64..items {
+            let sum: f64 = 0.0
+            for j in 0u64..cols {
+                let bytes = if j < wide { 2*unit } else { unit }
+                let delta = if bytes == 4 {
+                    signed16(u16_at(d,at))*65536+u16_at(d,at+2).to_i64()
+                } else if bytes == 2 { signed16(u16_at(d,at)) }
+                else {
+                    let v = d[at].to_i64()
+                    if v >= 128 { v-256 } else { v }
+                }
+                sum += delta.to_f64()*factors[j]
+                at += bytes
+            }
+            values.push(gv_round(sum))
+        }
+        rows.push(move values)
+    }
+    rows
+}

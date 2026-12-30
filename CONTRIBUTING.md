@@ -8,7 +8,7 @@ For sensitive reports use the [security policy](SECURITY.md).
 
 Use a small route or CLI request with synthetic data. Include the status and exit code. Keep HTTP on loopback. See [local limits](docs/local.md).
 
-Fork the repository and create a branch from `main`. Follow the [README](README.md) to set up Blood 0.0.25 on Linux. Run these commands at the repository root.
+Fork the repository and create a branch from `main`. Follow the [README](README.md) to set up Blood 0.0.25 on Linux. Install the [font test dependencies](docs/static-sites.md#font-test-dependencies) for the full workspace suite. Run these commands at the repository root.
 
 ```sh
 blood pkg fetch

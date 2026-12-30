@@ -43,3 +43,16 @@ check
 check -B
 check
 diff -u <(printf '%s\n' test test test unit) calls
+
+# New packages can include native sources and headers alongside Blood.
+: > calls
+mkdir -p redweft-shaping/src redweft-woff2/src redweft-markdown/src
+sources=(redweft-shaping/src/runs.h redweft-woff2/src/unpack.c redweft-markdown/src/inline.blood)
+touch "${sources[@]}"
+check
+for source in "${sources[@]}"; do
+    echo edit > "$source"
+    check
+done
+check
+diff -u <(printf '%s\n' test test test test unit) calls
