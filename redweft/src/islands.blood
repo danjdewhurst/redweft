@@ -1,0 +1,128 @@
+namespace redweft
+
+/// Load, idle, visible and media enhance existing server HTML. Only lets
+/// the widget replace an accessible alternative on the client.
+pub enum IslandWhen {
+    Load, Idle, Visible, Media { query: str }, Only,
+}
+
+/// Everything in public_props goes to the browser. Use a dedicated public
+/// type. The name selects an entry from the application's module registry.
+pub fn island<T: std.Json>(name: str, when: IslandWhen, public_props: T, fallback: html.Html) -> html.Html {
+    let trigger = match when {
+        .Load => "load",
+        .Idle => "idle",
+        .Visible => "visible",
+        .Media { .. } => "media",
+        .Only => "only",
+    }
+    let media = if when is .Media { query } { query.clone() } else { "" }
+    let props = std.json.encode(public_props)
+    html"<div data-redweft-island=\"$name\" data-when=\"$trigger\" data-media=\"$media\" data-props=\"$props\">$fallback</div>"
+}
+
+/// Serve as an ES module on pages with islands. Call watchIslands once with
+/// a Map of names to import functions. Each module exports a synchronous
+/// mount(root, props, signal, mode) and can return a cleanup function.
+pub fn island_script() -> str {
+    r#"export function watchIslands(registry) {
+  const instances = new Map();
+  const modules = new Map();
+  const selector = '[data-redweft-island]';
+
+  function schedule(root) {
+    const { redweftIsland: name, when, media, props } = root.dataset;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cancel, dispose, started = false;
+    const report = () => root.dispatchEvent(new CustomEvent('redweft:island-error', {
+      bubbles: true, detail: { name }
+    }));
+    instances.set(root, () => {
+      cancel?.();
+      controller.abort();
+      try { dispose?.(); } catch { report(); }
+    });
+
+    async function start() {
+      if (started || signal.aborted || !root.isConnected) return;
+      started = true;
+      cancel?.();
+      cancel = undefined;
+      let fallback;
+      try {
+        const load = registry.get(name);
+        if (!load) throw new Error();
+        const data = JSON.parse(props);
+        if (!modules.has(load)) modules.set(load, load());
+        const entry = await modules.get(load);
+        if (signal.aborted || !root.isConnected) return;
+        fallback = root.cloneNode(true);
+        const active = document.activeElement;
+        const focused = root.contains(active);
+        dispose = entry.mount(root, data, signal, when);
+        if (focused && !active.isConnected && document.activeElement === document.body) {
+          root.querySelector('a[href],button,input,select,textarea,[tabindex]')?.focus({ preventScroll: true });
+        }
+      } catch {
+        if (signal.aborted) return;
+        controller.abort();
+        if (fallback) root.replaceChildren(...fallback.childNodes);
+        report();
+      }
+    }
+
+    if (when === 'idle') {
+      if (window.requestIdleCallback) {
+        const id = requestIdleCallback(start);
+        cancel = () => window.cancelIdleCallback?.(id);
+      } else {
+        const id = setTimeout(start, 1);
+        cancel = () => clearTimeout(id);
+      }
+    } else if (when === 'visible' && window.IntersectionObserver) {
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) start();
+      });
+      cancel = () => observer.disconnect();
+      observer.observe(root);
+    } else if (when === 'media') {
+      const query = matchMedia(media);
+      const check = () => { if (query.matches) start(); };
+      query.addEventListener('change', check);
+      cancel = () => query.removeEventListener('change', check);
+      check();
+    } else if (['load', 'only', 'visible'].includes(when)) {
+      start();
+    } else report();
+  }
+
+  // A Redweft visit can retain a layout or replace only one outlet.
+  // Keep the instance if the very same element survived the swap.
+  function scan() {
+    for (const [root, stop] of instances) {
+      if (root.isConnected) continue;
+      instances.delete(root);
+      stop();
+    }
+    for (const root of document.querySelectorAll(selector)) {
+      if (!instances.has(root)) schedule(root);
+    }
+  }
+
+  function leave(event) {
+    if (!event.persisted) stop();
+  }
+  function stop() {
+    document.removeEventListener('redweft:after-swap', scan);
+    window.removeEventListener('pagehide', leave);
+    for (const cleanup of instances.values()) cleanup();
+    instances.clear();
+  }
+  document.addEventListener('redweft:after-swap', scan);
+  window.addEventListener('pagehide', leave);
+  scan();
+  return stop;
+}
+"#
+}

@@ -1,0 +1,101 @@
+namespace integration.inkroom
+
+@derive(std.Json)
+priv struct Ink { ink: str, label: str, sheets: u64 }
+
+priv fn sheets(widget: str, when: redweft.IslandWhen, ink: str, label: str, count: u64) -> html.Html {
+    let props = Ink { ink: ink.clone(), label: label.clone(), sheets: count }
+    let form = html"""
+    <form action="/guide/" data-ink="$ink">
+      <input name="ink" type="hidden" value="$ink">
+      <span>$label</span>
+      <button aria-label="Add a sheet of $label">+1</button>
+      <output aria-live="polite">$count</output>
+    </form>
+    """
+    redweft.island(widget, when, props, form)
+}
+
+@derive(std.Json)
+priv struct Proof { ink: str, label: str }
+
+priv fn order() -> html.Html {
+    // Only Ink and Proof cross the boundary. Never serialise an entire order.
+    let blue = sheets("ink", .Load, "blue", "Blue “A” & <B>", 2)
+    let yellow = sheets("ink", .Load, "saffron", "Saffron", 1)
+    let rose = sheets("idle", .Idle, "rose", "Wild rose", 3)
+    let moss = sheets("media", .Media { query: "(min-width: 900px)" }, "moss", "Moss", 0)
+    let copper = sheets("visible", .Visible, "copper", "Copper", 1)
+    let proof = redweft.island("proof", .Only, Proof { ink: "proof", label: "One proof" },
+        html"<a href=\"/guide/\">Order a proof</a>")
+    html"""
+    <p class="edition">STUDIO 02 &nbsp; / &nbsp; PAPER GOODS</p>
+    <h1>Ink list</h1>
+    <p>Choose the number of sheets for each colour.</p>
+    <section aria-label="Inks">$blue$yellow$rose$moss</section>
+    <aside>
+      <h2>Proof sheets</h2>
+      <p>Use a single proof to check how the colours overlap on uncoated paper.</p>
+      $proof
+    </aside>
+    <section aria-label="Special ink"><h2>Finishing ink</h2>$copper</section>
+    <footer><a href="/proof/">View proof notes</a></footer>
+    """
+}
+
+priv fn room(title: str, content: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="ink-room">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Ink room</title>
+      <link rel="stylesheet" href="/room.css">
+      <script defer src="/navigation.js"></script>
+      <script type="module" src="/room.js"></script>
+    </head>
+    <body><main>
+      <header><strong>INK ROOM</strong><a href="/guide/" data-redweft-reload="">Print guide</a></header>
+      $content
+    </main></body>
+    </html>
+    """
+}
+
+pub fn main() fails { std.sys.IoError, redweft.Diagnostic } {
+    provide { std.sys.Host } {
+        let site = redweft.StaticSite.new()
+        let notes = html"""
+        <h1>Proof notes</h1>
+        <p>Let each colour dry before adding the next layer.</p>
+        <a href="/">Back to inks</a>
+        """
+        let guide = html"""
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Print guide</title>
+          <link rel="stylesheet" href="/room.css">
+        </head>
+        <body><main>
+          <h1>Print guide</h1>
+          <p>Write the ink names and sheet counts on a slip. Bring it to the paper desk to order a proof.</p>
+          <a href="/">Back to inks</a>
+        </main></body>
+        </html>
+        """
+        site.page("/", http.Response.html(200, room("Ink list", order())))?
+        site.page("/proof/", http.Response.html(200, room("Proof notes", notes)))?
+        site.page("/guide/", http.Response.html(200, move guide))?
+        site.asset("/room.css", std.sys.Fs.read("public/room.css")?)?
+        site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+        site.asset("/islands.js", std.bytes.of_str(redweft.island_script()))?
+        for file in ["room", "ink", "idle", "media", "proof", "visible"] {
+            site.asset("/${file}.js", std.sys.Fs.read("widgets/${file}.js")?)?
+        }
+        site.write("native")?
+    }
+}
