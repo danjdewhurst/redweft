@@ -1,0 +1,19 @@
+namespace redweft
+
+test "navigation is an explicit, standalone static asset" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let site = StaticSite.new()
+        let plain = dir.join("plain")?
+        site.write(plain)?
+        assert !std.sys.Fs.exists("$plain/navigation.js")?
+        let script = navigation_script()
+        assert script.contains("data-redweft-navigation")
+        assert script.contains("redweft:before-swap") && script.contains("redweft:after-swap")
+        site.asset("/navigation.js", std.bytes.of_str(script))?
+        let enhanced = dir.join("enhanced")?
+        site.write(enhanced)?
+        assert std.sys.Fs.read_text("$enhanced/navigation.js")? == script
+    }
+}
