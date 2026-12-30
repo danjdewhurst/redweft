@@ -8,6 +8,8 @@ Alder & Reed publishes three field notes and keeps a fourth in draft. The [Astro
 
 Run from the repository root on Linux x86-64. Install Blood 0.0.25, Node 26.15.1 with npm 11.21.3, Git and Chrome. The recorded run used Ubuntu 26.04 and headless Chrome 159.0.8154.112 with its sandbox enabled. The native packages came from Redweft [27a6a43](https://github.com/danjdewhurst/redweft/commit/27a6a4345a47bb229ac752017264e969217326d7) plus this test fixture. Use the fixture checkout to run the commands. The default runner prints its Git revision.
 
+Use a disposable checkout without credentials or private data. These historical comparison pins include packages with open advisories. Keep them out of deployments. Install with lifecycle scripts disabled. Disconnect external networking before running any fixture. Permit only loopback for the local HTTP comparisons. Run only the reviewed synthetic projects.
+
 Fetch dependencies once. The [baseline lock](baseline/package-lock.json) pins Astro 7.3.3 and the [upgrade lock](upgrade/package-lock.json) pins 7.5.5. Both use `@astrojs/rss` 4.0.20, `@astrojs/sitemap` 3.7.8 and Playwright 1.66.1. These tools stay outside the Blood runtime.
 
 ```sh
@@ -15,6 +17,16 @@ blood pkg fetch --frozen
 npm ci --prefix experiments/astro/baseline --ignore-scripts --no-audit --no-fund
 npm ci --prefix experiments/astro/upgrade --ignore-scripts --no-audit --no-fund
 ```
+
+### SVG dependency check
+
+Both locks keep Astro's SVG optimiser at `svgo` 4.1.0. A [scoped npm override](baseline/package.json) selects `css-select` 7.0.0 and `css-what` 8.1.0 under that optimiser. This replaces the older selector and DOM packages identified in [#315](https://github.com/danjdewhurst/redweft/issues/315). These major versions exceed the optimiser's declared ranges. The [test](check-svg.mjs) checks how the installed optimiser inlines a stylesheet with a child selector and attribute filter. It checks that a sibling stays unchanged. This evidence covers the fixtures only. Remove the overrides once both locked optimisers resolve updated packages themselves, then repeat these checks.
+
+```sh
+node experiments/astro/check-svg.mjs
+```
+
+### Build and compare
 
 Run both comparisons offline with one command. Append `baseline` or `upgrade` to run one pin. The [runner](compare.mjs) builds the Blood fixture with `--dev --frozen` and Astro with its static production build. It keeps the Astro project across edits, gives each native export a fresh destination and removes the temporary directory on exit. Chrome reads the output through intercepted requests to `https://journal.invalid`. No listener or live site is needed.
 
