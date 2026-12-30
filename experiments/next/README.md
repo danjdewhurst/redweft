@@ -33,7 +33,7 @@ The [native build](build-native.sh) uses `BLOOD_OFFLINE=1`, the workspace lock a
 
 Each successful command exits 0 and writes one version 1 JSON report to stdout. It includes the native revision, tools, flags and named scenarios. Build output goes to stderr. A failed check exits 1 and names the mode, implementation and scenario on stderr. Bad arguments exit 2. For private screenshots, set `STUDIES_CAPTURE_DIR` to a fresh absolute path outside the checkout.
 
-Run `npm --offline test` to check all three commands, both [faults](#fault-results) and invalid arguments in separate processes. The [test driver](compare.test.mjs) checks stdout, stderr and exit status independently.
+Run `npm --offline test` to check all three commands, all three [faults](#fault-results) and invalid arguments in separate processes. The [test driver](compare.test.mjs) checks stdout, stderr and exit status independently.
 
 ## Recorded environment
 
@@ -126,10 +126,12 @@ These commands deliberately fail. The [test driver](compare.test.mjs) requires e
 
 ```sh
 node compare.mjs export --inject=stale-route
+node compare.mjs dev --inject=shutdown-write
 node compare.mjs production --inject=duplicate-write
 ```
 
 - `export/redweft.retired-route` saw 200 instead of 404 after the [runner](compare.mjs) copied an extra page into the disposable native export.
+- `dev/redweft.shutdown` caught an extra commit between the accepted edit and restart. The observer saves the committed version before shutdown and checks it through the final shutdown.
 - `production/redweft.retry` detected a second commit after the [fault](edits.mjs) replaced issue 1 with the same values. The response and final rows still looked correct.
 
 ## Other untested work in #264

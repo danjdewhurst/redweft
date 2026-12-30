@@ -12,8 +12,8 @@ import { checkEdits } from './edits.mjs';
 const root = import.meta.dirname;
 const native = join(root, 'native-build');
 const [mode, fault] = process.argv.slice(2);
-const usage = 'node compare.mjs export [--inject=stale-route] | dev | production [--inject=duplicate-write]';
-const faults = { export: '--inject=stale-route', dev: null, production: '--inject=duplicate-write' };
+const usage = 'node compare.mjs export [--inject=stale-route] | dev [--inject=shutdown-write] | production [--inject=duplicate-write]';
+const faults = { export: '--inject=stale-route', dev: '--inject=shutdown-write', production: '--inject=duplicate-write' };
 if (process.argv.length > 4 || !Object.hasOwn(faults, mode) || (fault !== undefined && fault !== faults[mode])) {
   console.error(usage);
   process.exit(2);
@@ -95,7 +95,7 @@ async function compare(project) {
       await checkEdits({
         name, check, start, database, tracker, native,
         pages: name === 'next' ? pages : null,
-        duplicate: name === 'redweft' && !!fault,
+        fault: name === 'redweft' ? fault : undefined,
       });
     }
   } finally {

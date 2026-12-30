@@ -32,6 +32,7 @@ for (const mode of ['export', 'dev', 'production']) {
       } else {
         assert.equal(entry('reject').writes, 0);
         assert.equal(entry('edit').changed, true);
+        assert.equal(entry('shutdown').writes, 0);
         assert.equal(entry('retry').changed, false);
         assert.equal(entry('conflict').status, 409);
       }
@@ -41,6 +42,7 @@ for (const mode of ['export', 'dev', 'production']) {
 
 for (const [mode, fault, scenario, reason] of [
   ['export', 'stale-route', 'retired-route', 'Expected /prints/retired/ to be absent'],
+  ['dev', 'shutdown-write', 'shutdown', 'A second write committed during shutdown'],
   ['production', 'duplicate-write', 'retry', 'A second write committed on retry'],
 ]) {
   test(fault, () => {

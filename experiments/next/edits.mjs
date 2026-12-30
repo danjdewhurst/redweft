@@ -34,7 +34,18 @@ async function request(origin, status, input, source = origin) {
   return response.json();
 }
 
-export async function checkEdits({ name, check, start, database, tracker, native, pages, duplicate }) {
+function commitAgain(database) {
+  const writer = new DatabaseSync(database);
+  try {
+    // Commit a second write of the very same row. Neither a GET
+    // nor a comparison of the final values can detect this fault.
+    writer.exec('INSERT OR REPLACE INTO issues SELECT * FROM issues WHERE id = 1');
+  } finally {
+    writer.close();
+  }
+}
+
+export async function checkEdits({ name, check, start, database, tracker, native, pages, fault }) {
   if (name === 'next') seed(database);
   else {
     run(tracker, ['migrate', database], native);
@@ -48,6 +59,7 @@ export async function checkEdits({ name, check, start, database, tracker, native
   const rows = () => db.prepare('SELECT * FROM issues ORDER BY id').all().map(row => ({ ...row }));
   try {
     const initial = version();
+    let committed;
     await start(async origin => {
       if (pages) await pages(origin);
       await check(name + '.reject', async () => {
@@ -62,28 +74,26 @@ export async function checkEdits({ name, check, start, database, tracker, native
       await check(name + '.edit', async () => {
         const reply = await request(origin, 200, edit);
         assert.deepEqual(reply, { id: 1, changed: true });
+        committed = version();
+        assert.notEqual(committed, initial);
         assert.deepEqual(rows(), after);
-        assert.notEqual(version(), initial);
         return reply;
       });
     });
 
-    const committed = version();
+    await check(name + '.shutdown', async () => {
+      if (fault === '--inject=shutdown-write') commitAgain(database);
+      assert.equal(version(), committed, 'A second write committed during shutdown');
+      assert.deepEqual(rows(), after);
+      return { writes: 0 };
+    });
     await start(async origin => {
       await check(name + '.retry', async () => {
         assert.deepEqual(await request(origin, 200), after);
+        assert.equal(version(), committed, 'A second write committed during restart');
         const reply = await request(origin, 200, edit);
         assert.deepEqual(reply, { id: 1, changed: false });
-        if (duplicate) {
-          const writer = new DatabaseSync(database);
-          try {
-            // Commit a second write of the very same row. Neither a GET
-            // nor a comparison of the final values can detect this fault.
-            writer.exec('INSERT OR REPLACE INTO issues SELECT * FROM issues WHERE id = 1');
-          } finally {
-            writer.close();
-          }
-        }
+        if (fault === '--inject=duplicate-write') commitAgain(database);
         assert.deepEqual(rows(), after);
         assert.equal(version(), committed, 'A second write committed on retry');
         return reply;
@@ -97,6 +107,7 @@ export async function checkEdits({ name, check, start, database, tracker, native
         return { status: 409, final: rows() };
       });
     });
+    assert.equal(version(), committed, 'A second write committed during final shutdown');
   } finally {
     db.close();
   }
