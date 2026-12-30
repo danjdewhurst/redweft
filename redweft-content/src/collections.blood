@@ -1,0 +1,127 @@
+namespace redweft.content
+
+/// A relative display name and the UTF-8 text supplied by the application.
+pub struct Source { pub source: str, pub text: str }
+
+/// Implement this service with the build inputs or a request-scoped provider.
+/// Return a complete snapshot, including an empty one, or fail explicitly.
+pub service Loader {
+    fn read(name: str) -> Vec<Source> fails { Diagnostic }
+}
+
+pub struct Entry<T> {
+    pub id: str,
+    pub source: str,
+    pub data: T,
+    pub body: str,
+}
+
+/// A validated public snapshot. The index never contains drafts.
+pub struct Collection<T> {
+    priv rows: Vec<Entry<T>>,
+    priv ids: Map<str, u64>,
+}
+
+pub fn Collection.get_view<T>(set: Collection<T>, id: str) -> Option<view Entry<T>> from { set } {
+    let index = set.ids.get_cloned(id) ?? return .None
+    set.rows.get_view(index)
+}
+
+/// Only the vector of views is new. Sort it without copying entries or
+/// changing the collection's lookup order.
+pub fn Collection.query<T>(set: Collection<T>, include: Entry<T> -> bool) -> Vec<view Entry<T>> from { set } {
+    let result: Vec<view Entry<T>> = []
+    for row in set.rows {
+        if include(row) {
+            let item: view Entry<T> = row
+            result.push(item)
+        }
+    }
+    result
+}
+
+/// Resolve a required text key against a collection that has already loaded.
+pub fn Document.reference<T>(page: Document, field: str, targets: Collection<T>)
+    -> view Entry<T> from { targets } fails { Diagnostic } {
+    let id = page.text(field)?
+    targets.get_view(id) ?? fail Diagnostic {
+        code: "collection_reference", source: page.source.clone(), field: field.clone(),
+        message: "${page.source}  Set '$field' to the id of a published entry in the referenced collection.",
+    }
+}
+
+priv fn add_record<T>(mut set: Collection<T>, mut seen: Map<str, str>, mut page: Document,
+    schema: Document -> T fails E) fails { Diagnostic, E } {
+    let id = page.text("id")?
+    if id.is_empty() || id.trim() != id {
+        fail Diagnostic {
+            code: "collection_id", source: page.source.clone(), field: "id",
+            message: "${page.source}  Supply a nonempty 'id' without surrounding whitespace.",
+        }
+    }
+    if seen.get_view(id) is .Some(first) {
+        fail Diagnostic {
+            code: "collection_duplicate", source: page.source.clone(), field: "id",
+            message: "${page.source}  Use a unique 'id'. This one is already declared in $first.",
+        }
+    }
+    seen.insert(id.clone(), page.source.clone())
+    let draft = page.optional_bool("draft")? ?? false
+    let data = schema(page)?
+    if draft { return }
+    set.ids.insert(id.clone(), set.rows.len())
+    set.rows.push(Entry { id, source: page.source.clone(), body: std.mem.take(mut page.body), data })
+}
+
+/// Read one complete snapshot. The schema returns the application's typed data.
+/// Validate every input before returning, including IDs and references on drafts.
+/// Markdown and MDX use YAML headers. A YAML file contains a mapping or a list
+/// of mappings. Row numbers in diagnostics are zero-based.
+pub fn load<T>(name: str, schema: Document -> T fails E)
+    -> Collection<T> needs { Loader } fails { Diagnostic, E } {
+    let set = Collection<T> { rows: [], ids: Map.new<str, u64>() }
+    let seen = Map.new<str, str>()
+    for input in move Loader.read(name)? {
+        let source = input.source
+        if source.ends_with(".md") || source.ends_with(".mdx") {
+            let page = frontmatter(source, input.text)?
+            add_record(mut set, mut seen, mut page, schema)?
+            continue
+        }
+        if !source.ends_with(".yaml") && !source.ends_with(".yml") {
+            fail invalid(source, "collection_format", "Use .md, .mdx, .yaml or .yml for a collection source.")
+        }
+        let page = yaml_document(source, input.text, false)?
+        let root = page.root
+        if page.doc.kind(root) == .Seq {
+            let next = page.doc.first_child(root)
+            let index = 0u64
+            while next is .Some(row) {
+                page.source = "$source[$index]"
+                page.root = row
+                check_mapping(page)?
+                add_record(mut set, mut seen, mut page, schema)?
+                next = page.doc.next_child(root, row)
+                index += 1
+            }
+        } else {
+            check_mapping(page)?
+            add_record(mut set, mut seen, mut page, schema)?
+        }
+    }
+    set
+}
+
+/// One-based pages of a filtered, sorted result. Past the end returns an
+/// empty slice. Check the page before multiplying even for very large inputs.
+pub fn paginate<T>(rows: [T], page: u64, size: u64) -> [T] from { rows } fails { Diagnostic } {
+    if page == 0 || size == 0 {
+        fail Diagnostic {
+            code: "collection_pagination", source: ".", field: if page == 0 { "page" } else { "size" },
+            message: "Use a positive page number and page size.",
+        }
+    }
+    if page - 1 > rows.len() / size { return rows[0..0] }
+    let start = (page - 1) * size
+    rows[start..start + std.num.min(size, rows.len() - start)]
+}

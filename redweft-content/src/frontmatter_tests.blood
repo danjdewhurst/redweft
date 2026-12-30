@@ -92,6 +92,7 @@ test "invalid headers point to the source without disclosing the body" {
         ("a: b\n---\n", "frontmatter_missing"),
         ("---\na: b\n", "frontmatter_unclosed"),
         ("---\n- one\n---\n", "frontmatter_mapping"),
+        ("---\n- &n one\n---\n", "frontmatter_mapping"),
         ("---\ntrue: text\n---\n", "frontmatter_mapping"),
         ("---\na: [\n---\n", "frontmatter_yaml"),
         ("---\ndraft: true\ndraft: false\n---\n", "frontmatter_duplicate"),

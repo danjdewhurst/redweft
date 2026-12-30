@@ -1,0 +1,63 @@
+namespace harbour
+
+@derive(std.Json)
+priv struct Reading { input: Option<std.json.Value>, expected: Option<str> }
+@derive(std.Json)
+priv struct Level { level: str }
+@derive(std.Json)
+priv struct Offline { error: str = "unavailable" }
+
+// Supply exactly one snapshot per request. Never reuse a previous reading.
+priv layer Samples(inputs: Vec<Option<std.json.Value>>): redweft.content.Loader {
+    let cursor: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn read(name: str) -> Vec<redweft.content.Source> fails { redweft.content.Diagnostic } {
+        let missing = redweft.content.Diagnostic {
+            code: "sensor_offline", source: "gauge.yaml", message: "Supply an east gauge reading.",
+        }
+        let i = std.sync.Shared.with_mutex(cursor, { mut next =>
+            let index = next
+            next += 1
+            index
+        })
+        if name != "gauges" || i >= inputs.len() { fail missing }
+        let data = inputs[i].clone() ?? fail missing
+        [redweft.content.Source { source: "gauge.yaml", text: data.encode() }]
+    }
+}
+
+@derive(http.Api)
+priv service Gauge {
+    @http.get(path: "/live.json", public: true)
+    fn latest() -> http.Response
+}
+
+priv layer Now(now: u64): Gauge needs { redweft.content.Loader } {
+    fn latest() -> http.Response {
+        let result = try redweft.content.load("gauges") { row =>
+            row.fresh("sampled", now, 10)?
+            Level { level: row.nonempty_text("level")? }
+        }
+        if result is .Ok(gauges) {
+            if gauges.get_view("east") is .Some(entry) { return http.Response.json(200, entry.data) }
+        }
+        http.Response.json(503, Offline {})
+    }
+}
+
+test "HTTP reads fresh data on every request and recovers from unavailable fixtures" {
+    provide { std.sys.Host } {
+        let readings = std.json.decode<Vec<Reading>>(std.sys.Fs.read_text("fixtures/readings.json")?)?
+        assert readings.len() == 12
+        let inputs = [row.input.clone() for row in readings]
+        provide { Samples(inputs), Now(100), Gauge.Http.App } {
+            for sample in readings {
+                let reply = http.call_req(http.TestReq.get("/live.json"))
+                if sample.expected is .Some(level) {
+                    assert reply.status == 200 && reply.body_text()? == std.json.encode(Level { level: level.clone() })
+                } else {
+                    assert reply.status == 503 && reply.body_text()? == std.json.encode(Offline {})
+                }
+            }
+        }
+    }
+}
