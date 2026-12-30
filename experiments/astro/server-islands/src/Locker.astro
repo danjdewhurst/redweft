@@ -1,0 +1,8 @@
+---
+import { resolve } from './voyage';
+interface Props { sailing: number }
+const { value, status } = resolve(Astro.request, Astro.props.sailing, 'locker');
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+Astro.response.status = status;
+---
+{value && <p data-value="locker">{value}</p>}

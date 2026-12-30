@@ -1,0 +1,92 @@
+namespace redweft
+
+/// Put a public GET target and a working fallback in the static shell.
+/// Never include a session, a permission or private props in the target.
+pub fn server_island(target: str, fallback: html.Html) -> html.Html fails { Diagnostic } {
+    if !local_destination(target) {
+        fail Diagnostic { code: "invalid_island_target", message: "Use a local fragment endpoint starting with a single slash." }
+    }
+    html"<div data-redweft-fragment=\"$target\" aria-live=\"polite\">$fallback</div>"
+}
+
+/// Use in a typed GET handler after authorising this request. A non-200
+/// status leaves the fallback visible. Neither outcome is reusable.
+pub fn fragment_response(status: u16, move body: html.Html) -> http.Response {
+    http.Response.html(status, move body)
+        .with_header("Cache-Control", "private, no-store")
+        .with_header("X-Redweft-Fragment", "1")
+        .with_header("X-Robots-Tag", "noindex")
+}
+
+/// Include once as a module in each compatible shell. Endpoints must return
+/// trusted application HTML. The marker distinguishes it from a login page.
+pub fn server_island_script() -> str {
+    r#"const active = new Map();
+
+function replace(root, content) {
+  const focused = root.contains(document.activeElement);
+  root.replaceChildren(content);
+  if (focused && document.activeElement === document.body) {
+    root.tabIndex = -1;
+    root.focus({ preventScroll: true });
+  }
+}
+
+async function resolve(root, controller) {
+  const { signal } = controller;
+  const target = root.dataset.redweftFragment;
+  try {
+    const response = await fetch(new URL(target, location.origin), {
+      mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
+      headers: { Accept: 'text/html' }
+    });
+    if (response.status !== 200 || response.headers.get('X-Redweft-Fragment') !== '1' ||
+        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') {
+      await response.body?.cancel();
+      return;
+    }
+    const source = await response.text();
+    if (signal.aborted || !root.isConnected || root.dataset.redweftFragment !== target) return;
+    const template = document.createElement('template');
+    template.innerHTML = source;
+    replace(root, template.content);
+  } catch {
+    // An interrupted load, redirect or transport error keeps the fallback.
+  }
+}
+
+function reset() {
+  for (const [root, { controller, fallback }] of active) {
+    controller.abort();
+    if (root.isConnected) replace(root, fallback);
+  }
+  active.clear();
+}
+
+function scan() {
+  for (const [root, { controller }] of active) {
+    if (root.isConnected) continue;
+    controller.abort();
+    active.delete(root);
+  }
+  for (const root of document.querySelectorAll('[data-redweft-fragment]')) {
+    if (active.has(root)) continue;
+    const controller = new AbortController();
+    const fallback = document.createDocumentFragment();
+    for (const child of root.childNodes) fallback.append(child.cloneNode(true));
+    active.set(root, { controller, fallback });
+    resolve(root, controller);
+  }
+}
+
+// A retained layout needs the new visit's permission checks too. Do not
+// leave private HTML in a page frozen in the browser's history cache.
+document.addEventListener('redweft:after-swap', () => { reset(); scan(); });
+// Preview changes only add or remove the dialog's own fragment roots.
+document.addEventListener('redweft:modal-open', scan);
+document.addEventListener('redweft:modal-close', scan);
+window.addEventListener('pagehide', reset);
+window.addEventListener('pageshow', event => { if (event.persisted) scan(); });
+scan();
+"#
+}

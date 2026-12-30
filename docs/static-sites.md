@@ -349,6 +349,18 @@ order page still leads to the guide if scripts fail. Run
 `node experiments/astro/islands/check.mjs` after the [offline
 setup](../experiments/astro/islands/README.md#reproduce) to check both pins.
 
+## Personalise a region of a static page
+
+Give `redweft.server_island` a local GET URL and a fallback link. Only put
+public information in the URL and the shell. Publish
+`redweft.server_island_script()` as a module. The endpoint must authorise
+each request before it returns `redweft.fragment_response`. Give it trusted
+HTML with escaped values. A failed request leaves the fallback in place.
+
+[Bay Ferry](../experiments/astro/server-islands/README.md) uses two typed
+handlers. The pass and locker can arrive in either order. The static site
+alone provides the fallback links. The private responses need a runtime.
+
 ## Enable client-side navigation
 
 Static exports use ordinary links by default. To swap pages in the browser,

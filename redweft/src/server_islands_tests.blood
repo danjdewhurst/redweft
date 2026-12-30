@@ -1,0 +1,24 @@
+namespace redweft
+
+test "server island exposes only a local target and typed fallback" {
+    let label = "<em>Help</em>"
+    let root = server_island("/ferry/8?stop=2&bag=1", html"<a href=\"/desk/\">$label</a>")?
+    assert root.as_str().contains("data-redweft-fragment=\"/ferry/8?stop=2&amp;bag=1\"")
+    assert root.as_str().contains("<a href=\"/desk/\">&lt;em&gt;Help&lt;/em&gt;</a>")
+    for target in ["", "https://other.invalid", "//other.invalid", "/a/../b", "/bad\\path", "/one#two", "/a\nb"] {
+        let result = try server_island(target, html.Html.empty())
+        if result is .Err(err) { assert err.code == "invalid_island_target" } else { assert false }
+    }
+}
+
+test "successful and failed fragments forbid shared storage" {
+    for status in [200u16, 403, 503] {
+        let value = "<script>unsafe</script>"
+        let reply = fragment_response(status, html"<p>$value</p>")
+        assert reply.status == status
+        assert reply.header("Cache-Control") == .Some("private, no-store")
+        assert reply.header("X-Redweft-Fragment") == .Some("1")
+        assert reply.header("X-Robots-Tag") == .Some("noindex")
+        assert std.text.from_utf8_slice(reply.body.as_bytes())? == "<p>&lt;script&gt;unsafe&lt;/script&gt;</p>"
+    }
+}
