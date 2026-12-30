@@ -80,7 +80,7 @@ priv fn generate(venue: str, command: str, target: str)
     }
     let steps: Vec<Step> = []
     for step in redweft.site_steps(mode, hooks)? {
-        steps.push(Step { integration: step.name.clone(), phase: step.phase.clone() })
+        steps.push(Step { integration: step.name.clone(), phase: step.phase })
     }
     if command != "inspect" {
         let site = redweft.StaticSite.new()

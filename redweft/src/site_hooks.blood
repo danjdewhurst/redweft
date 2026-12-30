@@ -4,7 +4,7 @@ namespace redweft
 /// application-supplied dependency name, never an instruction to read a file.
 pub enum SiteRun { Build, Dev, Refresh(str) }
 
-@derive(std.Eq, std.Json)
+@derive(Copy, std.Eq, std.Json)
 pub enum SitePhase { Configure, Routes, Refresh, Complete }
 
 /// A hook sees earlier outputs and adds its own pages and assets to a fresh site.
@@ -33,7 +33,7 @@ pub fn site_steps<T>(mode: SiteRun, hooks: [SiteHook<T>]) -> Vec<SiteStep> fails
         if phase == .Refresh && !(mode is .Refresh) { continue }
         if phase == .Complete && !(mode is .Build) { continue }
         for index in 0..hooks.len {
-            steps.push(SiteStep { name: hooks[index].name.clone(), phase: phase.clone(), index })
+            steps.push(SiteStep { name: hooks[index].name.clone(), phase, index })
         }
     }
     steps
