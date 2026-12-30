@@ -1,0 +1,16 @@
+---
+import Layout from './Layout.astro';
+import { published, path } from './posts.js';
+
+const { tag, title } = Astro.props;
+const posts = (await published()).filter(post => !tag || post.data.tags.includes(tag));
+---
+<Layout title={title}>
+  <h1>{title}</h1>
+  <ol>{posts.map(post => (
+    <li>
+      <time datetime={post.data.published}>{post.data.published.slice(0, 10)}</time>
+      <div><h2><a href={path(post)}>{post.data.title}</a></h2><p>{post.data.summary}</p></div>
+    </li>
+  ))}</ol>
+</Layout>

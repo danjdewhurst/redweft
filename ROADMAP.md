@@ -6,12 +6,12 @@ Redweft starts with one test. Can a coding agent make a correct, reviewable chan
 
 ## What to investigate next
 
-Start with either comparison. They can run independently. Both need synthetic data, locked dependencies and a recorded Redweft revision. The versions below are proposed test inputs. Neither comparison has published results yet.
+The comparisons run independently with synthetic data, locked dependencies and a recorded Redweft revision. Keep native behaviour, developer workflows and source compatibility separate.
 
-- **[Astro parity](https://github.com/danjdewhurst/redweft/issues/266)** — [Build the journal comparison](https://github.com/danjdewhurst/redweft/issues/298) with Astro 7.3.3. Run 7.5.5 separately to check for changes. Rename a nested post and turn another into a draft. Check the pages, search results, feeds and sitemaps for stale entries. A production blog already uses Redweft. Use a fresh application to distinguish reusable framework features from site-specific code.
+- **[Astro parity](https://github.com/danjdewhurst/redweft/issues/266)** — The [journal comparison and results](experiments/astro/README.md) cover Astro 7.3.3 and a separate 7.5.5 run. Both matched the native export after a rename, a draft transition and a deletion. The comparison checks pages, canonicals, feeds, sitemaps and search visibility. Collection policy and the Astro search data are application code.
 - **[Next.js parity](https://github.com/danjdewhurst/redweft/issues/264)** — [Build the reference applications](https://github.com/danjdewhurst/redweft/issues/299) with Next.js 16.5.3 and React 19.3.1. Compare a listing and detail page, then retry an edit and check the stored result. Report [unchanged App Router source](https://github.com/danjdewhurst/redweft/issues/263) and [Pages Router compatibility](https://github.com/danjdewhurst/redweft/issues/293) separately.
 
-For each workflow, record the command, expected result, observation and test link. Mark untested cases explicitly. Compare native behaviour, development tools and source compatibility separately. When the trackers share an implementation issue, run the example against each reference before claiming parity.
+For each workflow, record the command, expected result, observation and test link. Mark untested cases explicitly. When the trackers share an implementation issue, run the example against each reference before claiming parity.
 
 ## A content site in Blood
 

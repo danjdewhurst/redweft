@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const origin = 'https://journal.invalid';
+const water = '/tags/water/';
+const assets = ['/feed.xml', '/journal.css', '/search.json', '/sitemap-0.xml', '/sitemap-index.xml'];
+const file = path => path.endsWith('/') ? path + 'index.html' : path;
+const read = (root, path) => readFileSync(join(root, file(path)), 'utf8');
+
+// Do not derive these expectations from either generator or the current content directory.
+function records(phase) {
+  const name = phase === 'initial' ? 'rushes' : 'bend';
+  return [
+    [`/posts/marsh/${name}/`, 'Rushes & ripples', 'kingfisher', true, true],
+    ['/posts/ferry/', 'The old ferry', 'rowlock', true, ['initial', 'rename'].includes(phase)],
+    ['/posts/wood/', 'Under the hazels', 'bluebell', false, phase !== 'delete'],
+    ['/posts/nest/', 'Hidden nest', 'nuthatch', true, false],
+  ].map(([path, title, term, wet, live]) => ({ path, title, term, wet, live }));
+}
+
+async function markup(page, files) {
+  return page.evaluate(({ files, origin }) => {
+    const parse = (text, type = 'text/html') => {
+      const doc = new DOMParser().parseFromString(text, type);
+      if (doc.querySelector('parsererror')) throw Error('Malformed XML');
+      return doc;
+    };
+    const all = (root, selector) => Array.from(root.querySelectorAll(selector));
+    const text = (root, selector) => all(root, selector).map(el => el.textContent);
+    // Ignore layout whitespace, but retain element order, emphasis, link targets and dates.
+    const contents = root => Array.from(root.childNodes, node => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim().replace(/\s+/g, ' ');
+      if (node.nodeType !== Node.ELEMENT_NODE) return null;
+      const href = node.getAttribute('href');
+      return [node.localName, node.id, href && new URL(href, origin).href,
+        node.getAttribute('datetime'),
+        // Keep word boundaries across inline markup in articles and RSS.
+        node.localName === 'p' ? node.textContent.trim().replace(/\s+/g, ' ') : null,
+        contents(node)];
+    }).filter(Boolean);
+    const pages = files.pages.map(([path, html]) => {
+      const doc = parse(html);
+      return {
+        path, title: doc.title, lang: doc.documentElement.lang,
+        canonical: all(doc, 'link[rel=canonical]').map(el => el.getAttribute('href')),
+        headings: text(doc, 'main h1'), articles: all(doc, 'main article').length,
+        list: all(doc, 'main li a').map(el => el.getAttribute('href')),
+        links: all(doc, 'a').map(el => el.getAttribute('href')),
+        body: contents(doc.body),
+      };
+    });
+    const feed = all(parse(files.feed, 'application/xml'), 'channel > item').map(item => ({
+      links: text(item, 'link'), guid: text(item, 'guid'), titles: text(item, 'title'),
+      dates: text(item, 'pubDate'), summaries: text(item, 'description'), tags: text(item, 'category'),
+      body: contents(parse(item.getElementsByTagNameNS('http://purl.org/rss/1.0/modules/content/',
+        'encoded')[0].textContent).body),
+    }));
+    const maps = text(parse(files.maps, 'application/xml'), 'sitemapindex > sitemap > loc');
+    const urls = text(parse(files.urls, 'application/xml'), 'urlset > url > loc').sort();
+    return { pages, feed, maps, urls };
+  }, { files, origin });
+}
+
+export async function inspect(browser, root, phase, side) {
+  const label = `${side}/${phase}`;
+  const posts = records(phase);
+  const live = posts.filter(post => post.live);
+  const paths = live.map(post => post.path);
+  const urls = ['/', water, ...paths];
+  const names = readdirSync(root, { recursive: true, withFileTypes: true });
+  const files = names.filter(entry => !entry.isDirectory()).map(entry => {
+    assert(entry.isFile(), `${label} unexpected file type ${entry.name}`);
+    return join(entry.parentPath, entry.name).slice(root.length);
+  });
+  assert.deepEqual(files.sort(), [...urls.map(file), ...assets].sort(), `${label} inventory`);
+  const forbidden = posts.filter(post => !post.live).flatMap(post => [post.path, post.title, post.term]);
+  if (phase !== 'initial') forbidden.push('/posts/marsh/rushes/');
+  for (const path of files) {
+    const bytes = read(root, path);
+    for (const marker of forbidden) {
+      assert(!bytes.includes(marker), `${label} ${path} contains unpublished or stale ${marker}`);
+    }
+  }
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  const result = await markup(page, {
+    pages: urls.map(path => [path, read(root, path)]),
+    feed: read(root, '/feed.xml'), maps: read(root, '/sitemap-index.xml'), urls: read(root, '/sitemap-0.xml'),
+  });
+  await page.close();
+  assert.deepEqual(result.urls, urls.map(path => origin + path).sort(), `${label} sitemap`);
+  assert.deepEqual(result.maps, [origin + '/sitemap-0.xml'], `${label} sitemap index`);
+  assert.deepEqual(result.feed.map(item => item.links), paths.map(path => [origin + path]), `${label} RSS`);
+  const sentence = 'The reeds stood still until a kingfisher crossed the bend.';
+  assert(JSON.stringify(result.feed[0].body).includes(sentence), `${label} /feed.xml sentence`);
+  for (const [i, item] of result.feed.entries()) {
+    assert.deepEqual(item.guid, item.links);
+    assert.deepEqual(item.titles, [live[i].title]);
+    assert(JSON.stringify(item.body).includes(live[i].term));
+  }
+  for (const doc of result.pages) {
+    const post = live.find(p => p.path === doc.path);
+    const title = post?.title ?? (doc.path === water ? 'Water notes' : 'Field journal');
+    assert.equal(doc.lang, 'en');
+    assert.equal(doc.title, title + ' · Alder & Reed');
+    assert.deepEqual(doc.canonical, [origin + doc.path]);
+    assert.deepEqual(doc.headings, [title]);
+    assert.equal(doc.articles, post ? 1 : 0);
+    if (post === live[0]) assert(JSON.stringify(doc.body).includes(sentence), `${label} ${doc.path} sentence`);
+    if (post) assert(JSON.stringify(doc.body).includes(post.term));
+    else assert.deepEqual(doc.list, live.filter(p => doc.path !== water || p.wet).map(p => p.path));
+    for (const href of doc.links) assert([...urls, '/feed.xml'].includes(href), `${label} broken link ${href}`);
+  }
+  const index = JSON.parse(read(root, '/search.json'));
+  const entries = side === 'Astro' ? index : index.pages;
+  assert.deepEqual(entries.map(p => [p.path, p.title]), live.map(p => [p.path, p.title]), `${label} index`);
+  for (const post of posts) {
+    const hits = entries.filter(entry => {
+      const body = entry.body ?? entry.sections.map(s => s.text).join(' ');
+      return body.includes(post.term);
+    });
+    assert.deepEqual(hits.map(p => p.path), post.live ? [post.path] : [], `${label} search ${post.term}`);
+  }
+  return result;
+}
+
+export async function exercise(browser, root, capture) {
+  for (const width of [320, 1024]) {
+    const page = await browser.newPage({ viewport: { width, height: 580 }, javaScriptEnabled: false });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', msg => { if (['warning', 'error'].includes(msg.type())) errors.push(msg.text()); });
+    await page.route('**/*', route => {
+      const { origin: host, pathname } = new URL(route.request().url());
+      if (host !== origin) return route.abort();
+      const type = pathname.endsWith('.css') ? 'text/css' : 'text/html';
+      return route.fulfill({ contentType: type, body: read(root, pathname) });
+    });
+    await page.goto(origin + '/');
+    assert.equal(await page.title(), 'Field journal · Alder & Reed');
+    assert.equal(await page.locator('li').count(), 3);
+    if (capture) await page.screenshot({ path: join(capture, `After-journal-${width}.png`), fullPage: true });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('footer').scrollIntoViewIfNeeded();
+    assert(await page.evaluate(() => scrollY > 0));
+    await page.locator('header').scrollIntoViewIfNeeded();
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+    assert.equal(await page.locator(':focus').innerText(), 'Rushes & ripples');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(origin + '/posts/marsh/rushes/');
+    assert.equal(await page.locator('article strong').innerText(), 'kingfisher');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('article a').click();
+    await page.waitForURL(origin + water);
+    assert.equal(await page.locator('li').count(), 2);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+}

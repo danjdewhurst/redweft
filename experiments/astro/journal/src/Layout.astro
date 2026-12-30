@@ -1,0 +1,18 @@
+---
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · Alder &amp; Reed</title>
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="stylesheet" href="/journal.css" />
+  </head>
+  <body>
+    <header><a href="/">Alder &amp; Reed</a><a href="/tags/water/">Water notes</a></header>
+    <main><slot /></main>
+    <footer><a href="/feed.xml">RSS feed</a></footer>
+  </body>
+</html>
