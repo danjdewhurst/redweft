@@ -1,0 +1,24 @@
+namespace redweft
+
+@derive(std.Json)
+priv struct PublicInk { label: str, sheets: u64 }
+
+test "island props, names and media are escaped separately from typed HTML" {
+    let ink = PublicInk { label: "</div><script>x</script> & \"Blue\"", sheets: 2 }
+    let root = island("a\"b", .Media { query: "(max-width: 32rem)\" data-bad=\"x" }, ink, html"<p>Colour</p>")
+    let text = root.as_str()
+    assert text.contains("data-redweft-island=\"a&quot;b\"")
+    assert text.contains("data-when=\"media\"")
+    assert !text.contains(" data-bad=\"x") && !text.contains("<script>")
+    assert text.contains("&lt;script&gt;") && text.contains("&quot;sheets&quot;:2")
+    assert text.ends_with("><p>Colour</p></div>")
+}
+
+test "island triggers emit inert markup without embedding a script" {
+    for when in [IslandWhen.Load, .Idle, .Visible, .Only] {
+        let root = island("ink", when, PublicInk { label: "Blue", sheets: 1 }, html"<a href=\"/guide/\">Guide</a>")
+        let text = root.as_str()
+        assert text.contains("<a href=\"/guide/\">Guide</a>")
+        assert !text.contains("<script")
+    }
+}

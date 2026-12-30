@@ -325,6 +325,21 @@ only when the comparison styles are available.
 
 Keep ordinary links between pages that have different startup scripts.
 
+## Load a widget independently
+
+In this checkout, [Ink room](../experiments/astro/islands/README.md)
+enhances individual forms when the page loads, the browser is idle, a form
+enters the viewport or a media query matches. A client-only widget can
+replace a fallback link. Give `redweft.island` typed HTML and a dedicated
+public props value. Anyone can read or change the serialised data.
+
+Serve `redweft.island_script()` as a module. Its [entry
+point](../experiments/astro/islands/widgets/room.js) maps names to imports.
+The [print guide](../tests/src/astro_islands.blood) needs no scripts. The
+order page still leads to the guide if scripts fail. Run
+`node experiments/astro/islands/check.mjs` after the [offline
+setup](../experiments/astro/islands/README.md#reproduce) to check both pins.
+
 ## Enable client-side navigation
 
 Static exports use ordinary links by default. To swap pages in the browser,
