@@ -1,0 +1,14 @@
+namespace reader
+
+priv fn published_title(source: str, text: str) -> Option<str> fails { redweft.content.Diagnostic } {
+    let page = redweft.content.frontmatter(source, text)?
+    if page.optional_bool("draft")? ?? false { return .None }
+    .Some(page.text("title")?)
+}
+
+test "only publish a title after checking the YAML draft flag" {
+    assert published_title("ebb.md", "---\ntitle: Low tide\ndraft: false\n---\nInk")? == .Some("Low tide")
+    assert published_title("flood.md", "---\ndraft: true\n---\nSketch")? == .None
+    let .Err(error) = try published_title("ebb.md", "---\ntitle: Low tide\ndraft: 'false'\n---") else { assert false; return }
+    assert error.code == "frontmatter_type" && error.field == "draft"
+}

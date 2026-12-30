@@ -114,7 +114,9 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 
 ## Upgrade a standalone application
 
-**From alpha.42 to beta.1.** Check that `v0.1.0-beta.1` appears in the [release list](https://github.com/danjdewhurst/redweft/releases). Use that tag for both packages if you use MCP. The [standalone upgrade test](../tests/src/upgrade.blood) uses the alpha.42 tracker without editing its source. It checks a saved request, a new write and recovery from a backup.
+**From alpha.42 to beta.1.** Use [v0.1.0-beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for both packages if you use MCP. [Replay that upgrade](../BETA.md#replay-the-public-upgrade) with the unchanged alpha.42 tracker to check a saved request, a new write and recovery from a backup.
+
+**Testing a change after beta.1.** The [workspace upgrade test](workspace.md#check-a-clean-installation-and-rollback) starts with the beta.1 tracker and its lock. It tests the current Git commit before restoring beta.1 offline.
 
 **Source change in alpha.18.** If you match every variant of `redweft.ArgumentKind`, add a `.Boolean` branch when you upgrade. Use a JSON Boolean in tool calls. The [argument map](actions.md#supported-shape) stores `"true"` or `"false"` after validation. An omitted optional query parameter has no entry.
 

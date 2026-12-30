@@ -195,7 +195,13 @@ For a shorter check, choose the part you changed.
 
 ### Check a clean installation and rollback
 
-The complete run also needs network access, Git history and `tar`. In a shallow clone, fetch the original tracker first with `git fetch --no-tags origin refs/tags/v0.1.0-alpha.42`.
+The complete run also needs network access, Git history and `tar`. In a shallow clone, fetch the beta.1 tracker first.
+
+```sh
+git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.1
+```
+
+Run all the checks from the workspace root.
 
 ```sh
 unset BLOOD_OFFLINE
@@ -204,6 +210,8 @@ make -j4 test-all
 
 This includes the offline suites above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
 
-Use `make upgrade` to repeat the [upgrade test](../tests/src/upgrade.blood). It installs the original alpha.42 tracker outside the workspace, saves an issue, tests both packages at the current Git commit and commits a new write. It then restores the original lock and database and verifies the rollback offline.
+Use `make upgrade` to run just the [upgrade test](../tests/src/upgrade.blood). It installs the [beta.1 tracker](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/examples/tracker/src) outside the workspace and saves an issue. It upgrades Redweft and the MCP adapter to the current Git commit, retries the request and closes another issue. It then restores the original manifest, lock and database. The offline rebuild must recover the saved issue and receipt and undo the close.
 
-To verify a published beta, check out its tag and run `blood run integration.upgrade.main --dev --frozen -- --published`. The test requires both downloaded packages to resolve to the checked-out commit.
+The tracker must work without YAML. Two [separate readers](../tests/upgrade/content/) install `redweft.content` alone and with Redweft. They check draft filtering, a mistyped flag and the title of a discovered page. Each reader uses a fresh package cache and runs its tests offline after resolving the lock.
+
+To check a published release after beta.1, check out its tag and run `blood run integration.upgrade.main --dev --frozen -- --published`. All three packages must resolve to that commit. To reproduce the earlier alpha.42 upgrade, follow the [beta.1 replay](../BETA.md#replay-the-public-upgrade).

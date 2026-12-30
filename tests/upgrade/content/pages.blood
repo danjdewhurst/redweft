@@ -1,0 +1,13 @@
+namespace reader
+
+test "read the page discovered by core" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        std.sys.write_text(dir.join("ebb.mdx")?, "---\ntitle: Low tide\n---\nInk")?
+        let pages = redweft.discover_pages(dir.path())?
+        assert pages.len() == 1 && pages[0].path == "/ebb/"
+        let source = pages[0].source
+        assert published_title(source, std.sys.Fs.read_text(dir.join(source)?)?)? == .Some("Low tide")
+    }
+}

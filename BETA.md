@@ -68,7 +68,7 @@ We ran the candidate release builds in a Linux network namespace with only loopb
 
 ## Upgrade rehearsal
 
-From a checkout with the alpha.42 commit, run `blood run integration.upgrade.main --dev --frozen` as described in the [test instructions](docs/workspace.md#tests). The test uses the [published tracker source](https://github.com/danjdewhurst/redweft/tree/v0.1.0-alpha.42/examples/tracker/src) and a [standalone lock](tests/upgrade/package.lock). It does not use the current example or change application code.
+The [beta.1 replay](#replay-the-public-upgrade) uses the [published alpha.42 tracker](https://github.com/danjdewhurst/redweft/tree/v0.1.0-alpha.42/examples/tracker/src) and the [standalone lock at beta.1](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.1/tests/upgrade/package.lock). It keeps the application source unchanged. The [current workspace test](docs/workspace.md#check-a-clean-installation-and-rollback) starts at beta.1.
 
 We used a shallow clone in a directory with spaces and an empty package cache. The test checked the tag or revision, commit, version and package path for both dependencies. The original tracker created issue 3 and saved its request ID. The frozen check refused the changed manifest with the original lock. We regenerated the lock and rebuilt offline.
 

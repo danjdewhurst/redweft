@@ -1,0 +1,64 @@
+namespace integration.tracker
+
+priv fn reader_manifest(git: str, with_core: bool) -> str {
+    let core = ""
+    let grants = ""
+    if with_core {
+        core = r#"Dep {
+            name: "redweft"
+            source: .Git { PIN, path: "redweft" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }"#
+        grants = r#"grants: [
+        Grant { via: ["redweft", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["redweft", "http", "schedule"], caps: [.Clock] }
+        Grant { via: ["redweft", "http", "tls"], caps: [.Fs] }
+        Grant { via: ["redweft", "http", "tls.io"], caps: [.Fs, .Net] }
+    ]"#
+    }
+    r#"Package {
+    name: "reader"
+    toolchain: "0.0.25"
+    deps: [
+        Dep { name: "redweft.content", source: .Git { PIN, path: "redweft-content" }, caps: [] }
+        CORE
+    ]
+    GRANTS
+}
+"#.replace("CORE", core).replace("GRANTS", grants).replace("PIN", git)
+}
+
+priv fn content_install(dir: std.r#test.TempDir, url: str, pin: str, commit: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let workspace = integration.guide.Project { path: ".", offline: true }
+    let git = "url: ${std.json.encode(url)}, $pin"
+    for with_core in [false, true] {
+        let app = dir.join(if with_core { "pages" } else { "reader" })?
+        let p = integration.guide.Project { path: app.clone(), cache: "$app-cache", local_git: url != REPO }
+        std.sys.Fs.make_dir_all("$app/src")?
+        std.sys.Fs.write("$app/src/reader.blood", std.sys.Fs.read("tests/upgrade/content/reader.blood")?)?
+        if with_core {
+            std.sys.Fs.write("$app/src/pages.blood", std.sys.Fs.read("tests/upgrade/content/pages.blood")?)?
+        }
+        std.sys.write_text("$app/package.blood", reader_manifest(git, with_core))?
+        let _ = p.run(["blood", "pkg", "lock"])?
+        let lock = std.sys.Fs.read_text("$app/package.lock")?
+        p.offline = true
+        let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
+        for (name, path) in [("redweft.content", "redweft-content"), ("redweft", "redweft")] {
+            if !with_core && name == "redweft" {
+                let _ = p.run(["blood", "pkg", "info", name.clone(), "--frozen"], 1, "", "package 'redweft' not found")?
+                continue
+            }
+            let version = workspace.info(name)?.get("version")?.as_str() ?? fail std.NotFound {}
+            check_install(p, name, path, url, commit, version)?
+        }
+        let result = std.json.Value.parse(p.run(["blood", "test", "--frozen", "--json"])?)?
+        // The draft test alone can pass even when page discovery never ran.
+        let expected = if with_core { 2u64 } else { 1u64 }
+        integration.require(result.get("picked")?.as_u64() == .Some(expected)
+            && result.get("passed")?.as_u64() == .Some(expected), "Expected $expected passing reader tests")?
+        integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Reader tests changed lock")?
+    }
+}
