@@ -96,12 +96,13 @@ async function follow(page, selector, destination, label) {
   await page.waitForURL(origin + destination);
 }
 
-async function run(browser, width) {
-  const height = 480;
-  const viewport = `${width}x${height}`;
-  const page = await browser.newPage({ viewport: { width, height }, javaScriptEnabled: false });
+async function offlinePage(browser, width, scale = 1, fallback = false) {
+  const page = await browser.newPage({
+    viewport: { width, height: 480 }, javaScriptEnabled: false, deviceScaleFactor: scale,
+  });
   page.setDefaultTimeout(4000);
   const missing = [];
+  const images = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     const file = path.join(root, url.pathname, url.pathname.endsWith('/') ? 'index.html' : '');
@@ -109,8 +110,39 @@ async function run(browser, width) {
       missing.push(url.href);
       return route.fulfill({ status: 404 });
     }
+    if (route.request().resourceType() === 'image') images.push(url.pathname);
+    // Disabling JavaScript leaves srcset active. Remove it before the parser can preload anything.
+    if (fallback && url.pathname === '/studio/') {
+      const body = fs.readFileSync(file, 'utf8').replace(/ srcset="[^"]+"/, '');
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
+    }
     return route.fulfill({ path: file });
   });
+  return { page, missing, images };
+}
+
+async function studioImage(browser, width, scale, pixels, fallback = false) {
+  const label = `/studio/ ${width}px at ${scale}x${fallback ? ' fallback' : ''}`;
+  const { page, missing, images } = await offlinePage(browser, width, scale, fallback);
+  await page.goto(origin + '/studio/');
+  const expected = `/bench-${pixels}.jpg`;
+  const art = page.locator('.story img');
+  assert.equal(await art.evaluate(img => img.currentSrc), origin + expected, label);
+  assert.equal(await art.evaluate(img => img.hasAttribute('srcset')), !fallback, label);
+  assert(await art.evaluate(img => img.alt && img.complete && img.naturalWidth &&
+    img.clientWidth > 0 && img.clientWidth === img.clientHeight), label);
+  assert.deepEqual(missing, [], label);
+  assert.deepEqual(images, [expected], label);
+  // A srcset image's naturalWidth includes the density correction. Read the JPEG alone.
+  await page.goto(origin + expected);
+  assert.deepEqual(await page.locator('img').evaluate(img => [img.naturalWidth, img.naturalHeight]),
+    [pixels, pixels], label);
+  await page.close();
+}
+
+async function run(browser, width) {
+  const { page, missing } = await offlinePage(browser, width);
+  const viewport = `${width}x${page.viewportSize().height}`;
   await page.goto(origin + '/');
   for (const [selector, destination] of [
     ['.welcome .more', '/editions/'],
@@ -159,7 +191,13 @@ async function run(browser, width) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
   try {
-    for (const width of [320, 768, 1440]) await run(browser, width);
+    for (const width of [320, 768, 1440]) {
+      await run(browser, width);
+      await studioImage(browser, width, 1, width === 320 ? 384 : 640);
+      await studioImage(browser, width, 2, width === 320 ? 640 : 1280);
+    }
+    await studioImage(browser, 390, 2, 896);
+    await studioImage(browser, 320, 1, 640, true);
   } finally {
     await browser.close();
   }

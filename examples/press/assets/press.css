@@ -49,7 +49,8 @@ figcaption { display: flex; align-items: center; justify-content: space-between;
 figcaption em { font-family: var(--serif); font-size: 1.55rem; letter-spacing: -.035em; }
 figcaption a { font-size: 1rem; }
 figcaption a:hover { text-decoration: underline; text-underline-offset: .28em; }
-.story img { margin-top: 2rem; aspect-ratio: 5/4; object-fit: cover; object-position: 80%; }
+.story figure { margin-top: 2rem; }
+.story img { aspect-ratio: 1; }
 .prints { list-style: none; padding: 0; display: grid; gap: 42px clamp(22px, 2.6vw, 42px); grid-template-columns: 1fr 1fr; }
 .work, .detail { overflow-wrap: anywhere; }
 .work { display: block; }
@@ -110,7 +111,7 @@ footer { color: var(--quiet); border-top: 1px solid var(--ink); margin-top: var(
 @media (max-width: 820px) {
   .feature .work { grid-template-columns: 1fr; gap: 1.5rem; }
   .detail, .studio { grid-template-columns: 1fr; }
-  .story img { margin-top: 1.5rem; aspect-ratio: 2; }
+  .story figure { margin-top: 1.5rem; }
   figure img { aspect-ratio: 1.45; object-fit: cover; object-position: 64%; }
   article { max-width: 38rem; margin-inline: auto; }
   .detail h1 { margin-top: 0; }

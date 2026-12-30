@@ -1,0 +1,90 @@
+namespace press
+
+priv const BENCH: str = "assets/bench.png"
+priv const MAX_BYTES: u64 = 6 * 1024 * 1024
+priv const MAX_PIXELS: u64 = 1280 * 1280
+
+priv struct Illustration { src: str, candidates: html.Srcset, width: u32 }
+
+priv fn art_error(code: str, hint: str) -> redweft.content.Diagnostic {
+    redweft.content.Diagnostic { code: code.clone(), source: BENCH, message: "$BENCH  $hint" }
+}
+
+// Blood checks the critical chunks during decode. Check skipped metadata too.
+priv fn check_metadata(bytes: [u8], caps: image.Caps) fails { image.Error } {
+    let at = 8u64 // PNG signature already checked by inspect.
+    let chunks = 0u64
+    while at < bytes.len() {
+        chunks += 1
+        if chunks > caps.max_chunks { fail .Malformed }
+        let chunk = image.png_chunk(bytes, at)?
+        if bytes[at + 4] & 0x20 != 0 { chunk.check_crc(bytes)? }
+        at += 12 + std.bytes.load_u32_be(bytes, at).to_u64()
+    }
+}
+
+priv fn studio_master() -> image.Image needs { std.sys.Fs }
+    fails { std.sys.IoError, redweft.content.Diagnostic } {
+    let path = "$ROOT/$BENCH"
+    let stat = std.sys.Fs.stat(path)?
+    let limit = art_error("image_file", "Use a regular file of at most 6 MiB.")
+    if stat.kind != .File || stat.len > MAX_BYTES { fail limit }
+    let bytes = std.sys.Fs.read(path)?
+    if bytes.len() > MAX_BYTES { fail limit }
+    let caps = image.Caps { max_pixels: MAX_PIXELS, max_chunks: 128 }
+    let invalid = art_error("image_data", "Check the PNG data. Use at most 128 chunks.")
+    let header = match try image.inspect(bytes, caps) {
+        .Ok(value) => value,
+        .Err(.PixelLimit { .. }) => fail art_error("image_size", "Use a square PNG up to 1280 pixels across."),
+        .Err(.Unsupported) => fail art_error("image_format", "Use a PNG without transparency."),
+        .Err(.Malformed) => fail invalid,
+    }
+    if header.format != .Png || header.has_alpha {
+        fail art_error("image_format", "Use a PNG without an alpha channel or transparency.")
+    }
+    if header.w != header.h { fail art_error("image_size", "Use a square PNG up to 1280 pixels across.") }
+    check_metadata(bytes, caps) ?? fail invalid
+    image.png_decode(bytes, caps, .Libpng) ?? fail invalid
+}
+
+// Choose the smallest requested width at least 640 px wide, or the largest available.
+priv fn fallback_width(widths: Vec<u32>, side: u32) -> u32 fails { redweft.content.Diagnostic } {
+    let problem = redweft.content.Diagnostic {
+        code: "image_widths", source: "public.json", field: "studio_widths",
+        message: "List one to six increasing studio_widths in public.json, from 1 to $side pixels.",
+    }
+    if widths.is_empty() || widths.len() > 6 { fail problem }
+    let last = 0u32
+    let fallback = 0u32
+    for width in widths {
+        if width <= last || width > side { fail problem }
+        if fallback < 640 { fallback = width }
+        last = width
+    }
+    fallback
+}
+
+priv fn impression(src: image.Image, width: u32) -> Vec<u8> fails { image.Error } {
+    // The studio column never exceeds 608 CSS pixels. Larger files show at higher density.
+    let quality = if width > 640 { 68u32 } else { 82u32 }
+    if width == src.w { return image.jpeg_encode_420(src, quality)? }
+    let resized = image.resize_with_cap(src, width, width, MAX_PIXELS)?
+    image.jpeg_encode_420(resized, quality)?
+}
+
+priv fn studio_art(mut site: redweft.StaticSite, widths: Vec<u32>) -> Illustration
+    needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic, redweft.content.Diagnostic } {
+    let src = studio_master()?
+    let fallback = fallback_width(widths, src.w)?
+    let candidates = html.Srcset.new()
+    let selected = ""
+    for width in widths {
+        let path = "/bench-$width.jpg"
+        if width == fallback { selected = path.clone() }
+        let url = html.Url.parse_local(path) ?? fail art_error("image_path", "Check the output path $path.")
+        let bytes = impression(src, width) ?? fail art_error("image_encode", "Could not encode $path. Check the studio artwork.")
+        site.asset(path, move bytes)?
+        candidates = candidates.width(url, width)
+    }
+    Illustration { src: selected, candidates, width: fallback }
+}

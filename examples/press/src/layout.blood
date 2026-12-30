@@ -110,10 +110,18 @@ priv fn detail(book: Book, print: Print, text: html.Html) -> http.Response {
     """)
 }
 
-priv fn studio(book: Book, text: html.Html) -> http.Response {
+priv fn studio(book: Book, text: html.Html, art: Illustration) -> http.Response {
     page(book, "The studio", book.studio, html"""
       <article class="studio">
-        <div class="story"><h1>The <em>studio</em></h1><img src="/estuary.svg" alt="The creek outside the studio" width="1600" height="660"></div>
+        <div class="story">
+          <h1>The <em>studio</em></h1>
+          <figure>
+            <img src="${art.src}" srcset="${art.candidates}"
+                 sizes="(max-width: 820px) min(38rem, 100vw - 40px, 88.88vw), (max-width: 1050px) calc(44.44vw - 1rem), min(39.95vw, 608px)"
+                 width="${art.width}" height="${art.width}" alt="A red ink roller and a cutting tool beside a curlew print on the workbench">
+            <figcaption><em>Pulling the first proof</em></figcaption>
+          </figure>
+        </div>
         <div>$text<a class="more" href="${book.catalogue}">View editions <span aria-hidden="true">→</span></a></div>
       </article>
     """)
