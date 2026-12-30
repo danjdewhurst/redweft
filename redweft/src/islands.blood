@@ -88,10 +88,11 @@ pub fn island_script() -> str {
       started = true;
       cancel?.();
       cancel = undefined;
-      let fallback, active, focused;
-      function restoreFocus() {
+      let fallback, active, focused, previous;
+      function restoreFocus(restored) {
         if (focused && !active.isConnected && document.activeElement === document.body) {
-          root.querySelector('a[href],button:enabled,input:enabled:not([type=hidden]),select:enabled,textarea:enabled,[tabindex]')?.focus({ preventScroll: true });
+          const next = restored ?? root.querySelector('a[href],button:enabled,input:enabled:not([type=hidden]),select:enabled,textarea:enabled,[tabindex]');
+          next?.focus({ preventScroll: true });
         }
       }
       try {
@@ -100,9 +101,13 @@ pub fn island_script() -> str {
         const data = JSON.parse(props);
         const entry = await subscribe(load, signal);
         if (signal.aborted || !root.isConnected) return;
+        // An import failure has not touched the fallback. Preserve the
+        // existing controls, focus, selection and any application listeners.
+        if (typeof entry?.mount !== 'function') throw new Error();
         fallback = root.cloneNode(true);
         active = document.activeElement;
         focused = root.contains(active);
+        if (focused) previous = [...root.querySelectorAll('*')].indexOf(active);
         dispose = entry.mount(root, data, signal, when);
         restoreFocus();
       } catch {
@@ -112,7 +117,7 @@ pub fn island_script() -> str {
           for (const name of root.getAttributeNames()) root.removeAttribute(name);
           for (const attr of fallback.attributes) root.setAttribute(attr.name, attr.value);
           root.replaceChildren(...fallback.childNodes);
-          restoreFocus();
+          restoreFocus(focused && previous >= 0 ? root.querySelectorAll('*')[previous] : null);
         }
         report();
       }
@@ -130,12 +135,26 @@ pub fn island_script() -> str {
       const observer = new IntersectionObserver(entries => {
         if (entries.some(entry => entry.isIntersecting)) start();
       });
-      cancel = () => observer.disconnect();
-      // A display:contents wrapper has no intersection box of its own.
-      if (getComputedStyle(root).display === 'contents') {
-        for (const child of root.children) observer.observe(child);
-        if (!root.childElementCount) start();
-      } else observer.observe(root);
+      const wrappers = [];
+      cancel = () => {
+        observer.disconnect();
+        for (const span of wrappers) span.replaceWith(...span.childNodes);
+      };
+      // Observe the boxes that actually carry the fallback. Unwrap bare
+      // text before mount so the widget sees its original child nodes.
+      function observe(node) {
+        if (node.nodeType === Node.TEXT_NODE && node.data.trim()) {
+          const span = document.createElement('span');
+          wrappers.push(span);
+          node.replaceWith(span);
+          span.append(node);
+          observer.observe(span);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          if (getComputedStyle(node).display !== 'contents') observer.observe(node);
+          else for (const child of [...node.childNodes]) observe(child);
+        }
+      }
+      observe(root);
     } else if (when === 'media') {
       const query = matchMedia(media);
       const check = () => { if (query.matches) start(); };

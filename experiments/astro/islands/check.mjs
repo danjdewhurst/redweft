@@ -221,6 +221,86 @@ async function enterFromNotes(app) {
   } finally { await page.close(); }
 }
 
+async function fallbackState(app, throwing) {
+  const { page, errors } = await view(app);
+  try {
+    await page.goto(origin + '/guide/');
+    const result = await page.evaluate(async throwing => {
+      const { watchIslands } = await import('/islands.js');
+      document.body.innerHTML = '<div data-redweft-island="edit" data-when="load" data-props="{}">' +
+        '<a href="/">List</a><input aria-label="Note"></div>';
+      const input = document.querySelector('input');
+      input.focus();
+      input.value = 'Keep this note';
+      let signalled = false;
+      input.addEventListener('change', () => { signalled = true; });
+      const error = new Promise(resolve => document.addEventListener('redweft:island-error', () => resolve(), { once: true }));
+      const stop = watchIslands(new Map([['edit', async () => {
+        if (!throwing) throw Error('Missing module');
+        return { mount(root) { root.replaceChildren(); throw Error('Missing control'); } };
+      }]]));
+      await error;
+      const after = document.querySelector('input');
+      after.dispatchEvent(new Event('change'));
+      stop();
+      return [document.activeElement === after, after.value, input === after, signalled];
+    }, throwing);
+    assert.deepEqual(result, [true, 'Keep this note', !throwing, !throwing]);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function sharedRetry(app) {
+  let fail = true;
+  const { page, errors } = await view(app, { script: async (route, path) => {
+    if (!fail || !entry(path, 'ink')) return false;
+    fail = false;
+    await route.fulfill({ contentType: 'text/javascript', body: 'throw Error("Bad shared entry"); export function mount() {}' });
+    return true;
+  } });
+  try {
+    await page.goto(origin + '/');
+    await page.waitForFunction(() => inks.failure.length === 2);
+    await page.evaluate(() => releaseIdle());
+    await page.waitForFunction(() => inks.failure.length === 3);
+    assert.deepEqual(await page.evaluate(() => inks.failure.sort()), ['idle', 'ink', 'ink']);
+    await page.locator('footer a').click();
+    await page.getByText('Back to inks').click();
+    await wait(page, 'blue');
+    await page.evaluate(() => releaseIdle());
+    await wait(page, 'rose');
+    await resize(page, 1024);
+    await wait(page, 'moss');
+    await page.locator('footer').scrollIntoViewIfNeeded();
+    await wait(page, 'copper');
+    assert.equal(await page.evaluate(() => inks.failure.length), 3);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function visibleChildren(app) {
+  const { page, errors } = await view(app);
+  try {
+    await page.goto(origin + '/guide/');
+    await page.evaluate(async () => {
+      const { watchIslands } = await import('/islands.js');
+      document.body.innerHTML = '<div style="height:150vh"></div>' +
+        '<div style="display:contents" data-redweft-island="demo" data-props="1" data-when="visible">' +
+        '<div style="display:contents"><strong>Nested</strong></div></div>' +
+        '<div style="display:contents" data-redweft-island="demo" data-props="2" data-when="visible">Plain text</div>';
+      watchIslands(new Map([['demo', async () => ({
+        mount(root, id) { inks.mount.push([id, root.firstChild.nodeName]); },
+      })]]));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    });
+    assert.deepEqual(await page.evaluate(() => inks.mount), []);
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await page.waitForFunction(() => inks.mount.length === 2);
+    assert.deepEqual(await page.evaluate(() => inks.mount.sort()), [[1, 'DIV'], [2, '#text']]);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
 async function pendingImport(app) {
   const page = await app.browser.newPage();
   try {
@@ -347,6 +427,10 @@ await compare({
       await delayedImport(app);
       await enterFromNotes(app);
       await transient(app);
+      await fallbackState(app, false);
+      await fallbackState(app, true);
+      await visibleChildren(app);
+      await sharedRetry(app);
       await pendingImport(app);
       await boxless(app);
       await intercepted(app);
