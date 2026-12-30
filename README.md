@@ -35,7 +35,7 @@ blood build bakery.main --dev --frozen -o ./build/bakery
 
 The eight steps run locally with sample stock and a simulated clock. Look for `retry` and `remaining`. To [place an order](examples/bakery/README.md#place-an-order) in a browser, start a fresh local shop.
 
-**[Redweft beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) is for local development.** Keep HTTP on loopback. The examples have no login and take no payments. [Check the limits](docs/local.md) before you run them.
+**[Redweft betas](https://github.com/danjdewhurst/redweft/releases) are for local development.** Keep HTTP on loopback. The examples have no login and take no payments. [Check the limits](docs/local.md) before you run them.
 
 ```sh
 bake=$(mktemp -d)/saturday.db
@@ -90,7 +90,7 @@ In the [issue tracker](docs/tracker.md#use-the-board), choose **Closed** and fol
 
 - [Build a greeting service](docs/start.md) or [start with HTML and JSON](starter/README.md).
 - [Install the Redweft skill](docs/workspace.md#install-the-redweft-skill) to trace routes and check page moves in your own app.
-- [Export a static site](docs/static-sites.md) from pages and assets you select.
+- [Preview a print in Tidemark Press](examples/press/README.md#preview-an-edition) and [export a static site](docs/static-sites.md) without shipping JavaScript.
 - [Expose selected operations](docs/actions.md) through OpenAPI and the Model Context Protocol (MCP).
 - [Explore the examples and tests](docs/workspace.md) or check the [roadmap](ROADMAP.md).
 

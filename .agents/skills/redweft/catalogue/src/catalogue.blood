@@ -13,7 +13,7 @@ priv struct Guide {
 }
 
 priv const PRINT: str = "references/pages.md#print-generator"
-priv const DISCOVERY: str = "Requires redweft.discover_pages, added after beta.1. On beta.1 trace explicit StaticSite.page calls."
+priv const DISCOVERY: str = "Requires redweft.discover_pages from beta.2 or later. On beta.1 trace explicit StaticSite.page calls."
 
 // Keep IDs in ascending order so filtering preserves the same order for every query.
 priv fn guides() -> Vec<Guide> {
@@ -46,7 +46,7 @@ priv fn guides() -> Vec<Guide> {
             example: "references/export.md#compare-every-file",
             recipe: "references/export.md#capture-before-and-after",
             check: "Compare the full inventories and digests. Confirm the expected public pages and check for drafts independently.",
-            availability: "Use Bash and GNU tools with two local export trees. The print fixture uses page discovery added after beta.1.",
+            availability: "Use Bash and GNU tools with two local export trees. The print fixture needs beta.2 or later for page discovery.",
         },
         Guide {
             id: "pages.find",
