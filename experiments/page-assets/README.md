@@ -34,21 +34,12 @@ The [asset planner](../../redweft/src/page_assets.blood) is a checkout addition.
 
 ## Reproduce the comparison
 
-The recorded run used Redweft `0d30919d0f29cece17ff476e9f8b5fb835f2e433`, Blood 0.0.25, Ubuntu 26.04 x86-64, Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112. Build the native example above. Install the locked comparison tools once.
+The recorded run used the asset planner on [Redweft 0c4941e](https://github.com/danjdewhurst/redweft/tree/0c4941e), Blood 0.0.25, Ubuntu 26.04 x86-64, Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112. Build the native example above. Install the locked comparison tools once.
 
-The [baseline](../astro/baseline/package-lock.json) and [upgrade](../astro/upgrade/package-lock.json) run independently. The Next.js pin comes from [#299](https://github.com/danjdewhurst/redweft/issues/299). An earlier checkout needs the specified Git object to extract its two package files into scratch space.
+The [baseline](../astro/baseline/package-lock.json) and [upgrade](../astro/upgrade/package-lock.json) run independently. The [Next.js lock](../next/package-lock.json) comes from [#299](https://github.com/danjdewhurst/redweft/issues/299). Use an isolated environment without credentials. Disable external access after installing the tools.
 
 ```sh
-if test -f experiments/next/package-lock.json; then
-  export NEXT_REFERENCE="$PWD/experiments/next"
-else
-  reference=$(mktemp -d)
-  git archive 44c413e6df3197ccca5695d53689bc0489f6a5ed \
-    experiments/next/package.json experiments/next/package-lock.json |
-    tar -xf - -C "$reference"
-  export NEXT_REFERENCE="$reference/experiments/next"
-fi
-for pin in experiments/astro/baseline experiments/astro/upgrade "$NEXT_REFERENCE"; do
+for pin in experiments/astro/baseline experiments/astro/upgrade experiments/next; do
   (cd "$pin" && npm ci --ignore-scripts --no-audit --no-fund)
 done
 ```
@@ -74,7 +65,7 @@ The [runner](check.mjs) builds independent templates with the same [input files]
 
 ## Verified results
 
-The [Chrome checks](inspect.mjs) intercept requests to `https://guide.invalid` and serve only the current export under `/atlas/`. Each direct visit gets a new browser context. Counts exclude HTML. They cover the 1024 px guide and 320 px archive with JavaScript enabled. The guide also ran at 320 px without scripts and the archive at 1024 px without scripts. Tab and Enter scrolled to the key and opened the guide from the archive. Neither width had horizontal overflow. All four screenshots matched byte for byte across the four targets in this environment. Fonts and Chrome versions can affect that comparison.
+The [Chrome checks](inspect.mjs) intercept requests to `https://guide.invalid` and serve only the current export under `/atlas/`. Each direct visit gets a new browser context. Counts exclude HTML. They cover the 1024 px guide and 320 px archive with JavaScript enabled. The guide also ran at 320 px without scripts and the archive at 1024 px without scripts. Tab and Enter scrolled to the key and opened the guide from the archive. Neither width had horizontal overflow. All four screenshots matched byte for byte across the four targets in this environment. Fonts and Chrome versions can affect that comparison. See the checked [guide](../../tests/astro/guide.png) and [archive](../../tests/astro/archive.png) at 320 px.
 
 | Production check | Astro 7.3.3 | Astro 7.5.5 | Next.js 16.5.3 | Native Blood |
 | --- | --- | --- | --- | --- |

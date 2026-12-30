@@ -314,6 +314,15 @@ The order in which you added them makes no difference. [Tidemark Press](../examp
 keeps the last successful build when the next one fails. Its local server
 adds a refresh script when sending HTML. The exported files stay unchanged.
 
+## Link a page's styles and modules
+
+Use a shared `redweft.AssetBundle` for explicitly registered source bytes.
+Collect the entry stylesheets, scripts and scoped class names in a fresh
+`redweft.PageAssets` for each document. The [field guide](../experiments/page-assets/README.md)
+shows how to resolve local dependencies, preserve styles in layout order
+and remove unused assets on a fresh build. These helpers are available in
+this checkout. Precompile syntax outside the documented subset.
+
 ## Load a script on one page
 
 [Compare inks in Tidemark Press](../examples/press/README.md#compare-inks) with the beta.3 example.

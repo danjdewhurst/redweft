@@ -9,7 +9,7 @@ const root = import.meta.dirname;
 const pins = {
   baseline: ['astro/baseline', 'astro', '7.3.3'],
   upgrade: ['astro/upgrade', 'astro', '7.5.5'],
-  next: [process.env.NEXT_REFERENCE ?? 'next', 'next', '16.5.3'],
+  next: ['next', 'next', '16.5.3'],
   native: ['astro/baseline', 'redweft'],
 };
 const target = process.argv[2] ?? 'all';
