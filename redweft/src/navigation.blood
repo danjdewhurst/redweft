@@ -25,6 +25,7 @@ pub fn navigation_script() -> str {
   let rendered = page(location);
   let intent;
   let active;
+  let interrupted = false;
   let traversedFrom;
 
   // A traversal changes the URL before the body. Relative links and forms
@@ -51,6 +52,7 @@ pub fn navigation_script() -> str {
   }, true);
 
   function cancelVisit() {
+    if (active?.streaming) interrupted = true;
     active?.controller.abort();
     active = null;
   }
@@ -60,7 +62,7 @@ pub fn navigation_script() -> str {
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
     if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
-    if (!event.destination.sameDocument || event.hashChange) cancelVisit();
+    if (!event.destination.sameDocument || (event.hashChange && !active?.streaming)) cancelVisit();
   });
   // A filter can replace the query without replacing the current body.
   navigation.addEventListener('currententrychange', event => {
@@ -85,6 +87,9 @@ pub fn navigation_script() -> str {
     intent?.controller.abort();
     intent = null;
   });
+  addEventListener('pageshow', event => {
+    if (event.persisted && interrupted && !modal) visit(new URL(location.href), true);
+  });
 
   function eligible(event) {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey ||
@@ -102,24 +107,70 @@ pub fn navigation_script() -> str {
         !url.username && !url.password && page(url) !== page(location)) return url;
   }
 
-  async function load(key, controller, prefetch) {
+  // HTTP reads need not align with JSON lines or even UTF-8 characters.
+  async function* frames(body, signal) {
+    let pending = '';
+    const decoder = new TextDecoderStream('utf-8', { fatal: true });
+    for await (const chunk of body.pipeThrough(decoder, { signal })) {
+      const lines = chunk.split('\n');
+      lines[0] = pending + lines[0];
+      pending = lines.pop();
+      for (const line of lines) yield JSON.parse(line);
+    }
+    if (pending) throw new Error();
+  }
+
+  // Keep the exact nodes from this visit. A later page can reuse every slot
+  // number. Neither the document nor an already completed region is reparsed.
+  async function finishRegions(parts, targets, signal, retryPosition) {
+    try {
+      for await (const { index, html } of parts) {
+        if (signal.aborted) return;
+        if (!Number.isInteger(index) || !targets[index] || typeof html !== 'string') throw new Error();
+        const part = new DOMParser().parseFromString(html, 'text/html');
+        const result = part.body.firstElementChild;
+        if (part.body.childNodes.length !== 1 || !result?.matches('div[data-redweft-ready], div[data-redweft-error]') ||
+            part.querySelector('base, meta[http-equiv], [data-redweft-outlet], redweft-swap')) throw new Error();
+        if (document.contains(targets[index])) {
+          targets[index].replaceWith(result);
+          if (!signal.aborted) retryPosition = retryPosition?.();
+        }
+        targets[index] = null;
+      }
+    } catch { /* A broken connection can leave some regions pending. */ }
+    if (signal.aborted) return;
+    for (const target of targets) {
+      if (!target || !document.contains(target)) continue;
+      target.removeAttribute('data-redweft-slot');
+      target.setAttribute('data-redweft-error', '');
+      target.setAttribute('role', 'alert');
+      target.textContent = 'Content unavailable';
+    }
+  }
+
+  async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
+    const headers = { Accept: 'text/html' };
+    if (!buffered && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
+      headers['Redweft-Stream'] = '1';
+    }
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
-      signal: AbortSignal.any([timeout, controller.signal]),
-      headers: { Accept: 'text/html' }
+      signal: AbortSignal.any([timeout, controller.signal]), headers
     });
-    if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type')) ||
-        response.headers.has('Content-Disposition')) {
+    const type = response.headers.get('Content-Type');
+    const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
+    if (controller.signal.aborted || response.status !== 200 || response.headers.has('Content-Disposition') ||
+        (!streaming && !/^text\/html(?:;|$)/i.test(type))) {
       await response.body?.cancel();
       return null;
     }
     // A click can claim an in-flight response. Never cache a no-store body.
-    if (prefetch && !prefetch.claimed && /no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control'))) {
+    if (prefetch && !prefetch.claimed && (streaming || /no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control')))) {
       await response.body?.cancel();
       return;
     }
-    return response.text();
+    return streaming ? response : response.text();
   }
 
   // Keep only the latest intent. Parse only on activation, never on hover.
@@ -131,15 +182,16 @@ pub fn navigation_script() -> str {
     const key = page(url);
     if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
-    intent = { key, until: performance.now() + 10000, controller: new AbortController() };
-    intent.result = load(key, intent.controller, intent).catch(() => null);
+    const intercept = event.target.closest('a[href]').hasAttribute('data-redweft-intercept');
+    intent = { key, intercept, until: performance.now() + 10000, controller: new AbortController() };
+    intent.result = load(key, intent.controller, intent, intercept).catch(() => null);
   }
   // Replacing a body can fire pointerover under a stationary cursor.
   for (const type of ['pointermove', 'focusin', 'pointerdown']) {
     document.addEventListener(type, prefetch);
   }
 
-  function restore(url, position) {
+  function restore(url, position, streaming = false) {
     let fragment;
     if (url.hash) {
       let id = url.hash.slice(1);
@@ -161,6 +213,16 @@ pub fn navigation_script() -> str {
     }
     if (fragment && !position) fragment.scrollIntoView({ behavior: 'instant' });
     else scrollTo({ left: position?.[0] ?? 0, top: position?.[1] ?? 0, behavior: 'instant' });
+    // A fragment or saved offset can be beyond the loading shell. Retry as
+    // regions arrive, but only while the reader has left focus and scroll alone.
+    if (streaming && ((url.hash && !fragment) || (position && (scrollX !== position[0] || scrollY !== position[1])))) {
+      const focus = document.activeElement, x = scrollX, y = scrollY;
+      return () => {
+        if (url.href === location.href && document.activeElement === focus && scrollX === x && scrollY === y) {
+          return restore(url, position, true);
+        }
+      };
+    }
   }
 
   // Validate the entire set before moving a single node. Nested outlets
@@ -176,7 +238,7 @@ pub fn navigation_script() -> str {
   }
 
   function parsePage(html) {
-    if (!html) throw new Error();
+    if (!html || typeof html !== 'string') throw new Error();
     const next = new DOMParser().parseFromString(html, 'text/html');
     if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
         !next.head.querySelector('title') || next.querySelector('base, meta[http-equiv]') ||
@@ -205,7 +267,7 @@ pub fn navigation_script() -> str {
       if (!fallback?.hasAttribute('data-redweft-default')) return;
       restored.set(name, url);
       if (live && (retained.get(name) ?? previous) === url) return;
-      if (!requests.has(url)) requests.set(url, load(url, controller).then(parsePage));
+      if (!requests.has(url)) requests.set(url, load(url, controller, null, true).then(parsePage));
       const source = (await requests.get(url)).body;
       const outlet = outlets(source)?.get(name);
       if (source.dataset.redweftLayout !== layout || !outlet || outlet.hasAttribute('data-redweft-default')) {
@@ -287,21 +349,29 @@ pub fn navigation_script() -> str {
   async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined, preview) {
     cancelVisit();
     const key = page(url);
-    const pending = intent?.key === key && performance.now() < intent.until ? intent : null;
+    const pending = intent?.key === key && intent.intercept === !!preview &&
+      performance.now() < intent.until ? intent : null;
     if (pending) pending.claimed = true;
     else intent?.controller.abort();
     intent = null;
     const controller = pending?.controller ?? new AbortController();
     active = { key, controller };
     try {
-      let html = pending ? await pending.result : undefined;
+      let result = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
-      if (html === undefined) html = await load(key, controller);
+      if (result === undefined) result = await load(key, controller, null, !!preview);
       if (controller.signal.aborted) return;
-      const next = parsePage(html);
+      const parts = result?.body && frames(result.body, controller.signal);
+      const next = parsePage(parts ? (await parts.next()).value : result);
+      if (controller.signal.aborted) return;
+      const targets = parts && [...next.querySelectorAll('[data-redweft-stream] > [data-redweft-slot]')];
+      if (targets && (!targets.length || targets.some((node, i) => node.dataset.redweftSlot !== String(i)))) {
+        throw new Error();
+      }
       const saved = traversal && slots.get(navigation.currentEntry);
       const background = modal?.preview.background ?? rendered;
       const restored = saved?.size ? await restoreSlots(next.body, saved, controller, background) : null;
+      let retryPosition;
 
       function swap() {
         if (controller.signal.aborted) return;
@@ -342,10 +412,14 @@ pub fn navigation_script() -> str {
         }
         document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
+        const editing = parts && document.activeElement?.closest('input, textarea, select, [contenteditable]');
         swapBody(next.body, restored, background, traversal);
         syncInteraction();
+        if (controller.signal.aborted) return;
+        interrupted = false;
+        if (parts) active.streaming = true;
         document.dispatchEvent(new Event('redweft:after-swap'));
-        restore(url, position);
+        if (!controller.signal.aborted && !editing?.isConnected) retryPosition = restore(url, position, !!parts);
       }
 
       if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -355,8 +429,10 @@ pub fn navigation_script() -> str {
         transition.finished.catch(() => {});
         await transition.updateCallbackDone;
       } else swap();
+      if (parts && !controller.signal.aborted) await finishRegions(parts, targets, controller.signal, retryPosition);
     } catch {
       if (controller.signal.aborted) return;
+      controller.abort();
       if (traversal || location.href === url.href) location.reload();
       else location.assign(url);
     } finally {
@@ -380,7 +456,7 @@ pub fn navigation_script() -> str {
     visit(url, false, undefined, preview);
   });
   addEventListener('popstate', () => {
-    cancelVisit();
+    if (!active?.streaming || page(location) !== rendered) cancelVisit();
     syncInteraction();
     const url = new URL(location.href);
     const entry = navigation.currentEntry;
@@ -391,11 +467,14 @@ pub fn navigation_script() -> str {
       dismiss();
       link.deref()?.focus({ preventScroll: true });
       const position = positions.get(entry);
+      if (interrupted) return visit(url, true, position);
       if (position) scrollTo({ left: position[0], top: position[1], behavior: 'instant' });
       return;
     }
     const saved = slots.get(entry);
-    if (page(url) !== rendered || (modal && previews.get(entry) !== modal.preview) || (saved !== retained && (saved?.size || retained.size) && !modal)) {
+    // Forward can return to a cancelled shell before Back replaced its body.
+    if (page(url) !== rendered || (modal && previews.get(entry) !== modal.preview) ||
+        (!modal && (interrupted || (saved !== retained && (saved?.size || retained.size))))) {
       return visit(url, true, positions.get(entry), previews.get(entry));
     }
     // New same-page anchors retain the browser's native fragment behaviour.
