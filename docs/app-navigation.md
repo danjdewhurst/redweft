@@ -6,6 +6,9 @@ value on the HTML element for pages that share styles and startup scripts.
 Each URL must still render a complete HTML page. Only enable prefetch on
 public pages where a speculative GET is safe.
 
+For a slow region inside an outlet, [stream a soft visit](streaming.md#stream-a-soft-visit).
+The shell swaps once and each result replaces its own loading message.
+
 ## Replace several regions together
 
 Use the same non-empty `data-redweft-layout` on each compatible body.
@@ -59,6 +62,10 @@ selected print and typed notes stay mounted. A direct visit or reload shows
 **Select a print**. Use a normal outlet without the marker to clear a
 selection on every visit. The marker works by presence, so omit it entirely
 when the slot matches.
+
+An outlet with a cancelled loading region cannot finish. A new visit uses
+the incoming default for that outlet. Back fetches the original page again.
+Completed outlets still keep their live inputs.
 
 Back and Forward track which URL supplied each retained outlet. If another
 selection replaced it, the router fetches its source again, once per distinct
