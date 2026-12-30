@@ -215,3 +215,58 @@ test "applications can supply anchors and code wrappers without replacing the pa
     assert wrapped.html.contains("&lt;sample&gt;")
     assert !wrapped.html.contains("<sample>")
 }
+
+test "image callbacks receive decoded data once and can bind a local catalogue" {
+    let names = Map.new<str, str>()
+    names.insert("./plate.png", "plate")
+    let count = 0u64
+    let body = "![*East* &amp; `west` ![bird](nested.png)][one]\n\n[one]: ./plate.png \"A &amp; B\"\n\n![](./plate.png)\n\n`![demo](missing.png)`"
+    let page = render_images(body, false, Options {}) { ref =>
+        count += 1
+        let name = names.get_cloned(ref.src) ?? return .None
+        let caption = ref.title.clone() ?? ""
+        .Some(html"<span title=\"$caption\" class=\"$name\">${ref.alt}</span>")
+    }?
+    assert count == 2
+    assert page.html.contains("<span title=\"A &amp; B\" class=\"plate\">East &amp; west bird</span>")
+    assert page.html.contains("<span title=\"\" class=\"plate\"></span>")
+    assert page.html.contains("![demo](missing.png)")
+}
+
+test "reject missing image bindings and keep URL checks ahead of image callbacks" {
+    let count = 0u64
+    for src in ["missing.png", "javascript:run"] {
+        let result = try render_images("Watch\n\n![x]($src)", false, Options {}) { _ =>
+            count += 1
+            .None
+        }
+        let .Err(error) = result else { assert false; return }
+        assert error.at == 7
+    }
+    assert count == 1
+}
+
+test "a rejected table image stops callbacks in later cells and rows" {
+    let body = "Watch\n\n| Name | View |\n| --- | --- |\n| ![x](unknown.png) | ![y](missing.png) |\n| Next | ![z](other.png) |"
+    let count = 0u64
+    let result = try render_images(body, false, Options {}) { ref =>
+        count += 1
+        if ref.src == "unknown.png" { return .None }
+        .Some(html"<span>unexpected</span>")
+    }
+    let .Err(error) = result else { assert false; return }
+    assert error.at == 7
+    assert count == 1
+}
+
+test "responsive images share the normal headings, table and literal rules" {
+    let body = "## Sky ![day](day.png)\n\n| View |\n| --- |\n| ![dusk](dusk.png) |\n\n```md\n![night](night.png)\n```"
+    let page = render_images(body, false, Options {}) { ref =>
+        .Some(html"<picture><img alt=\"${ref.alt}\" src=\"/ready.png\"></picture>")
+    }?
+    assert page.headings[0].slug == render(body)?.headings[0].slug
+    assert page.html.contains("Sky <picture><img alt=\"day\"")
+    assert page.html.contains("<td><picture><img alt=\"dusk\"")
+    assert !page.html.contains("alt=\"night\"")
+    assert render("![A &amp; B](a.png \"<&>\")")?.html == "<p><img src=\"a.png\" alt=\"A &amp; B\" title=\"&lt;&amp;&gt;\"/></p>"
+}

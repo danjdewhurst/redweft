@@ -14,6 +14,12 @@ For trusted static MDX, pass `true` as the second argument. This enables literal
 
 Pass [Options](src/markdown.blood) as the third argument to add anchor links or replace the default code wrapper. Both callbacks return trusted HTML. The anchor receives the generated slug. The code callback receives the escaped language, the original code body for measurements and highlighted HTML. Keep raw code out of generated markup. See the [callback test](src/markdown_tests.blood).
 
+## Bind local images
+
+Use [`render_images`](src/markdown.blood) with the same first three arguments as `render` and a trailing callback. It receives an `ImageRef` with the decoded `src`, plain `alt` text and optional `title`. Return `.Some(html)` for a known image. Return `.None` to reject the block with `std.Malformed`. Match the source against an explicit catalogue. Never read an arbitrary path or fetch a URL supplied by the article.
+
+The callback handles Markdown image syntax, including reference links. It leaves code examples and literal MDX tags alone. The ordinary renderer and `compose` keep their existing image markup. See the [image callback tests](src/markdown_tests.blood).
+
 ## Compose block components
 
 Use [`compose`](src/components.blood) for a trusted article with application-defined components. Register a function through `Components { render: component }`. It receives the name, a map of decoded string props and the rendered children as `html.Html`. Return `.None` for unsupported names, props or values. Validate URLs separately. Use typed HTML to escape prop values. The [meadow example](../tests/src/astro_mdx.blood) renders this [article](../experiments/astro/mdx/src/article.mdx).

@@ -1,0 +1,146 @@
+namespace redweft.images
+
+priv fn swatches() -> Vec<u8> fails { image.Error } {
+    let master = image.decode("P3\n4 2\n255\n250 0 0 250 0 0 0 0 220 0 0 220\n250 0 0 250 0 0 0 0 220 0 0 220\n", image.Caps.default())?
+    image.png_encode(master)?
+}
+
+test "responsive picture crops before resizing and pairs width descriptors with real files" {
+    let options = ResponsiveOptions {
+        width: 2, widths: [1, 2], crop: .Some(Rect { x: 2, y: 0, w: 2, h: 2 }),
+        format: .Jpeg, preferred: .Some(.Webp), priority: true,
+    }
+    let art = responsive(swatches()?, options) { _ => .None }?
+    let markup = art.render("Blue & \"green\"", .Some("<flight>"))
+    assert markup.as_str().starts_with("<picture><source")
+    assert markup.as_str().contains("type=\"image/webp\"")
+    assert markup.as_str().contains("alt=\"Blue &amp; &quot;green&quot;\"")
+    assert markup.as_str().contains("title=\"&lt;flight&gt;\"")
+    assert markup.as_str().contains("loading=\"eager\"")
+    assert markup.as_str().contains("fetchpriority=\"high\"")
+    assert markup.as_str().contains("width=\"2\" height=\"2\"")
+    assert art.files.len() == 4
+    for file in art.files {
+        assert !file.reused
+        let decoded = image.decode(file.bytes, image.Caps.default())?
+        assert decoded.h == decoded.w && decoded.pixels[0] < 5 && decoded.pixels[2] > 210
+        assert markup.as_str().contains("${file.path} ${decoded.w}w")
+        if decoded.w == 2 && file.path.ends_with(".jpeg") {
+            assert markup.as_str().contains("src=\"${file.path}\"")
+        }
+    }
+}
+
+test "cache reuse is per transform and rejects damaged and swapped records" {
+    let bytes = swatches()?
+    let options = ResponsiveOptions { width: 2, widths: [1, 2], format: .Png }
+    let first = responsive(bytes, options) { _ => .None }?
+    let cache = Map.new<str, Vec<u8>>()
+    for file in first.files { cache.insert(file.path.clone(), file.cache_record()) }
+    options.widths.push(3)
+    options.sizes = "48vw"
+    options.priority = true
+    let warm = responsive(bytes, options) { key => cache.get_cloned(key) }?
+    assert warm.files[0].reused && warm.files[1].reused && !warm.files[2].reused
+    assert warm.files[0].bytes == first.files[0].bytes
+    assert warm.files[1].path == first.files[1].path
+    assert warm.render("New").as_str().contains("sizes=\"48vw\"")
+    let odd = image.decode(warm.files[2].bytes, image.Caps.default())?
+    assert odd.w == 3 && odd.h == 2
+
+    let damaged = first.files[0].cache_record()
+    damaged[32] = 0
+    cache.insert(first.files[0].path.clone(), move damaged)
+    cache.insert(first.files[1].path.clone(), first.files[0].cache_record())
+    let repaired = responsive(bytes, options) { key => cache.get_cloned(key) }?
+    for file in repaired.files { assert !file.reused }
+    assert repaired.files[0].bytes == first.files[0].bytes
+    assert repaired.files[1].bytes == first.files[1].bytes
+}
+
+test "source, crop and format changes invalidate variants independently" {
+    let bytes = swatches()?
+    let options = ResponsiveOptions { width: 2, widths: [2], crop: .Some(Rect { x: 0, y: 0, w: 2, h: 2 }) }
+    let first = responsive(bytes, options) { _ => .None }?
+    let path = first.files[0].path
+    let previous = first.files[0].cache_record()
+    options.crop = .Some(Rect { x: 2, y: 0, w: 2, h: 2 })
+    let right = responsive(bytes, options) { _ => .Some(previous.clone()) }?
+    assert right.files[0].path != path && !right.files[0].reused
+    assert rgba(image.decode(right.files[0].bytes, image.Caps.default())?, 1, 1) == 0x0000dcff
+    options.crop = .Some(Rect { x: 0, y: 0, w: 2, h: 2 })
+    options.format = .Png
+    let lossless = responsive(bytes, options) { _ => .Some(previous.clone()) }?
+    assert lossless.files[0].path != path && !lossless.files[0].reused
+    assert rgba(image.decode(lossless.files[0].bytes, image.Caps.default())?, 1, 1) == 0xfa0000ff
+    options.format = .Webp
+    let edited = image.decode(bytes, image.Caps.default())?
+    edited.pixels[0] = 0
+    let changed = responsive(image.png_encode(edited)?, options) { _ => .Some(previous.clone()) }?
+    assert changed.files[0].path != path && !changed.files[0].reused
+    assert rgba(image.decode(changed.files[0].bytes, image.Caps.default())?, 0, 0) == 0x000000ff
+}
+
+priv fn rejected_image(bytes: [u8], options: ResponsiveOptions) -> str {
+    let attempted = false
+    let result = try responsive(bytes, options) { _ =>
+        attempted = true
+        .None
+    }
+    assert !attempted
+    let .Err(error) = result else { assert false; return "" }
+    assert !error.message.is_empty()
+    error.code
+}
+
+test "reject invalid image geometry and duplicate formats before touching the cache" {
+    let bytes = swatches()?
+    let invalid: Vec<Vec<u32>> = [[], [0, 2], [2, 2], [2, 1], [1, 3], [2, 5]]
+    for widths in invalid {
+        let options = ResponsiveOptions { width: 2, widths: widths.clone() }
+        assert rejected_image(bytes, options) == "image_widths"
+    }
+    let options = ResponsiveOptions { width: 2, widths: [2], preferred: .Some(.Webp) }
+    assert rejected_image(bytes, options) == "image_formats"
+    options.crop = .Some(Rect { x: 4294967295, y: 1, w: 2, h: 1 })
+    assert rejected_image(bytes, options) == "image_crop"
+    options.crop = .Some(Rect { x: 0, y: 0, w: 0, h: 2 })
+    assert rejected_image(bytes, options) == "image_crop"
+}
+
+test "bound input, verify PNG checksums and preserve transparency" {
+    let options = ResponsiveOptions { width: 1, widths: [1] }
+    let invalid = swatches()?
+    invalid[invalid.len() - 1] = 0
+    assert rejected_image(invalid, options) == "image_data"
+    assert rejected_image(invalid[0..40], options) == "image_data"
+    assert rejected_image("not an image", options) == "image_format"
+    let long = std.bytes.Bytes.zeroed(MAX_SOURCE_BYTES+1)
+    assert rejected_image(long, options) == "image_file"
+    let wide = image.Image { w: 4097, h: 1, pixels: Vec.filled<u8>(4097*4, 255) }
+    assert rejected_image(image.png_encode(wide)?, options) == "image_size"
+
+    let clear = image.Image { w: 1, h: 1, pixels: [48, 176, 90, 80] }
+    let bytes = image.png_encode(clear)?
+    options.format = .Jpeg
+    assert rejected_image(bytes, options) == "image_alpha"
+    options.format = .Png
+    options.preferred = .Some(.Webp)
+    let art = responsive(bytes, options) { _ => .None }?
+    for file in art.files { assert rgba(image.decode(file.bytes, image.Caps.default())?, 0, 0) == 0x30b05a50 }
+}
+
+test "a JPEG source can render a single lazy WebP image with empty alt" {
+    let jpg = image.jpeg_encode_420(image.decode(swatches()?, image.Caps.default())?, 90)?
+    let art = responsive(jpg, ResponsiveOptions { width: 4, widths: [2, 4] }) { _ => .None }?
+    let markup = art.render("")
+    assert markup.as_str().starts_with("<img ")
+    assert markup.as_str().contains("alt=\"\"")
+    assert markup.as_str().contains("sizes=\"(min-width: 4px) 4px, 100vw\"")
+    assert markup.as_str().contains("loading=\"lazy\"")
+    assert markup.as_str().contains("decoding=\"async\"")
+    assert !markup.as_str().contains("fetchpriority")
+    assert !markup.as_str().contains("title=")
+    assert art.files.len() == 2
+    for file in art.files { assert image.inspect(file.bytes, image.Caps.default())?.format == .Webp }
+}

@@ -5,8 +5,9 @@ priv struct InlineOutput {
     text: str = ""
     open_quote: bool = true
     images: u64 = 0
+    src: str = ""
     alt: str = ""
-    title: str = ""
+    title: Option<str> = .None
     validation: LiteralCheck = .Valid
     check_literals: bool = false
     base_depth: u64 = 0
@@ -22,7 +23,13 @@ priv fn title_attr(title: Option<[u8]>) -> str {
     ""
 }
 
-priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<str>) {
+priv fn plain_image(ref: ImageRef) -> Option<html.Html> {
+    let title = if ref.title is .Some(value) { " title=\"${attr(value)}\"" } else { "" }
+    .Some(html.Html.raw_trusted("<img src=\"${attr(ref.src)}\" alt=\"${attr(ref.alt)}\"$title/>"))
+}
+
+priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<str>,
+    render_image: ImageRef -> Option<html.Html>) {
     if !(result.validation is .Valid) { return }
     // A paragraph inside a container starts at its own nesting depth.
     if mdx && tags.len() == result.base_depth && !(ev is .Html { .. }) {
@@ -34,8 +41,12 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
             .EndImage => {
                 result.images -= 1
                 if result.images == 0 {
-                    result.html.push(" alt=\"${attr(result.alt)}\"${result.title}/>")
-                    result.alt = ""
+                    let ref = ImageRef {
+                        src: std.mem.take(mut result.src), alt: std.mem.take(mut result.alt),
+                        title: std.mem.take(mut result.title),
+                    }
+                    if render_image(ref) is .Some(markup) { result.html.push(markup.as_str()) }
+                    else { result.validation = .Markup }
                 }
             }
             .Text { text } => {
@@ -95,8 +106,8 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
             let url = decoded(dest)
             if !allowed_url(url) { result.validation = .Markup }
             result.images = 1
-            result.title = title_attr(title)
-            result.html.push("<img src=\"${attr(url)}\"")
+            result.src = move url
+            result.title = if title is .Some(value) { .Some(decoded(value)) } else { .None }
         }
         .EndImage => {}
         .Break { kind } => {
@@ -139,20 +150,21 @@ priv fn check_text(ev: md.Inline, start: bool) -> LiteralCheck {
     .Valid
 }
 
-priv fn inline_content(mut doc: Document, mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> InlineOutput {
+priv fn inline_content(mut doc: Document, mut parser: md.Inlines, render_image: ImageRef -> Option<html.Html>,
+    bytes: [u8], cell: bool, prose: bool = false) -> InlineOutput {
+    // Table cells share a block. A rejected cell must stop later image callbacks.
+    if !(doc.validation is .Valid) { return InlineOutput { validation: doc.validation } }
     // The reference renderer separates paragraphs, but joins adjacent table cells.
     let result = InlineOutput { open_quote: !cell || doc.open_quote, base_depth: doc.tags.len() }
     if cell {
-        parser.parse_cell(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
+        parser.parse_cell(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags, render_image) }
     } else {
-        parser.parse(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
+        parser.parse(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags, render_image) }
     }
-    if doc.validation is .Valid {
-        // Markdown can tokenize a JSX opener as text and its closing tag as
-        // HTML. Report the opener before the resulting unmatched closer.
-        if result.check_literals { doc.validation = rejected_text(mut parser, bytes, cell, prose) }
-        if doc.validation is .Valid { doc.validation = result.validation }
-    }
+    // Markdown can tokenize a JSX opener as text and its closing tag as
+    // HTML. Report the opener before the resulting unmatched closer.
+    if result.check_literals { doc.validation = rejected_text(mut parser, bytes, cell, prose) }
+    if doc.validation is .Valid { doc.validation = result.validation }
     doc.open_quote = result.open_quote
     result
 }

@@ -1,0 +1,195 @@
+namespace redweft.images
+
+/// Apply the same limit before reading a file into memory.
+pub const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024
+priv const SOURCE_PIXELS: u64 = 4 * 1024 * 1024
+
+@derive(Copy, Eq)
+pub enum Format { Webp, Jpeg, Png }
+
+/// The fallback width must occur in widths. A preferred format adds a
+/// <picture> source. Both formats use the same crop and sizes.
+pub struct ResponsiveOptions {
+    pub width: u32
+    pub widths: Vec<u32>
+    pub sizes: str = ""
+    pub crop: Option<Rect> = .None
+    pub format: Format = .Webp
+    pub preferred: Option<Format> = .None
+    pub priority: bool = false
+}
+
+@derive(Show)
+pub struct ImageDiagnostic { pub code: str, pub message: str }
+
+pub struct Variant { pub path: str, pub bytes: Vec<u8>, pub reused: bool }
+
+pub struct ResponsiveImage {
+    pub files: Vec<Variant>
+    priv width: u32, priv height: u32, priv sizes: str, priv priority: bool
+    priv src: str, priv candidates: html.Srcset
+    priv preferred: Option<Format>, priv sources: html.Srcset
+}
+
+priv fn extension(format: Format) -> str {
+    match format { .Webp => "webp", .Jpeg => "jpeg", .Png => "png" }
+}
+
+/// Alt is required. Use an empty string only for decoration.
+pub fn ResponsiveImage.render(art: ResponsiveImage, alt: str, title: Option<str> = .None) -> html.Html {
+    let extras = html.Attrs.new().set_if_some("title", title)
+    if art.priority { extras = extras.set("fetchpriority", "high") }
+    let loading = if art.priority { "eager" } else { "lazy" }
+    let decoding = if art.priority { "sync" } else { "async" }
+    let fallback = html"""
+    <img src="${art.src}" srcset="${art.candidates}" sizes="${art.sizes}"
+         width="${art.width}" height="${art.height}" alt="$alt"
+         loading="$loading" decoding="$decoding" $extras>
+    """
+    if art.preferred is .Some(format) {
+        let mime = "image/${extension(format)}"
+        return html"""
+        <picture><source type="$mime" srcset="${art.sources}" sizes="${art.sizes}">$fallback</picture>
+        """
+    }
+    fallback
+}
+
+// A partial or misplaced record in a private build cache is a miss. Cache
+// records are never written into a public asset directory.
+priv fn checksum(path: str, bytes: [u8]) -> [u8; 32] {
+    let hash = std.crypto.Sha256.new()
+    hash.update(path)
+    hash.update(bytes)
+    hash.finish()
+}
+
+pub fn Variant.cache_record(file: Variant) -> Vec<u8> {
+    let record = std.slice.to_vec(checksum(file.path, file.bytes))
+    record.push_bytes(file.bytes)
+    record
+}
+
+priv fn restore(path: str, record: [u8]) -> Option<Vec<u8>> {
+    if record.len() <= 32 { return .None }
+    let bytes = record[32..record.len()]
+    if !std.bytes.eq(record[0..32], checksum(path, bytes)) { return .None }
+    .Some(std.slice.to_vec(bytes))
+}
+
+// The PNG decoder verifies critical chunks. Check skipped metadata too.
+priv fn check_png(bytes: [u8], caps: image.Caps) fails { image.Error } {
+    let at = 8u64
+    let chunks = 0u64
+    while at < bytes.len() {
+        chunks += 1
+        if chunks > caps.max_chunks { fail .Malformed }
+        let chunk = image.png_chunk(bytes, at)?
+        if bytes[at+4..at+8].eq(b"acTL") { fail .Unsupported }
+        if bytes[at+4] & 0x20 != 0 { chunk.check_crc(bytes)? }
+        at += 12 + std.bytes.load_u32_be(bytes, at).to_u64()
+    }
+}
+
+priv fn master(bytes: [u8], options: ResponsiveOptions) -> image.Image fails { ImageDiagnostic } {
+    if bytes.len() > MAX_SOURCE_BYTES {
+        fail ImageDiagnostic { code: "image_file", message: "Use a source of at most 8 MiB." }
+    }
+    let caps = image.Caps { max_pixels: SOURCE_PIXELS, max_chunks: 256 }
+    let size = ImageDiagnostic { code: "image_size", message: "Use at most 4194304 pixels and at most 4096 on each side." }
+    let invalid = ImageDiagnostic { code: "image_data", message: "Check the image data and the 256 chunk limit." }
+    let unsupported = ImageDiagnostic { code: "image_format", message: "Use a still PNG or JPEG." }
+    let header = match try image.inspect(bytes, caps) {
+        .Ok(value) => value,
+        .Err(.PixelLimit { .. }) => fail size,
+        .Err(.Unsupported) => fail unsupported,
+        .Err(.Malformed) => fail invalid,
+    }
+    if header.w > 4096 || header.h > 4096 { fail size }
+    if header.format == .Png {
+        try { check_png(bytes, caps)? } catch {
+            image.Error.Unsupported => fail unsupported,
+            _ => fail invalid,
+        }
+    } else if header.format != .Jpeg { fail unsupported }
+    if header.has_alpha && (options.format == .Jpeg || options.preferred == .Some(.Jpeg)) {
+        fail ImageDiagnostic { code: "image_alpha", message: "Use PNG or WebP to preserve transparency." }
+    }
+    image.decode(bytes, caps) ?? fail invalid
+}
+
+priv fn scaled_height(crop: Rect, width: u32) -> u32 {
+    std.num.max(1u32, (crop.h * width + crop.w/2) / crop.w)
+}
+
+priv fn validate(options: ResponsiveOptions, crop: Rect) fails { ImageDiagnostic } {
+    let error = ImageDiagnostic {
+        code: "image_widths",
+        message: "List one to eight increasing widths in 1..${crop.w}, including the fallback width.",
+    }
+    if options.widths.len() > 8 || !options.widths.contains(options.width) { fail error }
+    let last = 0u32
+    for width in options.widths {
+        if width <= last || width > crop.w { fail error }
+        last = width
+    }
+    if options.preferred == .Some(options.format) {
+        fail ImageDiagnostic { code: "image_formats", message: "Select distinct preferred and fallback formats." }
+    }
+}
+
+priv fn encode(source: image.Image, format: Format) -> Vec<u8> fails { image.Error } {
+    match format {
+        .Webp => image.webp_encode(source)?,
+        .Jpeg => image.jpeg_encode_420(source, 82)?,
+        .Png => image.png_encode(source)?,
+    }
+}
+
+/// Generate only the requested files. Supply a trusted private cache lookup
+/// keyed by Variant.path, or use { _ => .None } to run without a cache.
+pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option<Vec<u8>>)
+    -> ResponsiveImage fails { ImageDiagnostic } {
+    let source = master(bytes, options)?
+    let crop = options.crop ?? Rect { x: 0, y: 0, w: source.w, h: source.h }
+    if options.crop.is_some() {
+        source = crop_region(source, crop) ?? fail ImageDiagnostic {
+            code: "image_crop", message: "Choose a nonempty crop inside ${source.w} × ${source.h}.",
+        }
+    }
+    validate(options, crop)?
+    let width = options.width
+    let sizes = if options.sizes.is_empty() { "(min-width: ${width}px) ${width}px, 100vw" } else { options.sizes.clone() }
+    let art = ResponsiveImage {
+        files: [], width, height: scaled_height(crop, width), sizes, priority: options.priority,
+        src: "", candidates: html.Srcset.new(), preferred: options.preferred, sources: html.Srcset.new(),
+    }
+    // Bump the recipe version for any change to the resampler or codec settings.
+    let recipe = "v1/${std.enc.hex_str(std.crypto.sha256(bytes))}/${crop.x}/${crop.y}/${crop.w}/${crop.h}"
+    let key = std.enc.hex_str(std.crypto.sha256(recipe))
+    let formats: Vec<Format> = [options.format]
+    if options.preferred is .Some(preferred) { formats.push(preferred) }
+    for w in options.widths {
+        let resized: Option<image.Image> = .None
+        for format in formats {
+            let path = "/images/$key-$w.${extension(format)}"
+            let url = html.Url.parse_local(path) ?? fail ImageDiagnostic { code: "image_path", message: "Check the image URL." }
+            if format == options.format {
+                if w == width { art.src = path.clone() }
+                art.candidates = art.candidates.width(url, w)
+            } else { art.sources = art.sources.width(url, w) }
+            if lookup(path) is .Some(record) && restore(path, record) is .Some(data) {
+                art.files.push(Variant { path, bytes: move data, reused: true })
+                continue
+            }
+            let problem = ImageDiagnostic { code: "image_encode", message: "Could not encode $path. Check the crop and format." }
+            if w != source.w && resized.is_none() {
+                resized = .Some(image.resize_with_cap(source, w, scaled_height(crop, w), SOURCE_PIXELS) ?? fail problem)
+            }
+            let data = if resized is .Some(scaled) { encode(scaled, format) ?? fail problem }
+                else { encode(source, format) ?? fail problem }
+            art.files.push(Variant { path, bytes: move data, reused: false })
+        }
+    }
+    art
+}
