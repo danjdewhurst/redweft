@@ -28,7 +28,7 @@ try {
       await check('Tides 1', 'tides');
       for (const text of ['Bells & buoys', 'Low tide', 'Older notes']) {
         await page.keyboard.press('Tab');
-        assert.equal(await page.locator(':focus').innerText(), text);
+        assert.equal(await page.locator(':focus').textContent(), text);
       }
       assert(await page.evaluate(() => scrollY > 0));
       await page.keyboard.press('Enter');

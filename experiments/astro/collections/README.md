@@ -6,12 +6,14 @@ with a second Blood publication. Both renderers read the same synthetic
 [posts](fixtures/posts), [authors](fixtures/authors.yaml) and
 [gauge readings](fixtures/readings.json). Templates and loaders are independent.
 
-**One material difference** appeared on both Astro pins. After a successful
-build, removing `authors.yaml` logged a file error but exited 0. The new
+**Two differences affect rebuilds.** On both pins, removing `authors.yaml`
+logged a file error but exited 0. The new
 export still showed the cached authors. Harbour exited 1 with
 `collection_input` and created no output. The [comparison](check.py) deletes
-the previous Astro export first and retains its content cache. It requires
-this difference to be reproduced. Recheck it when upgrading.
+the previous Astro export first and retains its content cache. After a
+successful build, adding an identical copy of a post passed on Astro 7.3.3
+and failed on 7.5.5. Redweft identified both sources. The comparison
+requires both differences to be reproduced. Recheck them when upgrading.
 
 ## Run offline
 
@@ -46,7 +48,7 @@ arguments exit 2. Use a new destination for every export.
 
 ### Compare the pinned references
 
-Use Node 26.15.1 and npm 11.21.3. Install the shared journal dependencies
+Use Node 26.15.1, npm 11.21.3 and Chrome with its sandbox enabled. Install the shared journal dependencies
 once with network access. Skip these commands if the two installs exist.
 
 ```sh
@@ -66,8 +68,8 @@ python3 experiments/astro/collections/check.py --upgrade
 
 The reference uses `@astrojs/rss` 4.0.20 and `@astrojs/sitemap` 3.7.8.
 No integration or JavaScript runtime ships with the Blood packages.
-Recorded on Ubuntu 26.04 x86-64 with the native API at Redweft revision
-`d1ea5acf550ae14eb5ad2fd61e92a466368e6ecc`. The corresponding
+Recorded on Ubuntu 26.04 x86-64 against Redweft base `73dc814` with the
+collection API in this checkout. The corresponding
 `git rev-parse HEAD:redweft-content/src` tree is
 `c4571f054ca3b76de718968f8def74ed27c8b540`. Use this checkout for the
 comparison files. The beta.3 release predates the API.
@@ -82,18 +84,19 @@ Both Astro columns ran separately. The Redweft column distinguishes the
 | Workflow | Astro 7.3.3 | Astro 7.5.5 | Redweft result |
 | --- | --- | --- | --- |
 | Nested Markdown and structured authors | `glob` and YAML `file` passed | Passed | Checkout `load` accepts headers and YAML mappings or lists. The [build provider](native/src/main.blood) uses `discover_pages`. |
-| Literal MDX | [Custom loader](reference/src/content.config.ts) passed | Passed | Partial. Both retained the inline span. The pins have no MDX integration. Astro uses `parseFrontmatter` and `renderMarkdown`. Redweft uses its literal MDX renderer. |
+| Literal MDX | [Custom loader](reference/src/content.config.ts) passed | Passed | Partial. Both retained the inline span. This fixture does not enable the MDX integration. Astro uses `parseFrontmatter` and `renderMarkdown`. Redweft uses its literal MDX renderer. |
 | Typed defaults and dates | Zod passed | Passed | Checkout schema closures return typed values. Missing draft and topic default to false and tides. A real leap day passed. An impossible date failed. |
 | IDs and references | Conflict errors enabled and [author lookup](reference/src/posts.js) checked | Passed | Checkout rejects duplicate IDs, including drafts, and unresolved or draft targets. The diagnostic gives the source, field and constraint. |
 | Query, ordering and pagination | Two pages, then one, then an empty result | Passed | Checkout query and page slices. The app sorts by descending date then ascending ID and renders previous and next links. The walks post stays out of the tide listing. |
 | Edit, rename, unpublish and remove | 4 → 4 → 2 posts | Passed | Both exports updated one author's name and changed a post's ID, source, title, date and body. An unpublished post, removed MDX file and obsolete page two disappeared. |
 | Draft exclusion | RSS, sitemap and search fixture passed | Passed | The app uses one public selection for HTML, RSS, sitemap and search. The check compares complete file inventories and parses each output. |
+| Byte-identical copy after a warm build | Accepted, one page | Rejected both sources | Rejected with both paths and the conflicting field. |
 | Missing structured input after a warm build | Reused stale authors | Reused stale authors | Different. The native build refused the missing source and preserved the prior export. |
-| Request-time provider | [Live collection](reference/src/live.config.ts) passed in development | Passed | The [Blood HTTP handler](native/src/live.blood) calls `load` per request. Both returned three fresh readings and five 503 responses, including recovery after an outage. |
+| Request-time provider | [Live collection](reference/src/live.config.ts) passed in development | Passed | The [Blood HTTP handler](native/src/live.blood) calls `load` per request. Both returned four fresh readings and eight 503 responses. A different gauge, draft data, blank levels and outages all failed closed. The last request recovered. |
 
-The nine rejected edits cover a bad date, two missing references including
-one on a draft, three duplicate IDs, a blank author name, a quoted draft
-flag and a blank post title. The [Astro configuration](reference/astro.config.mjs)
+The rejected edits cover invalid URL segments, a bad date, two missing
+references including one on a draft, a draft author, duplicate IDs, a blank
+author name, a quoted draft flag and a blank post title. The [Astro configuration](reference/astro.config.mjs)
 sets `prerenderConflictBehavior` to `error`. The example checks `getEntry`
 explicitly and checks custom MDX IDs before storing them. The native
 [provider](native/src/main.blood) makes no request for live readings during
@@ -101,6 +104,12 @@ export. The [Astro request check](reference/check-live.mjs) adds the
 [development endpoint](reference/live.json.js) only after the static builds.
 The fixture clock reads 100. Timestamps from 90 through 100 are fresh.
 Unavailable, future, stale and malformed data return no previous value.
+
+[Chrome checks](reference/check-pages.mjs) exercised both publications with
+scripts off at 320, 768 and 1440 pixels. They followed the keyboard order,
+scrolled to the older notes, returned to the first page and opened the
+nested MDX post. Set `CAPTURE_DIR` to an absolute private directory to
+save screenshots.
 
 ## Limits
 

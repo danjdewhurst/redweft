@@ -50,6 +50,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 | Capability | Status and boundary | Evidence |
 | --- | --- | --- |
 | Native publication | Verified in this checkout. Discovery, typed HTML and static output exist in beta.3. The Markdown, feed, sitemap and search packages used here are checkout additions. | [Generator and removal test](../../tests/src/journal.blood), [Press export checks](../../tests/src/cli/press.blood) |
+| Typed collections (#267) | Verified nested Markdown, literal MDX, structured authors, pagination and request-scoped loaders in this checkout. On warm builds Astro reused missing authors on both pins and accepted an identical duplicate only on 7.3.3. Redweft rejected both edits. | [Harbour and results](collections/README.md), [publication checks](collections/check.py) |
 | Content selection | Verified for this journal. Each application chooses draft policy, tag filtering, order and URLs. Astro uses a [content collection](https://docs.astro.build/en/guides/content-collections/). | [Schema](journal/src/content.config.js), [published selection](journal/src/posts.js) |
 | Props and slots (#269) | Verified native port on both pins. Nested layouts, forwarding, fallbacks, escaping and invalid props passed. Native discovery skips unchanged `.astro` pages. | [Field cards and required rewrites](components/README.md), [browser and build checks](components/check.mjs) |
 | Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
@@ -60,8 +61,8 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
-- Collections and loaders, MDX, CSS and scripts, responsive images and local updates (#267–#268 and #270–#272).
+- MDX, CSS and scripts, responsive images and local updates (#268 and #270–#272).
 - Client and server islands, renderer integrations, adapters, build hooks and transitions (#273–#278).
 - Middleware, sessions, actions and caching (#300–#303).
 - Endpoints and environment settings (#304–#305), routing and locales (#284–#285), fonts (#289), prefetch (#282), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
-- Pagination, redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
+- Journal redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
