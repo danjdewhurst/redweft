@@ -52,7 +52,7 @@ To request the full component tree directly, read `X-Redweft-Build` on the first
 
 The production App Router run used Linux x86-64, Blood 0.0.25 (`e480e909`, dev tools), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3, Playwright 1.66.1 and headless Chrome 159.0.8154.112. The renderer and client used Next's bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123`. Both builds used the [same source digest](README.md#recorded-run), Node.js runtime, Turbopack, two workers, `cacheComponents: false`, `RAYON_NUM_THREADS=2` and `NEXT_TELEMETRY_DISABLED=1`.
 
-All 22 [Node test entries](flight.test.mjs) passed, including the parent tests. With Node and npm absent from `PATH`, `blood check --frozen`, `blood lint --frozen` and `blood test --frozen` passed with zero lint findings and 678 passing tests.
+All 24 [Node test entries](flight.test.mjs) passed, including the parent tests. With Node and npm absent from `PATH`, `blood check --frozen`, `blood lint --frozen` and `blood test --frozen` passed with zero lint findings and 678 passing tests.
 
 | Check | Observed result |
 | --- | --- |
