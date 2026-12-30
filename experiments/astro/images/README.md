@@ -35,6 +35,8 @@ Append `baseline` for 7.3.3 or `upgrade` for 7.5.5. For a separate isolated runn
 
 ## Observed results
 
+See the new publication at [320 px](../../../tests/astro/watch-320.png) and [1024 px](../../../tests/astro/watch-1024.png).
+
 The [browser checks](visit.mjs) verified each requested URL against its descriptor, decoded the selected resource with Chrome and checked its pixel dimensions and colour. They also checked the rendered box, titles, alternative text, sizes, loading attributes, scrolling, keyboard navigation and horizontal fit. The normal and fallback runs disabled page JavaScript.
 
 | Viewport | DPR | Picture in both builds | Markdown image in both builds |
