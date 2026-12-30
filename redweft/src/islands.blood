@@ -24,11 +24,50 @@ pub fn island<T: std.Json>(name: str, when: IslandWhen, public_props: T, fallbac
 /// Serve as an ES module on pages with islands. Call watchIslands once with
 /// a Map of names to import functions. Each module exports a synchronous
 /// mount(root, props, signal, mode) and can return a cleanup function.
+/// A loader receives its failed attempt count, starting at zero.
 pub fn island_script() -> str {
     r#"export function watchIslands(registry) {
   const instances = new Map();
   const modules = new Map();
   const selector = '[data-redweft-island]';
+
+  const retries = new Map();
+  const events = ['redweft:after-swap', 'redweft:modal-open', 'redweft:modal-close'];
+
+  // A module import cannot be cancelled. Keep its subscribers separate so
+  // leaving the page can release the last reference to a detached widget.
+  function request(load) {
+    const job = { waiting: new Set() };
+    modules.set(load, job);
+    Promise.resolve().then(() => load(retries.get(load) ?? 0)).then(finish, () => {
+      modules.delete(load);
+      retries.set(load, (retries.get(load) ?? 0) + 1);
+      finish();
+    });
+    function finish(entry) {
+      job.entry = entry;
+      for (const receive of job.waiting) receive(entry);
+      job.waiting.clear();
+    }
+    return job;
+  }
+
+  function subscribe(load, signal) {
+    const job = modules.get(load) ?? request(load);
+    if ('entry' in job) return job.entry;
+    return new Promise(resolve => {
+      function receive(entry) {
+        signal.removeEventListener('abort', abort);
+        resolve(entry);
+      }
+      function abort() {
+        job.waiting.delete(receive);
+        resolve();
+      }
+      job.waiting.add(receive);
+      signal.addEventListener('abort', abort, { once: true });
+    });
+  }
 
   function schedule(root) {
     const { redweftIsland: name, when, media, props } = root.dataset;
@@ -49,25 +88,32 @@ pub fn island_script() -> str {
       started = true;
       cancel?.();
       cancel = undefined;
-      let fallback;
+      let fallback, active, focused;
+      function restoreFocus() {
+        if (focused && !active.isConnected && document.activeElement === document.body) {
+          root.querySelector('a[href],button:enabled,input:enabled:not([type=hidden]),select:enabled,textarea:enabled,[tabindex]')?.focus({ preventScroll: true });
+        }
+      }
       try {
         const load = registry.get(name);
         if (!load) throw new Error();
         const data = JSON.parse(props);
-        if (!modules.has(load)) modules.set(load, load());
-        const entry = await modules.get(load);
+        const entry = await subscribe(load, signal);
         if (signal.aborted || !root.isConnected) return;
         fallback = root.cloneNode(true);
-        const active = document.activeElement;
-        const focused = root.contains(active);
+        active = document.activeElement;
+        focused = root.contains(active);
         dispose = entry.mount(root, data, signal, when);
-        if (focused && !active.isConnected && document.activeElement === document.body) {
-          root.querySelector('a[href],button,input,select,textarea,[tabindex]')?.focus({ preventScroll: true });
-        }
+        restoreFocus();
       } catch {
         if (signal.aborted) return;
         controller.abort();
-        if (fallback) root.replaceChildren(...fallback.childNodes);
+        if (fallback) {
+          for (const name of root.getAttributeNames()) root.removeAttribute(name);
+          for (const attr of fallback.attributes) root.setAttribute(attr.name, attr.value);
+          root.replaceChildren(...fallback.childNodes);
+          restoreFocus();
+        }
         report();
       }
     }
@@ -85,7 +131,11 @@ pub fn island_script() -> str {
         if (entries.some(entry => entry.isIntersecting)) start();
       });
       cancel = () => observer.disconnect();
-      observer.observe(root);
+      // A display:contents wrapper has no intersection box of its own.
+      if (getComputedStyle(root).display === 'contents') {
+        for (const child of root.children) observer.observe(child);
+        if (!root.childElementCount) start();
+      } else observer.observe(root);
     } else if (when === 'media') {
       const query = matchMedia(media);
       const check = () => { if (query.matches) start(); };
@@ -114,12 +164,12 @@ pub fn island_script() -> str {
     if (!event.persisted) stop();
   }
   function stop() {
-    document.removeEventListener('redweft:after-swap', scan);
+    for (const event of events) document.removeEventListener(event, scan);
     window.removeEventListener('pagehide', leave);
     for (const cleanup of instances.values()) cleanup();
     instances.clear();
   }
-  document.addEventListener('redweft:after-swap', scan);
+  for (const event of events) document.addEventListener(event, scan);
   window.addEventListener('pagehide', leave);
   scan();
   return stop;
