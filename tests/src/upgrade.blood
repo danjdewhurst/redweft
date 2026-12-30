@@ -23,8 +23,8 @@ priv fn check_install(p: integration.guide.Project, name: str, path: str, url: s
     }
 }
 
-priv fn binaries(p: integration.guide.Project, dir: std.r#test.TempDir, url: str, commit: str, version: str)
-    -> Fixture needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+priv fn tracker_install(p: integration.guide.Project, url: str, commit: str, version: str)
+    -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
     let lock = std.sys.Fs.read_text("${p.path}/package.lock")?
     integration.require(!lock.contains("name: \"redweft.content\"") && !lock.contains("name: \"yaml\""),
@@ -32,6 +32,13 @@ priv fn binaries(p: integration.guide.Project, dir: std.r#test.TempDir, url: str
     for (name, path) in [("redweft", "redweft"), ("redweft.mcp", "redweft-mcp")] {
         check_install(p, name, path, url, commit, version)?
     }
+    lock
+}
+
+priv fn binaries(p: integration.guide.Project, dir: std.r#test.TempDir, url: str, commit: str, version: str)
+    -> Fixture needs { std.sys.Process, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let lock = tracker_install(p, url, commit, version)?
     let _ = p.run(["blood", "test", "--frozen"])?
     p.build("tracker.main")?
     let _ = p.run(["blood", "build", "tracker.local.main", "--dev", "--frozen", "-o", "./server"])?
@@ -61,9 +68,13 @@ priv fn exercise_upgrade(f: Fixture)
     created(f)?
 }
 
-pub fn upgrade(published: bool)
+@derive(Copy, Eq)
+pub enum UpgradeMode { Local, Published, CheckInstall }
+
+pub fn upgrade(mode: UpgradeMode)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
+    let published = mode == .Published
     let dir = std.r#test.TempDir.with_prefix("redweft-upgrade-")?
     defer std.r#test.TempDir.close(move dir)?
     let app = dir.join("app")?
@@ -85,20 +96,24 @@ pub fn upgrade(published: bool)
     let _ = integration.run(app, "tar", ["-xf", tar], 0)?
     std.sys.write_text("$app/package.blood", manifest)?
     std.sys.write_text("$app/package.lock", lock)?
-    let _ = p.run(["blood", "pkg", "fetch"])?
-    integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Initial fetch changed lock")?
-    p.offline = true
-    let old = binaries(p, dir, REPO, BASE_COMMIT, BASE_VERSION)?
-    seed(old)?
-    {
-        let s = serve(old)?
-        defer integration.server.stop(move s)?
-        integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create before upgrade")?
+    let backup = if mode == .CheckInstall { Vec.new<u8>() } else {
+        let _ = p.run(["blood", "pkg", "fetch"])?
+        integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Initial fetch changed lock")?
+        p.offline = true
+        let old = binaries(p, dir, REPO, BASE_COMMIT, BASE_VERSION)?
+        seed(old)?
+        {
+            let s = serve(old)?
+            defer integration.server.stop(move s)?
+            integration.require(post(s, "/issues", 201, draft(), JSON)? == MADE, "Create before upgrade")?
+        }
+        exercise_upgrade(old)?
+        // No live database users. Save the issue and its create receipt together.
+        let backup = std.sys.Fs.read(old.db)?
+        std.sys.Stdio.eprintln("Verified v$BASE_VERSION and saved the database")
+        backup
     }
-    exercise_upgrade(old)?
-    // No live database users. Save the issue and its create receipt together.
-    let backup = std.sys.Fs.read(old.db)?
-    std.sys.Stdio.eprintln("Verified v$BASE_VERSION and saved the database")
+    p.offline = true
 
     // A checkout path may contain spaces that Blood rejects in a file URL.
     // Fetch only the commit under test into a private temporary repository.
@@ -122,6 +137,12 @@ pub fn upgrade(published: bool)
     let _ = p.run(["blood", "pkg", "lock"])?
     p.offline = true
     let _ = p.run(["blood", "pkg", "fetch", "--offline", "--frozen"])?
+    if mode == .CheckInstall {
+        let _ = tracker_install(p, url, head, version)?
+        content_install(dir, url, pin, head, mode)?
+        std.sys.Stdio.eprintln("Verified redweft, redweft.mcp and redweft.content package sources at $head")
+        return
+    }
     let current = binaries(p, dir, url, head, version)?
     exercise_upgrade(current)?
     integration.require(content(session(current, "editor", [(FINISH, ONE)], true)?[0])? == CHANGED, "Close after upgrade")?
@@ -131,12 +152,12 @@ pub fn upgrade(published: bool)
     // Use the original lock and data, without re-resolving any dependencies.
     std.sys.write_text("$app/package.blood", manifest)?
     std.sys.write_text("$app/package.lock", lock)?
-    std.sys.Fs.write(old.db, backup)?
+    std.sys.Fs.write(current.db, backup)?
     p.local_git = false
     let restored = binaries(p, dir, REPO, BASE_COMMIT, BASE_VERSION)?
     exercise_upgrade(restored)?
     std.sys.Stdio.eprintln("Verified offline rollback to v$BASE_VERSION")
 
-    content_install(dir, url, pin, head)?
+    content_install(dir, url, pin, head, mode)?
     std.sys.Stdio.eprintln("Verified redweft.content alone and with redweft")
 }

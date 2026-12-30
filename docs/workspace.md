@@ -197,7 +197,11 @@ For a shorter check, choose the part you changed.
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-GitHub runs the guide, starter and Press recovery on separate runners. The required `Blood / standalone` check waits for all seven [test jobs](../.github/workflows/test.yml) and fails if any job fails or is cancelled. Every new commit runs all suites. When rerunning the same workflow on the same commit, each job checks the previous attempt. Only suites that passed can reuse a result. Enable debug logging on the rerun to force fresh tests.
+GitHub runs eight [test jobs](../.github/workflows/test.yml). The required `Blood / standalone` check waits for all eight. A failed or cancelled suite fails the check.
+
+Each job can reuse a passing result from the previous attempt or a successful run on its direct parent on the same branch. Pull requests also need the same repository and base commit. The [selector](../tests/ci-inputs.sh) compares tracked inputs, the runner image and release tags. For example, a catalogue edit reruns the skill job. A framework or lock change reruns every suite. Missing evidence triggers a full test. Enable debug logging on a rerun to force fresh tests.
+
+Even on a match, each new commit must pass the local selector tests, verify the three package pins against that commit and build a Press archive with its commit ID. A change to the upgrade or recovery inputs runs the complete rehearsal.
 
 [Compare earlier test times](../experiments/test-time/README.md) for a fresh checkout, a warm build and the previous five-job workflow.
 

@@ -24,8 +24,11 @@ jobs:
             target: cli-tracker
             jobs: 2
           - suite: example CLIs
-            target: examples
+            target: ci-examples
             jobs: 2
+          - suite: skill
+            target: cli-skill
+            jobs: 1
           - suite: guide
             target: guide
             jobs: 1
@@ -42,6 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Install Blood 0.0.25
         run: |
           mkdir "$RUNNER_TEMP/blood"
@@ -62,36 +66,42 @@ jobs:
         run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
       - name: Test local result invalidation
         if: matrix.target == 'ci-workspace'
-        run: bash tests/incremental_test.sh
+        run: |
+          bash tests/incremental_test.sh
+          bash tests/ci-inputs_test.sh
       - name: Identify test inputs
         id: inputs
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
         run: |
-          # The same run ID pins the event and workflow. Recheck the runner,
-          # checked-out commit and release tags before reusing a passing job.
-          set -eo pipefail
           key=$({
-            git rev-parse HEAD
+            bash tests/ci-inputs.sh inputs "$TARGET"
             echo "${ImageVersion:?}"
             git ls-remote --tags origin
           } | sha256sum)
           echo "key=${key%% *}" >> "$GITHUB_OUTPUT"
-      - name: Check the previous attempt
-        if: github.run_attempt != '1' && runner.debug != '1'
+      - name: Check for matching results
+        if: runner.debug != '1'
         id: previous
         env:
           GH_TOKEN: ${{ github.token }}
           SUITE: ${{ matrix.suite }}
           KEY: ${{ steps.inputs.outputs.key }}
+        run: bash tests/ci-inputs.sh previous
+      - name: Check packages at the new commit
+        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'upgrade'
         run: |
-          attempt=$((GITHUB_RUN_ATTEMPT - 1))
-          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs"
-          if gh api "$endpoint" | jq -e '
-            any(.jobs[]; .name == ("Blood / " + env.SUITE) and .conclusion == "success"
-              and any(.steps[]; .name == ("Verified " + env.KEY) and .conclusion == "success"))
-          ' >/dev/null; then
-            echo "Reusing $SUITE from successful attempt $attempt" >> "$GITHUB_STEP_SUMMARY"
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-          fi
+          BLOOD_OFFLINE=1 blood build integration.upgrade.main --dev --frozen -o ./build/upgrade-tests
+          ./build/upgrade-tests --check-install
+      - name: Check the new Press archive
+        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'press-recovery'
+        run: |
+          make press-bundle
+          cd build/press-bundle
+          sha256sum -c tidemark-press-linux-x86_64.tar.gz.sha256
+          tar -xOf tidemark-press-linux-x86_64.tar.gz VERSION | cmp VERSION -
+          grep -Fx "Source $GITHUB_SHA" VERSION
       - name: Test ${{ matrix.suite }}
         if: steps.previous.outputs.passed != 'true'
         env:
