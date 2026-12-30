@@ -29,9 +29,9 @@ To try it by hand, [start the local example](flight.md#try-the-example) and open
 
 ## Recorded results
 
-The run used Redweft base `5264e2c`, Blood 0.0.25 (`e480e909`, dev tools), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3, Playwright 1.66.1 and headless Chrome 159.0.8154.112. The production App Router used bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123`. Both builds used the [same source digest](README.md#recorded-run), Node.js runtime, Turbopack, two workers, `cacheComponents: false`, `RAYON_NUM_THREADS=2` and `NEXT_TELEMETRY_DISABLED=1`.
+The repeat run used [the merged Flight adapter](https://github.com/danjdewhurst/redweft/commit/4d9f9fbe946aecde69dae3a3ad24802f2a18766f), Blood 0.0.25 (`e480e909`, dev tools), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3, Playwright 1.66.1 and headless Chrome 159.0.8154.112. The production App Router used bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123`. Both builds used the [same source digest](README.md#recorded-run), Node.js runtime, Turbopack, two workers, `cacheComponents: false`, `RAYON_NUM_THREADS=2` and `NEXT_TELEMETRY_DISABLED=1`.
 
-All 24 browser cases passed. The test ran six scenarios per server at 320 × 320 and 1280 × 800. Node reported 27 passing entries including the parent tests. The narrow view scrolled to the reading and the no-script notice. Neither width overflowed horizontally. The frozen Blood workspace also passed `blood check`, `blood lint` and `blood test` with zero lint findings and 693 passing tests.
+All 24 browser cases passed. The test ran six scenarios per server at 320 × 320 and 1280 × 800. Node reported 27 passing entries including the parent tests. The narrow view scrolled to the reading and the no-script notice. Neither width overflowed horizontally. The frozen Blood workspace also passed `blood check`, `blood lint` and `blood test` with zero lint findings and 710 passing tests.
 
 The browser checks listen for the application's [`station-panel` events](../app-router/app/client.ts) before any client code runs. They compare input node identity, typed values, focus and effect cleanup. They also count document loads and check Flight responses separately from prefetches.
 
@@ -52,7 +52,7 @@ The browser checks listen for the application's [`station-panel` events](../app-
 | 320 px · focus and note after visiting Ridge | [Sibling](../../../tests/next/hydration-before-sibling-320.png) | [Sibling](../../../tests/next/hydration-after-sibling-320.png) |
 | 1280 px · note and editable draft after the chunk recovered | [Recovered editor](../../../tests/next/hydration-before-chunk-recovered-1280.png) | [Recovered editor](../../../tests/next/hydration-after-chunk-recovered-1280.png) |
 
-In the recorded run, 15 of 16 full-page pairs matched byte for byte. The 1280 px sibling views differed on five pixels near the title input border and water reading. Repeat captures of plain Next.js produced both versions. The regression tests check behaviour and layout independently of PNG equality.
+In a repeat run, 13 of 16 full-page pairs matched byte for byte, including all narrow pairs and both examples above. At 1280 px, Back differed on 19 pixels. The no-script view and survey each differed on three pixels. Small differences also occurred between repeat captures of plain Next.js. The regression tests check behaviour and layout independently of PNG equality.
 
 ## Scope
 
