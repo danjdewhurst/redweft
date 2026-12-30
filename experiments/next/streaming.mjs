@@ -188,6 +188,21 @@ async function inspect(browser, origin, name) {
   await missing.body?.cancel();
   assert.equal(missing.status, 404);
   const checks = { missing: missing.status };
+  if (native) {
+    const response = await fetch(origin + '/large/', {
+      headers: { 'Redweft-Stream': '1' }, signal: AbortSignal.timeout(10000),
+    });
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('content-type').startsWith(nativeType));
+    const [opening, result, end] = (await response.text()).split('\n');
+    assert.match(JSON.parse(opening), /Loading proof/);
+    assert.equal(end, '');
+    assert.deepEqual(JSON.parse(result), {
+      index: 0, html: '<div data-redweft-ready><p>' + '\\'.repeat(140000) + '</p></div>',
+    });
+    checks.largeRecordBytes = Buffer.byteLength(result);
+    assert.ok(checks.largeRecordBytes > 262144);
+  }
   for (const width of [320, 1280]) {
     const viewport = { width, height: width === 320 ? 320 : 800 };
     for (const scripted of [false, true]) {

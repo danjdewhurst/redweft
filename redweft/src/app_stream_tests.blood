@@ -60,6 +60,39 @@ test "stream sends loading markup first, waits without repeating it and complete
     }
 }
 
+test "stream preserves oversized shell and final region across bounded pulls" {
+    let large = std.text.repeat("🌊", 36_000)
+    let stream = AppStream.new(html"<header>$large</header>", html"<p>Loading</p>", html"<footer>$large</footer>")
+    let meta = http.RequestMeta {}
+    let out = std.bytes.Bytes.new()
+    provide { StreamFixture(false) } {
+        for index in 0..6 {
+            let previous = out.len()
+            let step = stream.pull(meta, mut out)
+            if index < 5 { assert step is .More } else { assert step is .Done }
+            assert out.len() > previous && out.len() - previous <= STREAM_WRITE_BYTES
+        }
+        assert std.text.from_utf8_slice(out.view_of())? == "<header>$large</header><div data-redweft-loading role=\"status\"><p>Loading</p></div><div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div><footer>$large</footer>"
+    }
+}
+
+test "stream cancellation discards buffered bytes even on the final region" {
+    let large = std.text.repeat("x", 140_000)
+    let stream = AppStream.new(html"<header>Prints</header>", html"<p>Loading</p>", html"<footer>$large</footer>")
+    let meta = http.RequestMeta {}
+    let out = std.bytes.Bytes.new()
+    provide { StreamFixture(false) } {
+        assert stream.pull(meta, mut out) is .More
+        out.clear()
+        assert stream.pull(meta, mut out) is .More
+        assert out.len() == STREAM_WRITE_BYTES
+        out.clear()
+        meta.cancelled = true
+        assert stream.pull(meta, mut out) is .Abort
+        assert out.len() == 0
+    }
+}
+
 test "stream transport preserves status, headers, escaping and late failure" {
     provide { StreamFixture(false), StreamRoutes } {
         let server = http.TestServer.new()?

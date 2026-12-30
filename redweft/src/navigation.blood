@@ -25,6 +25,7 @@ pub fn navigation_script() -> str {
   let rendered = page(location);
   let intent;
   let active;
+  let delivery;
   let interrupted;
   let traversedFrom;
 
@@ -52,9 +53,17 @@ pub fn navigation_script() -> str {
   }, true);
 
   function cancelVisit() {
-    if (active?.streaming?.some(slot => slot?.isConnected)) interrupted = active.streaming;
     active?.controller.abort();
     active = null;
+  }
+
+  // A pending visit can still become a download, a 204 or a dialog. Keep
+  // its background alive until we know the new page replaces it.
+  function stopDelivery() {
+    if (!delivery) return;
+    if (delivery.targets.some(slot => slot?.isConnected)) interrupted = delivery.targets;
+    delivery.controller.abort();
+    delivery = null;
   }
 
   // Leave native scroll restoration enabled for full document loads. Swaps
@@ -62,7 +71,7 @@ pub fn navigation_script() -> str {
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
     if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
-    if (!event.destination.sameDocument || (event.hashChange && !active?.streaming)) cancelVisit();
+    if (!event.destination.sameDocument || event.hashChange) cancelVisit();
   });
   // A filter can replace the query without replacing the current body.
   navigation.addEventListener('currententrychange', event => {
@@ -80,10 +89,14 @@ pub fn navigation_script() -> str {
     rendered = page(location);
     // Filters commonly drop an old fragment. Real anchor navigations
     // have their own navigate and popstate events.
-    if (previous.pathname !== location.pathname) cancelVisit();
+    if (previous.pathname !== location.pathname) {
+      cancelVisit();
+      stopDelivery();
+    }
   });
   addEventListener('pagehide', () => {
     cancelVisit();
+    stopDelivery();
     intent?.controller.abort();
     intent = null;
   });
@@ -123,19 +136,22 @@ pub fn navigation_script() -> str {
   // Keep the exact nodes from this visit. A later page can reuse every slot
   // number. Neither the document nor an already completed region is reparsed.
   async function finishRegions(parts, targets, signal, retryPosition) {
+    let remaining = targets.filter(Boolean).length;
     try {
       for await (const { index, html } of parts) {
         if (signal.aborted) return;
-        if (!Number.isInteger(index) || !targets[index] || typeof html !== 'string') throw new Error();
+        if (!Number.isInteger(index) || targets[index] == null || typeof html !== 'string') throw new Error();
         const part = new DOMParser().parseFromString(html, 'text/html');
         const result = part.body.firstElementChild;
         if (part.body.childNodes.length !== 1 || !result?.matches('div[data-redweft-ready], div[data-redweft-error]') ||
             part.querySelector('base, meta[http-equiv], [data-redweft-outlet], redweft-swap')) throw new Error();
-        if (document.contains(targets[index])) {
+        if (targets[index] && document.contains(targets[index])) {
           targets[index].replaceWith(result);
           if (!signal.aborted) retryPosition = retryPosition?.();
         }
+        if (targets[index]) remaining--;
         targets[index] = null;
+        if (!remaining) return;
       }
     } catch { /* A broken connection can leave some regions pending. */ }
     if (signal.aborted) return;
@@ -255,7 +271,7 @@ pub fn navigation_script() -> str {
 
   // A cancelled region cannot finish in a retained outlet. Use the incoming
   // default on a push, or restore the saved source on a traversal.
-  const incomplete = outlet => interrupted?.some(slot => slot && outlet.contains(slot));
+  const incomplete = outlet => (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
 
   // A traversal can return to a composition whose active slots no longer
   // exist in the live document. Fetch each missing source once per visit.
@@ -372,10 +388,12 @@ pub fn navigation_script() -> str {
       const parts = result?.body && frames(result.body, controller.signal);
       const next = parsePage(parts ? (await parts.next()).value : result);
       if (controller.signal.aborted) return;
-      const targets = parts && [...next.querySelectorAll('[data-redweft-stream] > [data-redweft-slot]')];
-      if (targets && (!targets.length || targets.some((node, i) => node.dataset.redweftSlot !== String(i)))) {
+      const selector = '[data-redweft-stream] > [data-redweft-slot]';
+      const original = parts && [...next.querySelectorAll(selector)];
+      if (original && (!original.length || original.some((node, i) => node.dataset.redweftSlot !== String(i)))) {
         throw new Error();
       }
+      const targets = parts && Array(original.length).fill(false);
       const saved = traversal && slots.get(navigation.currentEntry);
       const background = modal?.preview.background ?? rendered;
       const restored = saved?.size ? await restoreSlots(next.body, saved, controller, background) : null;
@@ -398,6 +416,16 @@ pub fn navigation_script() -> str {
         // Cleanup has run. If it changed the destination, a full load avoids
         // dispatching cleanup twice or showing the previous response.
         if (traversal && url.href !== location.href) return location.reload();
+        if (parts) {
+          // The hook may clone the incoming outlet. A restored outlet can
+          // also remove some of the slots present in the original shell.
+          for (const node of next.body.querySelectorAll(selector)) {
+            const id = node.dataset.redweftSlot;
+            if (targets[id] !== false) throw new Error();
+            targets[id] = node;
+          }
+        }
+        stopDelivery();
         if (!traversal) history.pushState(null, '', url);
         const previous = rendered;
         rendered = key;
@@ -425,9 +453,16 @@ pub fn navigation_script() -> str {
         syncInteraction();
         if (controller.signal.aborted) return;
         interrupted = null;
-        if (parts) active.streaming = targets;
+        if (parts) {
+          active = null;
+          delivery = { controller, targets };
+        }
         document.dispatchEvent(new Event('redweft:after-swap'));
         if (!controller.signal.aborted && !editing?.isConnected) retryPosition = restore(url, position, !!parts);
+        if (parts) {
+          targets.forEach((slot, i) => { if (slot && !document.contains(slot)) targets[i] = false; });
+          if (!targets.some(Boolean)) controller.abort();
+        }
       }
 
       if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -445,6 +480,7 @@ pub fn navigation_script() -> str {
       else location.assign(url);
     } finally {
       if (active?.controller === controller) active = null;
+      if (delivery?.controller === controller) delivery = null;
     }
   }
 
@@ -464,7 +500,7 @@ pub fn navigation_script() -> str {
     visit(url, false, undefined, preview);
   });
   addEventListener('popstate', () => {
-    if (!active?.streaming || page(location) !== rendered) cancelVisit();
+    cancelVisit();
     syncInteraction();
     const url = new URL(location.href);
     const entry = navigation.currentEntry;
@@ -480,6 +516,7 @@ pub fn navigation_script() -> str {
       return;
     }
     const saved = slots.get(entry);
+    if (page(url) !== rendered && !previews.has(entry)) stopDelivery();
     // Forward can return to a cancelled shell before Back replaced its body.
     if (page(url) !== rendered || (modal && previews.get(entry) !== modal.preview) ||
         (!modal && (interrupted || (saved !== retained && (saved?.size || retained.size))))) {

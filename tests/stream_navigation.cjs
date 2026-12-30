@@ -44,6 +44,10 @@ function hold(path, status = 200, contentType = type) {
 const server = createServer((request, reply) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (path === '/navigation.js') return reply.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
+  if (path === '/empty') return reply.writeHead(204).end();
+  if (path === '/download') {
+    return reply.writeHead(200, { 'Content-Disposition': 'attachment; filename="proof.txt"' }).end('Proof');
+  }
   const respond = waiting.get(path);
   if (respond) {
     waiting.delete(path);
@@ -267,24 +271,66 @@ async function exercise(browser, origin) {
   claimed.reply.end(ready(0, 'One request'));
   await page.getByText('One request').waitFor();
 
-  // An intercepted page needs its full template. Back must not strand the
-  // cancelled background with a permanently pending result.
+  // The before-swap hook can edit or replace the incoming outlet.
+  await page.evaluate(() => {
+    document.addEventListener('redweft:before-swap', event => {
+      const main = event.newDocument.querySelector('main');
+      main.replaceWith(main.cloneNode(true));
+    }, { once: true });
+  });
+  const cloned = await open('/clone');
+  cloned.reply.end(shell('Cloned', 1) + ready(0, 'On the clone'));
+  await page.getByText('On the clone').waitFor();
+  const retained = await open('/retained');
+  retained.reply.write(shell('Default', 1).replace('<main ', '<main data-redweft-default '));
+  await page.waitForFunction(() => document.title === 'Default');
+  assert.ok(await page.getByText('On the clone').isVisible());
+  assert.equal(await bounded(retained.closed, 'Unused regions remained open'), false);
+
+  // A native download or 204 leaves the original page on screen.
+  for (const path of ['/empty', '/download']) {
+    const live = await open('/still-here' + path);
+    live.reply.write(shell('Still here', 1));
+    await heading('Still here');
+    const native = path === '/download' ? page.waitForEvent('download') :
+      page.waitForResponse(res => res.request().isNavigationRequest() && res.url() === origin + path);
+    await click(path);
+    await native;
+    live.reply.end(ready(0, 'Still receiving'));
+    await page.getByText('Still receiving').waitFor();
+    assert.equal(page.url(), origin + '/still-here' + path);
+  }
+
+  // The intercepted page needs a full template, but the background is
+  // still live. Escape and Forward must preserve the edited region.
   const gallery = await open('/gallery');
   const launcher = '<a href="/detail" data-redweft-intercept="detail">Preview</a>';
-  gallery.reply.write(shell('Gallery', 1, launcher));
+  gallery.reply.write(shell('Gallery', 2, launcher) + ready(0, '<input aria-label="Title">'));
   await heading('Gallery');
+  const title = page.getByLabel('Title');
+  await title.fill('Local edit');
+  await title.evaluate(el => { window.edited = el; });
   const preview = hold('/detail', 200, 'text/html');
-  await page.getByText('Preview').evaluate(link => link.click());
+  await page.getByText('Preview').evaluate(link => { window.launcher = link; link.click(); });
   const detail = await preview();
   assert.equal(detail.request.headers['redweft-stream'], undefined);
-  detail.reply.end(documentHtml('Detail', '<template data-redweft-modal="detail"><button>Close</button></template>'));
+  const detailHtml = documentHtml('Detail', '<template data-redweft-modal="detail"><button>Close</button></template>');
+  detail.reply.end(detailHtml);
   await page.getByRole('dialog').waitFor();
-  assert.equal(await bounded(gallery.closed, 'Background stream remained open'), false);
-  const resume = hold('/gallery');
-  await page.goBack();
-  const resumed = await resume();
-  resumed.reply.end(shell('Gallery', 1, launcher) + ready(0, 'Restored'));
+  await page.keyboard.press('Escape');
+  await page.waitForURL('**/gallery');
+  await page.waitForFunction(() => document.activeElement === launcher);
+  assert.ok(await title.evaluate(el => el === edited && el.value === 'Local edit'));
+  const reopen = hold('/detail', 200, 'text/html');
+  await page.goForward();
+  (await reopen()).reply.end(detailHtml);
+  await page.getByRole('dialog').waitFor();
+  gallery.reply.end(ready(1, 'Restored'));
   await page.getByText('Restored').waitFor();
+  assert.ok(await page.evaluate(() => !!document.activeElement.closest('dialog')));
+  await page.goBack();
+  await page.waitForFunction(() => document.activeElement === launcher);
+  assert.ok(await title.evaluate(el => el === edited && el.value === 'Local edit'));
   assert.ok(await page.getByRole('dialog').isHidden());
   assert.equal(await notes.inputValue(), 'Still writing');
 

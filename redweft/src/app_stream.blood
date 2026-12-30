@@ -28,6 +28,8 @@ pub struct AppStream {
     priv suffix: html.Html,
     priv stage: StreamStage,
     priv navigation: bool = false,
+    priv remainder: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv offset: u64 = 0,
 }
 
 pub fn AppStream.new(move prefix: html.Html, move loading: html.Html, move suffix: html.Html) -> AppStream {
@@ -45,7 +47,10 @@ pub fn AppStream.add_region(mut stream: AppStream, move loading: html.Html) -> O
 
 /// Stop a pending response without writing another byte.
 pub fn AppStream.cancel(mut stream: AppStream) {
-    if !(stream.stage is .Finished) { stream.stage = .Cancelled }
+    if !(stream.stage is .Finished) || stream.remainder.len() != 0 {
+        stream.remainder = std.bytes.Bytes.new()
+        stream.stage = .Cancelled
+    }
 }
 
 // A navigation needs a complete, parseable shell, including anything after
@@ -75,10 +80,36 @@ priv struct StreamRegion {
     html: str,
 }
 
+// Yield at the Blood HTTP high-water mark. The queue can already contain
+// earlier writes, and even a small HTML region can grow when JSON encoded.
+priv const STREAM_WRITE_BYTES: u64 = 65_536
+
 /// Append body bytes only. Blood handles HTTP framing and backpressure.
 pub fn AppStream.pull(mut stream: AppStream, meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep
     needs { AppBoundary } {
     if meta.cancelled { stream.cancel() }
+    if stream.remainder.len() != 0 {
+        let end = std.num.min<u64>(stream.remainder.len(), stream.offset + STREAM_WRITE_BYTES)
+        out.push_bytes(stream.remainder.view_of()[stream.offset..end])
+        if end < stream.remainder.len() {
+            stream.offset = end
+            return .More
+        }
+        stream.remainder = std.bytes.Bytes.new()
+        stream.offset = 0
+        return if stream.stage is .Finished { .Done } else { .More }
+    }
+    let start = out.len()
+    let step = stream.emit(meta, mut out)
+    if out.len() - start <= STREAM_WRITE_BYTES { return step }
+    let end = start + STREAM_WRITE_BYTES
+    stream.remainder.push_bytes(out.view_of()[end..out.len()])
+    out.truncate(end)
+    .More
+}
+
+priv fn AppStream.emit(mut stream: AppStream, meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep
+    needs { AppBoundary } {
     match stream.stage {
         .Finished => return .Done
         .Cancelled => return .Abort

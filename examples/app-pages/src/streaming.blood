@@ -4,6 +4,12 @@ namespace apppages.streaming
 // Poll without blocking the reactor. No background task survives a disconnect.
 priv layer Prints: redweft.AppBoundary needs { std.sys.Clock } {
     fn render(meta: http.RequestMeta) -> redweft.AppChunk {
+        if meta.route_id == 5 {
+            if std.sys.Clock.now() < meta.start_ns + 100_000_000 { return .Pending }
+            // JSON escaping makes this record larger than the live HTTP queue.
+            let proof = std.text.repeat("\\", 140_000)
+            return .Ready(html"<p>$proof</p>")
+        }
         if std.sys.Clock.now() < meta.start_ns + 1_800_000_000 { return .Pending }
         .Ready(html"<p>Ebb tide · Étude</p>")
     }
@@ -54,6 +60,7 @@ priv layer Catalogue(authority: str): http.Exchange needs { redweft.AppBoundary 
         routes.add(.Get, "/series/", 2)?
         routes.add(.Get, "/navigation.js", 3)?
         routes.add(.Get, "/stream.js", 4)?
+        routes.add(.Get, "/large/", 5)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
@@ -62,6 +69,10 @@ priv layer Catalogue(authority: str): http.Exchange needs { redweft.AppBoundary 
         if meta.route_id == 1 {
             let page = html.Html.raw_trusted("$OPEN<h1>Print catalogue</h1><nav><a href=\"/series/\">Open series</a></nav>$CLOSE")
             return .Reply(http.Response.html(200, move page).with_header("Cache-Control", "no-store"))
+        }
+        if meta.route_id == 5 {
+            let stream = redweft.AppStream.new(html.Html.raw_trusted(OPEN.clone()), html"<p>Loading proof…</p>", html.Html.raw_trusted(CLOSE.clone()))
+            return streams.respond(meta, req, move stream)
         }
         if meta.route_id != 2 {
             let script = if meta.route_id == 3 { redweft.navigation_script() } else { redweft.stream_script() }

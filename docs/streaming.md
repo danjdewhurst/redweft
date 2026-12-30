@@ -112,6 +112,8 @@ For a soft visit, the client sends `Redweft-Stream: 1`. The exchange returns
 is a complete HTML string with the loading slots and the layout suffix.
 Each later line contains an `index` and the region's `html`. HTTP chunk
 boundaries have no meaning to this format. A UTF-8 character can span reads.
+Blood prepares one record at a time and emits at most 65,536 bytes per pull.
+The application must still bound the size of each record in memory.
 
 The [client](../redweft/src/navigation.blood) validates the shell and runs
 the usual swap events once. It adds one history entry on a push. Each result
@@ -123,8 +125,11 @@ Before the shell arrives, a failed request or incompatible page uses a full
 document load. After the swap, a broken connection, invalid record or short
 response turns outstanding placeholders into **Content unavailable** alerts.
 Completed regions stay in place. The existing ten-second fetch timeout also
-applies to streamed visits. A superseding visit aborts the old request.
-Returning to an interrupted shell fetches it again. Use `on_close` to stop
+applies to streamed visits. A new visit cancels an uncommitted fetch. A
+mounted shell keeps receiving results until a replacement page commits,
+a traversal leaves it or the browser hides the document. A download, a
+204 response or a dialog leaves that shell mounted. Returning to an
+interrupted shell after a traversal fetches it again. Use `on_close` to stop
 application work as well.
 
 ## Verify offline
