@@ -1,0 +1,151 @@
+namespace redweft
+
+/// Publish this JavaScript as a deferred script on compatible pages only.
+/// Use the same data-redweft-navigation value on each html element that shares
+/// a shell (styles and persistent scripts). Mark links or subtrees with
+/// data-redweft-reload for native navigation. Listen on document for
+/// redweft:before-swap to dispose page handlers and redweft:after-swap to
+/// initialise the new body. Run initial setup separately on first load.
+pub fn navigation_script() -> str {
+    r#"(() => {
+  const root = document.documentElement;
+  const shell = root.getAttribute('data-redweft-navigation');
+  if (shell === null || !window.navigation?.currentEntry || !window.AbortSignal?.timeout ||
+      document.querySelector('base') || !/^https?:$/.test(location.protocol)) return;
+
+  const page = url => url.origin + url.pathname + url.search;
+  const positions = new WeakMap();
+  let rendered = page(location);
+  let intent;
+  let revision = 0;
+  history.scrollRestoration = 'manual';
+
+  // Entry identity distinguishes repeated visits without modifying app state.
+  navigation.addEventListener('navigate', event => {
+    // Capture even a scroll that has not yet dispatched a scroll event.
+    if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
+    if (!event.destination.sameDocument) revision++;
+  });
+  addEventListener('pagehide', () => {
+    revision++;
+    intent = null;
+  });
+
+  function eligible(event) {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey ||
+        event.altKey || event.button > 0) return;
+    const link = event.target.closest?.('a[href]');
+    if (!(link instanceof HTMLAnchorElement) || link.closest('[data-redweft-reload]') ||
+        link.matches('[target],[download],[ping],[referrerpolicy],[attributionsrc]') ||
+        /\b(external|noreferrer)\b/i.test(link.rel)) return;
+    let url;
+    try { url = new URL(link.href); } catch { return; }
+    if (url.origin === location.origin && url.protocol === location.protocol &&
+        !url.username && !url.password && page(url) !== page(location)) return url;
+  }
+
+  async function load(key) {
+    const response = await fetch(key, {
+      mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { Accept: 'text/html' }
+    });
+    if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type')) ||
+        response.headers.has('Content-Disposition')) return null;
+    const html = await response.text();
+    const reusable = !/no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control'));
+    return { html, reusable };
+  }
+
+  // Keep only the latest intent. Parse only on activation, never on hover.
+  function prefetch(event) {
+    const url = eligible(event);
+    if (!url || navigator.connection?.saveData) return;
+    const key = page(url);
+    if (intent?.key === key && performance.now() < intent.until) return;
+    intent = { key, until: performance.now() + 10000, result: load(key).catch(() => null) };
+  }
+  for (const type of ['pointerover', 'focusin', 'pointerdown']) {
+    document.addEventListener(type, prefetch);
+  }
+
+  function restore(url, position) {
+    let fragment;
+    if (url.hash) {
+      let id = url.hash.slice(1);
+      try { id = decodeURIComponent(id); } catch {}
+      fragment = document.getElementById(id) || document.getElementsByName(id)[0];
+    }
+    const target = fragment || document.querySelector('main') || document.body;
+    if (target instanceof HTMLElement) {
+      const temporary = !target.hasAttribute('tabindex') && target.tabIndex < 0;
+      if (temporary) target.setAttribute('tabindex', '-1');
+      target.focus({ preventScroll: true });
+      if (temporary) target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true });
+    }
+    if (fragment && !position) fragment.scrollIntoView({ behavior: 'instant' });
+    else scrollTo({ left: position?.[0] ?? 0, top: position?.[1] ?? 0, behavior: 'instant' });
+  }
+
+  async function visit(url, traversal) {
+    const ticket = ++revision;
+    const key = page(url);
+    const pending = intent;
+    intent = null;
+    try {
+      const cached = pending?.key === key && performance.now() < pending.until && await pending.result;
+      if (ticket !== revision) return;
+      const result = cached?.reusable ? cached : await load(key);
+      if (ticket !== revision) return;
+      if (!result) throw new Error();
+      const next = new DOMParser().parseFromString(result.html, 'text/html');
+      if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
+          !next.head.querySelector('title') || next.querySelector('base, meta[http-equiv]') ||
+          !(next.body instanceof HTMLBodyElement)) throw new Error();
+
+      function swap() {
+        if (ticket !== revision) return;
+        document.dispatchEvent(new Event('redweft:before-swap'));
+        if (!traversal) history.pushState(null, '', url);
+        rendered = key;
+        for (const name of root.getAttributeNames()) root.removeAttribute(name);
+        for (const attr of next.documentElement.attributes) root.setAttribute(attr.name, attr.value);
+        const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet])';
+        document.head.querySelectorAll(metadata).forEach(node => node.remove());
+        document.head.append(...next.head.querySelectorAll(metadata));
+        // DOMParser scripts stay inert. Never recreate script elements.
+        document.body.replaceWith(next.body);
+        document.dispatchEvent(new Event('redweft:after-swap'));
+        restore(url, positions.get(navigation.currentEntry));
+      }
+
+      if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const transition = document.startViewTransition(swap);
+        // A newer transition may skip the animation while the swap succeeds.
+        transition.ready.catch(() => {});
+        transition.finished.catch(() => {});
+        await transition.updateCallbackDone;
+      } else swap();
+    } catch {
+      if (ticket !== revision) return;
+      if (traversal || location.href === url.href) location.reload();
+      else location.assign(url);
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const url = eligible(event);
+    if (!url || rendered !== page(location)) return;
+    event.preventDefault();
+    visit(url, false);
+  });
+  addEventListener('popstate', () => {
+    revision++;
+    const url = new URL(location.href);
+    if (page(url) !== rendered) return visit(url, true);
+    const entry = navigation.currentEntry;
+    // New same-page anchors retain the browser's native fragment behaviour.
+    if (positions.has(entry)) restore(url, positions.get(entry));
+  });
+})();
+"#
+}
