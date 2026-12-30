@@ -1,0 +1,260 @@
+namespace redweft
+
+test "page assets resolve local imports and CSS URLs before fingerprinting" {
+    let assets = AssetBundle.new("/atlas/assets")?
+    assets.add("note.js", std.bytes.of_str("import { show } from './lib/shared.js';\nshow()"))?
+    assets.add("lib/shared.js", std.bytes.of_str("import '../edition.js';\nexport function show() {}"))?
+    assets.add("edition.js", std.bytes.of_str("export const edition = 1"))?
+    assets.add("base.css", std.bytes.of_str(".guide { background: url(\"./leaf.svg\"); }"))?
+    assets.add("leaf.svg", [0, 255])?
+    let page = PageAssets.new()
+    page.include("base.css")
+    page.include("note.js")
+    page.include("note.js")
+    let head = assets.head(page)?.into_str()
+    let note = assets.url("note.js")?
+    let shared = assets.url("lib/shared.js")?
+    let edition = assets.url("edition.js")?
+    let style = assets.url("base.css")?
+    let leaf = assets.url("leaf.svg")?
+    assert head == "<link rel=\"stylesheet\" href=\"$style\"><script type=\"module\" src=\"$note\"></script>"
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert std.text.from_utf8_slice(site.lookup(note) ?? fail std.Malformed { at: 0 })? ==
+        "import { show } from '$shared';\nshow()"
+    assert std.text.from_utf8_slice(site.lookup(shared) ?? fail std.Malformed { at: 0 })? ==
+        "import '$edition';\nexport function show() {}"
+    assert std.text.from_utf8_slice(site.lookup(style) ?? fail std.Malformed { at: 0 })? ==
+        ".guide { background: url(\"$leaf\"); }"
+    assert (site.lookup(leaf) ?? fail std.Malformed { at: 0 }).eq([0u8, 255u8])
+}
+
+test "page assets preserve first use and keep child classes explicit" {
+    let assets = AssetBundle.new("/assets")?
+    assets.add("base.css", std.bytes.of_str("h2 { color: black }"))?
+    assets.add("override.css", std.bytes.of_str("h2 { color: blue }"))?
+    assets.add("leaf.svg", [42])?
+    assets.add("unused.js", [255])?
+    let page = PageAssets.new()
+    page.include("base.css")
+    page.include("override.css")
+    page.include("base.css")
+    let first = page.scoped_class("note", "title", "color: green;")?
+    let second = page.scoped_class("key", "title", "color: purple;")?
+    let stamp = page.scoped_class("note", "stamp", "background: url('./leaf.svg');")?
+    assert first != second
+    assert first == page.scoped_class("note", "title", "color: green;")?
+    let .Err(conflict) = try page.scoped_class("note", "title", "color: red;") else { assert false; return }
+    assert conflict.code == "style_conflict" && conflict.message.contains("note.title")
+    let head = assets.head(page)?.into_str()
+    assert assets.head(page)?.into_str() == head
+    let base = assets.url("base.css")?
+    let theme = assets.url("override.css")?
+    let leaf = assets.url("leaf.svg")?
+    let css = ".$first { color: green; }\n.$second { color: purple; }\n.$stamp { background: url('$leaf'); }\n"
+    let expected = StaticSite.new()
+    let components = expected.fingerprinted_asset("/assets/components", "css", std.bytes.of_str(css))?
+    assert head == "<link rel=\"stylesheet\" href=\"$base\"><link rel=\"stylesheet\" href=\"$theme\"><link rel=\"stylesheet\" href=\"$components\">"
+    let archive = PageAssets.new()
+    archive.include("base.css")
+    assert assets.head(archive)?.into_str() == "<link rel=\"stylesheet\" href=\"$base\">"
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert site.files.len() == 4
+    assert (site.lookup(components) ?? fail std.Malformed { at: 0 }).eq(std.bytes.of_str(css))
+}
+
+test "page assets update importers transitively and remove unreachable files on a fresh build" {
+    let previous = Vec.new<str>()
+    let baseline = ""
+    for edition in ["spring", "summer", "archive"] {
+        let bundle = AssetBundle.new("/field/assets")?
+        bundle.add("base.css", std.bytes.of_str("html { color: green; }"))?
+        bundle.add("lib/leaf.mjs", std.bytes.of_str("export const edition = '$edition';"))?
+        bundle.add("shared.js", std.bytes.of_str("import { edition } from './lib/leaf.mjs';\nconsole.log(edition)"))?
+        bundle.add("note.js", std.bytes.of_str("import './shared.js';"))?
+        bundle.add("key.js", std.bytes.of_str("import './lib/../shared.js';"))?
+        let page = PageAssets.new()
+        page.include("base.css")
+        if edition != "archive" {
+            page.include("note.js")
+            page.include("key.js")
+        }
+        let head = bundle.head(page)?.into_str()
+        let style = bundle.url("base.css")?
+        if edition == "spring" { baseline = style.clone() }
+        assert style == baseline && head.contains(style)
+        let current = Vec.new<str>()
+        if edition != "archive" {
+            for name in ["note.js", "key.js", "shared.js", "lib/leaf.mjs"] {
+                current.push(bundle.url(name)?)
+            }
+            assert head.contains(current[0]) && head.contains(current[1])
+            assert !head.contains(current[2]) && !head.contains(current[3])
+        }
+        let site = StaticSite.new()
+        site.add_assets(move bundle)?
+        assert site.files.len() == current.len() + 1
+        for old in previous {
+            assert site.lookup(old).is_none()
+            for file in site.files { assert !std.text.from_utf8_slice(file.bytes)?.contains(old) }
+        }
+        for path in current { assert site.lookup(path).is_some() }
+        previous = move current
+    }
+}
+
+test "page assets preserve CSS strings comments suffixes and external URLs" {
+    let assets = AssetBundle.new("/")?
+    let prefix = "/* url(missing.svg) */ p::after { content: 'url(missing.svg)'; }\n"
+    let external = "url(#clip), url(/raw.svg), url(https://example.invalid/x), url('data:image/svg+xml,abc'), my-url(x)"
+    let css = "$prefix.x { background: url( ../a.svg?v=2#icon ), url(\"../a.svg\"), $external; }"
+    assets.add("style/screen.css", std.bytes.of_str(css))?
+    assets.add("a.svg", std.bytes.of_str("<svg/>"))?
+    let style = assets.url("style/screen.css")?
+    let svg = assets.url("a.svg")?
+    assert style.starts_with("/style/screen.") && svg.starts_with("/a.")
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    let linked = std.text.from_utf8_slice(site.lookup(style) ?? fail std.Malformed { at: 0 })?
+    assert linked == "$prefix.x { background: url( $svg?v=2#icon ), url(\"$svg\"), $external; }"
+}
+
+test "page assets preserve strings and comments outside static import specifiers" {
+    let assets = AssetBundle.new("/atlas")?
+    let prefix = "/* import './missing.js'; */\r\n// import './also-missing.js';\r\n"
+    let body = "\r\nconst label = './a.js';\r\nconst example = `\nimport './missing.js';\n`;"
+    assets.add("a.js", std.bytes.of_str("export const a = 'α';"))?
+    assets.add("b.js", std.bytes.of_str("export const b = 'β';"))?
+    assets.add("entry.mjs", std.bytes.of_str("${prefix}import { a } from './a.js'; // './a.js'\r\nimport \"./b.js\"$body"))?
+    let entry = assets.url("entry.mjs")?
+    let a = assets.url("a.js")?
+    let b = assets.url("b.js")?
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    let linked = std.text.from_utf8_slice(site.lookup(entry) ?? fail std.Malformed { at: 0 })?
+    assert linked == "${prefix}import { a } from '$a'; // './a.js'\r\nimport \"$b\"$body"
+}
+
+test "page assets diagnose bad inputs cycles and missing imports without publishing" {
+    for mount in ["", "relative", "//other", "/bad/", "/../escape", "/?value"] {
+        let .Err(problem) = try AssetBundle.new(mount) else { assert false; return }
+        assert problem.code == "asset_mount"
+    }
+    let assets = AssetBundle.new("/assets")?
+    for name in ["", "/root.js", "../outside.js", "a/./b.css", "a//b.png", "a?#.js", "plain", "x.a-b"] {
+        let .Err(problem) = try assets.add(name, []) else { assert false; return }
+        assert problem.code == "asset_name"
+    }
+    assets.add("a.js", std.bytes.of_str("import './sub/b.js'"))?
+    let .Err(missing) = try assets.url("a.js") else { assert false; return }
+    assert missing.code == "asset_missing" && missing.message.contains("a.js") && missing.message.contains("sub/b.js")
+    assets.add("sub/b.js", std.bytes.of_str("import '../a.js'"))?
+    let .Err(cycle) = try assets.url("a.js") else { assert false; return }
+    assert cycle.code == "asset_cycle" && cycle.message.contains("a.js -> sub/b.js")
+    let .Err(duplicate) = try assets.add("a.js", []) else { assert false; return }
+    assert duplicate.code == "asset_duplicate"
+    for (file, text, code) in [
+        ("root.js", "import '../outside.js';", "asset_reference"),
+        ("dep.js", "import { a } from 'package';", "asset_import"),
+        ("invalid.js", "import './missing.js", "asset_import"),
+        ("multiline.js", "import\n  { title } from './title.js'", "asset_import"),
+        ("bad-binding.js", "import { icon } from './icon.svg?url';", "asset_import"),
+        ("bad-default.js", "import 123 from './icon.svg?url';", "asset_import"),
+        ("empty.css", " \t ", "empty_asset"),
+        ("bad.css", "a { background: url('leaf.svg' }", "asset_css"),
+        ("comment.css", "/* a", "asset_css"),
+    ] {
+        assets.add(file, std.bytes.of_str(text))?
+        let .Err(problem) = try assets.url(file) else { assert false; return }
+        assert problem.code == code && problem.message.contains(file)
+    }
+    assets.add("invalid.css", [255])?
+    let .Err(invalid) = try assets.url("invalid.css") else { assert false; return }
+    assert invalid.code == "asset_text" && invalid.message.contains("invalid.css")
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert site.same_files(StaticSite.new())
+}
+
+test "page assets reject ambiguous selectors and non-script or non-style head entries" {
+    let page = PageAssets.new()
+    for key in ["", "a_b", "title footer", "x.y", "x{color:red}"] {
+        let .Err(problem) = try page.scoped_class("note", key, "color: red") else { assert false; return }
+        assert problem.code == "style_name"
+        assert (try page.scoped_class(key, "title", "color: blue")).is_err()
+    }
+    for bad in [" ", "color: red; } body { color: black"] {
+        let .Err(problem) = try page.scoped_class("note", "title", bad) else { assert false; return }
+        assert problem.code == "style_declarations"
+    }
+    let assets = AssetBundle.new("/assets")?
+    assert assets.head(page)?.is_empty()
+    page.include("art.svg")
+    let .Err(problem) = try assets.head(page) else { assert false; return }
+    assert problem.code == "asset_entry" && problem.message.contains("art.svg")
+}
+
+test "page assets preflight the whole transfer before a late output conflict" {
+    let assets = AssetBundle.new("/assets")?
+    assets.add("a.png", [1])?
+    assets.add("nested/b.png", [2])?
+    let a = assets.url("a.png")?
+    let b = assets.url("nested/b.png")?
+    let site = StaticSite.new()
+    site.asset("/assets/nested", [3])?
+    let .Err(problem) = try site.add_assets(move assets) else { assert false; return }
+    assert problem.code == "static_conflict" && problem.message.contains(b)
+    assert site.files.len() == 1 && site.lookup(a).is_none()
+    assert (site.lookup("/assets/nested") ?? fail std.Malformed { at: 0 }).eq([3u8])
+}
+
+test "page assets turn a default URL import into the same fingerprint used by HTML" {
+    let assets = AssetBundle.new("/atlas/assets")?
+    assets.add("leaf.svg", std.bytes.of_str("<svg/>"))?
+    assets.add("scripts/pick.js", std.bytes.of_str("import leafURL from '../leaf.svg?url';\nconsole.log(leafURL)"))?
+    let script = assets.url("scripts/pick.js")?
+    let image = assets.url("leaf.svg")?
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    let code = std.text.from_utf8_slice(site.lookup(script) ?? fail std.Malformed { at: 0 })?
+    assert code == "const leafURL = '$image';\nconsole.log(leafURL)"
+    assert site.files.len() == 2
+}
+
+test "page assets discard failed dependencies and keep earlier successful pages on retry" {
+    let assets = AssetBundle.new("/assets")?
+    assets.add("base.css", std.bytes.of_str("p { color: green; }"))?
+    let base = assets.url("base.css")?
+    assets.add("broken.js", std.bytes.of_str("import './first.js';\nimport './missing.js';"))?
+    assets.add("first.js", std.bytes.of_str("console.log('first')"))?
+    let page = PageAssets.new()
+    page.include("base.css")
+    page.include("broken.js")
+    let .Err(problem) = try assets.head(page) else { assert false; return }
+    assert problem.code == "asset_missing"
+    let site = StaticSite.new()
+    site.add_assets(assets.clone())?
+    assert site.files.len() == 1 && site.lookup(base).is_some()
+    assets.add("missing.js", std.bytes.of_str("console.log('second')"))?
+    let head = assets.head(page)?.into_str()
+    let script = assets.url("broken.js")?
+    assert head.contains(script)
+    let recovered = StaticSite.new()
+    recovered.add_assets(move assets)?
+    assert recovered.files.len() == 4
+}
+
+test "page assets bound recursion without hiding a valid import chain" {
+    let assets = AssetBundle.new("/assets")?
+    for i in 0..64 {
+        assets.add("$i.js", std.bytes.of_str("import './${i + 1}.js'"))?
+    }
+    assets.add("64.js", std.bytes.of_str("export const final = true"))?
+    let .Err(problem) = try assets.url("0.js") else { assert false; return }
+    assert problem.code == "asset_depth" && problem.message.contains("64.js")
+    let last = assets.url("1.js")?
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert site.files.len() == 64 && site.lookup(last).is_some()
+}

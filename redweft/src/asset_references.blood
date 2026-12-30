@@ -1,0 +1,118 @@
+namespace redweft
+
+priv fn module_name(name: str) -> bool {
+    name.ends_with(".js") || name.ends_with(".mjs")
+}
+
+priv struct AssetReference {
+    start: u64,
+    end: u64,
+    path: str,
+    binding: str = "",
+}
+
+priv fn url_binding(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    std.text.find_byte_from(name, 0, { b => b != '_' && b != 36 && !std.text.is_ascii_alnum(b) }).is_none()
+}
+
+// Keep ranges into the original text. Never substitute other occurrences of
+// the same filename in strings, comments or the rest of a module.
+priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic } {
+    let refs = Vec.new<AssetReference>()
+    let at = 0u64
+    let invalid = Diagnostic { code: "asset_import",
+        message: "Start $name with one static, relative .js, .mjs or default ?url import per line." }
+    loop {
+        at = std.text.skip_bytes(text, at, std.text.is_ascii_space)
+        if text.matches_at(at, "/*") {
+            at = (text.find_from("*/", at + 2) ?? fail invalid) + 2
+            continue
+        }
+        let end = text.find_from("\n", at) ?? text.len()
+        if text.matches_at(at, "//") { at = end; continue }
+        if !text.matches_at(at, "import") { break }
+        if at + 6 >= end { fail invalid }
+        let next = text.byte(at + 6)
+        if std.text.is_ascii_alnum(next) || next == '_' || next == 36 || next == '.' || next == '(' { break }
+        let quote = std.text.find_byte_from(text, at + 6, { b => b == '"' || b == 39 || b == 10 }) ?? fail invalid
+        if quote >= end { fail invalid }
+        let prefix = text[at + 6..quote].trim()
+        if !prefix.is_empty() && !prefix.ends_with("from") { fail invalid }
+        let start = quote + 1
+        let close = text.find_from(text[quote..start], start) ?? fail invalid
+        if close >= end { fail invalid }
+        let path = text[start..close]
+        if !path.starts_with("./") && !path.starts_with("../") { fail invalid }
+        let rest = text[close + 1..end].trim()
+        if rest.starts_with(";") { rest = rest[1..rest.len()].trim() }
+        if !rest.is_empty() && !rest.starts_with("//") { fail invalid }
+        if path.ends_with("?url") {
+            if prefix.is_empty() { fail invalid }
+            let binding = prefix[0..prefix.len() - 4].trim()
+            if !url_binding(binding) { fail invalid }
+            // Replace the entire declaration, including its optional semicolon.
+            let finish = if text.matches_at(close + 1, ";") { close + 2 } else { close + 1 }
+            refs.push(AssetReference { start: at, end: finish, path: path[0..path.len() - 4].clone(), binding })
+        } else {
+            if !module_name(path) { fail invalid }
+            refs.push(AssetReference { start, end: close, path: path.clone() })
+        }
+        at = end
+    }
+    refs
+}
+
+priv fn css_quote_end(text: str, quote: u64, invalid: Diagnostic) -> u64 fails { Diagnostic } {
+    let at = quote + 1
+    while at < text.len() {
+        if text.byte(at) == text.byte(quote) { return at }
+        if text.byte(at) == 92 { at += 1 }
+        at += 1
+    }
+    fail invalid.clone()
+}
+
+// Inspect lowercase url(...) tokens in authored CSS, skipping strings and
+// comments. Preserve remote, absolute, data and fragment-only references.
+priv fn css_urls(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic } {
+    let refs = Vec.new<AssetReference>()
+    let invalid = Diagnostic { code: "asset_css", message: "Check comments, strings and url() in $name." }
+    let at = 0u64
+    while at < text.len() {
+        if text.matches_at(at, "/*") {
+            at = (text.find_from("*/", at + 2) ?? fail invalid) + 2
+            continue
+        }
+        if text.byte(at) == '"' || text.byte(at) == 39 {
+            at = css_quote_end(text, at, invalid)? + 1
+            continue
+        }
+        if !text.matches_at(at, "url(") { at += 1; continue }
+        if at > 0 {
+            let prev = text.byte(at - 1)
+            if std.text.is_ascii_alnum(prev) || prev >= 128 || prev == '-' || prev == '_' || prev == 92 {
+                at += 1
+                continue
+            }
+        }
+        let start = std.text.skip_bytes(text, at + 4, std.text.is_ascii_space)
+        if start == text.len() { fail invalid }
+        let end = start
+        if text.byte(start) == '"' || text.byte(start) == 39 {
+            end = css_quote_end(text, start, invalid)?
+            start += 1
+            at = std.text.skip_bytes(text, end + 1, std.text.is_ascii_space)
+        } else {
+            at = text.find_from(")", start) ?? fail invalid
+            end = start + text[start..at].trim_end_view().len()
+        }
+        if !text.matches_at(at, ")") { fail invalid }
+        at += 1
+        let path = text[start..end]
+        let length = std.text.find_byte_from(path, 0, { b => b == '#' || b == '?' }) ?? path.len()
+        if length == 0 || path.starts_with("/") || path[0..length].contains(":") { continue }
+        refs.push(AssetReference { start, end: start + length, path: path[0..length].clone() })
+    }
+    refs
+}
