@@ -275,6 +275,18 @@ parent keeps the unfinished build private. Files use mode `0644` subject
 to your umask. Check that your web server can read the finished tree before
 swapping it into place. After a power loss, rebuild from source.
 
+Keep two complete exports for a rollback. On Linux, point a temporary
+symlink at the checked directory. Rename that link over the active link
+in the same parent directory. To roll back, repeat with the previous
+directory. Each switch replaces one link. A browser loading several
+files across a switch can still see both versions.
+
+The [Press rehearsal](workspace.md#check-a-clean-installation-and-rollback)
+compares filenames and bytes before switching. It checks the restored
+site against the original, including the removal of newer images.
+Keep the [standalone application](../examples/press/README.md#install-a-standalone-copy)
+and all source files outside the public directory.
+
 ## Check a build
 
 - `invalid_static_response` means a page needs an HTTP 200 `text/html`

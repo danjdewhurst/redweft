@@ -53,7 +53,9 @@ The checks include [following **View JSON** from the closed board](cli.md#check-
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both use [beta.2](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2) in this checkout. To [practise upgrading](versions.md#upgrade-a-standalone-application), use the [starter in the beta.2 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/starter). It pins beta.1. For [Tidemark Press](../examples/press/README.md), use the beta.2 workspace.
+To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both use [beta.2](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2) in this checkout. To [practise upgrading](versions.md#upgrade-a-standalone-application), use the [starter in the beta.2 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/starter). It pins beta.1.
+
+Use this checkout to [build a standalone copy of Tidemark Press](../examples/press/README.md#install-a-standalone-copy). The earlier beta.2 example provides the original catalogue for the rollback test.
 
 The starter serves the same greeting as a card, plain text and [JSON](../starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](../starter/inbox.md) and [check a retry in memory](../starter/retry.md). The optional [SQLite exercise](../starter/sqlite.md) repeats the request after a server restart.
 
@@ -195,11 +197,14 @@ For a shorter check, choose the part you changed.
 
 ### Check a clean installation and rollback
 
-The complete run also needs network access, Git history and `tar`. In a shallow clone, fetch the beta.1 tracker first.
+The complete run also needs network access, Git history, GNU tar, gzip and Coreutils. In a shallow clone, fetch the beta.1 tracker and beta.2 print catalogue first.
 
 ```sh
-git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.1
+git fetch --depth=1 --no-tags origin \
+  refs/tags/v0.1.0-beta.1 refs/tags/v0.1.0-beta.2
 ```
+
+With the locked packages and complete source trees for beta.2 and `HEAD` available, `make press-recovery` works offline. Use a regular clone if a partial clone lacks files. The [rehearsal](../tests/src/press_recovery.blood) compares each standalone catalogue with its own project build in a temporary directory. It builds `HEAD` twice and compares the archives. It rejects a damaged transfer before extraction, checks the version, switches to the valid update and tries an invalid print run. It then restores the previous application and [complete static site](static-sites.md#stage-a-rebuild) without rebuilding either.
 
 Run all the checks from the workspace root.
 
