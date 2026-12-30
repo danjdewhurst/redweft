@@ -5,7 +5,8 @@ namespace redweft
 /// a shell (styles and persistent scripts). Mark links or subtrees with
 /// data-redweft-reload for native navigation. Listen on document for
 /// redweft:before-swap to dispose page handlers and redweft:after-swap to
-/// initialise the new body. Run initial setup separately on first load.
+/// initialise the new body. Before the swap, event.newDocument is editable and
+/// event.navigationType is 'push' or 'traverse'. Run initial setup separately on first load.
 pub fn navigation_script() -> str {
     r#"(() => {
   const root = document.documentElement;
@@ -24,7 +25,14 @@ pub fn navigation_script() -> str {
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
     if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
-    if (!event.destination.sameDocument) revision++;
+    if (!event.destination.sameDocument || event.hashChange) revision++;
+  });
+  // A filter can replace the query without replacing the current body.
+  navigation.addEventListener('currententrychange', event => {
+    if (event.navigationType === 'replace' && page(new URL(event.from.url)) === rendered) {
+      rendered = page(location);
+      revision++;
+    }
   });
   addEventListener('pagehide', () => {
     revision++;
@@ -38,22 +46,28 @@ pub fn navigation_script() -> str {
     if (!(link instanceof HTMLAnchorElement) || link.closest('[data-redweft-reload]') ||
         link.matches('[target],[download],[ping],[referrerpolicy],[attributionsrc]') ||
         /\b(external|noreferrer)\b/i.test(link.rel)) return;
+    if (event.type === 'focusin' && !link.matches(':focus-visible')) return;
+    if (link.type && !/^text\/html(?:;|$)/i.test(link.type)) return;
     let url;
     try { url = new URL(link.href); } catch { return; }
+    if (/\.(?:atom|rss|xml|json|pdf|zip|png|jpe?g|gif|svg|webp|avif|ico|mp[34]|webm|css|js)$/i.test(url.pathname)) return;
     if (url.origin === location.origin && url.protocol === location.protocol &&
         !url.username && !url.password && page(url) !== page(location)) return url;
   }
 
-  async function load(key) {
+  async function load(key, prefetch) {
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: { Accept: 'text/html' }
     });
     if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type')) ||
         response.headers.has('Content-Disposition')) return null;
-    const html = await response.text();
-    const reusable = !/no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control'));
-    return { html, reusable };
+    // A click can claim an in-flight response. Never cache a no-store body.
+    if (prefetch && !prefetch.claimed && /no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control'))) {
+      await response.body?.cancel();
+      return;
+    }
+    return response.text();
   }
 
   // Keep only the latest intent. Parse only on activation, never on hover.
@@ -62,7 +76,8 @@ pub fn navigation_script() -> str {
     if (!url || navigator.connection?.saveData) return;
     const key = page(url);
     if (intent?.key === key && performance.now() < intent.until) return;
-    intent = { key, until: performance.now() + 10000, result: load(key).catch(() => null) };
+    intent = { key, until: performance.now() + 10000 };
+    intent.result = load(key, intent).catch(() => null);
   }
   for (const type of ['pointerover', 'focusin', 'pointerdown']) {
     document.addEventListener(type, prefetch);
@@ -92,24 +107,30 @@ pub fn navigation_script() -> str {
     const pending = intent;
     intent = null;
     try {
-      const cached = pending?.key === key && performance.now() < pending.until && await pending.result;
+      let html;
+      if (pending?.key === key && performance.now() < pending.until) {
+        pending.claimed = true;
+        html = await pending.result;
+      }
       if (ticket !== revision) return;
-      const result = cached?.reusable ? cached : await load(key);
+      if (html === undefined) html = await load(key);
       if (ticket !== revision) return;
-      if (!result) throw new Error();
-      const next = new DOMParser().parseFromString(result.html, 'text/html');
+      if (!html) throw new Error();
+      const next = new DOMParser().parseFromString(html, 'text/html');
       if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
           !next.head.querySelector('title') || next.querySelector('base, meta[http-equiv]') ||
           !(next.body instanceof HTMLBodyElement)) throw new Error();
 
       function swap() {
         if (ticket !== revision) return;
-        document.dispatchEvent(new Event('redweft:before-swap'));
+        document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
+          newDocument: next, navigationType: traversal ? 'traverse' : 'push'
+        }));
         if (!traversal) history.pushState(null, '', url);
         rendered = key;
         for (const name of root.getAttributeNames()) root.removeAttribute(name);
         for (const attr of next.documentElement.attributes) root.setAttribute(attr.name, attr.value);
-        const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet])';
+        const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet]), script[type="application/ld+json" i]';
         document.head.querySelectorAll(metadata).forEach(node => node.remove());
         document.head.append(...next.head.querySelectorAll(metadata));
         // DOMParser scripts stay inert. Never recreate script elements.

@@ -8,10 +8,13 @@ const script = fs.readFileSync(__dirname + '/../redweft/src/navigation.blood', '
 const origin = 'https://test.invalid';
 
 function fixture(path) {
-  const marker = path === '/plain' ? '' : 'data-redweft-navigation';
+  const marker = path === '/plain' ? '' : path === '/other'
+    ? 'data-redweft-navigation="other"' : 'data-redweft-navigation';
   return `<!doctype html><html ${marker} lang="${path === '/b' ? 'fr' : 'en'}">
     <head><title>${path}</title><meta name="description" content="${path}">
     <link rel="canonical" href="${path}">
+    <script type="application/ld+json">{"path":"${path}"}</script>
+    <script>window.initial = "${path}"</script>
     <style>nav{position:fixed;top:0}main{padding:1000px 0 1200px}</style>
     <script defer src="/router.js"></script></head>
     <body data-page="${path}"><nav>
@@ -21,10 +24,17 @@ function fixture(path) {
       <a href="/plain">Plain</a>
       <a href="/error">Error</a>
       <a href="/slow">Slow</a>
+      <a href="/other">Other</a>
+      <a href="/fresh">Fresh</a>
     </nav><main><h1 id="two words">${path}</h1></main>
     <script>
       window.boots = (window.boots || 0) + 1;
       window.events = [];
+      window.shared = document.querySelector('style');
+      document.addEventListener('redweft:before-swap', event => {
+        event.newDocument.documentElement.dataset.theme = 'night';
+        event.newDocument.body.dataset.navigation = event.navigationType;
+      });
       for (const type of ['before', 'after']) {
         document.addEventListener('redweft:' + type + '-swap', () => {
           events.push(type + document.body.dataset.page);
@@ -43,8 +53,20 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   const errors = [];
   tab.on('pageerror', error => errors.push(String(error)));
   tab.setDefaultTimeout(5000);
-  let release;
-  const slow = new Promise(resolve => { release = resolve; });
+  let blocked, slow;
+  function delay(path) {
+    blocked = path;
+    let release;
+    slow = new Promise(resolve => { release = resolve; });
+    const response = tab.waitForResponse(res => new URL(res.url()).pathname === path);
+    return async () => {
+      blocked = null;
+      release();
+      await (await response).finished();
+      await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    };
+  }
+  let freshRequests = 0;
   await tab.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -55,7 +77,11 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     const path = url.pathname;
     if (path === '/router.js') return route.fulfill({ contentType: 'text/javascript', body: script });
     requests.push([request.resourceType(), path + url.search]);
-    if (path === '/slow') await slow;
+    if (path === blocked) await slow;
+    if (path === '/fresh') return route.fulfill({
+      contentType: 'text/html', headers: { 'Cache-Control': 'no-store' },
+      body: fixture('/fresh' + ++freshRequests)
+    });
     if (path === '/error' && !request.isNavigationRequest()) return route.abort();
     await route.fulfill({ contentType: 'text/html', body: fixture(path) });
   });
@@ -70,9 +96,10 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   }
   assert.deepEqual(requests, [['document', '/a']]);
   assert.equal(await tab.evaluate(() => {
-    history.replaceState({ preserved: true }, '');
+    history.replaceState({ preserved: true }, '', '?filter=open');
     const cases = [
       ['download'], ['target="_self"'], ['rel="external"'], ['data-redweft-reload'],
+      ['type="application/rss+xml"'], ['', {}, '/feed.xml'], ['', {}, '/photo.JPG?size=2'],
       ['', { ctrlKey: true }], ['', { shiftKey: true }], ['', { button: 1 }],
       ['', {}, 'https://other.invalid/'], ['', {}, 'mailto:user@test.invalid'], ['', {}, '#local']
     ];
@@ -108,18 +135,41 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     boots, events, transitions
   ]), ['/b', 'fr', '/b', origin + '/b', 'two words', 0, 1,
     ['before/a', 'after/b'], reducedMotion === 'reduce' ? 0 : 1]);
+  assert.deepEqual(await tab.evaluate(() => [
+    document.documentElement.dataset.theme, document.body.dataset.navigation,
+    shared === document.querySelector('style'), window.initial,
+    ...Array.from(document.head.querySelectorAll('script[type="application/ld+json"]'),
+      node => JSON.parse(node.textContent).path)
+  ]), ['night', 'push', true, '/a', '/b']);
   await tab.evaluate(() => scrollTo(0, 620));
   await tab.goBack();
   await rendered('/a');
+  assert.equal(tab.url(), origin + '/a?filter=open');
+  assert.equal(await tab.evaluate(() => document.body.dataset.navigation), 'traverse');
+  assert.deepEqual(requests.at(-1), ['fetch', '/a?filter=open']);
   assert.deepEqual(await tab.evaluate(() => [scrollY, history.state]), [340, { preserved: true }]);
   await tab.goForward();
   await rendered('/b');
+  assert.equal(await tab.evaluate(() => scrollY), 620);
+  // Start a traversal, then return before its response arrives.
+  const finishBack = delay('/a');
+  const started = tab.waitForRequest(origin + '/a?filter=open');
+  await tab.goBack();
+  await started;
+  await tab.goForward();
+  await finishBack();
+  assert.equal(await tab.title(), '/b');
   assert.equal(await tab.evaluate(() => scrollY), 620);
   await link('Last').click();
   await rendered('/c');
   assert.equal(tab.url(), origin + '/c?x=1');
   assert.deepEqual(await tab.evaluate(() => [scrollY, document.activeElement.tagName]), [0, 'MAIN']);
+  const finishFragment = delay('/slow');
+  await link('Slow').click();
   await link('Here').click();
+  await finishFragment();
+  assert.equal(tab.url(), origin + '/c?x=1#two%20words');
+  assert.equal(await tab.title(), '/c');
   await tab.waitForFunction(() => scrollY > 900);
   await tab.goBack();
   await tab.waitForFunction(() => scrollY === 0);
@@ -128,14 +178,27 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   const hover = tab.waitForResponse(origin + '/b');
   await link('Next').hover();
   await hover;
+  const finishClick = delay('/slow');
   await link('Slow').click();
   await link('Next').click();
   await rendered('/b');
-  release();
-  await tab.waitForLoadState('networkidle');
+  await finishClick();
   assert.equal(await tab.title(), '/b');
   assert.equal(await tab.evaluate(() => events.length), 10);
-  for (const name of ['Plain', 'Error']) {
+  const fresh = tab.waitForResponse(origin + '/fresh');
+  await link('Fresh').hover();
+  await fresh;
+  await link('Fresh').click();
+  await rendered('/fresh2');
+  assert.equal(freshRequests, 2);
+  await link('Last').click();
+  await rendered('/c');
+  const finishFresh = delay('/fresh');
+  await link('Fresh').click();
+  await finishFresh();
+  await rendered('/fresh3');
+  assert.equal(freshRequests, 3);
+  for (const name of ['Plain', 'Other', 'Error']) {
     await tab.goto(origin + '/a');
     await link(name).click();
     await rendered('/' + name.toLowerCase());
