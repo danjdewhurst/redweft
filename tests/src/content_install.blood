@@ -55,8 +55,8 @@ priv fn content_install(dir: std.r#test.TempDir, url: str, pin: str, commit: str
             check_install(p, name, path, url, commit, version)?
         }
         let result = std.json.Value.parse(p.run(["blood", "test", "--frozen", "--json"])?)?
-        // The draft test alone can pass even when page discovery never ran.
-        let expected = if with_core { 2u64 } else { 1u64 }
+        // The draft test alone can pass without exercising the core package.
+        let expected = if with_core { 3u64 } else { 1u64 }
         integration.require(result.get("picked")?.as_u64() == .Some(expected)
             && result.get("passed")?.as_u64() == .Some(expected), "Expected $expected passing reader tests")?
         integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Reader tests changed lock")?

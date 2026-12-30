@@ -1,7 +1,7 @@
 namespace integration.tracker
 
-priv const BASE_COMMIT: str = "2e0ee93b9892b2484d0a23c3c70a101f7f06ca90"
-priv const BASE_VERSION: str = "0.1.0-beta.1"
+priv const BASE_COMMIT: str = "c908bb8cd2b57b677887d38c69c94fb0b3b6af03"
+priv const BASE_VERSION: str = "0.1.0-beta.2"
 priv const REPO: str = "https://github.com/danjdewhurst/redweft.git"
 
 priv fn check_install(p: integration.guide.Project, name: str, path: str, url: str, commit: str, version: str)

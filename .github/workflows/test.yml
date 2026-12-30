@@ -50,9 +50,9 @@ jobs:
           blood pkg fetch
           git diff --exit-code -- package.lock
           BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
-      - name: Fetch the beta.1 tracker and beta.2 print catalogue
+      - name: Fetch the beta.2 tracker and print catalogue
         if: matrix.target == 'upgrade'
-        run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.1 refs/tags/v0.1.0-beta.2
+        run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
       - name: Rehearse the offline CLI update and static site rollback
         if: matrix.target == 'upgrade'
         env:

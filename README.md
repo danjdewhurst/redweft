@@ -90,7 +90,8 @@ In the [issue tracker](docs/tracker.md#use-the-board), choose **Closed** and fol
 
 - [Build a greeting service](docs/start.md) or [start with HTML and JSON](starter/README.md).
 - [Install the Redweft skill](docs/workspace.md#install-the-redweft-skill) to trace routes and check page moves in your own app.
-- [Preview a print in Tidemark Press](examples/press/README.md#preview-an-edition) and [export a static site](docs/static-sites.md) without shipping JavaScript.
+- [Edit a print in Tidemark Press](examples/press/README.md#refresh-while-editing). Watch the browser refresh, then [export a static site](docs/static-sites.md) without JavaScript.
+- [Install the catalogue without Blood](examples/press/README.md#install-a-standalone-copy) and roll back an update.
 - [Expose selected operations](docs/actions.md) through OpenAPI and the Model Context Protocol (MCP).
 - [Explore the examples and tests](docs/workspace.md) or check the [roadmap](ROADMAP.md).
 

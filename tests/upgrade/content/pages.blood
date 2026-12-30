@@ -11,3 +11,17 @@ test "read the page discovered by core" {
         assert published_title(source, std.sys.Fs.read_text(dir.join(source)?)?)? == .Some("Low tide")
     }
 }
+
+test "look up and compare pages in the installed package before writing files" {
+    let original = redweft.StaticSite.new()
+    original.asset("/ebb/index.html", std.bytes.of_str("Low tide"))?
+    let page = original.lookup("/ebb/") ?? { assert false; return }
+    assert page.eq(b"Low tide")
+    assert original.lookup("/flood/") is .None
+
+    for title in ["Low tide", "New tide"] {
+        let next = redweft.StaticSite.new()
+        next.asset("/ebb/index.html", std.bytes.of_str(title))?
+        assert original.same_files(next) == (title == "Low tide")
+    }
+}

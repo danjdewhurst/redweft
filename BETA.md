@@ -2,6 +2,16 @@
 
 **Use Redweft for local development with Blood 0.0.25 on Linux x86-64.** Keep HTTP on loopback and use disposable data. Check the [published releases](https://github.com/danjdewhurst/redweft/releases) before choosing a tag. The [compatibility policy](docs/versions.md#beta-compatibility) covers the packages and the CLI.
 
+## Beta.3 from source
+
+[Tidemark Press](examples/press/README.md) now builds a catalogue from an ordered list of Markdown files. [Change a print](examples/press/README.md#refresh-while-editing) and watch the browser refresh. If you enter an invalid print run, the last good page stays visible. Fix the number and the browser shows the new page.
+
+- **Building an app?** [Inspect a static build in memory](docs/static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files`. The starter and greeting guides in this source snapshot still use beta.2.
+- **Bringing a beta.2 catalogue?** [Move each print’s details into its Markdown header](examples/press/README.md#move-a-beta2-catalogue). This change affects the example’s publication list. Applications using the three Redweft packages keep their existing grants.
+- **Testing a handoff?** [Build and install a standalone copy](examples/press/README.md#install-a-standalone-copy) on a compatible Linux system. Keep the source and drafts private. Only the exported `prints/` directory belongs on a static host.
+
+The [upgrade and recovery checks](docs/workspace.md#check-a-clean-installation-and-rollback) start with the beta.2 tracker and print catalogue. They use a Git checkout. For published downloads, check the [release list](https://github.com/danjdewhurst/redweft/releases).
+
 ## Beta.2 release checks
 
 [Beta.2 is available on GitHub](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.2). Try [Tidemark Press at the release tag](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.2/examples/press/README.md) to preview an edition and keep a draft out of the export. The [static site guide](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.2/docs/static-sites.md) covers page discovery, typed YAML frontmatter and optional browser navigation.

@@ -46,7 +46,7 @@ The contract covers public types, public fields, enum cases, functions, methods,
 | Serve locally or export files | [`serve_local`](cli.md#serve-the-same-routes-locally), [`StaticSite`](static-sites.md) |
 | Find pages and read their metadata | [`discover_pages`](static-sites.md#find-pages-by-filename), [`redweft.content.frontmatter`](static-sites.md#check-page-metadata) |
 
-For the full list in a beta.2 checkout, run `blood map redweft/src redweft-mcp/src redweft-content/src --sig --all --frozen`. Omit `redweft-content/src` on beta.1. Use `blood show redweft.Api` to read the fields. The `derive_*` functions and `child_binding` support generated code. Calling those helpers directly is experimental. Use the corresponding derives in application code. Private declarations, generated implementation details, binary layout, example application APIs and development experiments have no compatibility guarantee.
+For the full list in beta.2 and later, run `blood map redweft/src redweft-mcp/src redweft-content/src --sig --all --frozen`. Omit `redweft-content/src` on beta.1. Use `blood show redweft.Api` to read the fields. The `derive_*` functions and `child_binding` support generated code. Calling those helpers directly is experimental. Use the corresponding derives in application code. Private declarations, generated implementation details, binary layout, example application APIs and development experiments have no compatibility guarantee.
 
 ### Limits that affect callers
 
@@ -124,8 +124,11 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 | [Map Markdown and MDX filenames to URLs](static-sites.md#find-pages-by-filename) with `discover_pages` | beta.2 |
 | [Check typed YAML fields](static-sites.md#check-page-metadata) with `redweft.content` | beta.2 |
 | [Enable browser navigation](static-sites.md#enable-client-side-navigation) with `navigation_script` | beta.2 |
+| [Read and compare planned files](static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files` | beta.3 |
 
 ## Upgrade a standalone application
+
+**From beta.2 to beta.3.** Keep your routes, package grants and tracker database. Use the [upgrade test](workspace.md#check-a-clean-installation-and-rollback) to check a saved request and roll back. If you copied the Press example, [convert the publication list](../examples/press/README.md#move-a-beta2-catalogue) before building the new catalogue. The format belongs to that example.
 
 **From beta.1 to beta.2.** Use [`v0.1.0-beta.2`](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.2) for each Redweft package you use. Keep your existing routes, grants and tracker database. [Replay the upgrade and offline rollback](../BETA.md#replay-the-beta2-upgrade) with the unchanged beta.1 tracker. Add the [content reader](static-sites.md#check-page-metadata) only if you need YAML. Browser navigation requires a separate [opt-in](static-sites.md#enable-client-side-navigation).
 
@@ -248,4 +251,6 @@ The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrad
 
 The **beta.2 source tree** keeps the starter and greeting guides on beta.1 for upgrade practice. The [starter attached to beta.2](../BETA.md#beta2-release-checks) pins beta.2. Use the workspace to run the [print catalogue](../examples/press/README.md). Upgrade a standalone project to beta.2 or later before using page discovery.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.2 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The **beta.3 source tree** keeps the starter and greeting guides on beta.2. Use the beta.3 workspace to [build a standalone print catalogue](../examples/press/README.md#install-a-standalone-copy). Check the full source commit in `VERSION` before switching builds.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.3 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
