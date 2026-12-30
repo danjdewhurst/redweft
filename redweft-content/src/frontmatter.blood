@@ -81,7 +81,7 @@ pub fn frontmatter(source: str, text: str) -> Document fails { Diagnostic } {
     let (start, end, body) = split_header(source, text)?
     let options = yaml.Options {
         allow_duplicate_keys: false, max_alias_expansions: 0,
-        max_depth: 32, max_nodes: 8192, max_input_bytes: HEADER_LIMIT,
+        max_depth: 32, max_nodes: 8192, max_input_bytes: HEADER_LIMIT, max_decoded_bytes: HEADER_LIMIT,
     }
     let doc = try { yaml.parse_with(text[start..end], options)? } catch {
         yaml.Error { line, col, kind, .. } => {

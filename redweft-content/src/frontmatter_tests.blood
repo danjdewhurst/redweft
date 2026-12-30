@@ -31,6 +31,19 @@ test "the header byte limit excludes delimiter lines and the body" {
     }
 }
 
+test "decoded text fits the same budget and large or deep collections stop early" {
+    let encoded = std.text.repeat("a", 262120)
+    let page = frontmatter("large.md", "---\ntitle: \"$encoded\\n\"\n---\n")?
+    assert page.text("title")? == "$encoded\n"
+    let many = std.text.repeat("x, ", 8200)
+    let deep = std.text.repeat("[", 34)
+    let close = std.text.repeat("]", 34)
+    for input in ["[$many]", "${deep}x$close"] {
+        let .Err(e) = try frontmatter("many.md", "---\ntags: $input\n---") else { assert false; return }
+        assert e.code == "frontmatter_yaml"
+    }
+}
+
 test "the reader preserves the Markdown body and returns decoded YAML values" {
     let body = "\r\n# Still here\r\n\r\n---\r\nEnd"
     let input = "\u{feff}---\r\ntitle: 'Café: today'\r\ndraft: false\r\ntags: [one, '2']\r\norder: -3\r\ndate: 2026-01-09\r\n--- \t\r\n$body"
