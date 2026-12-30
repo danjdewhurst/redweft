@@ -1,0 +1,31 @@
+---
+import Studio from '../Studio.astro';
+import Prints from '../Prints.jsx';
+import Seat from '../Seat.vue';
+import Label from '../Label.svelte';
+import { cards } from '../workshops.mjs';
+const [a, b, c, d, e, f] = cards;
+---
+<Studio title="Print workshop">
+  <h1>Print workshop</h1>
+  <p>Plan a print run, save a seat and write your label.</p>
+  <h2>Morning</h2>
+  <section aria-label="Morning">
+    <Prints client:load code={a.code} title={a.title}><strong>{a.detail}</strong></Prints>
+    <Seat client:load code={b.code} title={b.title}><strong>{b.detail}</strong></Seat>
+    <Label client:load code={c.code} title={c.title}><strong>{c.detail}</strong></Label>
+  </section>
+  <h2>Afternoon</h2>
+  <section aria-label="Afternoon">
+    <Prints client:only="react" code={d.code} title={d.title}>
+      <strong>{d.detail}</strong><a slot="fallback" href="/paper/">{d.title}</a>
+    </Prints>
+    <Seat client:only="vue" code={e.code} title={e.title}>
+      <strong>{e.detail}</strong><a slot="fallback" href="/paper/">{e.title}</a>
+    </Seat>
+    <Label client:only="svelte" code={f.code} title={f.title}>
+      <strong>{f.detail}</strong><a slot="fallback" href="/paper/">{f.title}</a>
+    </Label>
+  </section>
+  <footer><a href="/hours/">Workshop hours</a></footer>
+</Studio>

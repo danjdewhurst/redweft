@@ -69,6 +69,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 | Unchanged Astro source (#310) | Verified optional static build on both pins. Astro executes trusted imports. Blood selects the compiled pages and CSS. Native discovery remains unchanged. | [Boundaries and diagnostics](static/README.md), [move and deletion checks](static/check.mjs) |
 | Scoped styles and modules (#270) | Verified native classes, child styling, ordered layout styles and dependency edits under a base path. Each reachable ES module stays separate. | [Guide, requests and limits](../page-assets/README.md), [browser checks](../page-assets/inspect.mjs) |
 | Client islands (#273) | Verified on both pins. Six instances, all five triggers, a script-free page, keyboard fallback and soft navigation. The Blood port uses JavaScript modules. | [Ink room and limits](islands/README.md), [browser checks](islands/check.mjs) |
+| React, Vue and Svelte (#274) | Verified unchanged component files with two builds. Three controls hydrate and three render on the client. The static guide receives no JavaScript. These are optional adapters for a static site. | [Workshop, sizes and limits](renderers/README.md), [failure and lifecycle checks](renderers/check.mjs) |
 | Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
 | Search visibility | Verified for body keywords and published paths. The Astro endpoint exports Markdown. Redweft indexes rendered articles. Ranking, stemming and the browser search interface are untested. | [Astro application code](journal/src/pages/search.json.js), [index checks](inspect.mjs) |
 | Development and source | Offline builds verified. Each renderer has its own templates. Editor diagnostics and live refresh are untested here. | [Build and edits](compare.mjs), [source compatibility](https://github.com/danjdewhurst/redweft/issues/310) |
@@ -78,7 +79,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
 - Responsive images and local updates (#271–#272).
-- Renderer integrations, server islands, adapters, build hooks and transitions (#274–#278).
+- Server islands, deployment adapters, build hooks and transitions (#275–#278).
 - Middleware, sessions, actions and caching (#300–#303).
 - Endpoints and environment settings (#304–#305), routing and locales (#284–#285), fonts (#289), prefetch (#282), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
 - Journal redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.

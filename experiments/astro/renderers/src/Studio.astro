@@ -1,0 +1,17 @@
+---
+import { ClientRouter } from 'astro:transitions';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{Astro.props.title} · Sunday club</title>
+  <link rel="stylesheet" href="/studio.css" />
+  <ClientRouter />
+</head>
+<body><main>
+  <header><span>SUNDAY CLUB</span><a href="/paper/" data-astro-reload>Paper guide</a></header>
+  <slot />
+</main></body>
+</html>
