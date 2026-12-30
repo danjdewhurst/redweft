@@ -390,6 +390,17 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await tab.goBack();
   await news;
   await clickLink();
+  // An outgoing page can also finish opening a dialog after Back starts.
+  const late = await tab.evaluate(() => {
+    const dialog = document.createElement('dialog');
+    document.body.append(dialog);
+    const link = document.querySelector('a[href="install/"]');
+    dialog.append(link);
+    dialog.showModal();
+    const { x, y, width, height } = link.getBoundingClientRect();
+    return dialog.open ? [x + width / 2, y + height / 2] : null;
+  });
+  if (late) await tab.mouse.click(...late);
   await finishNews();
   await rendered('/news/');
   assert.deepEqual(staleClicks, []);

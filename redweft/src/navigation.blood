@@ -37,6 +37,12 @@ pub fn navigation_script() -> str {
     }
   }
 
+  // The outgoing page can also open a modal while a traversal is pending.
+  document.addEventListener('beforetoggle', event => {
+    if (event.newState === 'open' && event.target instanceof HTMLDialogElement &&
+        rendered !== page(location)) event.preventDefault();
+  }, true);
+
   function cancelVisit() {
     active?.controller.abort();
     active = null;
