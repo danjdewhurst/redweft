@@ -258,3 +258,22 @@ test "page assets bound recursion without hiding a valid import chain" {
     site.add_assets(move assets)?
     assert site.files.len() == 64 && site.lookup(last).is_some()
 }
+
+test "page assets resolve imports after JavaScript whitespace and line terminators" {
+    for prefix in ["\u{feff}", "// title\r", "// title\u{2028}", "// title\u{2029}", "\u{a0}\u{2002}"] {
+        let assets = AssetBundle.new("/demo")?
+        let source = "${prefix}import './dep.js';\rimport\u{a0}'./second.js';\u{2002}"
+        assets.add("app.mjs", std.bytes.of_str(source))?
+        let .Err(err) = try assets.url("app.mjs") else { assert false; return }
+        assert err.code == "asset_missing" && err.message.contains("dep.js")
+        assets.add("dep.js", std.bytes.of_str("export const value = 1"))?
+        assets.add("second.js", std.bytes.of_str("export const value = 2"))?
+        let target = assets.url("app.mjs")?
+        let a = assets.url("dep.js")?
+        let b = assets.url("second.js")?
+        let site = StaticSite.new()
+        site.add_assets(move assets)?
+        let result = std.text.from_utf8_slice(site.lookup(target) ?? fail std.Malformed { at: 0 })?
+        assert result == "${prefix}import '$a';\rimport\u{a0}'$b';\u{2002}"
+    }
+}

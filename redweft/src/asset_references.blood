@@ -16,6 +16,37 @@ priv fn url_binding(name: str) -> bool {
     std.text.find_byte_from(name, 0, { b => b != '_' && b != 36 && !std.text.is_ascii_alnum(b) }).is_none()
 }
 
+// ECMAScript treats the byte order mark as whitespace and excludes NEL.
+// Line comments end at CR, LF and both Unicode line separators.
+priv fn module_space(c: std.text.Char) -> bool {
+    c == 0xfeff || (c != 0x85 && std.text.is_whitespace(c))
+}
+
+priv fn module_start(text: str) -> u64 {
+    for (offset, c) in text.char_indices() {
+        if !module_space(c) { return offset }
+    }
+    text.len()
+}
+
+priv fn module_trim(text: str) -> str {
+    let from = module_start(text)
+    let end = text.len()
+    while end > from {
+        let start = text.char_start_before(end)
+        if !module_space(text.decode_char(start).c) { break }
+        end = start
+    }
+    text[from..end].clone()
+}
+
+priv fn module_line_end(text: str) -> u64 {
+    for (offset, c) in text.char_indices() {
+        if c == 10 || c == 13 || c == 0x2028 || c == 0x2029 { return offset }
+    }
+    text.len()
+}
+
 // Keep ranges into the original text. Never substitute other occurrences of
 // the same filename in strings, comments or the rest of a module.
 priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic } {
@@ -24,12 +55,12 @@ priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diag
     let invalid = Diagnostic { code: "asset_import",
         message: "Start $name with one static, relative .js, .mjs or default ?url import per line." }
     loop {
-        at = std.text.skip_bytes(text, at, std.text.is_ascii_space)
+        at += module_start(text[at..text.len()])
         if text.matches_at(at, "/*") {
             at = (text.find_from("*/", at + 2) ?? fail invalid) + 2
             continue
         }
-        let end = text.find_from("\n", at) ?? text.len()
+        let end = at + module_line_end(text[at..text.len()])
         if text.matches_at(at, "//") { at = end; continue }
         if !text.matches_at(at, "import") { break }
         if at + 6 >= end { fail invalid }
@@ -37,19 +68,19 @@ priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diag
         if std.text.is_ascii_alnum(next) || next == '_' || next == 36 || next == '.' || next == '(' { break }
         let quote = std.text.find_byte_from(text, at + 6, { b => b == '"' || b == 39 || b == 10 }) ?? fail invalid
         if quote >= end { fail invalid }
-        let prefix = text[at + 6..quote].trim()
+        let prefix = module_trim(text[at + 6..quote])
         if !prefix.is_empty() && !prefix.ends_with("from") { fail invalid }
         let start = quote + 1
         let close = text.find_from(text[quote..start], start) ?? fail invalid
         if close >= end { fail invalid }
         let path = text[start..close]
         if !path.starts_with("./") && !path.starts_with("../") { fail invalid }
-        let rest = text[close + 1..end].trim()
-        if rest.starts_with(";") { rest = rest[1..rest.len()].trim() }
+        let rest = module_trim(text[close + 1..end])
+        if rest.starts_with(";") { rest = module_trim(rest[1..rest.len()]) }
         if !rest.is_empty() && !rest.starts_with("//") { fail invalid }
         if path.ends_with("?url") {
             if prefix.is_empty() { fail invalid }
-            let binding = prefix[0..prefix.len() - 4].trim()
+            let binding = module_trim(prefix[0..prefix.len() - 4])
             if !url_binding(binding) { fail invalid }
             // Replace the entire declaration, including its optional semicolon.
             let finish = if text.matches_at(close + 1, ";") { close + 2 } else { close + 1 }
