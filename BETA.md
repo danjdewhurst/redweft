@@ -6,7 +6,7 @@
 
 [Tidemark Press](examples/press/README.md) now builds a catalogue from an ordered list of Markdown files. [Change a print](examples/press/README.md#refresh-while-editing) and watch the browser refresh. If you enter an invalid print run, the last good page stays visible. Fix the number and the browser shows the new page.
 
-- **Building an app?** [Inspect a static build in memory](docs/static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files`. The starter and greeting guides in this source snapshot still use beta.2.
+- **Building an app?** [Inspect a static build in memory](docs/static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files`. The [starter](starter/README.md) and [greeting guide](docs/start.md) in this checkout pin beta.3. The [starter in the beta.3 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3/starter) pins beta.2 for upgrade practice.
 - **Bringing a beta.2 catalogue?** [Move each print’s details into its Markdown header](examples/press/README.md#move-a-beta2-catalogue). This change affects the example’s publication list. Applications using the three Redweft packages keep their existing grants.
 - **Testing a handoff?** [Build and install a standalone copy](examples/press/README.md#install-a-standalone-copy) on a compatible Linux system. Keep the source and drafts private. Only the exported `prints/` directory belongs on a static host.
 

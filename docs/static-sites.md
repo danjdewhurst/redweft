@@ -71,7 +71,7 @@ Use the [same tag](versions.md#supported-source) for any other Redweft packages.
 ```blood
 Dep {
     name: "redweft.content"
-    source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-beta.2", path: "redweft-content" }
+    source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-beta.3", path: "redweft-content" }
     caps: []
 }
 ```
