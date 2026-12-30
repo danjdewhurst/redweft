@@ -25,7 +25,7 @@ The [driver](streaming.mjs) writes one version 1 JSON report per successful comm
 
 ## Recorded environment
 
-The runs used Redweft `79da370` with the example and driver in this change. The host ran Linux x86-64, Blood 0.0.25 (store vintage `e480e909`), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112. The server, hydrated React client and React DOM each reported `19.3.0-canary-89d7b2b4-20261123`.
+The runs used the streaming client, example and driver in this change. The host ran Linux x86-64, Blood 0.0.25 (store vintage `e480e909`), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112. The server, hydrated React client and React DOM each reported `19.3.0-canary-89d7b2b4-20261123`.
 
 Both reference runs used the App Router, the Node.js runtime and Turbopack. The default run set `cacheComponents: false`. The second set `cacheComponents: true` and `partialPrefetching: true`. Both set `trailingSlash` and `skipTrailingSlashRedirect` to true, `devIndicators` to false, `experimental.cpus` to 2, `RAYON_NUM_THREADS=2` and `NEXT_TELEMETRY_DISABLED=1`. The [opening link](streaming/page.tsx) disabled Next.js prefetch. Redweft kept its normal intent prefetch and discarded unclaimed no-store responses.
 
@@ -50,7 +50,9 @@ Both implementations scheduled the three results at 600, 1,200 and 1,800 ms. A R
 | Production | Next.js default | 1280 | 21 | 621 | 1221 | 1821 |
 | Production | Next.js Cache Components | 1280 | 32 | 616 | 1216 | 1816 |
 
-A separate baseline used the same example and delays with the earlier `AppStreams.start` and navigation client from `62ad43d`. At 320 × 600 with reduced motion, the catalogue stayed on screen until all results appeared at 1,801 ms. With `AppStreams.respond` the shell appeared at 28 ms, followed by the three results at 612, 1,212 and 1,812 ms. Both runs used Blood development builds on the same machine. The final screenshots matched byte for byte in this run.
+A separate baseline used the same example and delays with the earlier `AppStreams.start` and navigation client from [the previous implementation](https://github.com/danjdewhurst/redweft/tree/0c4941efc66c3995b0dc67bd3c3774243e5401d8). At 320 × 600 with reduced motion, the catalogue stayed on screen until all results appeared at 1,801 ms. With `AppStreams.respond` the shell appeared at 28 ms, followed by the three results at 612, 1,212 and 1,812 ms. Both runs used Blood development builds on the same machine. The final screenshots matched byte for byte in this run.
+
+The pending views were captured about 320 ms after activation. Compare [320 px before](../../tests/next/stream-Before-320.png) and [after](../../tests/next/stream-After-320.png), then [1280 px before](../../tests/next/stream-Before-1280.png) and [after](../../tests/next/stream-After-1280.png).
 
 The shared navigation script grew from 18,073 to 22,907 bytes. Applying Node's `zlib.gzipSync` with its default options to the two script bodies gave 5,599 and 7,018 bytes. The example serves the script uncompressed.
 
@@ -71,4 +73,4 @@ The [native browser regression test](../../tests/stream_navigation.cjs) also cov
 
 The application supplies the shell, providers and public stock message. The test covers three Suspense boundaries. None of the eight Next.js visits sampled the [outer loading fallback](streaming/series/loading.tsx) on a frame. A null `openingMs` cannot rule out an appearance between samples. Recovery from uncaught component exceptions remains untested.
 
-The native implementation uses [Redweft navigation and HTTP callbacks](../../docs/streaming.md#stream-a-soft-visit). The development checks cover local builds and startup. Edit-loop and deployment behaviour remain untested here. Unchanged App Router source and Pages Router source were both untested in Redweft.
+The native implementation uses [Redweft navigation and HTTP callbacks](../../docs/streaming.md#stream-a-soft-visit). The development checks cover local builds and startup. Edit-loop and deployment behaviour remain untested here. The [source compatibility matrix](README.md#source-compatibility) tracks unchanged App Router and Pages Router projects separately.
