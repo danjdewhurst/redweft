@@ -7,7 +7,7 @@
 Use the [locked journal setup](../README.md#reproduce-the-journal) and a disposable workspace without credentials. Disconnect external networking. From the repository root run
 
 ```sh
-BLOOD_OFFLINE=1 blood test --frozen redweft -k "import only"
+BLOOD_OFFLINE=1 blood test --frozen redweft
 node experiments/astro/static/check.mjs
 ```
 
@@ -23,7 +23,7 @@ Append `baseline` or `upgrade` to select one pin. To separate the build from bro
 
 - Astro 7.3.3 and 7.5.5 compiled the same field cards, Markdown frontmatter, local component imports, named slots, fallback content and forwarded attributes. The MDX fixture additionally used `@astrojs/mdx` 8.1.6 and 8.2.1 respectively. Neither path adds a build tool to ordinary Blood discovery or the static host.
 - The [browser checks](../components/visit.mjs) passed with scripts disabled at 320 and 1024 px. Renaming the page to `cards.astro` moved it to `/cards/`. The stylesheet and keyboard link to `#second` still worked. Deleting the source removed both page URLs. A stale selection named `/cards/index.html`.
-- A missing import identified `index.astro` and `Lost.astro`. Invalid props triggered the component's own boolean check. Invalid frontmatter syntax reported `index.astro:5:6`. None produced a native export. Restoring the source reproduced the first HTML bytes.
+- A missing import identified `index.astro` and `Lost.astro`. Invalid props triggered the component's own boolean check. Using `server:defer` without an adapter failed with `NoAdapterInstalledServerIslands`. Invalid frontmatter syntax reported `index.astro:5:6`. None produced a native export. Restoring the source reproduced the first HTML bytes.
 - Duplicate destinations, aliases, symlinks and files blocking native destinations fail [before writing](../../../redweft/src/static_import_tests.blood). The example accepts directory pages and CSS only. A server entry point was refused. The runner also left unselected CSS and executable MDX examples out of the final publication.
 
 No server rendering, on-demand routes, automatic asset selection, hydration, TypeScript type checking or arbitrary plugin compatibility is claimed. Use the [Blood port](../components/README.md) to remove the Astro build step.

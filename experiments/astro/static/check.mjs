@@ -62,6 +62,7 @@ await compare({ ...options, source: 'components' }, async app => {
 
   for (const [invalid, expected] of [
     [original.replace('../Note.astro', '../Lost.astro'), ['index.astro', 'Lost.astro']],
+    [original.replace('<Note id=', '<Note server:defer id='), ['NoAdapterInstalledServerIslands']],
     [original.replace('featured={note.featured}', 'featured={1}'), ['Note.astro featured must be a boolean']],
     [original.replace('const wetland =', 'const ='), ['index.astro:5:6', 'Unexpected token']],
   ]) {
@@ -69,7 +70,7 @@ await compare({ ...options, source: 'components' }, async app => {
     assert.throws(() => publish(app, ['/']), e => e.status === 1 && expected.every(part => e.stderr.includes(part)));
     assert(!existsSync(first));
   }
-  // Restore the original source after all three compiler failures.
+  // Restore the original source after all four compiler failures.
   writeFileSync(source, original);
   const recovered = publish(app, ['/', '/journal.css']);
   assert.deepEqual(readFileSync(join(work, 'first/index.html')), readFileSync(join(recovered, 'index.html')));
