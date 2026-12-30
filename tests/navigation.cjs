@@ -12,6 +12,7 @@ function fixture(path) {
   return `<!doctype html><html ${marker} lang="${path === '/b' ? 'fr' : 'en'}">
     <head><title>${path}</title><meta name="description" content="${path}">
     <link rel="canonical" href="${path}">
+    <link rel="preload" href="/badge.svg" as="image">
     <script type="application/ld+json">{"path":"${path}"}</script>
     <script>window.initial = "${path}"</script>
     <style>nav{position:fixed;top:0}main{padding:1000px 0 1200px}</style>
@@ -30,6 +31,7 @@ function fixture(path) {
       window.boots = (window.boots || 0) + 1;
       window.events = [];
       window.shared = document.querySelector('style');
+      window.preload = document.querySelector('link[rel=preload]');
       document.addEventListener('redweft:before-swap', event => {
         event.newDocument.documentElement.dataset.theme = 'night';
         event.newDocument.body.dataset.navigation = event.navigationType;
@@ -74,6 +76,9 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
       return route.abort();
     }
     const path = url.pathname;
+    if (path === '/badge.svg') return route.fulfill({
+      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    });
     if (path === '/router.js') return route.fulfill({ contentType: 'text/javascript', body: script });
     requests.push([request.resourceType(), path + url.search]);
     if (path === blocked) await slow;
@@ -119,7 +124,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
       const box = document.createElement('div');
       box.innerHTML = `<a href="${href}" ${attrs}>ignored</a>`;
       document.body.append(box);
-      box.firstChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, ...options }));
+      box.firstChild.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, ...options }));
       box.firstChild.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...options }));
       box.remove();
     }
@@ -136,11 +141,12 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   assert.equal(tab.url(), origin + '/b#two%20words');
   assert.deepEqual(await tab.evaluate(() => [
     document.title, document.documentElement.lang, document.querySelector('meta').content,
-    document.querySelector('link').href, document.activeElement.id,
+    document.querySelector('link[rel=canonical]').href, document.activeElement.id,
     Math.round(document.getElementById('two words').getBoundingClientRect().top),
     boots, events, transitions
   ]), ['/b', 'fr', '/b', origin + '/b', 'two words', 0, 1,
     ['before/a', 'after/b'], reducedMotion === 'reduce' ? 0 : 1]);
+  assert(await tab.evaluate(() => preload === document.querySelector('link[rel=preload]')));
   assert.deepEqual(await tab.evaluate(() => [
     document.documentElement.dataset.theme, document.body.dataset.navigation,
     shared === document.querySelector('style'), window.initial,
@@ -271,6 +277,34 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     await rendered(path);
     assert.deepEqual(requests.slice(-2), [['fetch', path], ['document', path]]);
   }
+  // The document is discarded on departure. Chrome must restore its own
+  // position even when the router has no surviving entry data.
+  await tab.goto(origin + '/a');
+  await tab.evaluate(() => scrollTo(0, 470));
+  await link('Plain').click();
+  await rendered('/plain');
+  await tab.goBack();
+  await rendered('/a');
+  assert.deepEqual(requests.at(-1), ['document', '/a']);
+  await tab.waitForFunction(() => scrollY === 470);
+
+  // A late filter can replace the destination entry while Back is loading.
+  await link('Last').click();
+  await rendered('/c');
+  await tab.mouse.move(350, 510);
+  const settleBack = delay('/a');
+  const leaving = tab.waitForRequest(origin + '/a');
+  await tab.goBack();
+  await leaving;
+  await tab.evaluate(() => history.replaceState({ filter: 3 }, '', '?filter=3'));
+  await settleBack();
+  await rendered('/a');
+  assert.equal(tab.url(), origin + '/a?filter=3');
+  assert.deepEqual(requests.at(-1), ['fetch', '/a?filter=3']);
+  assert.deepEqual(await tab.evaluate(() => [scrollY, history.state]), [470, { filter: 3 }]);
+  await link('Last').click();
+  await rendered('/c');
+  assert.deepEqual(requests.at(-1), ['fetch', '/c?x=1']);
   await tab.goto(origin + '/plain');
   await link('Last').click();
   await rendered('/c');

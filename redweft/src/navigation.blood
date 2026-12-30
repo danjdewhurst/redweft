@@ -19,9 +19,9 @@ pub fn navigation_script() -> str {
   let rendered = page(location);
   let intent;
   let revision = 0;
-  history.scrollRestoration = 'manual';
 
-  // Entry identity distinguishes repeated visits without modifying app state.
+  // Leave native scroll restoration enabled for full document loads. Swaps
+  // restore again once the incoming body can accommodate the saved offset.
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
     if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
@@ -76,6 +76,7 @@ pub fn navigation_script() -> str {
 
   // Keep only the latest intent. Parse only on activation, never on hover.
   function prefetch(event) {
+    if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
     const url = eligible(event);
     if (!url || navigator.connection?.saveData) return;
     const key = page(url);
@@ -84,7 +85,8 @@ pub fn navigation_script() -> str {
     intent = { key, until: performance.now() + 10000, controller: new AbortController() };
     intent.result = load(key, intent).catch(() => null);
   }
-  for (const type of ['pointerover', 'focusin', 'pointerdown']) {
+  // Replacing a body can fire pointerover under a stationary cursor.
+  for (const type of ['pointermove', 'focusin', 'pointerdown']) {
     document.addEventListener(type, prefetch);
   }
 
@@ -106,11 +108,9 @@ pub fn navigation_script() -> str {
     else scrollTo({ left: position?.[0] ?? 0, top: position?.[1] ?? 0, behavior: 'instant' });
   }
 
-  async function visit(url, traversal) {
+  async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined) {
     const ticket = ++revision;
     const key = page(url);
-    // Initialisation may replace the destination entry before restore runs.
-    const position = traversal ? positions.get(navigation.currentEntry) : undefined;
     const pending = intent;
     intent = null;
     try {
@@ -130,6 +130,12 @@ pub fn navigation_script() -> str {
 
       function swap() {
         if (ticket !== revision) return;
+        // A late replaceState during Back can change the destination while
+        // the old body is visible. Keep the position of the original entry.
+        if (traversal && url.href !== location.href) {
+          visit(new URL(location.href), true, position);
+          return;
+        }
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: traversal ? 'traverse' : 'push'
         }));
@@ -138,8 +144,19 @@ pub fn navigation_script() -> str {
         for (const name of root.getAttributeNames()) root.removeAttribute(name);
         for (const attr of next.documentElement.attributes) root.setAttribute(attr.name, attr.value);
         const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet]), script[type="application/ld+json" i]';
-        document.head.querySelectorAll(metadata).forEach(node => node.remove());
-        document.head.append(...next.head.querySelectorAll(metadata));
+        const incoming = [...next.head.querySelectorAll(metadata)];
+        for (const node of document.head.querySelectorAll(metadata)) {
+          // Reattaching an unchanged preload can request a shared font again.
+          if (node.matches('link[rel~=preload][href^="/"], link[rel~=modulepreload][href^="/"]')) {
+            const index = incoming.findIndex(other => node.isEqualNode(other));
+            if (index >= 0) {
+              incoming.splice(index, 1);
+              continue;
+            }
+          }
+          node.remove();
+        }
+        document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
         document.body.replaceWith(next.body);
         document.dispatchEvent(new Event('redweft:after-swap'));
