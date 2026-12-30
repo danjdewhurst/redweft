@@ -26,6 +26,47 @@ test "Pages needs confirmation before using an API result" {
     }
 }
 
+priv layer PagesReply(response: str): sitegen.https.Tls {
+    fn exchange(host: str, wire: str) -> Vec<u8> fails { sitegen.https.Unavailable } {
+        if host != "api.cloudflare.com" || !wire.contains("Authorization: Bearer test-token\r\n") {
+            fail sitegen.https.Unavailable {}
+        }
+        std.bytes.of_str(response)
+    }
+}
+
+test "Pages reports the failing step and status without copying request or response data" {
+    let path = "/accounts/private-account/pages/projects/redweft/upload-token"
+    for status in [401u16, 403, 503] {
+        let reply = "HTTP/1.1 $status hidden-reason\r\nX-Private: value\r\n\r\nhidden-body"
+        provide { PagesReply(reply) } {
+            let .Err(error) = try request("upload-token", path, "test-token", .Get) else { assert false; return }
+            let hint = if status == 503 { "" } else { " Check the token and its Pages permissions." }
+            assert error.message == "Cloudflare returned HTTP $status at upload-token.$hint"
+        }
+    }
+    for response in ["bad framing", "HTTP/1.1 200 OK\r\n\r\n{\"success\":false}"] {
+        provide { PagesReply(response) } {
+            let .Err(error) = try request("upload-token", path, "test-token", .Get) else { assert false; return }
+            assert error.message.contains("upload-token") && !error.message.contains("private-account")
+            assert !error.message.contains("HTTP")
+        }
+    }
+}
+
+test "Pages omits the server-supplied deployment ID on failure and timeout" {
+    for (status, hint) in [("failure", "Check the logs"), ("active", "before retrying")] {
+        let body = "{\"success\":true,\"result\":{\"latest_stage\":{\"status\":\"$status\"}}}"
+        provide { std.sys.Clock.Fixed, PagesReply("HTTP/1.1 200 OK\r\n\r\n$body") } {
+            let .Err(error) = try wait_for_deployment("/project", "test-token", "hidden-id") else {
+                assert false
+                return
+            }
+            assert error.message.contains(hint) && !error.message.contains("hidden-id")
+        }
+    }
+}
+
 priv layer Pages(redirects: bool): sitegen.https.Tls {
     fn exchange(host: str, wire: str) -> Vec<u8> fails { sitegen.https.Unavailable } {
         if host != "api.cloudflare.com" || !wire.starts_with("POST /client/v4/project/deployments HTTP/1.1\r\n") ||
