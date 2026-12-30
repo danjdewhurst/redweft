@@ -27,7 +27,11 @@ function fixture(path) {
       <a href="/slow">Slow</a>
       <a href="/other">Other</a>
       <a href="/fresh">Fresh</a>
-    </nav><main><h1 id="two words">${path}</h1></main>
+    </nav><main><h1 id="two words">${path}</h1>
+      <details><summary>Setup</summary><details><summary>Steps</summary>
+        <h2 id="install">Install</h2>
+      </details></details>
+    </main>
     <script>
       window.boots = (window.boots || 0) + 1;
       window.events = [];
@@ -56,15 +60,17 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   tab.on('pageerror', error => errors.push(String(error)));
   tab.setDefaultTimeout(5000);
   let blocked, slow;
-  function delay(path) {
+  function delay(path, cancelled = false) {
     blocked = path;
     let release;
     slow = new Promise(resolve => { release = resolve; });
-    const response = tab.waitForResponse(res => new URL(res.url()).pathname === path);
+    const match = resource => new URL(resource.url()).pathname === path;
+    const settled = cancelled ? tab.waitForEvent('requestfailed', match) : tab.waitForResponse(match);
     return async () => {
       blocked = null;
       release();
-      await (await response).finished();
+      if (cancelled) assert((await settled).failure());
+      else await (await settled).finished();
       await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
   }
@@ -176,7 +182,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await rendered('/b');
   assert.equal(await tab.evaluate(() => scrollY), 620);
   // Start a traversal, then return before its response arrives.
-  const finishBack = delay('/a');
+  const finishBack = delay('/a', true);
   const started = tab.waitForRequest(origin + '/a?filter=open');
   await tab.goBack();
   await started;
@@ -188,7 +194,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await rendered('/c');
   assert.equal(tab.url(), origin + '/c?x=1');
   assert.deepEqual(await tab.evaluate(() => [scrollY, document.activeElement.tagName]), [0, 'MAIN']);
-  const finishFragment = delay('/slow');
+  const finishFragment = delay('/slow', true);
   await link('Slow').click();
   await link('Here').click();
   await finishFragment();
@@ -203,7 +209,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   const hover = tab.waitForResponse(origin + '/b');
   await link('Next').hover();
   await hover;
-  const finishClick = delay('/slow');
+  const finishClick = delay('/slow', true);
   await link('Slow').click();
   await link('Next').click();
   await rendered('/b');
@@ -326,6 +332,24 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await link('Last').click();
   await rendered('/c');
   assert.deepEqual(requests.at(-1), ['fetch', '/c?x=1']);
+  await tab.goto(origin + '/a');
+  await link('Next').evaluate(el => { el.href = '/b#install'; });
+  await link('Next').click();
+  await rendered('/b');
+  assert.deepEqual(await tab.evaluate(() => [
+    document.querySelectorAll('details[open]').length, document.activeElement.id,
+    Math.abs(document.getElementById('install').getBoundingClientRect().top) < 1
+  ]), [2, 'install', true]);
+  // Reject an extensionless attachment without consuming its body.
+  await tab.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (url, options) => new URL(url).pathname !== '/other' ? original(url, options) :
+      Promise.resolve(new Response(new ReadableStream({
+        cancel() { window.cancelledBody = true; }
+      }), { headers: { 'Content-Type': 'text/html', 'Content-Disposition': 'attachment' } }));
+  });
+  await link('Other').hover();
+  await tab.waitForFunction(() => window.cancelledBody);
   await tab.goto(origin + '/plain');
   await link('Last').click();
   await rendered('/c');

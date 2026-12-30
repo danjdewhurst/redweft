@@ -18,14 +18,19 @@ pub fn navigation_script() -> str {
   const positions = new WeakMap();
   let rendered = page(location);
   let intent;
-  let revision = 0;
+  let active;
+
+  function cancelVisit() {
+    active?.abort();
+    active = null;
+  }
 
   // Leave native scroll restoration enabled for full document loads. Swaps
   // restore again once the incoming body can accommodate the saved offset.
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
     if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
-    if (!event.destination.sameDocument || event.hashChange) revision++;
+    if (!event.destination.sameDocument || event.hashChange) cancelVisit();
   });
   // A filter can replace the query without replacing the current body.
   navigation.addEventListener('currententrychange', event => {
@@ -35,10 +40,10 @@ pub fn navigation_script() -> str {
     rendered = page(location);
     // Filters commonly drop an old fragment. Real anchor navigations
     // have their own navigate and popstate events.
-    if (previous.pathname !== location.pathname) revision++;
+    if (previous.pathname !== location.pathname) cancelVisit();
   });
   addEventListener('pagehide', () => {
-    revision++;
+    cancelVisit();
     intent?.controller.abort();
     intent = null;
   });
@@ -59,15 +64,18 @@ pub fn navigation_script() -> str {
         !url.username && !url.password && page(url) !== page(location)) return url;
   }
 
-  async function load(key, prefetch) {
+  async function load(key, controller, prefetch) {
     const timeout = AbortSignal.timeout(10000);
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
-      signal: prefetch ? AbortSignal.any([timeout, prefetch.controller.signal]) : timeout,
+      signal: AbortSignal.any([timeout, controller.signal]),
       headers: { Accept: 'text/html' }
     });
     if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type')) ||
-        response.headers.has('Content-Disposition')) return null;
+        response.headers.has('Content-Disposition')) {
+      await response.body?.cancel();
+      return null;
+    }
     // A click can claim an in-flight response. Never cache a no-store body.
     if (prefetch && !prefetch.claimed && /no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control'))) {
       await response.body?.cancel();
@@ -85,7 +93,7 @@ pub fn navigation_script() -> str {
     if (intent?.key === key && performance.now() < intent.until) return;
     intent?.controller.abort();
     intent = { key, until: performance.now() + 10000, controller: new AbortController() };
-    intent.result = load(key, intent).catch(() => null);
+    intent.result = load(key, intent.controller, intent).catch(() => null);
   }
   // Replacing a body can fire pointerover under a stationary cursor.
   for (const type of ['pointermove', 'focusin', 'pointerdown']) {
@@ -99,6 +107,12 @@ pub fn navigation_script() -> str {
       try { id = decodeURIComponent(id); } catch {}
       fragment = document.getElementById(id) || document.getElementsByName(id)[0];
     }
+    // A hidden descendant has no box to focus or scroll to.
+    for (let parent = fragment?.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement && !parent.querySelector(':scope > summary')?.contains(fragment)) {
+        parent.open = true;
+      }
+    }
     const target = fragment || document.querySelector('main') || document.body;
     if (target instanceof HTMLElement) {
       const temporary = !target.hasAttribute('tabindex') && target.tabIndex < 0;
@@ -111,19 +125,19 @@ pub fn navigation_script() -> str {
   }
 
   async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined) {
-    const ticket = ++revision;
+    cancelVisit();
     const key = page(url);
-    const pending = intent;
+    const pending = intent?.key === key && performance.now() < intent.until ? intent : null;
+    if (pending) pending.claimed = true;
+    else intent?.controller.abort();
     intent = null;
+    const controller = pending?.controller ?? new AbortController();
+    active = controller;
     try {
-      let html;
-      if (pending?.key === key && performance.now() < pending.until) {
-        pending.claimed = true;
-        html = await pending.result;
-      } else pending?.controller.abort();
-      if (ticket !== revision) return;
-      if (html === undefined) html = await load(key);
-      if (ticket !== revision) return;
+      let html = pending ? await pending.result : undefined;
+      if (controller.signal.aborted) return;
+      if (html === undefined) html = await load(key, controller);
+      if (controller.signal.aborted) return;
       if (!html) throw new Error();
       const next = new DOMParser().parseFromString(html, 'text/html');
       if (next.documentElement.getAttribute('data-redweft-navigation') !== shell ||
@@ -131,7 +145,7 @@ pub fn navigation_script() -> str {
           !(next.body instanceof HTMLBodyElement)) throw new Error();
 
       function swap() {
-        if (ticket !== revision) return;
+        if (controller.signal.aborted) return;
         // A late replaceState during Back can change the destination while
         // the old body is visible. Keep the position of the original entry.
         if (traversal && url.href !== location.href) {
@@ -141,7 +155,7 @@ pub fn navigation_script() -> str {
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: traversal ? 'traverse' : 'push'
         }));
-        if (ticket !== revision) return;
+        if (controller.signal.aborted) return;
         // Cleanup has run. If it changed the destination, a full load avoids
         // dispatching cleanup twice or showing the previous response.
         if (traversal && url.href !== location.href) return location.reload();
@@ -180,9 +194,11 @@ pub fn navigation_script() -> str {
         await transition.updateCallbackDone;
       } else swap();
     } catch {
-      if (ticket !== revision) return;
+      if (controller.signal.aborted) return;
       if (traversal || location.href === url.href) location.reload();
       else location.assign(url);
+    } finally {
+      if (active === controller) active = null;
     }
   }
 
@@ -193,7 +209,7 @@ pub fn navigation_script() -> str {
     visit(url, false);
   });
   addEventListener('popstate', () => {
-    revision++;
+    cancelVisit();
     const url = new URL(location.href);
     if (page(url) !== rendered) return visit(url, true);
     const entry = navigation.currentEntry;
