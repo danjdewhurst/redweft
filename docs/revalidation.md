@@ -176,9 +176,10 @@ The [unit tests](../redweft/src/shared_page_cache_tests.blood) interrupt simulat
 filesystem operations during replacement. They check that recovery sees either
 complete render, then retries after expiry. After an acknowledged refresh,
 only the new render may survive a crash. The tests interrupt a deployment's
-final directory flush, retry activation and cut power again. They also cover
-tag fan-out, bounded eviction, corrupt files, clock rollback and foreign
-refresh tokens.
+final directory flush, retry activation and cut power again. After a failed
+invalidation flush they interrupt another worker as it reuses a body slot.
+The checks cover tag fan-out, bounded eviction, corrupt files, clock rollback
+and foreign refresh tokens.
 
 The [HTTP test](../examples/app-pages/src/regeneration_tests.blood) supplies
 authorised public, private and draft views of the same print. It verifies the

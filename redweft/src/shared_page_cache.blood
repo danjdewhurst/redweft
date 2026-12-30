@@ -214,12 +214,12 @@ pub fn SharedPageCache.commit(store: SharedPageCache, move token: PageRefresh, m
         return false
     }
     update_pages(store, { mut table =>
+        let now = page_time(table)?
         let size = body.as_str().len()
         if size > table.max_page_bytes {
             let _ = cancel_refresh(mut table, token)
             return false
         }
-        let now = page_time(table)?
         let file = PageFile { slot: free_page_slot(table), checksum: std.hash.crc32c(body.as_str()) }
         if !publish_page(mut table, token, file, size, now) { return false }
         // A peer might have freed this slot but failed its last directory

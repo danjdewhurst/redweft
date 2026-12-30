@@ -310,3 +310,69 @@ test "shared page cache reclaims an interrupted writer and releases oversize ren
         assert std.sys.Fs.read_text(other)? == "keep"
     }
 }
+
+test "shared page cache checks the clock before rejecting an oversized render" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        cache.activate(1, 4)?
+        let token = provide { PageClock(11) } {
+            cache.begin("/", PagePolicy { fresh_ms: 10 }, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+        }
+        provide { PageClock(10) } {
+            let .Err(error) = try cache.commit(token, html"oversized", .Public) else { assert false; return }
+            assert error.code == "page_cache_clock"
+        }
+        provide { PageClock(11) } {
+            assert cache.commit(token, html"Blue", .Public)?
+        }
+    }
+}
+
+// Supply an outstanding lease for B, then fail the last sync while freeing
+// A's slot. B's worker now sees an index whose rename may still be volatile.
+priv fn prepare_reuse(cache: SharedPageCache, policy: PagePolicy)
+    -> PageRefresh needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sim.Disk }
+    fails { std.sys.IoError, Diagnostic, std.Malformed } {
+    let _ = std.sim.Disk.run(.Reset)?
+    cache.activate(2, 100)?
+    let first = cache.begin("/a/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(first, html"First", .Public)?
+    let next = cache.begin("/b/", policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+    let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+    next
+}
+
+test "shared page cache fences slot reuse after a failed invalidation flush" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed, std.sys.Clock.Fixed } {
+        let cache = SharedPageCache.new("/", "studio")?
+        let policy = PagePolicy { fresh_ms: 100 }
+        let next = prepare_reuse(cache, policy)?
+        assert cache.invalidate_path("/a/")? == 1
+        let .Cut { edges: invalidate, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+        assert cache.commit(next, html"Second", .Public)?
+        let .Cut { edges, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        assert invalidate > 1 && edges > invalidate
+        for edge in 1u64..edges + 1 {
+            for seed in 0u64..16u64 {
+                let token = prepare_reuse(cache, policy)?
+                let _ = std.sim.Disk.run(.Cut { at: invalidate, before: true })?
+                let .Err(failed) = try cache.invalidate_path("/a/") else { assert false; return }
+                assert failed.code == "page_cache_store"
+                assert free_page_slot(load_page_index(cache)?.table) == 0
+                let _ = std.sim.Disk.run(.Cut { at: edge, before: true })?
+                let .Err(error) = try cache.commit(token, html"Second", .Public) else { assert false; return }
+                assert error.code == "page_cache_store"
+                let _ = std.sim.Disk.run(.CutCrash { seed })?
+                // A torn index/body pair also fails these reads via the checksum.
+                let a = cache.begin("/a/", policy, .Public)?.body
+                let b = cache.begin("/b/", policy, .Public)?.body
+                assert a is .None || a == .Some(html"First")
+                assert b is .None || b == .Some(html"Second")
+                assert a is .None || b is .None
+            }
+        }
+    }
+}
