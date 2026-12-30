@@ -85,7 +85,9 @@ priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { plan.routes(mut builder)? }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
-        if req.header("Host") != .Some(authority.clone()) { return .Reply(http.Response.status(403)) }
+        if !redweft.local_request(req, authority) {
+            return .Reply(http.Response.status(403).with_header("Cache-Control", "private, no-store"))
+        }
         if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
         let row = plan.route(meta.route_id) ?? return .Reply(http.Response.status(500))
         if row.file is .Some(file) {
@@ -95,7 +97,7 @@ priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.
                 .with_header("Cache-Control", "public, max-age=60"))
         }
         if row.id == "platform.board" {
-            let start = html.Html.raw_trusted("<!doctype html><html lang=\"en\"><title>Live board</title><link rel=\"stylesheet\" href=\"/line.css\"><main><h1>Live board</h1>")
+            let start = html.Html.raw_trusted("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Live board</title><link rel=\"stylesheet\" href=\"/line.css\"><main><h1>Live board</h1>")
             let board = redweft.AppStream.new(move start, html"<p>Checking platform…</p>", html.Html.raw_trusted("</main></html>"))
             return streams.start(meta, move board)
         }
