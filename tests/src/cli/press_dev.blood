@@ -38,6 +38,8 @@ priv fn press_dev(root: str)
     }
     let (ink, kind) = integration.server.get_reply(s, "/low-water.svg", 200)?
     integration.require(kind == "image/svg+xml" && ink == std.sys.Fs.read_text("$base/assets/low-water.svg")?, "Wrong SVG")?
+    let script = "/compare-inks.js"
+    let _ = integration.server.get(s, script, 404)?
     let version = integration.server.get(s, poll)?
     std.sys.write_text(manifest, "$list\n")?
     integration.require(integration.server.get(s, poll)? == version, "Identical output triggered reload")?
@@ -50,13 +52,21 @@ priv fn press_dev(root: str)
 
     let moved = "$base/pages/ebb.md"
     std.sys.Fs.rename(source, moved)?
-    std.sys.write_text(manifest, list.replace("editions/low-water.md", "ebb.md"))?
+    let updated = list.replace("editions/low-water.md", "ebb.md").replace("{", r#"{"compare_inks":true,"#)
+    std.sys.write_text(manifest, updated)?
     integration.require(integration.server.get(s, detail, 404)?.contains(poll), "Old URL did not retire")?
     integration.require(integration.server.get(s, "/ebb/")?.contains("High Tide"), "Manual reload missed new route")?
     integration.require(integration.server.get(s, "/editions/")?.contains("href=\"/ebb/\""), "Stale catalogue")?
+    let (body, mime) = integration.server.get_reply(s, script, 200)?
+    integration.require(mime == "text/javascript" && body == std.sys.Fs.read_text("$base/assets$script")?,
+        "Check the comparison script and media type")?
+    integration.require(integration.server.get(s, "/editions/")?.contains(script) &&
+        !integration.server.get(s, "/")?.contains(script), "Comparison belongs on Editions only")?
     std.sys.write_text(moved, "---\ndraft: true\n---\nPrivate study")?
     // Ask for artwork before any HTML or revision poll can trigger a rebuild.
     let _ = integration.server.get(s, "/low-water.svg", 404)?
+    let _ = integration.server.get(s, script, 404)?
+    let _ = integration.server.get(s, "/compare-inks.css", 404)?
     let _ = integration.server.get(s, "/ebb/", 404)?
     integration.require(!integration.server.get(s, "/")?.contains("High Tide"), "Draft still featured")?
     std.sys.Fs.rename(moved, source)?

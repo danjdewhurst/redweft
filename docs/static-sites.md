@@ -191,6 +191,17 @@ The order in which you added them makes no difference. [Tidemark Press](../examp
 keeps the last successful build when the next one fails. Its local server
 adds a refresh script when sending HTML. The exported files stay unchanged.
 
+## Load a script on one page
+
+In the checkout after beta.2, [compare inks in Tidemark Press](../examples/press/README.md#compare-inks).
+The [builder](../examples/press/src/book.blood) checks the publication setting
+and counts the prints after it removes drafts. That one decision controls both
+the files it adds with `site.asset` and the [catalogue markup](../examples/press/src/layout.blood).
+The HTML includes the ink names. The deferred script enables a compact view
+only when the comparison styles are available.
+
+Keep ordinary links between pages that have different startup scripts.
+
 ## Enable client-side navigation
 
 Static exports use ordinary links by default. To swap pages in the browser,

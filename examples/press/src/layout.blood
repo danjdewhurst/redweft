@@ -6,6 +6,12 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
         else if path.is_empty() || path == book.home || path == book.studio { "false" }
         else { "location" }
     let notice = if book.preview { html"<aside>Local preview · Sample data</aside>" } else { html.Html.empty() }
+    let comparison = if book.compare_inks && path == book.catalogue {
+        html"""
+        <link rel="stylesheet" href="/compare-inks.css">
+        <script src="/compare-inks.js" defer></script>
+        """
+    } else { html.Html.empty() }
     let markup = html"""
     <!doctype html>
     <html lang="en">
@@ -13,7 +19,7 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <title>$title · Tidemark Press</title>
-      <link rel="stylesheet" href="/press.css">
+      <link rel="stylesheet" href="/press.css">$comparison
     </head>
     <body>
       <a class="skip" href="#main">Skip to content</a>
@@ -37,10 +43,13 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
     http.Response.html(200, move markup)
 }
 
-priv fn edition_card(print: Print, featured: bool = false) -> html.Html {
+@derive(Eq, Copy)
+priv enum Card { Featured, Standard, Comparison }
+
+priv fn edition_card(print: Print, card: Card) -> html.Html {
     let info = print.info
-    let label = if featured { html"<em>Featured edition</em>" } else { html.Html.empty() }
-    let inks = if featured { html"<p class=\"inks\"><strong>Inks</strong> ${info.inks}</p>" } else { html.Html.empty() }
+    let label = if card == .Featured { html"<em>Featured edition</em>" } else { html.Html.empty() }
+    let inks = if card != .Standard { html"<p class=\"inks\"><strong>Inks</strong> ${info.inks}</p>" } else { html.Html.empty() }
     html"""
       <a class="work" href="${print.path}">
         <img src="/${print.id}.svg" alt="${info.alt}" width="960" height="720">
@@ -56,7 +65,7 @@ priv fn edition_card(print: Print, featured: bool = false) -> html.Html {
 
 priv fn home(book: Book, intro: html.Html) -> http.Response {
     let feature = if book.prints.is_empty() { html.Html.empty() } else {
-        html"<section class=\"feature\">${edition_card(book.prints[0], true)}</section>"
+        html"<section class=\"feature\">${edition_card(book.prints[0], .Featured)}</section>"
     }
     page(book, "Between tides", book.home, html"""
       <div class="intro welcome">
@@ -73,14 +82,31 @@ priv fn home(book: Book, intro: html.Html) -> http.Response {
 
 priv fn cover(book: Book, intro: html.Html) -> http.Response {
     let entries: Vec<html.Html> = []
+    let card: Card = if book.compare_inks { .Comparison } else { .Standard }
     for print in book.prints {
-        entries.push(html"<li>${edition_card(print)}</li>")
+        entries.push(html"<li>${edition_card(print, card)}</li>")
     }
     let selection = if entries.is_empty() { html"<p>There are no editions on display.</p>" }
         else { html"<ul class=\"prints\">$entries</ul>" }
+    let catalogue = if book.compare_inks {
+        html"""
+        <div class="ink-comparison">
+          <span>${entries.len()} editions</span>
+          <button type="button" aria-pressed="false" hidden>
+            <svg width="28" height="20" viewBox="0 0 28 20" aria-hidden="true">
+              <circle cx="10" cy="10" r="8"/>
+              <circle cx="18" cy="10" r="8"/>
+              <path d="m9 10 4 4 7-8"/>
+            </svg>
+            Compare inks
+          </button>
+          $selection
+        </div>
+        """
+    } else { selection }
     page(book, "Estuary studies", book.catalogue, html"""
       <div class="intro"><h1>Estuary <em>studies</em></h1>$intro</div>
-      $selection
+      $catalogue
     """)
 }
 

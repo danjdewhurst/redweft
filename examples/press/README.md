@@ -37,11 +37,25 @@ Each check scans page names and compares the selected files, including the PNG, 
 
 [Discovery](../../docs/static-sites.md#find-pages-by-filename) lists Markdown and MDX filenames without reading page bodies. It needs no listener, database or Git checkout. Run `./build/press page /editions/winter/` to find the proof. Then check that `build/prints/editions/winter/` is absent.
 
-[The publication list](public.json) names the home page, catalogue and studio journal. Give these three pages plain Markdown. Reserve a first line of `---` for edition headers. The `editions` array lists Markdown paths in display order. The first published print appears on the home page. The [static export](../../docs/static-sites.md) contains the selected pages, their artwork, the frontispiece and one stylesheet. Selecting an MDX file reports `unsupported_page` before the writer creates a directory.
+[The publication list](public.json) names the home page, catalogue and studio journal. Give these three pages plain Markdown. Reserve a first line of `---` for edition headers. The `editions` array lists Markdown paths in display order. The first published print appears on the home page. By default the [static export](../../docs/static-sites.md) contains the selected pages, their artwork, the frontispiece and one stylesheet. Selecting an MDX file reports `unsupported_page` before the writer creates a directory.
 
 Use a trusted, stable source tree. The [builder](src/book.blood) renders selected Markdown with raw HTML escaped. It copies the frontispiece and edition SVGs as supplied. Review SVG files and links before including them. The [layout](src/layout.blood) gets page URLs from discovery and studio image URLs from the [image builder](src/artwork.blood). It never needs the filesystem.
 
 The output uses root-relative links. Use the directory as a static site root with directory indexes. Opening a single HTML file directly from disk will not resolve those links. The command refuses an existing output directory. Choose a fresh name for each build.
+
+## Compare inks
+
+Which ink do both prints use? In a disposable copy, add `"compare_inks": true,` just below the opening brace in [public.json](public.json). Keep both sample editions. Run `./build/press dev` and open **Editions**.
+
+1. Tab to **Compare inks** and press Enter. The large prints become compact rows. Both list vermilion.
+2. Press Space to return to the gallery. Follow either print to read its essay.
+3. Return to **Editions**. Disable JavaScript and reload. Both cards list their inks. All links still work.
+
+Stop the server. Run `./build/press export ./build/compare`. Only the catalogue loads the [script](assets/compare-inks.js) and [stylesheet](assets/compare-inks.css). The ink names come from the [same cards](src/layout.blood) in both views. If either asset fails to load, the names stay visible and the button stays hidden.
+
+With the [browser prerequisites](#check-the-layout-offline), run `node tests/press.cjs ./build/compare --compare` to check the export offline. The test follows every link without JavaScript, checks which pages request the assets and blocks each asset in turn.
+
+Remove the setting before continuing. If it is absent or `false`, or fewer than two published prints remain, the builder skips both files. With comparison active, a missing source file gives `site_io` before any output is written.
 
 ## Choose studio image sizes
 

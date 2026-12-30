@@ -9,6 +9,7 @@ priv struct Publication {
     studio: str,
     editions: Vec<str>,
     studio_widths: Option<Vec<u32>> = .None,
+    compare_inks: bool = false,
 }
 
 // Proofs can change the copy, never the selected pages, artwork or links.
@@ -24,6 +25,7 @@ priv struct Book {
     catalogue: str,
     studio: str,
     prints: Vec<Print>,
+    compare_inks: bool,
     preview: bool = false,
 }
 
@@ -103,7 +105,9 @@ priv fn select(mut inputs: Inputs, pages: Vec<redweft.PageRoute>, list: Publicat
         names.insert(id.clone(), source.clone())
         prints.push(Print { id, info: details(page)?, path, body: page.body })
     }
-    Book { home, catalogue, studio, prints }
+    // Drafts cannot enable the control or cause its assets to be published.
+    let compare_inks = list.compare_inks && prints.len() >= 2
+    Book { home, catalogue, studio, prints, compare_inks }
 }
 
 priv fn markdown(text: str) -> html.Html {
@@ -180,13 +184,17 @@ priv struct Build { site: redweft.StaticSite, book: Book }
 priv fn build_pages(mut inputs: Inputs, pages: Vec<redweft.PageRoute>, preview: Option<Preview> = .None) -> Build
     needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.sys.IoError } {
     let list = std.json.decode_bytes<Publication>(read_input(mut inputs, "$ROOT/public.json")?) ?? fail redweft.Diagnostic {
-        code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers.",
+        code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers. Use true or false for compare_inks.",
     }
     let book = select(mut inputs, pages, list)?
     if preview is .Some(proof) { preview_edition(mut book, proof)? }
     let site = redweft.StaticSite.new()
     asset(mut inputs, mut site, "press.css")?
     asset(mut inputs, mut site, "estuary.svg")?
+    if book.compare_inks {
+        asset(mut inputs, mut site, "compare-inks.css")?
+        asset(mut inputs, mut site, "compare-inks.js")?
+    }
     site.page(book.home, home(book, section(mut inputs, list.home)?))?
     site.page(book.catalogue, cover(book, section(mut inputs, list.catalogue)?))?
     let story = section(mut inputs, list.studio)?

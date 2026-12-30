@@ -69,7 +69,9 @@ priv fn serve_page(session: Session, path: str) -> http.Response {
     if build.site.lookup(path) is .Some(bytes) {
         if path.ends_with("/") || path.ends_with(".html") { return live_html(200, bytes, session.revision) }
         let kind = if path.ends_with(".svg") { "image/svg+xml" }
-            else if path.ends_with(".jpg") { "image/jpeg" } else { "text/css; charset=utf-8" }
+            else if path.ends_with(".jpg") { "image/jpeg" }
+            else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
+            else { "text/css; charset=utf-8" }
         return http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind)
     }
     let missing = page(build.book, "Page not found", "", html"""

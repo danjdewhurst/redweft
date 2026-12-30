@@ -1,0 +1,66 @@
+.ink-comparison .prints { grid-column: 1 / -1; }
+.ink-comparison {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 1.25rem .5rem;
+  border-top: 1px solid;
+  padding-top: 1.25rem;
+}
+.ink-comparison > span { font: italic 1.3rem var(--serif); letter-spacing: -.035em; }
+.ink-comparison button:not([hidden]) { display: flex; }
+.ink-comparison button {
+  align-items: center;
+  gap: .6rem;
+  min-height: 44px;
+  padding: .6rem 1rem;
+  font: inherit;
+  font-weight: bold;
+  font-size: .96rem;
+  border: 1px solid var(--ink);
+  border-radius: 2rem;
+  color: var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+}
+.ink-comparison button:hover { box-shadow: inset 0 0 0 1px var(--ink); }
+.ink-comparison button:focus-visible { outline: 3px solid #1545bf; outline-offset: 5px; }
+.ink-comparison circle { fill: #eca723; }
+.ink-comparison circle + circle { fill: #135481; mix-blend-mode: multiply; }
+.ink-comparison path { fill: none; stroke-width: 2.5; }
+.ink-comparison [aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.ink-comparison [aria-pressed="true"] circle { display: none; }
+.ink-comparison [aria-pressed="true"] path { stroke: currentColor; }
+.ink-comparison .inks { margin-top: .55rem; }
+
+/* Keep one set of links. In comparison mode the artwork becomes a thumbnail. */
+.ink-comparison [aria-pressed="false"]:not([hidden]) + .prints .inks { display: none; }
+.ink-comparison [aria-pressed="true"] + .prints {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+.ink-comparison [aria-pressed="true"] + .prints li {
+  border-top: 1px solid;
+  padding: 1.4rem 0;
+}
+.ink-comparison [aria-pressed="true"] + .prints .work {
+  display: grid;
+  grid-template-columns: 18% 1fr;
+  gap: clamp(1rem, 3.4vw, 3.5rem);
+  align-items: center;
+}
+.ink-comparison [aria-pressed="true"] + .prints h2 { margin-top: 0; }
+@media (max-width: 660px) {
+  .ink-comparison { padding-top: .85rem; gap: .85rem .3rem; }
+  .ink-comparison > span { font-size: 1.1rem; }
+  .ink-comparison button { padding-inline: .7rem; gap: .4rem; }
+  .ink-comparison [aria-pressed="true"] + .prints .work {
+    grid-template-columns: 24% 1fr;
+    align-items: start;
+  }
+  .ink-comparison [aria-pressed="true"] + .prints h2 { font-size: clamp(1.55rem, 6vw, 2rem); }
+  .ink-comparison [aria-pressed="true"] + .prints p { font-size: .92rem; }
+}
+
+/* A partial save must not enable the button before its view is available. */
+.ink-comparison { --compare-inks: ready; }
