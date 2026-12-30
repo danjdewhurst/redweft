@@ -6,7 +6,7 @@ Each application builds its own CLI. The tracker in this checkout can have a new
 
 Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its matching `std-store`. We test on Linux x86-64 with Git and Clang 16 or newer. The [quick start](../README.md#quick-start) lists the CPU and glibc requirements.
 
-From a project with a committed `package.lock`, fetch the pinned dependencies once. The remaining commands work offline with that cache.
+From a project with a committed `package.lock`, fetch the pinned dependencies once. The remaining commands work offline with that cache. If your only Redweft dependency is the content reader, use `redweft.content` in place of `redweft` in the `blood pkg info` commands below.
 
 ```sh
 blood --version
@@ -17,15 +17,23 @@ blood pkg info redweft --frozen --json
 
 - For a Git dependency, check `version`, `source.tag` and `source.commit`. A version of `0.1.0-alpha.10` should correspond to tag `v0.1.0-alpha.10` and the commit recorded in the lock file.
 - For a workspace member, `source.kind` is `workspace`. Inspect the files at `source.path`. Local edits can change behavior without changing the version.
-- If you use [the MCP adapter](greeting-tool.md), run `blood pkg info redweft.mcp --frozen --json` too. Pin both Git dependencies to the same tag and confirm the same commit.
+- Repeat `blood pkg info` for each Redweft package you use. For Git dependencies, check that they all have the same tag and commit.
 
 ## Beta compatibility
 
-The [first beta checklist](../BETA.md) targets **local development on Linux x86-64 with Blood 0.0.25**. The policy below starts at `0.1.0-beta.1` and covers later `0.1.0-beta.N` releases. Check the [release list](https://github.com/danjdewhurst/redweft/releases) before using a tag.
+The [beta releases](../BETA.md) target **local development on Linux x86-64 with Blood 0.0.25**. The policy below starts at `0.1.0-beta.1` and covers later `0.1.0-beta.N` releases. Check the [release list](https://github.com/danjdewhurst/redweft/releases) before using a tag.
 
 ### Supported source
 
-Use `redweft` and, if needed, `redweft.mcp` from the same tag. The contract covers public types, public fields, enum cases, functions, methods, layers and the documented outputs of derives in both packages. Build each application from source. Rebuild after changing a package or a route.
+Use these paths in the [Redweft repository](https://github.com/danjdewhurst/redweft). An application can read frontmatter without installing the web framework.
+
+| Package | Git path | Supported from |
+| --- | --- | --- |
+| `redweft` | `redweft` | beta.1 |
+| `redweft.mcp` | `redweft-mcp` | beta.1 |
+| `redweft.content` | `redweft-content` | beta.2 |
+
+The contract covers public types, public fields, enum cases, functions, methods, layers and the documented outputs of derives from each package’s first supported beta. Build each application from source. Rebuild after changing a package or a route.
 
 | Application task | Start here |
 | --- | --- |
@@ -35,8 +43,9 @@ Use `redweft` and, if needed, `redweft.mcp` from the same tag. The contract cove
 | Show validation errors and submit a choice | [`FormControl` and `SelectOption`](cli.md#render-a-dropdown-from-a-form-field) |
 | Choose actions to expose | [`Catalog`, `Action` and `Catalog.openapi`](actions.md), [`redweft.mcp` tool adapters](greeting-tool.md) |
 | Serve locally or export files | [`serve_local`](cli.md#serve-the-same-routes-locally), [`StaticSite`](static-sites.md) |
+| Find pages and read their metadata | [`discover_pages`](static-sites.md#find-pages-by-filename), [`redweft.content.frontmatter`](static-sites.md#check-page-metadata) |
 
-For the full list in a release checkout, run `blood map redweft/src redweft-mcp/src --sig --all --frozen`. Use `blood show redweft.Api` to read the fields. The `derive_*` functions and `child_binding` support generated code. Calling those helpers directly is experimental. Use the corresponding derives in application code. Private declarations, generated implementation details, binary layout, example application APIs and development experiments have no compatibility guarantee.
+For the full list in a beta.2 checkout, run `blood map redweft/src redweft-mcp/src redweft-content/src --sig --all --frozen`. Omit `redweft-content/src` on beta.1. Use `blood show redweft.Api` to read the fields. The `derive_*` functions and `child_binding` support generated code. Calling those helpers directly is experimental. Use the corresponding derives in application code. Private declarations, generated implementation details, binary layout, example application APIs and development experiments have no compatibility guarantee.
 
 ### Limits that affect callers
 
@@ -111,17 +120,20 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 | [Render a dropdown](cli.md#render-a-dropdown-from-a-form-field) with `FormControl.select` | alpha.42 |
 | [Choose a POST form](cli.md#choose-a-form-by-id) with `PostForm.form_id` or `PostForm.hidden` | alpha.42 |
 | [Describe integer fields in a form](cli.md#inspect-a-post-form) with `FormBodies` | beta.1 |
+| [Map Markdown and MDX filenames to URLs](static-sites.md#find-pages-by-filename) with `discover_pages` | beta.2 |
+| [Check typed YAML fields](static-sites.md#check-page-metadata) with `redweft.content` | beta.2 |
+| [Enable browser navigation](static-sites.md#enable-client-side-navigation) with `navigation_script` | beta.2 |
 
 ## Upgrade a standalone application
 
-**From alpha.42 to beta.1.** Use [v0.1.0-beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for both packages if you use MCP. [Replay that upgrade](../BETA.md#replay-the-public-upgrade) with the unchanged alpha.42 tracker to check a saved request, a new write and recovery from a backup.
+**From beta.1 to beta.2.** Keep your existing routes, grants and tracker database. The [workspace upgrade test](workspace.md#check-a-clean-installation-and-rollback) starts with the unchanged beta.1 tracker. It tests the current Git commit before restoring beta.1 offline. Add the [content reader](static-sites.md#check-page-metadata) only if you need YAML. Browser navigation requires a separate [opt-in](static-sites.md#enable-client-side-navigation).
 
-**Testing a change after beta.1.** The [workspace upgrade test](workspace.md#check-a-clean-installation-and-rollback) starts with the beta.1 tracker and its lock. It tests the current Git commit before restoring beta.1 offline.
+**From alpha.42 to beta.1.** Use [v0.1.0-beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for both packages if you use MCP. [Replay that upgrade](../BETA.md#replay-the-public-upgrade) with the unchanged alpha.42 tracker to check a saved request, a new write and recovery from a backup.
 
 **Source change in alpha.18.** If you match every variant of `redweft.ArgumentKind`, add a `.Boolean` branch when you upgrade. Use a JSON Boolean in tool calls. The [argument map](actions.md#supported-shape) stores `"true"` or `"false"` after validation. An omitted optional query parameter has no entry.
 
 1. Start with a passing build. Keep the current manifest and lock in version control.
-2. In `package.blood`, change the `tag` of the Git dependency at path `redweft`. Change the tag at `redweft-mcp` too if you use it. Keep the [dependency grants](start.md#1-declare-the-dependencies).
+2. In `package.blood`, set every [Redweft package](#supported-source) you use to the same published `tag`. Keep the [dependency grants](start.md#1-declare-the-dependencies).
 3. Resolve the new tag with network access. Check the updated package versions, commits and lock file changes. Then test offline.
 
 ```sh
@@ -233,4 +245,6 @@ The [starter in alpha.42](../starter/README.md#make-a-copy) and [installation gu
 
 The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrading. The attached `redweft-starter.tar.gz` for beta.1 uses the beta tag. Check `source.commit` against the lock file to tell which package you built.
 
-**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.1 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.
+The **beta.2 source tree** keeps the starter and greeting guides on beta.1. Use the workspace to run the [print catalogue](../examples/press/README.md). Upgrade the dependency in a standalone project before using page discovery.
+
+**Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.2 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

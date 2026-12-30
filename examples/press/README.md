@@ -2,7 +2,7 @@
 
 Build a small print catalogue in Blood. The home page leads to an exhibition, two print details and a studio journal. All five pages work without JavaScript. A sixth page, a winter proof, stays local.
 
-Use the [workspace prerequisites](../../README.md#quick-start) from a checkout containing this example. Page discovery was added after beta.1. Run these commands at the repository root. The first package fetch needs a network connection.
+Use the [workspace prerequisites](../../README.md#quick-start) and a Redweft checkout at beta.2 or later. Run these commands at the repository root. The first package fetch needs a network connection.
 
 ```sh
 blood pkg fetch

@@ -22,7 +22,8 @@ priv fn ids_for(query: str) -> Vec<str> {
 test "search combines words across fields and preserves ID order" {
     let hits = search("  PAGE\tMoVe ")
     assert hits.len() == 1 && hits[0].id == "pages.move"
-    assert hits[0].availability.contains("after beta.1")
+    assert hits[0].availability.contains("beta.2 or later")
+    assert hits[0].availability.contains("On beta.1 trace explicit StaticSite.page calls")
     assert ids_for("mdx redweft.discover_pages") == ["pages.find", "pages.move"]
     assert ids_for("typed component") == ["pages.layout"]
     assert ids_for("preview card") == ["pages.layout"]

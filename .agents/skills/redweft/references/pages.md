@@ -2,7 +2,7 @@
 
 ## Find a page by URL or filename
 
-Run `blood show redweft.discover_pages --sig --frozen`. `discover_pages` was added after beta.1. If absent, trace the generator’s explicit `StaticSite.page` calls or project mapping. Keep that mechanism unless a migration was requested.
+Run `blood show redweft.discover_pages --sig --frozen`. Page discovery requires beta.2 or later. If absent, trace the generator’s explicit `StaticSite.page` calls or project mapping. Keep that mechanism unless a migration was requested.
 
 Find the call to `discover_pages` and resolve its root from the generator's working directory. It returns URL-sorted `Vec<PageRoute>` with root-relative `source` and canonical `path`. Compare the URL path without query or fragment. Check where the app adds or strips a prefix such as `/guides/`. Check the app's selection and renderer before deciding a discovered page is public.
 
@@ -94,7 +94,7 @@ Check both pages under `$sample/dist`. Expect `<h1>Ebb &amp; Flow</h1>` inside `
 
 ## Move a page
 
-Use the [print generator](#print-generator) with a version that includes `discover_pages` (after beta.1). Keep the first output by moving `$sample/dist` to `$sample/before`. Rename `$sample/pages/prints/ebb.md` to `$sample/pages/prints/flow.mdx`. Change the selected source in the generator to `prints/flow.mdx`. Update inbound links in apps that have them.
+Use the [print generator](#print-generator) with beta.2 or later. Keep the first output by moving `$sample/dist` to `$sample/before`. Rename `$sample/pages/prints/ebb.md` to `$sample/pages/prints/flow.mdx`. Change the selected source in the generator to `prints/flow.mdx`. Update inbound links in apps that have them.
 
 Repeat the build and run commands using the same `$sample`. Require `selected /prints/flow/  prints/flow.mdx` and no `/prints/ebb/` in the new list. Set `before="$sample/before"` and `after="$sample/dist"` and [compare the full trees](export.md). For deletion remove the selection and check both discovery and output.
 

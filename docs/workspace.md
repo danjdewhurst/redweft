@@ -2,7 +2,7 @@
 
 Start with the [bakery demo](../examples/bakery/README.md) or follow a request through the issue tracker. The [framework guide](#framework-guide) maps features to working code. The [test instructions](#tests) cover offline checks, local servers and package upgrades.
 
-> **Local development only.** [Download beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for Linux x86-64 with Blood 0.0.25. See the [release checks](../BETA.md#publication-checks), [supported APIs](versions.md#beta-compatibility) and [local operating limits](local.md). Keep HTTP on loopback. The examples do not authenticate users.
+> **Local development only.** Use [a published beta](https://github.com/danjdewhurst/redweft/releases) with Blood 0.0.25 on Linux x86-64. See the [beta.2 checks](../BETA.md#beta2-release-checks), [supported APIs](versions.md#beta-compatibility) and [local operating limits](local.md). Keep HTTP on loopback. The examples do not authenticate users.
 
 ## Run the issue tracker
 
@@ -53,7 +53,7 @@ The checks include [following **View JSON** from the closed board](cli.md#check-
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [download or copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both the starter in this checkout and the guide use [Redweft beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1). To [practise upgrading](versions.md#upgrade-a-standalone-application), use the [starter in the beta.1 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/starter). It still pins alpha.42.
+To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both keep the [beta.1 pin](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) in the beta.2 source tree so you can [practise upgrading](versions.md#upgrade-a-standalone-application). For [Tidemark Press](../examples/press/README.md), use the beta.2 workspace.
 
 The starter serves the same greeting as a card, plain text and [JSON](../starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](../starter/inbox.md) and [check a retry in memory](../starter/retry.md). The optional [SQLite exercise](../starter/sqlite.md) repeats the request after a server restart.
 
@@ -115,7 +115,7 @@ With Blood 0.0.25, search by task or API symbol. These two commands use only the
 
 `search` lists matching IDs. Leave out the query to list all six recipes. `show` returns the [example](../.agents/skills/redweft/references/pages.md#print-generator), the [move instructions](../.agents/skills/redweft/references/pages.md#move-a-page) and a check for the old URL. Resolve paths from `.agents/skills/redweft`. The catalogue never runs examples.
 
-Check the returned API symbols in your own app with `blood map --frozen --json redweft.discover_pages`. A matching name and source location confirm that the API is present. Page discovery was added after beta.1. A beta.1 app can still inspect its explicit `StaticSite.page` calls.
+Check the returned API symbols in your own app with `blood map --frozen --json redweft.discover_pages`. A matching name and source location confirm that the API is present. Page discovery requires beta.2 or later. In beta.1, trace the explicit `StaticSite.page` calls.
 
 ### Use the skill in an application
 

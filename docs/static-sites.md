@@ -12,7 +12,7 @@ uses the same handlers for its live requests and static files.
 
 ## Find pages by filename
 
-In this checkout, `redweft.discover_pages("pages")` returns a list of
+In beta.2 and later, `redweft.discover_pages("pages")` returns a list of
 `PageRoute` values sorted by URL. Every `source` is relative to `pages`.
 
 | Source | Path |
@@ -63,8 +63,24 @@ that the directory exists and meets the root requirements. For
 
 Use the optional [redweft.content package](../redweft-content/package.blood)
 to read YAML frontmatter. It needs no capabilities. A project that uses only
-`redweft` does not pull in the YAML parser. Both page discovery and the
-frontmatter reader are available in this checkout after beta.1.
+`redweft` does not pull in the YAML parser.
+
+For a standalone project, add this entry to `deps` in `package.blood` once
+`v0.1.0-beta.2` appears in the [release list](https://github.com/danjdewhurst/redweft/releases).
+Use the [same tag](versions.md#supported-source) for any other Redweft packages.
+
+```blood
+Dep {
+    name: "redweft.content"
+    source: .Git { url: "https://github.com/danjdewhurst/redweft.git", tag: "v0.1.0-beta.2", path: "redweft-content" }
+    caps: []
+}
+```
+
+Run `blood pkg lock` online. Check the tag and commit with
+`blood pkg info redweft.content --frozen --json`. A reader that only parses
+strings can use this package alone. The next example also uses `redweft`
+to find files.
 
 Start in a fresh directory with one file, `pages/prints/ebb.mdx`.
 Give it this text.
@@ -169,7 +185,7 @@ Static exports use ordinary links by default. To swap pages in the browser,
 publish `redweft.navigation_script()` as an asset and load it with `defer`.
 Mark the pages that share styles and startup scripts with the same
 `data-redweft-navigation` value. Change the value when those assets change.
-This example is available in the checkout after beta.1.
+The script requires Redweft beta.2 or later.
 
 ```blood
 namespace sitegen

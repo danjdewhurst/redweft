@@ -1,4 +1,16 @@
-# First beta checklist
+# Redweft beta releases
+
+**Use Redweft for local development with Blood 0.0.25 on Linux x86-64.** Keep HTTP on loopback and use disposable data. Check the [published releases](https://github.com/danjdewhurst/redweft/releases) before choosing a tag. The [compatibility policy](docs/versions.md#beta-compatibility) covers the packages and the CLI.
+
+## Beta.2 release checks
+
+Beta.2 adds [page discovery, typed YAML frontmatter and optional browser navigation](docs/static-sites.md). The [print catalogue](examples/press/README.md) shows how to preview an edition and keep a draft out of the export. The starter and greeting guides in the beta.2 source tree keep their beta.1 pin for upgrade practice.
+
+Before tagging, check the reviewed tree with [the complete test suite](docs/workspace.md#check-a-clean-installation-and-rollback) and `blood test --release --frozen`. Compare the supported API with beta.1. Exercise the tracker over HTTP and MCP, verify an offline rollback and test the content reader both alone and with Redweft. Check that the tracker does not install YAML.
+
+After tagging, repeat the [upgrade with the public packages](docs/workspace.md#check-a-clean-installation-and-rollback). Verify the tag and commit for all three packages. Test the starter from a clean archive before publication. After publication, check the public downloads, their checksums and the versioned guides.
+
+## First beta checklist
 
 **Redweft 0.1.0-beta.1 targets local development.** Use Blood 0.0.25 on Linux x86-64. Work offline after fetching locked packages. Run the browser and stdio examples only on a trusted machine with disposable data.
 
