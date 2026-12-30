@@ -63,10 +63,10 @@ Lock {
     LockedDep {
       name: "redweft"
       url: "https://github.com/danjdewhurst/redweft.git"
-      version: "0.1.0-beta.1"
-      ref: "refs/tags/v0.1.0-beta.1"
-      commit: "2e0ee93b9892b2484d0a23c3c70a101f7f06ca90"
-      hash: "blake3:9c8ae06d6f8bb32a0a1676a0ef1ec38942dea639f831920f2f608bf6840fb042"
+      version: "0.1.0-beta.2"
+      ref: "refs/tags/v0.1.0-beta.2"
+      commit: "c908bb8cd2b57b677887d38c69c94fb0b3b6af03"
+      hash: "blake3:50faf9936af002a7116f58d25c4542dcacef90d87fa744fa3c73335f06dce70b"
       path: "redweft"
       deps: ["html", "http"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -74,10 +74,10 @@ Lock {
     LockedDep {
       name: "redweft.mcp"
       url: "https://github.com/danjdewhurst/redweft.git"
-      version: "0.1.0-beta.1"
-      ref: "refs/tags/v0.1.0-beta.1"
-      commit: "2e0ee93b9892b2484d0a23c3c70a101f7f06ca90"
-      hash: "blake3:1937b4a420282b4ebf6da7d103580b801285d0ec576fbc9e155bcf51441e62a0"
+      version: "0.1.0-beta.2"
+      ref: "refs/tags/v0.1.0-beta.2"
+      commit: "c908bb8cd2b57b677887d38c69c94fb0b3b6af03"
+      hash: "blake3:8fc7937006a1d7838624520aedfec2427421dab3c69828610b45f858a3504845"
       path: "redweft-mcp"
       deps: ["http", "mcp", "redweft"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]

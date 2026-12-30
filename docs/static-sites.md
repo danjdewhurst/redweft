@@ -180,7 +180,7 @@ The generator holds all pages and assets in memory until you write them.
 
 ## Inspect a build in memory
 
-In the current checkout after beta.2, use `site.lookup("/about/")` to
+With Redweft beta.3 or later, use `site.lookup("/about/")` to
 borrow the bytes for `/about/index.html` before writing any files. Pass a
 root-relative path without the query string. A trailing slash selects
 `index.html`. Other paths must match exactly. A miss returns `.None`.
@@ -193,7 +193,7 @@ adds a refresh script when sending HTML. The exported files stay unchanged.
 
 ## Load a script on one page
 
-In the checkout after beta.2, [compare inks in Tidemark Press](../examples/press/README.md#compare-inks).
+[Compare inks in Tidemark Press](../examples/press/README.md#compare-inks) with the beta.3 example.
 The [builder](../examples/press/src/book.blood) checks the publication setting
 and counts the prints after it removes drafts. That one decision controls both
 the files it adds with `site.asset` and the [catalogue markup](../examples/press/src/layout.blood).

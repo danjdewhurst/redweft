@@ -2,7 +2,7 @@
 
 Start with the [bakery demo](../examples/bakery/README.md) or follow a request through the issue tracker. The [framework guide](#framework-guide) maps features to working code. The [test instructions](#tests) cover offline checks, local servers and package upgrades.
 
-> **Local development only.** Use [a published beta](https://github.com/danjdewhurst/redweft/releases) with Blood 0.0.25 on Linux x86-64. See the [beta.2 checks](../BETA.md#beta2-release-checks), [supported APIs](versions.md#beta-compatibility) and [local operating limits](local.md). Keep HTTP on loopback. The examples do not authenticate users.
+> **Local development only.** Use [a published beta](https://github.com/danjdewhurst/redweft/releases) with Blood 0.0.25 on Linux x86-64. See the [release checks](../BETA.md), [supported APIs](versions.md#beta-compatibility) and [local operating limits](local.md). Keep HTTP on loopback. The examples do not authenticate users.
 
 ## Run the issue tracker
 
@@ -197,11 +197,10 @@ For a shorter check, choose the part you changed.
 
 ### Check a clean installation and rollback
 
-The complete run also needs network access, Git history, GNU tar, gzip and Coreutils. In a shallow clone, fetch the beta.1 tracker and beta.2 print catalogue first.
+The complete run also needs network access, Git history, GNU tar, gzip and Coreutils. In a shallow clone, fetch the beta.2 tracker and print catalogue first.
 
 ```sh
-git fetch --depth=1 --no-tags origin \
-  refs/tags/v0.1.0-beta.1 refs/tags/v0.1.0-beta.2
+git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
 ```
 
 With the locked packages and complete source trees for beta.2 and `HEAD` available, `make press-recovery` works offline. Use a regular clone if a partial clone lacks files. The [rehearsal](../tests/src/press_recovery.blood) compares each standalone catalogue with its own project build in a temporary directory. It builds `HEAD` twice and compares the archives. It rejects a damaged transfer before extraction, checks the version, switches to the valid update and tries an invalid print run. It then restores the previous application and [complete static site](static-sites.md#stage-a-rebuild) without rebuilding either.
@@ -215,8 +214,8 @@ make -j4 test-all
 
 This includes the offline suites above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
 
-Use `make upgrade` to run just the [upgrade test](../tests/src/upgrade.blood). It installs the [beta.1 tracker](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.1/examples/tracker/src) outside the workspace and saves an issue. It upgrades Redweft and the MCP adapter to the current Git commit, retries the request and closes another issue. It then restores the original manifest, lock and database. The offline rebuild must recover the saved issue and receipt and undo the close.
+Use `make upgrade` to run just the [upgrade test](../tests/src/upgrade.blood). It installs the [beta.2 tracker](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/examples/tracker/src) outside the workspace and saves an issue. It upgrades Redweft and the MCP adapter to the current Git commit, retries the request and closes another issue. It then restores the original manifest, lock and database. The offline rebuild must recover the saved issue and receipt and undo the close.
 
-The tracker must work without YAML. Two [separate readers](../tests/upgrade/content/) install `redweft.content` alone and with Redweft. They check draft filtering, a mistyped flag and the title of a discovered page. Each reader uses a fresh package cache and runs its tests offline after resolving the lock.
+The tracker must work without YAML. Two [separate readers](../tests/upgrade/content/) install `redweft.content` alone and with Redweft. Both check draft filtering and a mistyped flag. The second also reads the title of a discovered page and [compares two builds in memory](static-sites.md#inspect-a-build-in-memory). Each reader uses a fresh package cache and runs its tests offline after resolving the lock.
 
-To check a published release after beta.1, check out its tag and run `blood run integration.upgrade.main --dev --frozen -- --published`. All three packages must resolve to that commit. To reproduce the earlier alpha.42 upgrade, follow the [beta.1 replay](../BETA.md#replay-the-public-upgrade).
+To check a published release, check out its tag and follow that version’s setup and fetch steps. Run `blood run integration.upgrade.main --dev --frozen -- --published`. All three packages must resolve to the tag commit on beta.2 and later. To reproduce earlier upgrades, follow the [beta.2 replay](../BETA.md#replay-the-beta2-upgrade) or the [beta.1 replay](../BETA.md#replay-the-public-upgrade).

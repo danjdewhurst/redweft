@@ -2,7 +2,7 @@
 
 Build a small print catalogue in Blood. The home page leads to an exhibition, two print details and a studio journal. All five pages work without JavaScript. A sixth page, a winter proof, stays local.
 
-Use the [workspace prerequisites](../../README.md#quick-start) and this Redweft checkout. Run these commands at the repository root. The first package fetch needs a network connection. The [beta.2 example](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/examples/press) uses an older publication list.
+Use the [workspace prerequisites](../../README.md#quick-start) and the beta.3 example. Run these commands at the repository root. The first package fetch needs a network connection. If you have an older copy, [move your beta.2 catalogue](#move-a-beta2-catalogue) first.
 
 ```sh
 blood pkg fetch
@@ -138,9 +138,18 @@ In a disposable copy, put `"editions/winter.md"` first and `"editions/night-ferr
 
 Now change `run: 24` to `run: -1` in [Night Ferry](pages/editions/night-ferry.md). Run `./build/press export ./build/check --json`. Expect exit 1, no new directory and an `edition_run` error with `source`, `field` and a suggested fix. Restore the original files before the preview.
 
-**Moving from beta.2.** Move the five print fields from each edition object into the corresponding Markdown header. Replace the object with its `source` string. Keep the same order, filenames and IDs to preserve the links and artwork. If you used `--json` as an ID, rename it and its SVG. If the home page, catalogue or journal starts with a `---` horizontal rule, change that line to `***`.
+### Move a beta.2 catalogue
 
-Keep [the new studio image](assets/bench.png) and [stylesheet](assets/press.css) when bringing your content into this checkout. Run the setup and build commands again. An old list of objects gives `invalid_publication`. A missing `assets/bench.png` gives `site_io`.
+Keep a copy of your [beta.2 catalogue](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/examples/press). Bring the content into a fresh beta.3 checkout. Keep the new [studio image](assets/bench.png) and [stylesheet](assets/press.css).
+
+1. For each print in the old `public.json`, open the Markdown file named by `source`. Add a [YAML header](#edit-the-collection) above the essay. Keep the JSON double quotes around the values of `id`, `title`, `alt` and `inks`. Write `run` as an unquoted positive integer within the range above.
+2. In `editions`, replace each object with just its source string, such as `"editions/low-water.md"`. Preserve the order and filenames. Copy the matching SVGs. If you used `--json` as an ID, rename it and its SVG.
+3. If the home page, catalogue or journal starts with a `---` horizontal rule, change that line to `***`.
+4. Run the build commands at the top of this guide. Export to a fresh directory. Follow the catalogue links and compare each print’s title, artwork, run and inks with the original. Check the [draft exclusion](#what-goes-public).
+
+For example, write `inks: "Red #2, indigo & gold"`. Without the quotes, YAML treats the rest of the line after `Red` as a comment. The export succeeds but lists only one ink.
+
+An old list of objects gives `invalid_publication`. A missing `assets/bench.png` gives `site_io`. Without `studio_widths`, the export includes just the 640-pixel JPEG. [Choose more sizes](#choose-studio-image-sizes) for different screens.
 
 ## Preview an edition
 
