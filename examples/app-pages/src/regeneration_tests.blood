@@ -1,0 +1,52 @@
+namespace apppages.regeneration
+
+// The fixture supplies the authorised view before dispatch. No request
+// header, query string or cookie grants access to a non-public print.
+priv layer SharedPrint(cache: redweft.SharedPageCache, visibility: redweft.PageVisibility, caption: str):
+    redweft.AppRenderer needs { std.sys.Fs, std.sys.Clock } {
+    fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        if hit.path != PRINT { return .Missing }
+        let read = cache.read_through(hit.path, print_policy(), visibility) ?? return .Failed
+        if read.body is .Some(body) { return .Ready(move body) }
+        if visibility != .Public { return .Ready(render_ebb("first", caption)) }
+        let token = read.refresh ?? return .Failed
+        let body = render_ebb("first", caption)
+        if !(cache.commit(token, body.clone(), visibility) ?? false) { return .Failed }
+        .Ready(move body)
+    }
+}
+
+test "shared public HTML and authorised previews use one print URL without sharing responses" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let app_root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$app_root/prints/[slug]")?
+        std.sys.Fs.write("$app_root/prints/[slug]/page.md", [])?
+        let app = redweft.discover_app(app_root)?
+        let store = dir.join("cache")?
+        std.sys.Fs.create_dir(store)?
+        let cache = redweft.SharedPageCache.new(store, "first")?
+        cache.activate(1, 100)?
+        let views: Vec<(redweft.PageVisibility, str, str)> = [
+            (.Public, "Sunrise", "Sunrise"), (.Private, "Personal", "Personal"),
+            (.Draft, "Ink & tide", "Ink &amp; tide"), (.Public, "Changed", "Sunrise"),
+        ]
+        for (visibility, caption, expected) in views {
+            provide { FixtureClock(1), SharedPrint(cache, visibility, caption), redweft.AppPages(app) } {
+                let response = http.call(.Get, PRINT)
+                assert response.status == 200
+                assert response.header("Cache-Control") == .Some("private, no-store")
+                assert std.text.from_utf8_slice(response.body.as_bytes())? == "<h1>Ebb tide</h1><p>$expected</p>"
+            }
+        }
+        std.sys.Fs.rename(store, dir.join("offline")?)?
+        provide { FixtureClock(2), SharedPrint(cache, .Public, "New"), redweft.AppPages(app) } {
+            assert http.call(.Get, PRINT).status == 500
+        }
+        provide { FixtureClock(2), SharedPrint(cache, .Draft, "Proof"), redweft.AppPages(app) } {
+            let response = http.call(.Get, PRINT)
+            assert response.status == 200 && std.text.from_utf8_slice(response.body.as_bytes())? == "<h1>Ebb tide</h1><p>Proof</p>"
+        }
+    }
+}

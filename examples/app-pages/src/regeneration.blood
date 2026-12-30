@@ -1,0 +1,108 @@
+namespace apppages.regeneration
+
+// A test worker for the Ebb print. One line per simulated request or worker
+// tick. Holding the result between commands lets another process invalidate it.
+priv const PRINT: str = "/prints/ebb/"
+
+priv layer FixtureClock(ms: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms * 1000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv struct Worker {
+    cache: redweft.SharedPageCache,
+    edition: str,
+    token: Option<redweft.PageRefresh> = .None,
+    body: html.Html = html.Html.empty(),
+}
+
+priv fn print_policy() -> redweft.PagePolicy {
+    redweft.PagePolicy { fresh_ms: 10, stale_ms: 5, tags: ["prints", "print-ebb"] }
+}
+
+priv fn render_ebb(edition: str, caption: str) -> html.Html {
+    if edition == "second" { return html"<h1>Ebb tide, second edition</h1><p>$caption</p>" }
+    html"<h1>Ebb tide</h1><p>$caption</p>"
+}
+
+priv fn step(mut worker: Worker, command: str, caption: str) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { redweft.Diagnostic } {
+    match command {
+        "activate" => { worker.cache.activate(4, 8192)?; return "active" },
+        "path" => return "${worker.cache.invalidate_path(PRINT)?} removed",
+        "tag" => return "${worker.cache.invalidate_tag("prints")?} removed",
+        "publish" | "fail" => {
+            let token = worker.token ?? return "no render"
+            worker.token = .None
+            if command == "fail" { return if worker.cache.cancel(token)? { "cancelled" } else { "rejected" } }
+            let body = std.mem.replace(mut worker.body, html"")
+            return if worker.cache.commit(token, move body, .Public)? { "published" } else { "rejected" }
+        },
+        "claim" => {
+            if worker.token is .Some(_) { return "already rendering" }
+            let job = worker.cache.next_refresh()? ?? return "idle"
+            if job.path != PRINT { return "wrong job" }
+            worker.token = .Some(job.refresh)
+        },
+        "read" | "private" | "draft" => {
+            let visibility: redweft.PageVisibility = match command {
+                "private" => .Private,
+                "draft" => .Draft,
+                _ => .Public,
+            }
+            let read = worker.cache.read_through(PRINT, print_policy(), visibility)?
+            if visibility != .Public {
+                if read.body is .Some(_) || read.refresh is .Some(_) { return "unexpected cache access" }
+                return html.Html.into_str(render_ebb(worker.edition, caption))
+            }
+            if read.body is .Some(body) { return html.Html.into_str(move body) }
+            if read.refresh is .None { return "busy" }
+            if worker.token is .Some(_) { return "already rendering" }
+            worker.token = read.refresh
+        },
+        _ => return "unknown command",
+    }
+    worker.body = render_ebb(worker.edition, caption)
+    "rendered"
+}
+
+priv fn run(directory: str, edition: str) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, redweft.Diagnostic } {
+    let worker = Worker { cache: redweft.SharedPageCache.new(directory, edition)?, edition: edition.clone() }
+    loop {
+        let line = std.bytes.Bytes.new()
+        while line.len() < 256 {
+            if std.sys.Stdio.read_in_max(mut line, 1)? == 0 { return }
+            if line.view_of()[line.len() - 1] == 10 { break }
+        }
+        let parts = line.to_str()?.trim().split(" ")
+        if parts.len() < 2 || parts.len() > 3 { fail std.Malformed { at: 0 } }
+        let ms = std.num.parse_i64(parts[1]) ?? fail std.Malformed { at: 0 }
+        if ms < 0 || ms > 1000000 { fail std.Malformed { at: 0 } }
+        let action = parts[0].strip_prefix("race-") ?? parts[0].clone()
+        if action != parts[0] { std.sys.Stdio.write_out("ready\n")? }
+        let result = provide { FixtureClock(ms), std.sys.Random.Fixed } {
+            try step(mut worker, action, parts.get_cloned(2) ?? "")
+        }
+        let reply = match result {
+            .Ok(text) => text,
+            .Err(problem) => problem.code,
+        }
+        std.sys.Stdio.write_out("$reply\n")?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        try {
+            run(args[0], args[1])?
+            0
+        } catch {
+            _ => { std.sys.Stdio.eprintln("Invalid regeneration fixture or unavailable worker pipe."); 1 },
+        }
+    }
+}
