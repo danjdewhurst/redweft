@@ -27,4 +27,4 @@ With the journal toolchain and native framework revision, [the browser compariso
 
 Changing the shared `featured` value from `true` to `1` failed both builds with exit 1. Astro reported the component and prop through the explicit guard. Blood reported `frontmatter_type`, `src/note.md`, the field and allowed values. It created no output. The comparison makes no claim about editor type checking.
 
-**Source compatibility is separate.** The untouched Astro page is present during the native probe. Neither `discover_pages` nor `discover_app` registers it. The successful native render uses the port above. [#310](https://github.com/danjdewhurst/redweft/issues/310) tracks optional builds of unchanged source.
+**Source compatibility is separate.** The untouched Astro page is present during the native probe. Neither `discover_pages` nor `discover_app` registers it. The successful native render uses the port above. See the [optional static build](../static/README.md) to retain the original source.

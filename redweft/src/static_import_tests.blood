@@ -1,0 +1,51 @@
+namespace redweft
+
+test "import only named outputs, then check native and imported ownership together" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("dist")?
+        std.sys.Fs.make_dir_all("$root/cards")?
+        std.sys.Fs.write("$root/cards/index.html", b"<p>Autumn</p>")?
+        std.sys.Fs.write("$root/card.bin", [255u8, 0, 3])?
+        std.sys.Fs.write("$root/unlisted", b"unpublished")?
+        let site = StaticSite.from_export("$root/", ["/cards/", "/card.bin"])?
+        let page = site.lookup("/cards/") ?? { assert false; return }
+        assert page.eq(b"<p>Autumn</p>")
+        let binary = site.lookup("/card.bin") ?? { assert false; return }
+        assert binary.len() == 3 && binary[0] == 255 && binary[1] == 0
+        assert site.lookup("/unlisted") is .None
+        let .Err(conflict) = try site.page("/cards", document()) else { assert false; return }
+        assert conflict.code == "static_conflict"
+        let .Err(alias) = try StaticSite.from_export(root, ["/cards/", "/cards/index.html"])
+            else { assert false; return }
+        assert alias.code == "static_conflict"
+        site.page("/", document())?
+        let output = dir.join("combined")?
+        site.write(output)?
+        assert !std.sys.Fs.exists("$output/unlisted")?
+        assert std.sys.Fs.read_text("$output/cards/index.html")? == "<p>Autumn</p>"
+    }
+}
+
+test "reject unsafe paths, lost files and symlinks at every level before export" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("dist")?
+        std.sys.Fs.make_dir_all("$root/real")?
+        std.sys.Fs.write("$root/real/index.html", b"ok")?
+        std.sys.Fs.symlink("$root/real", "$root/linked")?
+        std.sys.Fs.symlink("$root/real/index.html", "$root/alias")?
+        let .Err(base) = try StaticSite.from_export("$root/linked/", ["/"]) else { assert false; return }
+        assert base.code == "static_import_root"
+        for url in ["", "nested", "//", "/../real/", "/./", "/bad%2f", "/a?x", "/a#x", "/a\\b"] {
+            let .Err(problem) = try StaticSite.from_export(root, [url.clone()]) else { assert false; return }
+            assert problem.code == "invalid_static_path"
+        }
+        for url in ["/real", "/alias", "/linked/", "/gone/", "/real/index.html/child"] {
+            let .Err(problem) = try StaticSite.from_export(root, ["/real/", url.clone()]) else { assert false; return }
+            assert problem.code == "static_import_file" && problem.message.contains(url)
+        }
+    }
+}
