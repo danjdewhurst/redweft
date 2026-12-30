@@ -29,12 +29,23 @@ priv struct Document {
 /// Render a body without front matter. Malformed.at identifies the first
 /// rejected block, or the end of the body for unclosed elements.
 pub fn render(markdown: str, mdx: bool = false, options: Options = Options {}) -> Rendered fails { std.Malformed } {
+    render_images(markdown, mdx, options, plain_image)?
+}
+
+/// Parsed Markdown image data before HTML escaping. Nested images contribute
+/// only their text to the outer alternative.
+pub struct ImageRef { pub src: str, pub alt: str, pub title: Option<str> }
+
+/// Bind Markdown images to prepared assets. Return None to reject an unknown
+/// source. The renderer never opens a file or follows the supplied URL.
+pub fn render_images(markdown: str, mdx: bool, options: Options,
+    render_image: ImageRef -> Option<html.Html>) -> Rendered fails { std.Malformed } {
     let doc = Document { mdx }
     let at = markdown.len()
     md.parse_events(markdown, .Gfm) { batch, mut parser =>
         for i in 0..batch.events.len {
             if !(doc.validation is .Valid) { break }
-            block(mut doc, batch, i, mut parser, options)
+            block(mut doc, batch, i, mut parser, options, render_image)
             if !(doc.validation is .Valid) { at = batch.sources[i].start }
         }
     }
@@ -70,11 +81,12 @@ priv fn module_line(line: str) -> bool {
     t.starts_with("import ") || t.starts_with("export ") || t.starts_with("import\t") || t.starts_with("export\t")
 }
 
-priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines, options: Options) {
+priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines, options: Options,
+    render_image: ImageRef -> Option<html.Html>) {
     let events = batch.events
     match events[i] {
         .Heading { level, text } => {
-            let content = inline_content(mut doc, mut parser, text.slice(batch.text), false)
+            let content = inline_content(mut doc, mut parser, render_image, text.slice(batch.text), false)
             heading(mut doc, level, move content, options)
         }
         .Rule => { doc.html.push("<hr/>\n") }
@@ -83,7 +95,7 @@ priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines
             let marker = if i > 0 && events[i-1] is .Quote { .. } { callout(source) } else { "" }
             let body = if marker.is_empty() { source.clone() } else { source[marker.len()+3..source.len()].clone().trim_start() }
             if !body.is_empty() {
-                let content = inline_content(mut doc, mut parser, body, false, true)
+                let content = inline_content(mut doc, mut parser, render_image, body, false, true)
                 let tight = md.is_tight_para(events, i)
                 if !tight && i > 0 && events[i-1] is .Item { .. } { doc.html.push("\n") }
                 if tight || (doc.mdx && content.only_elements) {
@@ -146,7 +158,7 @@ priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines
                 let end = raw_line_end(raw, start, mut parser)
                 let trimmed = raw[start..end].clone().trim()
                 start = end + 1
-                let content = inline_content(mut doc, mut parser, trimmed, false, true)
+                let content = inline_content(mut doc, mut parser, render_image, trimmed, false, true)
                 if prose && !content.text.is_empty() { doc.html.push("\n") }
                 doc.html.push(content.html)
                 prose = !content.text.is_empty()
@@ -154,25 +166,27 @@ priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines
             doc.html.push("\n")
         }
         .Table { text, layout } => {
-            table(mut doc, mut parser, text.slice(batch.text), layout.body, batch.columns[layout.start..layout.end])
+            table(mut doc, mut parser, render_image, text.slice(batch.text), layout.body, batch.columns[layout.start..layout.end])
         }
     }
 }
 
-priv fn cell(mut doc: Document, mut parser: md.Inlines, tag: str, align: md.Align, bytes: [u8]) {
+priv fn cell(mut doc: Document, mut parser: md.Inlines, render_image: ImageRef -> Option<html.Html>,
+    tag: str, align: md.Align, bytes: [u8]) {
     let style = match align {
         .None => ""
         .Left => " style=\"text-align:left\""
         .Center => " style=\"text-align:center\""
         .Right => " style=\"text-align:right\""
     }
-    let content = inline_content(mut doc, mut parser, bytes, true)
+    let content = inline_content(mut doc, mut parser, render_image, bytes, true)
     doc.html.push("<$tag$style>${content.html}</$tag>")
 }
 
-priv fn table(mut doc: Document, mut parser: md.Inlines, bytes: [u8], body: u64, columns: [md.TableColumn]) {
+priv fn table(mut doc: Document, mut parser: md.Inlines, render_image: ImageRef -> Option<html.Html>,
+    bytes: [u8], body: u64, columns: [md.TableColumn]) {
     doc.html.push("<table><thead><tr>")
-    for col in columns { cell(mut doc, mut parser, "th", col.align, col.cell.slice(bytes)) }
+    for col in columns { cell(mut doc, mut parser, render_image, "th", col.align, col.cell.slice(bytes)) }
     doc.html.push("</tr></thead>")
     let rows = decoded(bytes[body..bytes.len]).lines()
     let cells = Vec.new<md.Span>()
@@ -183,7 +197,7 @@ priv fn table(mut doc: Document, mut parser: md.Inlines, bytes: [u8], body: u64,
         doc.html.push("<tr>")
         for j in 0..columns.len {
             let span = if j < cells.len() { cells[j] } else { md.Span { start: 0, end: 0 } }
-            cell(mut doc, mut parser, "td", columns[j].align, span.slice(row))
+            cell(mut doc, mut parser, render_image, "td", columns[j].align, span.slice(row))
         }
         doc.html.push("</tr>")
     }

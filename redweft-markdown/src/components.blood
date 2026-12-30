@@ -136,7 +136,7 @@ pub fn compose(markdown: str, components: Components, options: Options = Options
                     continue
                 }
             }
-            block(mut doc, batch, i, mut parser, options)
+            block(mut doc, batch, i, mut parser, options, plain_image)
             if !(doc.validation is .Valid) { problem = .Some(unsupported(doc.validation, span.start)) }
         }
     }
