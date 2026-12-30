@@ -4,11 +4,32 @@
 
 ## Beta.2 release checks
 
-Beta.2 adds [page discovery, typed YAML frontmatter and optional browser navigation](docs/static-sites.md). The [print catalogue](examples/press/README.md) shows how to preview an edition and keep a draft out of the export. The starter and greeting guides in the beta.2 source tree keep their beta.1 pin for upgrade practice.
+[Beta.2 is available on GitHub](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.2). Try [Tidemark Press at the release tag](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.2/examples/press/README.md) to preview an edition and keep a draft out of the export. The [static site guide](https://github.com/danjdewhurst/redweft/blob/v0.1.0-beta.2/docs/static-sites.md) covers page discovery, typed YAML frontmatter and optional browser navigation.
 
-Before tagging, check the reviewed tree with [the complete test suite](docs/workspace.md#check-a-clean-installation-and-rollback) and `blood test --release --frozen`. Compare the supported API with beta.1. Exercise the tracker over HTTP and MCP, verify an offline rollback and test the content reader both alone and with Redweft. Check that the tracker does not install YAML.
+| Choose a download | What we verified |
+| --- | --- |
+| **Start a new app** with the [starter](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.2/redweft-starter.tar.gz) and its [SHA-256 checksum](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.2/redweft-starter.tar.gz.sha256). [Verify it before extracting](starter/README.md#use-a-release-archive). | The [starter at `a952e46`](https://github.com/danjdewhurst/redweft/tree/a952e46cb3f96cd12ef0e370fbf63a22cb2a8f38/starter) pins beta.2. Both downloads matched the tested files. After the first fetch, all 18 tests passed offline in both build profiles. |
+| **Run the examples** from the [beta.2 source](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2). Its starter and greeting guides keep the beta.1 pin for upgrade practice. | The ZIP and tarball each matched all 379 files at [`c908bb8`](https://github.com/danjdewhurst/redweft/commit/c908bb8cd2b57b677887d38c69c94fb0b3b6af03). The tracker, bakery and print catalogue ran offline from the unpacked ZIP after package setup. |
 
-After tagging, repeat the [upgrade with the public packages](docs/workspace.md#check-a-clean-installation-and-rollback). Verify the tag and commit for all three packages. Test the starter from a clean archive before publication. After publication, check the public downloads, their checksums and the versioned guides.
+The [release candidate](https://github.com/danjdewhurst/redweft/pull/246) passed 507 tests in each build profile and nine CLI suites. It retained all 187 public signatures from beta.1 in Redweft and the MCP adapter. The tracker still uses schema 2.
+
+### Replay the beta.2 upgrade
+
+Start in an empty directory with the [quick start prerequisites](README.md#quick-start), `tar` and `sqlite3` with JSON support. Stay online for package installation. The test uses a temporary tracker database and runs the rollback offline.
+
+```sh
+(
+  set -eu
+  unset BLOOD_OFFLINE
+  git clone --depth 1 --no-tags --branch v0.1.0-beta.2 https://github.com/danjdewhurst/redweft.git
+  cd ./redweft
+  git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.1
+  blood pkg fetch
+  blood run integration.upgrade.main --dev --frozen -- --published
+)
+```
+
+The [upgrade test](docs/workspace.md#check-a-clean-installation-and-rollback) resolved all three published packages to `c908bb8`. It verified a saved request, a new write and an offline rollback to beta.1. The tracker ran without YAML. The last check printed `Verified redweft.content alone and with redweft`.
 
 ## First beta checklist
 
@@ -51,15 +72,18 @@ The tagged workspace passed all 485 tests per profile, six CLI suites and the tr
 
 ### Replay the public upgrade
 
-Use the [quick start prerequisites](README.md#quick-start), `tar` and SQLite. Start in an empty directory. Stay online for the upgrade test. It fetches alpha.42 and beta.1 into a separate cache, then runs the rollback offline.
+Use the [quick start prerequisites](README.md#quick-start), `tar` and `sqlite3` with JSON support. Start in an empty directory. Stay online for the upgrade test. It fetches alpha.42 and beta.1 into a separate cache, then runs the rollback offline.
 
 ```sh
-git clone --depth 1 --branch v0.1.0-beta.1 https://github.com/danjdewhurst/redweft.git
-cd redweft
-git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.42
-unset BLOOD_OFFLINE
-blood pkg fetch
-blood run integration.upgrade.main --dev --frozen -- --published
+(
+  set -eu
+  unset BLOOD_OFFLINE
+  git clone --depth 1 --no-tags --branch v0.1.0-beta.1 https://github.com/danjdewhurst/redweft.git
+  cd ./redweft
+  git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.42
+  blood pkg fetch
+  blood run integration.upgrade.main --dev --frozen -- --published
+)
 ```
 
 The test checks both package commits against the checkout. Run it at the tag. A successful run ends with `Verified offline rollback to alpha.42` on stderr. The [rehearsal](#upgrade-rehearsal) describes the data checks.

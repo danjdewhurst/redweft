@@ -19,9 +19,10 @@ If you already have a project, [check its version](#run-the-app). If you prefer 
 
 ## Run the app
 
-Fetch the locked dependencies in your copy and check the Redweft version.
+The first fetch needs network access. Run these commands in your copy to install the locked dependencies and check the Redweft version.
 
 ```sh
+unset BLOOD_OFFLINE
 blood pkg fetch
 blood pkg info redweft --frozen --json
 ```
@@ -52,7 +53,7 @@ If a [Redweft release](https://github.com/danjdewhurst/redweft/releases) lists `
 ```sh
 sha256sum -c redweft-starter.tar.gz.sha256 &&
   tar -xzf redweft-starter.tar.gz &&
-  cd redweft-starter
+  cd ./redweft-starter
 ```
 
 Now [run the app](#run-the-app) in the unpacked directory. Check `source.tag` after fetching the dependencies. Older archives can pin an earlier version.
