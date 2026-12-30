@@ -197,8 +197,8 @@ means that the recorded observations still hold.
 
 ### Reproduce the comparison
 
-Run the native commands above independently. The recorded native revision is
-`30e8858` on top of `27a6a43`, with Blood 0.0.25 on Linux. The workers use
+Run the native commands above independently. The comparison uses the shared
+store added here to Redweft [b54bf12](https://github.com/danjdewhurst/redweft/commit/b54bf12fefd6d292f2fdb1900cd1748470b6e7ef), with Blood 0.0.25 on Linux. The workers use
 10 ms of fresh time, 5 ms of stale time and a 30-second lease. They advance a
 test clock while the file operations and process exits are real.
 

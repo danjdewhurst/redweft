@@ -2,3 +2,4 @@
 /native-build/
 /.native-*/
 /.run-*/
+/.regeneration-*/
