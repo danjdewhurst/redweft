@@ -15,7 +15,7 @@ function checkFiles(paths, files, owner) {
   }
 }
 
-function clients(file, route, prefix, assets) {
+function clients(file, route, prefix, assets, dist, production) {
   // Next 16.5.3 emits executable, compressed reference tables. Read only tables
   // from this fresh build, inside the same disposable environment as Next.
   const context = {};
@@ -27,14 +27,32 @@ function clients(file, route, prefix, assets) {
   checkFiles(assets, Object.values(table.entryJSFiles).flat(), route);
   checkFiles(assets, Object.values(table.entryCSSFiles).flat().map(css => css.path), route);
   const found = [];
-  for (const [name, { id, chunks }] of Object.entries(table.clientModules)) {
+  const ids = { client: new Set(), ssr: new Set(), rsc: new Set() };
+  for (const [name, ref] of Object.entries(table.clientModules)) {
+    const { id, chunks } = ref;
     checkFiles(assets, chunks, name);
     if (name.startsWith('[project]/node_modules/')) continue;
     const source = name.slice(prefix.length);
     assert.ok(name.startsWith(prefix) && clientEntries.includes(source),
       'client_manifest  Unexpected client module ' + name);
-    assert.ok(table.ssrModuleMapping[id] && table.rscModuleMapping[id] && chunks.length,
-      'client_manifest  Incomplete client reference for ' + source);
+    const ssr = table.ssrModuleMapping[id]?.['*'];
+    const rsc = table.rscModuleMapping[id]?.['*'];
+    // The pinned compiler makes a synchronous wildcard descriptor per
+    // default export. Each graph has its own set of module IDs.
+    for (const [graph, descriptor] of [['client', ref], ['ssr', ssr], ['rsc', rsc]]) {
+      const key = descriptor?.id;
+      const valid = production ? Number.isSafeInteger(key) && key >= 0 :
+        typeof key === 'string' && key.startsWith(name + ' [app-' + graph + '] ');
+      assert.ok(valid && descriptor.name === '*' && descriptor.async === false &&
+        Array.isArray(descriptor.chunks) && (graph === 'rsc' ? descriptor.chunks.length === 0 : descriptor.chunks.length > 0),
+        'client_manifest  Invalid ' + graph + ' reference for ' + source);
+      assert.ok(!ids[graph].has(key), 'client_manifest  Duplicate ' + graph + ' ID for ' + source);
+      ids[graph].add(key);
+    }
+    for (const chunk of ssr.chunks) {
+      assert.ok(/^server\/chunks\/ssr\/[^/]+\.js$/.test(chunk) && statSync(join(dist, chunk), { throwIfNoEntry: false })?.isFile(),
+        'client_manifest  Missing SSR chunk for ' + source);
+    }
     found.push({ source, id, chunks: [...chunks] });
   }
   return found.sort((a, b) => a.source.localeCompare(b.source));
@@ -61,7 +79,7 @@ export function inspect(project, mode) {
   const production = mode === 'production';
   const distDir = production ? '.next' : '.next/dev';
   const dist = join(project, distDir);
-  const { assets, maps } = inspectAssets(dist);
+  const { assets, maps } = inspectAssets(dist, production);
   const paths = new Set(assets.map(asset => asset.path));
   const browser = readJSON(join(dist, 'build-manifest.json'));
   checkFiles(paths, [...browser.rootMainFiles, ...browser.polyfillFiles, ...browser.lowPriorityFiles], 'build-manifest.json');
@@ -77,7 +95,7 @@ export function inspect(project, mode) {
     assert.ok(statSync(join(project, source)).isFile() && statSync(join(dist, entry)).isFile(),
       'server_manifest  Missing source or entry for ' + source);
     const clientManifest = entry.slice(0, -3) + '_client-reference-manifest.js';
-    const references = clients(join(dist, clientManifest), sourcePage, prefix, paths);
+    const references = clients(join(dist, clientManifest), sourcePage, prefix, paths, dist, production);
     routes.push({ sourcePage, path: normalizeAppPath(sourcePage), type, entry, source, clientManifest, clients: references });
   }
   assert.deepEqual(routes.flatMap(route => route.clients.map(ref => ref.source)).sort(), clientEntries,

@@ -118,11 +118,26 @@ test('unchanged dev and production source, typed route owners and isolated brows
   const css = prod.report.assets.find(asset => asset.path.endsWith('.css'));
   const style = join(dist, css.path.slice('/_next/'.length));
   const originalStyle = read(style);
+  const map = JSON.stringify({ version: 3, sources: ['app/log.css'], sourcesContent: ['body {}'] });
+  writeFileSync(style, originalStyle + '\n/*# sourceMappingURL=data:application/json;base64,' + Buffer.from(map).toString('base64') + ' */');
+  assert.throws(() => inspect(prod.project, 'production'), /client_map  Inline production source map/);
   rmSync(style);
   assert.throws(() => inspect(prod.project, 'production'), { message: 'client_chunk  Missing ' + css.path + ' for /page' });
   writeFileSync(style, originalStyle);
   const refs = join(dist, prod.report.routes[2].clientManifest);
-  writeFileSync(refs, read(refs).replaceAll('app/stations/notebook.tsx', 'app/store.ts'));
+  const originalRefs = read(refs);
+  const [first, second] = prod.report.routes[2].clients.map(ref => ref.id);
+  const table = '\n;var table = globalThis.__RSC_MANIFEST["/stations/[slug]/page"];\n';
+  for (const [change, error] of [
+    ['table.ssrModuleMapping[' + first + '] = {};', /Invalid ssr reference/],
+    ['table.rscModuleMapping[' + first + '] = {};', /Invalid rsc reference/],
+    ['Object.values(table.clientModules).find(ref => ref.id === ' + second + ').id = ' + first, /Duplicate client ID/],
+    ['table.ssrModuleMapping[' + first + ']["*"].chunks = ["server/chunks/ssr/absent.js"]', /Missing SSR chunk/],
+  ]) {
+    writeFileSync(refs, originalRefs + table + change);
+    assert.throws(() => inspect(prod.project, 'production'), error);
+  }
+  writeFileSync(refs, originalRefs.replaceAll('app/stations/notebook.tsx', 'app/store.ts'));
   assert.throws(() => inspect(prod.project, 'production'), /client_manifest  Unexpected client module .*\/app\/store\.ts/);
 });
 

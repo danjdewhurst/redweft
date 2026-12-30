@@ -56,19 +56,20 @@ function inspectMap(map, file) {
   }
 }
 
-export function inspectClient(file, text) {
+export function inspectClient(file, text, production = false) {
   if (file.endsWith('.map')) return inspectMap(JSON.parse(text), file);
   rejectServerCode(text, file, 'client_bundle');
   // Ignore string templates in the development runtime that construct a
   // mapping URL at run time. Embedded JSON starts with '{', '%' or base64.
   const inline = /(?:\/\/[#@]|\/\*[#@])\s*sourceMappingURL=data:application\/json([^,\s]*),([\w{%+][^\s*]*)/g;
   for (const [, format, data] of text.matchAll(inline)) {
+    if (production) throw Error('client_map  Inline production source map in ' + file);
     const contents = format.endsWith(';base64') ? Buffer.from(data, 'base64').toString() : decodeURIComponent(data);
     inspectMap(JSON.parse(contents), file);
   }
 }
 
-export function inspectAssets(dist) {
+export function inspectAssets(dist, production) {
   const root = join(dist, 'static');
   const assets = [];
   let maps = 0;
@@ -77,7 +78,7 @@ export function inspectAssets(dist) {
   for (const name of files(root)) {
     const bytes = readFileSync(join(root, name));
     const text = bytes.toString();
-    inspectClient(name, text);
+    inspectClient(name, text, production);
     if (name.endsWith('.map')) {
       maps++;
       continue;
