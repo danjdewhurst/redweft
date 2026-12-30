@@ -45,6 +45,10 @@ function verifyNative(stdout, release) {
   assert.equal(new Set(manifest.routes.map(row => row.id)).size, urls.length);
   for (const row of manifest.routes) {
     assert.equal(row.implicit_head, row.method === 'GET');
+    assert.deepEqual(row.policy, {
+      kind: 'reply', encoding: 'strict', body_plan: 'buffer', plan_max_bytes: null,
+      max_body: row.render === 'static' || row.method === 'POST' ? 0 : null,
+    });
     if (row.render === 'runtime') {
       assert.equal(row.file, null);
       assert.equal(row.sha256, null);
@@ -121,10 +125,10 @@ export async function preview({ binary, work }, release, engine, check) {
     const origin = line.replace(/\/$/, '');
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
     listening = true;
-    await check(origin);
+    await check(origin, () => assert.ok(child.kill('SIGTERM')));
   } finally {
     lines.close();
-    child.kill('SIGTERM');
+    if (!child.killed) child.kill('SIGTERM');
     const [code] = await exited;
     if (listening) assert.equal(code, 0, engine + ' did not drain');
   }

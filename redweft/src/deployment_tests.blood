@@ -96,6 +96,18 @@ test "deployment opens only immutable named files with the matching route declar
         let replacement = timetable("/new/{number}/")
         let .Err(changed) = try Deployment.open(root, move replacement) else { assert false; return }
         assert changed.code == "deployment_manifest"
+        let capped = timetable()
+        capped.endpoints[1].max_body = .Some(64)
+        let .Err(limit) = try Deployment.open(root, move capped) else { assert false; return }
+        assert limit.code == "deployment_manifest"
+        let encoded = timetable()
+        encoded.endpoints[0].encoding = .Encoded
+        let .Err(parameters) = try Deployment.open(root, move encoded) else { assert false; return }
+        assert parameters.code == "deployment_manifest"
+        let buffered = timetable()
+        buffered.endpoints[1].body_plan = .Buffer { max_bytes: .Some(32) }
+        let .Err(plan_change) = try Deployment.open(root, move buffered) else { assert false; return }
+        assert plan_change.code == "deployment_manifest"
         std.sys.Fs.write("$root/public/map.bin", [1u8])?
         let .Err(corrupt) = try Deployment.open(root, timetable()) else { assert false; return }
         assert corrupt.code == "deployment_manifest"

@@ -78,7 +78,26 @@ priv fn respond(req: http.Request, id: str, east: bool) -> http.Response {
     }
 }
 
-priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.Exchange needs { redweft.AppBoundary } {
+// Blood's built-in signal drain can close a pull response between chunks.
+// Wait for the board's on_close callback before starting the transport drain.
+priv struct Drain {
+    until: Option<u64> = .None,
+    boards: Map<u64, bool> = Map.new(),
+}
+
+priv layer Shutdown(signals: std.sys.SignalWatcher, state: std.sync.Shared<std.sync.Mutex<Drain>>): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(now: u64) -> http.TickAction {
+        let signal = std.sys.Signals.try_recv(signals) ?? return .Stop
+        std.sync.Shared.with_mutex(state, { mut drain =>
+            if signal.is_some() && drain.until.is_none() { drain.until = .Some(now + 5000) }
+            if drain.until is .Some(end) && (now >= end || drain.boards.len() == 0) {
+                http.TickAction.Stop
+            } else { http.TickAction.Continue }
+        })
+    }
+}
+
+priv layer Platform(authority: str, plan: redweft.Deployment, east: bool, state: std.sync.Shared<std.sync.Mutex<Drain>>): http.Exchange needs { redweft.AppBoundary } {
     let streams: redweft.AppStreams = redweft.AppStreams.new()
     defer redweft.AppStreams.close(move streams)
 
@@ -87,6 +106,9 @@ priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if !redweft.local_request(req, authority) {
             return .Reply(http.Response.status(403).with_header("Cache-Control", "private, no-store"))
+        }
+        if std.sync.Shared.with_mutex(state, { drain => drain.until.is_some() }) {
+            return .Reply(http.Response.status(503).with_header("Cache-Control", "private, no-store"))
         }
         if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
         let row = plan.route(meta.route_id) ?? return .Reply(http.Response.status(500))
@@ -99,7 +121,11 @@ priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.
         if row.id == "platform.board" {
             let start = html.Html.raw_trusted("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Live board</title><link rel=\"stylesheet\" href=\"/line.css\"><main><h1>Live board</h1>")
             let board = redweft.AppStream.new(move start, html"<p>Checking platform…</p>", html.Html.raw_trusted("</main></html>"))
-            return streams.start(meta, move board)
+            let outcome = streams.start(meta, move board)
+            if outcome is .Pull {
+                std.sync.Shared.with_mutex(state, { mut drain => let _ = drain.boards.put(meta.request_id, true) })
+            }
+            return move outcome
         }
         .Reply(respond(req, row.id, east).with_header("Cache-Control", "private, no-store"))
     }
@@ -110,6 +136,7 @@ priv layer Platform(authority: str, plan: redweft.Deployment, east: bool): http.
 
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         streams.on_close(meta)
+        std.sync.Shared.with_mutex(state, { mut drain => let _ = drain.boards.remove(meta.request_id) })
     }
 }
 
@@ -122,11 +149,13 @@ priv fn serve(mixed: bool, east: bool) needs {
     let (server, handle) = http.BoundServer.bind(http.ServerConfig { tick_ms: .Some(10) })?
     defer http.ServerHandle.release(move handle)
     let authority = "127.0.0.1:${server.port()}"
-    provide { Platform(authority, plan, east), Signals, http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+    let state = std.sync.Shared.new_mutex<Drain>(Drain {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Platform(authority, plan, east, state), Signals, Shutdown(signals, state), http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
         try { std.sys.Stdio.write_out("http://$authority/\n")? } catch {
             error => { http.BoundServer.close(move server); fail error },
         }
-        http.BoundServer.run_on_signals(move server, signals)?
+        http.BoundServer.run(move server)?
     }
 }
 

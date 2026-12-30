@@ -19,6 +19,12 @@ priv fn dispatched_methods(heads: Set<str>, endpoint: http.EndpointContract) -> 
     methods
 }
 
+priv fn endpoint_policy(row: http.EndpointContract) -> http.RoutePolicy {
+    http.RoutePolicy {
+        route_kind: row.route_kind, encoding: row.encoding, max_body: row.max_body, body_plan: row.body_plan,
+    }
+}
+
 // Use a contract row as the route ID even when generated dispatch numbers
 // mounted operations after the parent's own routes. Unlike to_endpoints(),
 // RoutePolicy preserves encoded path parameters and implicit HEAD behavior.
@@ -28,10 +34,7 @@ priv fn register_contract(contract: http.ApiContract, mut builder: http.RouterBu
         if index >= http.NO_ROUTE.to_u64() {
             fail http.RouteConflict.InvalidPattern { index, path: row.path.clone(), reason: "too many routes" }
         }
-        let policy = http.RoutePolicy {
-            route_kind: row.route_kind, encoding: row.encoding, max_body: row.max_body, body_plan: row.body_plan,
-        }
-        builder.add(row.method, row.path, index.to_u32(), policy)?
+        builder.add(row.method, row.path, index.to_u32(), endpoint_policy(row))?
     }
 }
 

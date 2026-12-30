@@ -10,18 +10,31 @@ async function request(origin, path, status, options = {}) {
   return { body: await res.text(), headers: res.headers };
 }
 
-async function board(origin) {
+async function board(origin, stop) {
   const start = performance.now();
   const res = await fetch(origin + '/board/', { signal: AbortSignal.timeout(10000) });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'private, no-store');
-  let html = '', first, last;
-  for await (const part of res.body.pipeThrough(new TextDecoderStream())) {
+  return measure(res.body.pipeThrough(new TextDecoderStream()), start, stop);
+}
+
+async function measure(parts, start, stop) {
+  let html = '', first, last, loadingRead, readyRead, reads = 0;
+  for await (const part of parts) {
+    reads++;
     html += part;
-    if (first == null && html.includes('Checking platform…')) first = performance.now() - start;
-    if (last == null && html.includes('Platform 2 confirmed')) last = performance.now() - start;
+    const elapsed = performance.now() - start;
+    if (!loadingRead && html.includes('Checking platform…')) {
+      first = elapsed;
+      loadingRead = reads;
+      stop?.();
+    }
+    if (!readyRead && html.includes('Platform 2 confirmed')) {
+      last = elapsed;
+      readyRead = reads;
+    }
   }
-  assert.ok(last > first, 'Loading and confirmed states must arrive in separate reads');
+  assert.ok(readyRead > loadingRead, 'Loading and confirmed states must arrive in separate reads');
   assert.match(html, /<\/html>\s*$/);
   return [first, last].map(Math.round).join('/');
 }
@@ -118,6 +131,7 @@ async function keyboard({ browser, capture }, origin, engine, release) {
   }
 }
 
+await assert.rejects(measure(['Checking platform… Platform 2 confirmed</html>'], 0), /separate reads/);
 await compare({
   source: 'platform', entry: 'integration.platform.main',
   prebuilt: process.env.PLATFORM_BINARY, target: process.argv[2],
@@ -137,5 +151,7 @@ await compare({
     }
     console.log('  ' + engine + ' · static, east, west, rollback · board loading/ready (ms) ' + timings.join(', '));
   }
+  // Signal the host after the opening chunk, with the platform still pending.
+  await preview(context, first, 'native', (origin, stop) => board(origin, stop));
   for (const release of [printed, first, second]) unchanged(context, release);
 });
