@@ -1,7 +1,7 @@
 namespace redweft.publication
 
 /// Omit elements with any listed class. For a code wrapper, keep only
-/// the first direct pre child, reducing highlighted code to plain text.
+/// the first eligible direct pre child, reducing highlighted code to plain text.
 pub struct FeedOptions {
     pub omit_classes: Vec<str> = []
     pub code_wrapper: str = ""
@@ -103,7 +103,7 @@ priv fn code_start(mut out: str, language: Option<str>) {
     out.push(">")
 }
 
-// Only the first direct pre child survives a wrapper. Code retains text,
+// Only the first eligible direct pre child survives a wrapper. Code retains text,
 // including newlines, but loses the site's syntax colouring and controls.
 priv fn children(s: str, mut at: u64, base: std.url.Url, parent: str, mode: Mode,
     depth: u64, options: FeedOptions, mut out: str) fails { std.Malformed } {
@@ -139,8 +139,8 @@ priv fn children(s: str, mut at: u64, base: std.url.Url, parent: str, mode: Mode
             at += close.len()
             continue
         }
-        let plain = tag.name == "pre" && ((mode == .Wrapper && !found) ||
-            (mode == .Body && tag.language.is_some() && !tag.omit))
+        let plain = !tag.omit && tag.name == "pre" && ((mode == .Wrapper && !found) ||
+            (mode == .Body && tag.language.is_some()))
         let next = if plain { Mode.Code }
             else if tag.omit || mode == .Wrapper || mode == .Skip { Mode.Skip }
             else if mode == .Code { Mode.Code }

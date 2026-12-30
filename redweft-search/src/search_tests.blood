@@ -148,3 +148,15 @@ test "sort keys use the supplied value or the first nonempty HTML field" {
     assert fields.get("label")? == "Red & blue"
     assert index.pages[0].filters.get("tag")?[0] == "Red & blue"
 }
+
+test "reject duplicate indexed paths at the second article" {
+    let pages = [
+        Page { path: "/print/", title: "Red", rendered: "<article>First</article>" },
+        Page { path: "/print/", title: "Blue", rendered: "<article>Second</article>" },
+    ]
+    let rejected = try { let _ = index_json(pages)?; false } catch {
+        Error.InvalidPath { page } => page == 1,
+        Error.MalformedPage { .. } => false,
+    }
+    assert rejected
+}

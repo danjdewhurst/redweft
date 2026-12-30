@@ -68,3 +68,10 @@ test "empty selection succeeds and invalid dates or unbalanced rendered fragment
         assert result.is_err()
     }
 }
+
+test "omit excluded code before selecting a wrapper's first eligible block" {
+    let post = std.url.parse("https://example.org/")?
+    let options = FeedOptions { omit_classes: ["no-feed"], code_wrapper: "block" }
+    let source = "<div class='block'><pre class='no-feed'>skip</pre><pre>keep</pre><pre>extra</pre></div>"
+    assert feed_html(source, post, options)? == "<pre><code>keep</code></pre>"
+}

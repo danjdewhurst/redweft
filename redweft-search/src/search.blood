@@ -38,6 +38,7 @@ pub fn build(pages: [Page], scope: Scope = .Article) -> Vec<u8> fails { Error } 
 /// Uncompressed search data for inspection and tests.
 pub fn index_json(pages: [Page], scope: Scope = .Article) -> str fails { Error } {
     let index = Index { version: 1, pages: [] }
+    let paths = Set.new<str>()
     for i in 0..pages.len() {
         let path = pages[i].path.clone()
         if (try html.Url.parse_local(path)).is_err() || path.contains("#") || path.contains("?") {
@@ -46,7 +47,11 @@ pub fn index_json(pages: [Page], scope: Scope = .Article) -> str fails { Error }
         let result = try { extract(pages[i], scope)? } catch {
             std.Malformed { at } => { fail .MalformedPage { page: i, at } }
         }
-        if result is .Some(doc) { index.pages.push(move doc) }
+        if result is .Some(doc) {
+            // Browser clients use the path as the document ID.
+            if !paths.insert(move path) { fail .InvalidPath { page: i } }
+            index.pages.push(move doc)
+        }
     }
     std.json.encode(index)
 }

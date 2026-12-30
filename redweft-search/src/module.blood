@@ -25,9 +25,10 @@ export async function search(term, options = {}) {
     return { results: [], unfilteredResultCount: 0, filters: {}, totalFilters: {} };
   }
   const { hits: ranked, matches } = rank(index, terms);
-  const hits = ranked.filter(filterTest(options.filters ?? {}));
-  const unfiltered = term === null ? [] : ranked;
-  const results = sortHits(index, hits, sortOrder(options.sort)).map(hit => ({
+  const eligible = sortHits(index, ranked, sortOrder(options.sort));
+  const hits = eligible.filter(filterTest(options.filters ?? {}));
+  const unfiltered = term === null ? [] : eligible;
+  const results = hits.map(hit => ({
     id: hit.path,
     score: hit.score,
     async data() {

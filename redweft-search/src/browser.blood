@@ -120,9 +120,9 @@ pub fn browser_script() -> str {
           const active = filterTest(Object.fromEntries(Array.from(selected, ([key, values]) => [key, [...values]])));
           const filtered = browsing ? ranked.hits.filter(hit => fixed(hit) && active(hit)) : ranked.hits;
           const matches = ranked.matches;
-          if (panel) updateFilters(corpus, filtered);
-          if (!terms.length && !browsing) { status.textContent = ''; return; }
           const hits = sortHits(corpus, filtered, order);
+          if (panel) updateFilters(corpus, hits);
+          if (!terms.length && !browsing) { status.textContent = ''; return; }
           status.textContent = hits.length === 0 ? label('zero_results', term ? 'No results for [SEARCH_TERM]' : 'No results', term.trim(), 0)
             : hits.length === 1 ? label('one_result', '[COUNT] result', term, 1)
             : label('many_results', '[COUNT] results', term, hits.length);
