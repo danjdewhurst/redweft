@@ -35,7 +35,9 @@ For a new operation, declare the method, path and typed inputs on the service. I
 
 Edit the service annotation or parent mount. Keep dispatch and `redweft.Api.contract` derived from the same `@derive(http.Api)` service. Follow the existing `redweft.Bindings` for mounted layers. Use generated URL builders in callers and checks, such as `Root.Http.Url {}.projects(Projects.Http.Url {}.show(7u64))`. Search for literal links, form actions and public contracts too.
 
-In Desk change `@http.mount(path: "/projects")` to `@http.mount(path: "/plans")` in the root service. Rebuild. Locate and request `/api/plans/7`, rerun verification and require the old target to fail `match` with `unknown_route`. A path move preserves `projects.show`. A service or operation rename changes the ID, so update references and check the former ID disappears. On removal also check `routes` and the old URL.
+Try a mount move in a disposable Desk copy. Change `@http.mount(path: "/projects")` to `@http.mount(path: "/plans")` in the root service. Update the concrete URL and the `/api/projects/{id}` assertion in `examples/desk/src/main_tests.blood`. Add a check that the old URL fails lookup. Rebuild and test the package. Locate and request `/api/plans/7`, rerun verification and require the old target to fail `match` with `unknown_route` and exit 2. For a permanent move, update affected integration tests and expected output too.
+
+Compare IDs in the rebuilt `routes` output. This path move preserves `projects.show`. An explicit mount scope can also preserve IDs across a service rename. If the effective ID changes, update its checks and references and confirm the former ID disappears. On removal verify both the ID and the old URL are gone.
 
 ## Diagnostics
 
