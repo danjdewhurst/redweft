@@ -178,6 +178,19 @@ The generator holds all pages and assets in memory until you write them.
 | `page("/404.html", …)` | `404.html` |
 | `asset("/images/logo.png", …)` | `images/logo.png` |
 
+## Inspect a build in memory
+
+In the current checkout after beta.2, use `site.lookup("/about/")` to
+borrow the bytes for `/about/index.html` before writing any files. Pass a
+root-relative path without the query string. A trailing slash selects
+`index.html`. Other paths must match exactly. A miss returns `.None`.
+Lookup never decodes a URL or opens a file.
+
+Use `previous.same_files(next)` to compare all output paths and bytes.
+The order in which you added them makes no difference. [Tidemark Press](../examples/press/README.md#refresh-while-editing)
+keeps the last successful build when the next one fails. Its local server
+adds a refresh script when sending HTML. The exported files stay unchanged.
+
 ## Enable client-side navigation
 
 Static exports use ordinary links by default. To swap pages in the browser,

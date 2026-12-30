@@ -1,0 +1,75 @@
+namespace press
+
+priv fn session_files() needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    std.sys.Fs.make_dir_all("$ROOT/pages/prints")?
+    std.sys.Fs.make_dir_all("$ROOT/assets")?
+    let list = sample()
+    list.studio_widths = .Some([1])
+    list.editions.push("proof.md")
+    std.sys.write_text("$ROOT/public.json", std.json.encode(list))?
+    for page in [list.home, list.catalogue, list.studio] { std.sys.write_text("$ROOT/pages/$page", "Ink")? }
+    std.sys.write_text("$ROOT/pages/prints/day.md", DAY)?
+    std.sys.write_text("$ROOT/pages/proof.md", "---\ndraft: true\n---\nPrivate")?
+    std.sys.Fs.write("$ROOT/pages/unlisted.md", [255u8])?
+    for asset in ["press.css", "estuary.svg", "day.svg"] { std.sys.write_text("$ROOT/assets/$asset", "ink")? }
+    let pixel = image.decode("P3\n1 1\n255\n22 33 44\n", image.Caps.default())?
+    std.sys.Fs.write("$ROOT/$BENCH", image.png_encode(pixel)?)?
+}
+
+test "dev watches only the files consumed by the selected build" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        session_files()?
+        let s = Session {}
+        refresh(mut s)
+        assert s.revision == 1 && s.problem.is_empty()
+        assert [f.path.clone() for f in s.inputs.files] == [
+            "$ROOT/public.json", "$ROOT/pages/prints/day.md", "$ROOT/pages/proof.md",
+            "$ROOT/assets/press.css", "$ROOT/assets/estuary.svg", "$ROOT/pages/index.md",
+            "$ROOT/pages/editions.md", "$ROOT/pages/studio.md", "$ROOT/assets/day.svg", "$ROOT/$BENCH",
+        ]
+        std.sys.write_text("$ROOT/pages/unlisted.md", "Keep private")?
+        assert !inputs_changed(s.inputs)
+        std.sys.write_text("$ROOT/pages/proof.md", "---\ndraft: true\n---\nChanged")?
+        assert inputs_changed(s.inputs)
+        refresh(mut s)
+        assert s.revision == 1 && !inputs_changed(s.inputs)
+        std.sys.write_text("$ROOT/assets/press.css", "red")?
+        refresh(mut s)
+        assert s.revision == 2
+        assert serve_page(s, "/press.css").body.as_bytes().eq(b"red")
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "dev retries missing files, collisions and corrected binary inputs" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        session_files()?
+        let s = Session {}
+        refresh(mut s)
+        let path = "$ROOT/assets/day.svg"
+        std.sys.Fs.remove(path)?
+        refresh(mut s)
+        assert s.revision == 1 && !s.problem.is_empty()
+        assert serve_page(s, "/day.svg").body.as_bytes().eq(b"ink")
+        std.sys.write_text(path, "sky")?
+        refresh(mut s)
+        assert s.revision == 2 && s.problem.is_empty()
+        std.sys.write_text("$ROOT/pages/studio.mdx", "Another")?
+        refresh(mut s)
+        assert s.problem.contains("studio.mdx")
+        std.sys.Fs.remove("$ROOT/pages/studio.mdx")?
+        refresh(mut s)
+        assert s.revision == 2 && s.problem.is_empty()
+        let old = serve_page(s, "/bench-1.jpg")
+        std.sys.Fs.write("$ROOT/$BENCH", [1, 2, 3])?
+        refresh(mut s)
+        assert s.revision == 2 && !s.problem.is_empty() && !inputs_changed(s.inputs)
+        let pixel = image.decode("P3\n1 1\n255\n200 33 44\n", image.Caps.default())?
+        std.sys.Fs.write("$ROOT/$BENCH", image.png_encode(pixel)?)?
+        refresh(mut s)
+        let next = serve_page(s, "/bench-1.jpg")
+        assert s.revision == 3 && s.problem.is_empty()
+        assert old.content_type == "image/jpeg" && next.content_type == "image/jpeg"
+        assert !std.bytes.eq(old.body.as_bytes(), next.body.as_bytes())
+    }
+}

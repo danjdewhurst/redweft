@@ -52,7 +52,7 @@ pub fn signal(s: Server, sig: i32) needs { std.sys.Process } fails { std.Malform
     std.sys.Process.kill(s.child.pid().to_u64(), sig) ?? fail std.Malformed { at: 0 }
 }
 
-pub fn stop(move s: Server, sig: i32 = 15)
+pub fn stop(move s: Server, sig: i32 = 15, stderr: str = "")
     needs { std.sys.Process } fails { std.sys.IoError, std.Malformed } {
     if sig != 0 && ((s.child.try_wait() ?? .Some(.Unknown)).is_some() || (try signal(s, sig)).is_err()) {
         abort(move s)
@@ -65,7 +65,7 @@ pub fn stop(move s: Server, sig: i32 = 15)
     }
     let output = child.close()?
     let want: std.sys.Exit = if sig == 9 { .Signal { number: 9 } } else { .Code { code: 0 } }
-    if output.status != want || !output.stdout.is_empty() || !output.stderr.is_empty() {
+    if output.status != want || !output.stdout.is_empty() || output.stderr != stderr {
         fail std.sys.IoError { kind: .Invalid, path: "Unexpected server exit or output after signal $sig" }
     }
 }

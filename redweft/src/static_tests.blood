@@ -25,6 +25,35 @@ test "static pages and binary assets use explicit destinations in a fresh tree" 
     }
 }
 
+test "planned files use exact paths and directory indexes without filesystem access" {
+    let site = StaticSite.new()
+    site.page("/", document())?
+    site.page("/docs/", document())?
+    site.asset("/ink.bin", [255u8, 0, 123])?
+    for path in ["/", "/index.html", "/docs/", "/docs/index.html"] {
+        let bytes = site.lookup(path) ?? { assert false; return }
+        assert bytes.eq(b"<p>Hello</p>")
+    }
+    let ink = site.lookup("/ink.bin") ?? { assert false; return }
+    assert ink.len() == 3 && ink[0] == 255 && ink[1] == 0 && ink[2] == 123
+    for path in ["", "index.html", "/docs", "/docs//", "/docs/?q=1", "/../ink.bin", "/%69nk.bin", "/INK.bin"] {
+        assert site.lookup(path) is .None
+    }
+}
+
+test "planned file equality ignores insertion order and notices path and byte changes" {
+    let original = StaticSite.new()
+    original.page("/", document())?
+    original.asset("/ink.bin", [0, 255])?
+    for (path, value) in [("/ink.bin", 255u8), ("/ink.bin", 254u8), ("/new.bin", 255u8)] {
+        let other = StaticSite.new()
+        other.asset(path, [0, value])?
+        assert !original.same_files(other)
+        other.page("/", document())?
+        assert original.same_files(other) == (path == "/ink.bin" && value == 255)
+    }
+}
+
 test "static outputs reject ambiguous paths and file directory collisions in either order" {
     let site = StaticSite.new()
     for path in ["", "relative", "/../bad", "/a/./b", "//host", "/a//b", "/%2e%2e", "/a\\b", "/?q", "/#hash"] {

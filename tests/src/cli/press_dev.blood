@@ -1,0 +1,66 @@
+namespace integration.cli
+
+priv fn press_dev(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let base = "$root/examples/press"
+    let manifest = "$base/public.json"
+    let list = std.sys.Fs.read_text(manifest)?
+    let source = "$base/pages/editions/low-water.md"
+    let original = std.sys.Fs.read_text(source)?
+    let broken = original.replace("run: 35", "run: -1")
+    let error = "editions/low-water.md  Set run to a positive integer.\n"
+    std.sys.write_text(source, broken)?
+    check(root, "app", ["dev"], 1, error)?
+    std.sys.write_text(source, original)?
+
+    let s = integration.server.start("$root/app", ["dev"], root)?
+    defer integration.server.stop(move s, 15, error)?
+    let poll = "/__redweft/revision"
+    let detail = "/editions/low-water/"
+    let (css, media) = integration.server.get_reply(s, "/press.css", 200)?
+    integration.require(media == "text/css" && css == std.sys.Fs.read_text("$base/assets/press.css")?, "Wrong stylesheet")?
+    std.sys.write_text("$base/assets/press.css", "body { color: navy }")?
+    integration.require(integration.server.get(s, "/press.css")? == "body { color: navy }", "Stale stylesheet")?
+    std.sys.write_text("$base/assets/press.css", css)?
+    let first = integration.server.request(s, "GET", "$detail?proof=1", 200)?
+    integration.require(first.header("Cache-Control") == "no-store" && first.body.contains(poll), "Missing local refresh")?
+    integration.require(first.body == integration.server.get(s, "${detail}index.html")?, "Index and page disagree")?
+    let head = integration.server.request(s, "HEAD", detail, 200)?
+    integration.require(head.body.is_empty() && head.header("Content-Length") == "${first.body.len()}", "Invalid HEAD")?
+    let _ = integration.server.request(s, "GET", poll, 403, "Host: elsewhere.test\r\n")?
+    let _ = integration.server.request(s, "POST", "/", 403)?
+    let method = integration.server.request(s, "POST", "/", 405, "Origin: ${s.origin}\r\n")?
+    integration.require(method.header("Allow") == "GET, HEAD", "Missing allowed methods")?
+    for path in ["/editions/winter/", "/public.json", "/assets/bench.png", "/unused.svg", "/pages/index.md", "/%70ress.css"] {
+        let missing = integration.server.get(s, path, 404)?
+        integration.require(missing.contains("Page not found") && missing.contains(poll), "Missing page at $path")?
+    }
+    let (ink, kind) = integration.server.get_reply(s, "/low-water.svg", 200)?
+    integration.require(kind == "image/svg+xml" && ink == std.sys.Fs.read_text("$base/assets/low-water.svg")?, "Wrong SVG")?
+    let version = integration.server.get(s, poll)?
+    std.sys.write_text(manifest, "$list\n")?
+    integration.require(integration.server.get(s, poll)? == version, "Identical output triggered reload")?
+    std.sys.write_text(source, broken)?
+    integration.require(integration.server.get(s, poll)? == version, "Failed build advanced revision")?
+    integration.require(integration.server.get(s, detail)? == first.body, "Failed build displaced last good page")?
+    std.sys.write_text(source, original.replace("Low Water", "High Tide"))?
+    let second = integration.server.get(s, poll)?
+    integration.require(second != version && integration.server.get(s, "/")?.contains("High Tide"), "Did not recover")?
+
+    let moved = "$base/pages/ebb.md"
+    std.sys.Fs.rename(source, moved)?
+    std.sys.write_text(manifest, list.replace("editions/low-water.md", "ebb.md"))?
+    integration.require(integration.server.get(s, detail, 404)?.contains(poll), "Old URL did not retire")?
+    integration.require(integration.server.get(s, "/ebb/")?.contains("High Tide"), "Manual reload missed new route")?
+    integration.require(integration.server.get(s, "/editions/")?.contains("href=\"/ebb/\""), "Stale catalogue")?
+    std.sys.write_text(moved, "---\ndraft: true\n---\nPrivate study")?
+    // Ask for artwork before any HTML or revision poll can trigger a rebuild.
+    let _ = integration.server.get(s, "/low-water.svg", 404)?
+    let _ = integration.server.get(s, "/ebb/", 404)?
+    integration.require(!integration.server.get(s, "/")?.contains("High Tide"), "Draft still featured")?
+    std.sys.Fs.rename(moved, source)?
+    std.sys.write_text(source, original)?
+    std.sys.write_text(manifest, list)?
+    integration.require(integration.server.get(s, detail)?.contains("Low Water"), "Restored URL missing")?
+}

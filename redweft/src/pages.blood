@@ -40,7 +40,8 @@ priv fn page_route(source: str) -> PageRoute fails { PageDiagnostic } {
 pub fn discover_pages(root: str) -> Vec<PageRoute> needs { std.sys.Fs } fails { PageDiagnostic } {
     let end = root.len()
     while end > 1 && root.byte(end - 1) == 47 { end -= 1 }
-    let base = root[0..end]
+    // Blood 0.0.25 requires an owned path for this stat call with MemFs.
+    let base = root[0..end].clone()
     let invalid = PageDiagnostic { code: "page_root", source: ".", message: "Choose a readable page directory without a symlink at its root." }
     if base.is_empty() || base.ends_with("/.") || base.ends_with("/..") ||
         (std.sys.Fs.stat(base) ?? fail invalid).kind != .Dir { fail invalid }

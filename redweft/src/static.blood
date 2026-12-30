@@ -8,12 +8,12 @@ priv struct StaticFile {
 /// An explicit list of public pages and assets. Planning needs no filesystem.
 pub struct StaticSite {
     files: Vec<StaticFile>,
-    paths: Set<str>,
+    paths: Map<str, u64>,
     directories: Set<str>,
 }
 
 pub fn StaticSite.new() -> StaticSite {
-    StaticSite { files: [], paths: Set.new<str>(), directories: Set.new<str>() }
+    StaticSite { files: [], paths: Map.new<str, u64>(), directories: Set.new<str>() }
 }
 
 priv fn static_path(path: str) -> bool {
@@ -37,21 +37,40 @@ pub fn StaticSite.asset(mut site: StaticSite, path: str, move bytes: Vec<u8>) fa
     if !static_path(path) {
         fail Diagnostic { code: "invalid_static_path", message: "Use a root-relative file path with URL-safe segments." }
     }
-    if site.paths.contains(path) || site.directories.contains(path) {
+    if site.paths.get_cloned(path).is_some() || site.directories.contains(path) {
         fail Diagnostic { code: "static_conflict", message: "Another output already uses $path." }
     }
     let parents: Vec<str> = []
     let parent = std.path.parent(path) ?? "/"
     while parent != "/" {
-        if site.paths.contains(parent) {
+        if site.paths.get_cloned(parent).is_some() {
             fail Diagnostic { code: "static_conflict", message: "File $parent blocks output $path." }
         }
         parents.push(parent.clone())
         parent = std.path.parent(parent) ?? "/"
     }
     for dir in parents { site.directories.insert(dir.clone()) }
-    site.paths.insert(path.clone())
+    site.paths.insert(path.clone(), site.files.len())
     site.files.push(StaticFile { path: path.clone(), bytes })
+}
+
+/// Borrow a planned file by its exact public path. A trailing slash selects index.html.
+/// The caller supplies the path without a query. No decoding or filesystem access.
+pub fn StaticSite.lookup(site: StaticSite, path: str) -> Option<[u8]> from { site } {
+    let index = if path.ends_with("/") { site.paths.get_cloned("${path}index.html") }
+        else { site.paths.get_cloned(path) }
+    let i = index ?? return .None
+    .Some(site.files[i].bytes.view_of())
+}
+
+/// Compare the paths and bytes that would be written, independent of insertion order.
+pub fn StaticSite.same_files(site: StaticSite, other: StaticSite) -> bool {
+    if site.files.len() != other.files.len() { return false }
+    for file in site.files {
+        let bytes = other.lookup(file.path) ?? return false
+        if !std.bytes.eq(file.bytes, bytes) { return false }
+    }
+    true
 }
 
 /// Export a complete HTML response. Directory URLs get an index document.

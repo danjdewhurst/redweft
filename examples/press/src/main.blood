@@ -1,6 +1,6 @@
 namespace press
 
-priv const USAGE: str = "Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."
+priv const USAGE: str = "Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output. Use dev alone for a local server."
 
 priv fn operand(word: str) -> bool { !word.is_empty() && !word.starts_with("-") }
 
@@ -75,7 +75,9 @@ priv fn command(args: Vec<str>) -> redweft.Output needs { std.sys.Fs } {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
-        let output = command(std.os.args())
+        let args = std.os.args()
+        if args == ["dev"] { return develop() }
+        let output = command(args)
         if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
         std.sys.Stdio.write_out(output.stdout)?
         output.exit

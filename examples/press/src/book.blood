@@ -53,10 +53,12 @@ priv fn edition_id(id: str) -> bool {
     true
 }
 
-priv fn read_page(source: str) -> str needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
-    std.sys.Fs.read_text("$ROOT/pages/$source") ?? fail redweft.PageDiagnostic {
+priv fn read_page(mut inputs: Inputs, source: str) -> str needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
+    let error = redweft.PageDiagnostic {
         code: "page_text", source: source.clone(), message: "Save $source as a readable UTF-8 file.",
     }
+    let bytes = read_input(mut inputs, "$ROOT/pages/$source") ?? fail error
+    std.text.from_utf8_slice(bytes) ?? fail error
 }
 
 priv fn edition_error(source: str, field: str, hint: str) -> redweft.content.Diagnostic {
@@ -77,7 +79,7 @@ priv fn details(page: redweft.content.Document) -> Details fails { redweft.conte
     info
 }
 
-priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book
+priv fn select(mut inputs: Inputs, pages: Vec<redweft.PageRoute>, list: Publication) -> Book
     needs { std.sys.Fs } fails { redweft.PageDiagnostic, redweft.content.Diagnostic } {
     let routes = Map.new<str, str>()
     for page in pages { routes.insert(page.source.clone(), page.path.clone()) }
@@ -89,7 +91,7 @@ priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book
     let names = Map.new<str, str>()
     for source in list.editions {
         let path = select_page(routes, source, mut sources)?
-        let page = redweft.content.frontmatter(source, read_page(source)?)?
+        let page = redweft.content.frontmatter(source, read_page(mut inputs, source)?)?
         if page.optional_bool("draft")? ?? false { continue }
         let id = page.text("id")?
         if !edition_id(id) || id == "estuary" || id == "--json" {
@@ -110,8 +112,8 @@ priv fn markdown(text: str) -> html.Html {
 }
 
 // A draft named as a section must never be rendered as plain Markdown.
-priv fn section(source: str) -> html.Html needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
-    let text = read_page(source)?
+priv fn section(mut inputs: Inputs, source: str) -> html.Html needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
+    let text = read_page(mut inputs, source)?
     if (try redweft.content.frontmatter(source, text)) is .Err(problem) {
         if problem.code == "frontmatter_missing" { return markdown(text) }
     }
@@ -121,13 +123,13 @@ priv fn section(source: str) -> html.Html needs { std.sys.Fs } fails { redweft.P
     }
 }
 
-priv fn asset(mut site: redweft.StaticSite, file: str)
+priv fn asset(mut inputs: Inputs, mut site: redweft.StaticSite, file: str)
     needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
     let path = "$ROOT/assets/$file"
-    if std.sys.Fs.stat(path)?.kind != .File {
+    if input_stat(mut inputs, path)?.kind != .File {
         fail redweft.Diagnostic { code: "asset_file", message: "Choose a regular file for $path." }
     }
-    site.asset("/$file", std.sys.Fs.read(path)?)?
+    site.asset("/$file", read_input(mut inputs, path)?)?
 }
 
 priv struct Preview { id: str, file: str }
@@ -173,27 +175,36 @@ priv fn preview_edition(mut book: Book, preview: Preview)
     fail redweft.Diagnostic { code: "unknown_edition", message: "Choose the id of a selected, published edition." }
 }
 
-priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Preview> = .None)
+priv struct Build { site: redweft.StaticSite, book: Book }
+
+priv fn build_pages(mut inputs: Inputs, pages: Vec<redweft.PageRoute>, preview: Option<Preview> = .None) -> Build
     needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.sys.IoError } {
-    let list = std.json.decode_bytes<Publication>(std.sys.Fs.read("$ROOT/public.json")?) ?? fail redweft.Diagnostic {
+    let list = std.json.decode_bytes<Publication>(read_input(mut inputs, "$ROOT/public.json")?) ?? fail redweft.Diagnostic {
         code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers.",
     }
-    let book = select(pages, list)?
+    let book = select(mut inputs, pages, list)?
     if preview is .Some(proof) { preview_edition(mut book, proof)? }
     let site = redweft.StaticSite.new()
-    asset(mut site, "press.css")?
-    asset(mut site, "estuary.svg")?
-    site.page(book.home, home(book, section(list.home)?))?
-    site.page(book.catalogue, cover(book, section(list.catalogue)?))?
-    let story = section(list.studio)?
+    asset(mut inputs, mut site, "press.css")?
+    asset(mut inputs, mut site, "estuary.svg")?
+    site.page(book.home, home(book, section(mut inputs, list.home)?))?
+    site.page(book.catalogue, cover(book, section(mut inputs, list.catalogue)?))?
+    let story = section(mut inputs, list.studio)?
     for i in 0..book.prints.len() {
         let print = book.prints[i]
-        asset(mut site, "${print.id}.svg")?
+        asset(mut inputs, mut site, "${print.id}.svg")?
         site.page(print.path, detail(book, print, markdown(print.body)))?
         // Cross-links need the metadata only. Release the essay as the site buffers its HTML.
         book.prints[i].body = ""
     }
-    let art = studio_art(mut site, list.studio_widths ?? [640u32])?
+    let art = studio_art(mut inputs, mut site, list.studio_widths ?? [640u32])?
     site.page(book.studio, studio(book, story, art))?
-    site.write(dest)?
+    Build { site, book }
+}
+
+priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Preview> = .None)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.sys.IoError } {
+    let inputs = Inputs {}
+    let result = build_pages(mut inputs, pages, preview)?
+    result.site.write(dest)?
 }
