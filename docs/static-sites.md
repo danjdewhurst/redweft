@@ -449,6 +449,17 @@ site against the original, including the removal of newer images.
 Keep the [standalone application](../examples/press/README.md#install-a-standalone-copy)
 and all source files outside the public directory.
 
+## Combine public files and request-time routes
+
+[Build the Bramble Line timetable](../experiments/astro/platform/README.md) to
+serve a static station guide beside a live train and two API methods. In this
+checkout, `redweft.Deployment.new` combines a `StaticSite` and an
+`http.ApiContract`. Inspect `manifest()` before writing a release. Keep the
+executable and manifest outside `public`. Use `Deployment.open` with the same
+runtime declarations before serving an immutable release. This example runs
+on loopback. Public hosting still depends on
+[production verification](https://github.com/danjdewhurst/redweft/issues/262).
+
 ## Check a build
 
 - `invalid_static_response` means a page needs an HTTP 200 `text/html`
