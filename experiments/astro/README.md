@@ -36,11 +36,13 @@ The [checks](inspect.mjs) specify the expected pages independently of both outpu
 | Delete `wood.md` | 3 pages, 1 post, no woodland entry | Matched | Matched |
 | Disable scripts at 320 and 1024 px | Scroll, Tab to the first post, press Enter, follow its tag link | Matched | Matched |
 
-Verify the two negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. Both failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
+Verify the four negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. The last two join words across inline emphasis in the article and feed respectively. Each reports the affected path and sentence check. All four failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
 
 ```sh
 node experiments/astro/compare.mjs baseline --stale
 node experiments/astro/compare.mjs baseline --draft
+node experiments/astro/compare.mjs baseline --spacing
+node experiments/astro/compare.mjs baseline --feed-spacing
 ```
 
 ## Capability matrix

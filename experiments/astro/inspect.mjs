@@ -34,7 +34,10 @@ async function markup(page, files) {
       if (node.nodeType !== Node.ELEMENT_NODE) return null;
       const href = node.getAttribute('href');
       return [node.localName, node.id, href && new URL(href, origin).href,
-        node.getAttribute('datetime'), contents(node)];
+        node.getAttribute('datetime'),
+        // Keep word boundaries across inline markup in articles and RSS.
+        node.localName === 'p' ? node.textContent.trim().replace(/\s+/g, ' ') : null,
+        contents(node)];
     }).filter(Boolean);
     const pages = files.pages.map(([path, html]) => {
       const doc = parse(html);
@@ -88,6 +91,8 @@ export async function inspect(browser, root, phase, side) {
   assert.deepEqual(result.urls, urls.map(path => origin + path).sort(), `${label} sitemap`);
   assert.deepEqual(result.maps, [origin + '/sitemap-0.xml'], `${label} sitemap index`);
   assert.deepEqual(result.feed.map(item => item.links), paths.map(path => [origin + path]), `${label} RSS`);
+  const sentence = 'The reeds stood still until a kingfisher crossed the bend.';
+  assert(JSON.stringify(result.feed[0].body).includes(sentence), `${label} /feed.xml sentence`);
   for (const [i, item] of result.feed.entries()) {
     assert.deepEqual(item.guid, item.links);
     assert.deepEqual(item.titles, [live[i].title]);
@@ -101,6 +106,7 @@ export async function inspect(browser, root, phase, side) {
     assert.deepEqual(doc.canonical, [origin + doc.path]);
     assert.deepEqual(doc.headings, [title]);
     assert.equal(doc.articles, post ? 1 : 0);
+    if (post === live[0]) assert(JSON.stringify(doc.body).includes(sentence), `${label} ${doc.path} sentence`);
     if (post) assert(JSON.stringify(doc.body).includes(post.term));
     else assert.deepEqual(doc.list, live.filter(p => doc.path !== water || p.wet).map(p => p.path));
     for (const href of doc.links) assert([...urls, '/feed.xml'].includes(href), `${label} broken link ${href}`);

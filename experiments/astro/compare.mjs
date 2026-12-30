@@ -11,8 +11,8 @@ const root = resolve(here, '../..');
 const versions = { baseline: '7.3.3', upgrade: '7.5.5' };
 const [target = 'all', fault] = process.argv.slice(2);
 if (!['all', ...Object.keys(versions)].includes(target) ||
-    ![undefined, '--stale', '--draft'].includes(fault) || process.argv.length > 4) {
-  console.error('Use compare.mjs [baseline|upgrade|all] [--stale|--draft]');
+    ![undefined, '--stale', '--draft', '--spacing', '--feed-spacing'].includes(fault) || process.argv.length > 4) {
+  console.error('Use compare.mjs [baseline|upgrade|all] [--stale|--draft|--spacing|--feed-spacing]');
   process.exit(2);
 }
 assert.equal(process.versions.node, '26.15.1');
@@ -75,6 +75,13 @@ async function compare(pin, binary) {
         const index = JSON.parse(readFileSync(file));
         index.pages.push({ path: '/posts/ferry/', title: 'The old ferry', sections: [] });
         writeFileSync(file, JSON.stringify(index));
+      }
+      if (phase === 'initial' && ['--spacing', '--feed-spacing'].includes(fault)) {
+        const file = join(native, fault === '--spacing' ? 'posts/marsh/rushes/index.html' : 'feed.xml');
+        const text = readFileSync(file, 'utf8');
+        const damaged = text.replace('a <strong>', 'a<strong>').replace('a &lt;strong&gt;', 'a&lt;strong&gt;');
+        assert.notEqual(damaged, text, 'Spacing fault did not change the article');
+        writeFileSync(file, damaged);
       }
       const expected = await inspect(browser, reference, phase, 'Astro');
       const actual = await inspect(browser, native, phase, 'Redweft');
