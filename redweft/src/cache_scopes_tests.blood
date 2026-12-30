@@ -27,6 +27,28 @@ test "cache scopes share public values across routes and keep private reads in o
     assert data == 1 && private_reads == 2
 }
 
+test "cache scopes deduplicate a public lookup across sibling renders even when refresh is immediate" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let policy = scope_policy()
+    policy.life.refresh_ms = 0
+    let calls = 0u64
+    for version in [1u64, 2u64] {
+        cache.request("/", 0, { mut request =>
+            for room in ["gallery", "desk"] {
+                let card = request.component("card", room, policy, { mut inner =>
+                    let print = inner.data("version", "ebb", policy, { mut _scope =>
+                        calls += 1
+                        return .Some(calls)
+                    })? ?? return .None
+                    .Some(html"<p>$room ${print.value}</p>")
+                })? ?? fail std.Malformed { at: 0 }
+                assert card.value == html"<p>$room $version</p>"
+            }
+        })?
+        assert calls == version
+    }
+}
+
 test "cache scopes separate function, result kind and argument boundaries" {
     let cache = ScopeCache.new("one", 8, 256)?
     let calls = 0u64
@@ -133,6 +155,19 @@ test "cache scopes revalidate an exact path at the same clock tick, then change 
     cache.activate("two")?
     let changed = scope_card(mut cache, "/b/", 0, .Some("C"), mut calls)? ?? fail std.Malformed { at: 3 }
     assert changed.value == html"<p>C</p>" && calls == 3
+}
+
+test "cache scopes bound the path history without reviving older entries" {
+    let cache = ScopeCache.new("one", 1, 64)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/a/", 0, .Some("A"), mut calls)?
+    for _ in 0..2 { cache.invalidate_path("/a/")? }
+    let b = scope_read(mut cache, "/b/", 0, .Some("B"), mut calls)? ?? fail std.Malformed { at: 0 }
+    assert b.value == "A" && calls == 1
+    // Forgetting the first invalidation must discard the old value too.
+    cache.invalidate_path("/b/")?
+    let a = scope_read(mut cache, "/a/", 0, .Some("New"), mut calls)? ?? fail std.Malformed { at: 1 }
+    assert a.value == "New" && calls == 2
 }
 
 test "cache scopes revoke memoized dependencies before a read in the same mutation" {
