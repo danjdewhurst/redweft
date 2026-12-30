@@ -1,0 +1,69 @@
+namespace redweft.content
+
+test "quoted false cannot accidentally publish a draft" {
+    let page = frontmatter("draft.md", "---\ndraft: 'false'\n---\nPrivate")?
+    let .Err(error) = try page.optional_bool("draft") else { assert false; return }
+    assert error.code == "frontmatter_type"
+    assert error.source == "draft.md" && error.field == "draft"
+    assert !error.message.contains("Private")
+}
+
+test "the reader preserves the Markdown body and returns decoded YAML values" {
+    let body = "\r\n# Still here\r\n\r\n---\r\nEnd"
+    let input = "\u{feff}---\r\ntitle: 'Café: today'\r\ndraft: false\r\ntags: [one, '2']\r\norder: -3\r\ndate: 2026-01-09\r\n--- \t\r\n$body"
+    let page = frontmatter("notes/index.mdx", input)?
+    assert page.source == "notes/index.mdx" && page.body == body
+    assert page.text("title")? == "Café: today"
+    assert page.optional_bool("draft")? == .Some(false)
+    assert page.strings("tags")? == ["one", "2"]
+    assert page.optional_integer("order")? == .Some(-3)
+    assert page.text("date")? == "2026-01-09"
+    assert page.has("date") && !page.has("subtitle")
+    assert page.optional_text("subtitle")? is .None
+    assert page.optional_integer("position")? is .None
+    assert page.optional_bool("hidden")? is .None
+}
+
+test "only an unindented delimiter line ends the header" {
+    let page = frontmatter("notes.md", "---\nsummary: |\n  A\n  ---\n  B\ntags:\n  - cafés\n  - tea\n---")?
+    assert page.text("summary")? == "A\n---\nB\n"
+    assert page.strings("tags")? == ["cafés", "tea"]
+    assert page.body.is_empty()
+    for ending in ["----", "---x", " ---", "--- # note", "---\r"] {
+        let .Err(problem) = try frontmatter("notes.md", "---\na: b\n$ending") else { assert false; return }
+        assert problem.code == "frontmatter_unclosed"
+    }
+}
+
+test "absent fields are distinct from wrong types and empty values" {
+    let page = frontmatter("a.md", "---\ntitle: ''\ntags: []\nitems: [text, 1]\nempty: null\ncount: '2'\n---\n")?
+    assert page.text("title")? == "" && page.strings("tags")?.is_empty()
+    let .Err(missing) = try page.text("author") else { assert false; return }
+    assert missing.code == "frontmatter_required" && missing.field == "author"
+    let .Err(bad) = try page.strings("items") else { assert false; return }
+    assert bad.code == "frontmatter_type" && bad.field == "items[1]"
+    assert (try page.optional_integer("count")) is .Err(_)
+    assert (try page.optional_text("empty")) is .Err(_)
+    assert (try page.strings("title")) is .Err(_)
+    for value in ["true", "false", "0x2a", "-3", "2.5", "~", "[]", "{}"] {
+        let header = frontmatter("a.md", "---\nvalue: $value\n---\n")?
+        assert (try header.text("value")) is .Err(_)
+    }
+}
+
+test "invalid headers point to the source without disclosing the body" {
+    for (input, code) in [
+        ("a: b\n---\n", "frontmatter_missing"),
+        ("---\na: b\n", "frontmatter_unclosed"),
+        ("---\n- one\n---\n", "frontmatter_mapping"),
+        ("---\ntrue: text\n---\n", "frontmatter_mapping"),
+        ("---\na: [\n---\n", "frontmatter_yaml"),
+        ("---\ndraft: true\ndraft: false\n---\n", "frontmatter_duplicate"),
+        ("---\na: !!str yes\n---\n", "frontmatter_reference"),
+        ("---\nx: &a 'first'\ny: *a\n---\n", "frontmatter_reference"),
+    ] {
+        let .Err(e) = try frontmatter("page.mdx", "$input\nUnpublished") else { assert false; return }
+        assert e.source == "page.mdx" && e.field.is_empty() && e.code == code
+        assert e.message.contains("page.mdx") && !e.message.contains("Unpublished")
+    }
+}

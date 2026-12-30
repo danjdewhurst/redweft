@@ -57,6 +57,74 @@ example, keep either `prints.md` or `prints/index.mdx`. Check `source` on
 that the directory exists and meets the root requirements. For
 `page_directory`, check read access and UTF-8 filenames under `source`.
 
+## Check page metadata
+
+Use the optional [redweft.content package](../redweft-content/package.blood)
+to read YAML frontmatter. It needs no capabilities. A project that uses only
+`redweft` does not pull in the YAML parser. Both page discovery and the
+frontmatter reader are available in this checkout after beta.1.
+
+For example, start `pages/prints/ebb.mdx` with this text.
+
+```markdown
+---
+title: Low tide
+tags: [ink, paper]
+draft: true
+---
+A print in two colours.
+```
+
+In a workspace package that depends on `redweft` and `redweft.content`,
+this program lists the titles selected for publication. Change `draft`
+to `false` and run it again to see `/prints/ebb/  Low tide`.
+
+```blood
+namespace titles
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let output = ""
+        try {
+            for route in redweft.discover_pages("pages")? {
+                let text = std.sys.Fs.read_text("pages/${route.source}") ?? {
+                    std.sys.Stdio.eprintln("page_read  Check access and UTF-8 in ${route.source}.")
+                    return 1
+                }
+                let page = redweft.content.frontmatter(route.source, text)?
+                let title = page.text("title")?
+                if page.optional_bool("draft")? ?? false { continue }
+                output.push("${route.path}  $title\n")
+            }
+        } catch {
+            redweft.PageDiagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                return 1
+            },
+            redweft.content.Diagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                return 1
+            },
+        }
+        std.sys.Stdio.write_out(output)?
+        0
+    }
+}
+```
+
+The reader accepts one mapping between `---` lines. Keep the header within
+256 KiB, 8,192 YAML nodes and 32 levels of nesting. Use text keys and literal
+values. Duplicate keys, aliases, anchors and explicit YAML tags are errors.
+`page.body` preserves everything after the closing line, including line
+endings. The reader does not render Markdown or evaluate MDX.
+
+Use `text` and `strings` for required text and lists of text. Use
+`optional_text`, `optional_bool` and `optional_integer` for optional fields.
+Only a missing field returns `.None`. For example, `draft: "false"` fails
+with `frontmatter_type` on `draft`. Use the boolean `draft: false` instead.
+Each error includes the relative source name. A missing required field
+returns `frontmatter_required`.
+
 ## Build a page
 
 Both examples use the workspace versions of `redweft`, `http` and `html`.

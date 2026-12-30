@@ -1,0 +1,136 @@
+namespace redweft.content
+
+/// Source-relative error. Field is empty for a document-level problem.
+@derive(std.Json, Show)
+pub struct Diagnostic {
+    pub code: str,
+    pub source: str,
+    pub field: str = "",
+    pub message: str,
+}
+
+/// The body is exactly the text after the closing delimiter.
+/// Field access checks the YAML type before returning a value.
+pub struct Document {
+    pub source: str,
+    pub body: str,
+    doc: yaml.Doc,
+    root: yaml.NodeId,
+}
+
+priv fn invalid(source: str, code: str, hint: str) -> Diagnostic {
+    Diagnostic { source: source.clone(), code: code.clone(), message: "$source  $hint" }
+}
+
+priv fn split_header(source: str, text: str) -> (str, str) fails { Diagnostic } {
+    let start = if text.starts_with("\u{feff}") { 3u64 } else { 0u64 }
+    let header = if text[start..].starts_with("---\n") { start + 4 }
+        else if text[start..].starts_with("---\r\n") { start + 5 }
+        else { fail invalid(source, "frontmatter_missing", "Start the file with --- on its own line.") }
+    let pos = header
+    while pos < text.len() {
+        let end = pos + (text[pos..].find("\n") ?? (text.len() - pos))
+        let next = if end < text.len() { end + 1 } else { end }
+        let line = text[pos..end]
+        if line.starts_with("---") {
+            let i = 3u64
+            while i < line.len() && (line.byte(i) == 32 || line.byte(i) == 9) { i += 1 }
+            if i == line.len() || (i + 1 == line.len() && line.byte(i) == 13 && next > end) {
+                return (text[header..pos].clone(), text[next..].clone())
+            }
+        }
+        pos = next
+    }
+    fail invalid(source, "frontmatter_unclosed", "End the YAML header with --- on its own line.")
+}
+
+priv fn string_value(doc: yaml.Doc, node: yaml.NodeId) -> Option<str> {
+    if doc.kind(node) != .Scalar || doc.is_null(node) ||
+        doc.as_bool(node) is .Some(_) || doc.as_i64(node) is .Some(_) ||
+        doc.as_u64(node) is .Some(_) || doc.as_f64(node) is .Some(_) { return .None }
+    doc.as_str(node)
+}
+
+/// Read one YAML mapping between --- lines. This function has no filesystem
+/// access and makes no publication decision. Pass a relative source name.
+pub fn frontmatter(source: str, text: str) -> Document fails { Diagnostic } {
+    let (header, body) = split_header(source, text)?
+    let options = yaml.Options {
+        allow_duplicate_keys: false, max_alias_expansions: 0,
+        max_depth: 32, max_nodes: 8192, max_input_bytes: 262144,
+    }
+    let doc = try { yaml.parse_with(header, options)? } catch {
+        yaml.Error { line, col, kind, .. } => {
+            let row = line + 1
+            if kind == .DuplicateKey {
+                fail invalid(source, "frontmatter_duplicate", "Remove the duplicate YAML key at $row, column $col.")
+            }
+            fail invalid(source, "frontmatter_yaml", "Check the YAML header at line $row, column $col ($kind).")
+        },
+    }
+    let mapping = invalid(source, "frontmatter_mapping", "Use a YAML mapping with text keys.")
+    let root = doc.root_id() ?? fail mapping
+    if doc.kind(root) != .Map { fail mapping }
+    for i in 0..doc.node_count() {
+        let id = yaml.NodeId { idx: i.to_u32() }
+        if doc.kind(id) == .Alias || doc.tag(id) is .Some(_) || doc.anchor(id) is .Some(_) {
+            fail invalid(source, "frontmatter_reference", "Replace YAML aliases, anchors and explicit tags with literal values.")
+        }
+    }
+    let key = doc.first_child(root)
+    while key is .Some(k) {
+        if string_value(doc, k) is .None { fail mapping }
+        let value = doc.next_child(root, k) ?? fail mapping
+        key = doc.next_child(root, value)
+    }
+    Document { source: source.clone(), body, doc, root }
+}
+
+priv fn Document.missing(page: Document, field: str) -> Diagnostic {
+    Diagnostic {
+        code: "frontmatter_required", source: page.source.clone(), field: field.clone(),
+        message: "${page.source}  Add the required field '$field'.",
+    }
+}
+
+priv fn Document.expected(page: Document, field: str, kind: str) -> Diagnostic {
+    Diagnostic {
+        code: "frontmatter_type", source: page.source.clone(), field: field.clone(),
+        message: "${page.source}  Use $kind for '$field'.",
+    }
+}
+
+pub fn Document.has(page: Document, field: str) -> bool {
+    page.doc.get(page.root, field) is .Some(_)
+}
+
+pub fn Document.optional_text(page: Document, field: str) -> Option<str> fails { Diagnostic } {
+    let id = page.doc.get(page.root, field) ?? return .None
+    .Some(string_value(page.doc, id) ?? fail page.expected(field, "text"))
+}
+
+pub fn Document.text(page: Document, field: str) -> str fails { Diagnostic } {
+    page.optional_text(field)? ?? fail page.missing(field)
+}
+
+pub fn Document.optional_bool(page: Document, field: str) -> Option<bool> fails { Diagnostic } {
+    let id = page.doc.get(page.root, field) ?? return .None
+    .Some(page.doc.as_bool(id) ?? fail page.expected(field, "true or false"))
+}
+
+pub fn Document.optional_integer(page: Document, field: str) -> Option<i64> fails { Diagnostic } {
+    let id = page.doc.get(page.root, field) ?? return .None
+    .Some(page.doc.as_i64(id) ?? fail page.expected(field, "a signed 64-bit integer"))
+}
+
+pub fn Document.strings(page: Document, field: str) -> Vec<str> fails { Diagnostic } {
+    let id = page.doc.get(page.root, field) ?? fail page.missing(field)
+    if page.doc.kind(id) != .Seq { fail page.expected(field, "a list of strings") }
+    let values: Vec<str> = []
+    let child = page.doc.first_child(id)
+    while child is .Some(item) {
+        values.push(string_value(page.doc, item) ?? fail page.expected("$field[${values.len()}]", "text"))
+        child = page.doc.next_child(id, item)
+    }
+    values
+}
