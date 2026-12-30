@@ -91,13 +91,13 @@ priv fn component_tag(tag: str) -> bool {
     i < tag.len() && tag.byte(i) >= 'A' && tag.byte(i) <= 'Z'
 }
 
-priv fn unsupported(source: str, at: u64) -> ComponentDiagnostic {
-    if module_line(source) {
+priv fn unsupported(reason: LiteralCheck, at: u64) -> ComponentDiagnostic {
+    if reason is .Module {
         return ComponentDiagnostic {
             code: "mdx_module", at, message: "Register a Blood component instead of importing or exporting a module.",
         }
     }
-    if source.contains("{") {
+    if reason is .Expression {
         return ComponentDiagnostic {
             code: "mdx_expression", at, message: "Use literal props and text. Escape braces or put examples in code.",
         }
@@ -122,6 +122,8 @@ pub fn compose(markdown: str, components: Components, options: Options = Options
             let ev = batch.events[i]
             if ev is .Item { .. } { lists += 1 }
             if ev is .EndItem { lists -= 1 }
+            // EndList closes the last item of each collapsed list.
+            if ev is .EndList { count, .. } { lists -= count }
             if ev is .Raw { text } {
                 let raw = decoded(text.slice(batch.text)).trim()
                 if component_tag(raw) {
@@ -135,7 +137,7 @@ pub fn compose(markdown: str, components: Components, options: Options = Options
                 }
             }
             block(mut doc, batch, i, mut parser, options)
-            if doc.invalid { problem = .Some(unsupported(markdown[span.start..span.end].clone(), span.start)) }
+            if !(doc.validation is .Valid) { problem = .Some(unsupported(doc.validation, span.start)) }
         }
     }
     if problem is .Some(error) { fail error }

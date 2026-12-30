@@ -57,3 +57,26 @@ test "component tags cannot cross containers, hide prose or silently accept inva
     let .Err(problem) = try compose(deep, components) else { assert false; return }
     assert problem.code == "component_depth"
 }
+
+test "completed lists release their containers around block components" {
+    let components = Components { render: banner }
+    for list in ["- plain", "1. one\n2. two", "- outer\n  - inner", "- outer\n  1. inner\n  2. last\n- sibling"] {
+        let result = compose("$list\n\n<Banner label='A'>\n\n$list\n\n</Banner>\n\n<Banner label='B' />", components)?
+        let expected = render(list, true)?.html
+        assert result.html == "$expected\n<aside aria-label=\"A\">$expected\n</aside>\n<aside aria-label=\"B\"></aside>"
+    }
+}
+
+test "component diagnostics distinguish literal examples from rejected prose" {
+    let components = Components { render: banner }
+    for (source, code) in [
+        ("`{example}` [bad](javascript:run)", "mdx_literal"),
+        ("\\{literal} [bad](javascript:run)", "mdx_literal"),
+        ("Prose\nimport Card from './file'", "mdx_module"),
+        ("Prose\nexport const test = {ok: true}", "mdx_module"),
+        ("Prose\n{test}", "mdx_expression"),
+    ] {
+        let .Err(problem) = try compose(source, components) else { assert false; return }
+        assert problem.code == code && problem.at == 0
+    }
+}

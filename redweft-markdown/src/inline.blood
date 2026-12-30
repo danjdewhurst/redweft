@@ -7,7 +7,7 @@ priv struct InlineOutput {
     images: u64 = 0
     alt: str = ""
     title: str = ""
-    invalid: bool = false
+    validation: LiteralCheck = .Valid
     check_literals: bool = false
     base_depth: u64 = 0
     only_elements: bool = true
@@ -23,6 +23,7 @@ priv fn title_attr(title: Option<[u8]>) -> str {
 }
 
 priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<str>) {
+    if !(result.validation is .Valid) { return }
     // A paragraph inside a container starts at its own nesting depth.
     if mdx && tags.len() == result.base_depth && !(ev is .Html { .. }) {
         result.only_elements = false
@@ -42,7 +43,7 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
                 if mdx && (raw.contains("{") || raw.contains("<")) { result.check_literals = true }
                 result.alt.push(raw)
             }
-            .Html { .. } => { result.invalid = true }
+            .Html { .. } => { result.validation = .Markup }
             .Code { text } => { result.alt.push(decoded(text)) }
             .Autolink { text, .. } => { result.alt.push(decoded(text)) }
             .Break { .. } => { result.alt.push("\n") }
@@ -71,14 +72,14 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
             result.html.push("<code$cls>${escape(value)}</code>")
         }
         .Html { text } => {
-            if !mdx || !element(decoded(text), mut tags, mut result.html) { result.invalid = true }
+            result.validation = if mdx { element(decoded(text), mut tags, mut result.html) } else { .Markup }
         }
         .Autolink { kind, text, .. } => {
             let value = decoded(text)
             result.open_quote = false
             let prefix = match kind { .Email => "mailto:", .Www => "http://", _ => "" }
             let url = "$prefix$value"
-            if !allowed_url(url) { result.invalid = true }
+            if !allowed_url(url) { result.validation = .Markup }
             result.text.push(value)
             result.html.push("<a href=\"${attr(url)}\">${escape(value)}</a>")
         }
@@ -86,13 +87,13 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
         .Close { tag } => { result.html.push("</${tag_name(tag)}>") }
         .Link { dest, title, .. } => {
             let url = decoded(dest)
-            if !allowed_url(url) { result.invalid = true }
+            if !allowed_url(url) { result.validation = .Markup }
             result.html.push("<a href=\"${attr(url)}\"${title_attr(title)}>")
         }
         .EndLink => { result.html.push("</a>") }
         .Image { dest, title, .. } => {
             let url = decoded(dest)
-            if !allowed_url(url) { result.invalid = true }
+            if !allowed_url(url) { result.validation = .Markup }
             result.images = 1
             result.title = title_attr(title)
             result.html.push("<img src=\"${attr(url)}\"")
@@ -111,30 +112,31 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
 // exposes an MDX delimiter, check again with literal escapes masked. Only
 // the original pass contributes output. Mask paired backslashes first so
 // an even run cannot hide an expression.
-priv fn rejected_text(mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> bool {
+priv fn rejected_text(mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> LiteralCheck {
     let source = decoded(bytes).replace("&", "&amp;").replace("\\\\", "\\!")
         .replace("\\<", "\\!").replace("\\{", "\\!")
-    let invalid = false
+    let result = LiteralCheck.Valid
     if cell {
-        parser.parse_cell(source) { ev => if dynamic_text(ev) { invalid = true } }
+        parser.parse_cell(source) { ev => if result is .Valid { result = check_text(ev, false) } }
     } else {
-        // Match module keywords only at an authored line start. The masked
-        // pass keeps entity-encoded prose, inline code and attributes literal.
+        // Only an authored line start can introduce a module declaration.
         let start = prose
         parser.parse(source) { ev =>
-            if dynamic_text(ev) || (start && ev is .Text { text } && module_line(decoded(text))) { invalid = true }
+            if result is .Valid { result = check_text(ev, start) }
             start = prose && ev is .Break { .. }
         }
     }
-    invalid
+    result
 }
 
-priv fn dynamic_text(ev: md.Inline) -> bool {
+priv fn check_text(ev: md.Inline, start: bool) -> LiteralCheck {
     if ev is .Text { text } {
         let value = decoded(text)
-        return value.contains("<") || value.contains("{")
+        if start && module_line(value) { return .Module }
+        if value.contains("{") { return .Expression }
+        if value.contains("<") { return .Markup }
     }
-    false
+    .Valid
 }
 
 priv fn inline_content(mut doc: Document, mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> InlineOutput {
@@ -145,7 +147,10 @@ priv fn inline_content(mut doc: Document, mut parser: md.Inlines, bytes: [u8], c
     } else {
         parser.parse(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
     }
-    if result.invalid || (result.check_literals && rejected_text(mut parser, bytes, cell, prose)) { doc.invalid = true }
+    if doc.validation is .Valid {
+        if !(result.validation is .Valid) { doc.validation = result.validation }
+        else if result.check_literals { doc.validation = rejected_text(mut parser, bytes, cell, prose) }
+    }
     doc.open_quote = result.open_quote
     result
 }
