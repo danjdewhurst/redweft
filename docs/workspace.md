@@ -184,7 +184,7 @@ This runs `blood check`, `blood lint` and `blood test` alongside the example CLI
 
 For repeated local runs, use `make -j4 test-incremental`. The first run executes `test`. On an exact match, it reruns `blood check`, `blood lint` and `blood test` and reports reuse of the previous integration results. The [selector](../tests/incremental.sh) hashes source and fixture contents, including untracked files, the guides, manifests, build rules, Blood and SQLite executables and Blood settings. A change during a run prevents it from recording success. This shortcut also needs Bash, GNU tar, grep and Coreutils.
 
-Use `make -j4 test` to force all integration checks, including after a system library or host configuration change. Delete `build/integration.sha256` to reset reuse. Run `bash tests/incremental_test.sh` to check invalidation and failure handling.
+Use `make -j4 test` to force all integration checks, including after a system library or host configuration change. Use `make -B -j4 test-incremental` to discard the previous result and record a fresh one only on success. Run `bash tests/incremental_test.sh` to check invalidation and failure handling.
 
 For a shorter check, choose the part you changed.
 

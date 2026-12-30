@@ -35,3 +35,11 @@ if MODE=change check; then exit 1; fi
 check
 check
 diff -u <(printf '%s\n' test unit test test test test test unit) calls
+
+# A forced failure must invalidate an earlier success for the same inputs.
+: > calls
+if MODE=fail check -B; then exit 1; fi
+check
+check -B
+check
+diff -u <(printf '%s\n' test test test unit) calls

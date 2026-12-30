@@ -6,8 +6,10 @@ export BLOOD_OFFLINE=1
 
 # Recursive recipes run even under make -n. Never record a dry run or
 # a run that allows errors. -B explicitly asks for the complete suite.
+stamp=build/integration.sha256
 case ${MAKEFLAGS%% *} in
-    *[inqtB]*) exec "$@" test ;;
+    *[inqt]*) exec "$@" test ;;
+    *B*) rm -f "$stamp" ;;
 esac
 
 fingerprint() {
@@ -26,7 +28,6 @@ fingerprint() {
     } | sha256sum
 }
 
-stamp=build/integration.sha256
 before=$(fingerprint)
 if [[ -f $stamp && $(<"$stamp") == "$before" ]]; then
     echo 'Reusing the previous CLI, HTTP and MCP results. Running workspace checks.'
