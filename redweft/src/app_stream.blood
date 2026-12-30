@@ -27,6 +27,7 @@ pub struct AppStream {
     priv pending: Vec<u64>,
     priv suffix: html.Html,
     priv stage: StreamStage,
+    priv navigation: bool = false,
 }
 
 pub fn AppStream.new(move prefix: html.Html, move loading: html.Html, move suffix: html.Html) -> AppStream {
@@ -47,6 +48,33 @@ pub fn AppStream.cancel(mut stream: AppStream) {
     if !(stream.stage is .Finished) { stream.stage = .Cancelled }
 }
 
+// A navigation needs a complete, parseable shell, including anything after
+// the children slot. A document load leaves the shell open for the results.
+priv fn AppStream.open(stream: AppStream, mut out: std.bytes.Bytes) {
+    let grouped = stream.navigation || stream.loading.len() > 1
+    out.push_str(stream.prefix.as_str())
+    if grouped { out.push_str("<div data-redweft-stream>") }
+    for index in stream.pending {
+        if grouped {
+            out.push_str("<div data-redweft-slot=\"$index\" role=\"status\">")
+        } else {
+            out.push_str("<div data-redweft-loading role=\"status\">")
+        }
+        out.push_str(stream.loading[index].as_str())
+        out.push_str("</div>")
+    }
+    if stream.navigation {
+        out.push_str("</div>")
+        out.push_str(stream.suffix.as_str())
+    }
+}
+
+@derive(std.Json)
+priv struct StreamRegion {
+    index: u64,
+    html: str,
+}
+
 /// Append body bytes only. Blood handles HTTP framing and backpressure.
 pub fn AppStream.pull(mut stream: AppStream, meta: http.RequestMeta, mut out: std.bytes.Bytes) -> http.PullStep
     needs { AppBoundary } {
@@ -55,16 +83,14 @@ pub fn AppStream.pull(mut stream: AppStream, meta: http.RequestMeta, mut out: st
         .Finished => return .Done
         .Cancelled => return .Abort
         .Shell => {
-            out.push_str(stream.prefix.as_str())
-            if stream.loading.len() > 1 { out.push_str("<div data-redweft-stream>") }
-            for index in stream.pending {
-                if stream.loading.len() > 1 {
-                    out.push_str("<div data-redweft-slot=\"$index\" role=\"status\">")
-                } else {
-                    out.push_str("<div data-redweft-loading role=\"status\">")
-                }
-                out.push_str(stream.loading[index].as_str())
-                out.push_str("</div>")
+            if stream.navigation {
+                let shell = std.bytes.Bytes.new()
+                stream.open(mut shell)
+                let markup = shell.to_str() ?? return .Abort
+                out.push_str(std.json.encode(markup))
+                out.push_str("\n")
+            } else {
+                stream.open(mut out)
             }
             stream.stage = .Loading
             return .More
@@ -76,19 +102,23 @@ pub fn AppStream.pull(mut stream: AppStream, meta: http.RequestMeta, mut out: st
     for i in 0..stream.pending.len() {
         let index = stream.pending[i]
         let chunk = if index == 0 { AppBoundary.render(meta) } else { AppBoundary.render_region(meta, index) }
-        match chunk {
+        let (start, content) = match chunk {
             .Pending => continue
-            .Ready(content) => {
-                out.push_str("<div data-redweft-ready>")
-                out.push_str(content.as_str())
-            }
-            .Failed(fallback) => {
-                out.push_str("<div data-redweft-error role=\"alert\">")
-                out.push_str(fallback.as_str())
-            }
+            .Ready(markup) => ("<div data-redweft-ready>", move markup)
+            .Failed(fallback) => ("<div data-redweft-error role=\"alert\">", move fallback)
         }
-        out.push_str("</div>")
         let _ = stream.pending.remove(i) ?? return .Abort
+        if stream.navigation {
+            let result = StreamRegion { index, html: "$start${content.as_str()}</div>" }
+            out.push_str(std.json.encode(result))
+            out.push_str("\n")
+            if !stream.pending.is_empty() { return .More }
+            stream.stage = .Finished
+            return .Done
+        }
+        out.push_str(start)
+        out.push_str(content.as_str())
+        out.push_str("</div>")
         if stream.loading.len() > 1 {
             out.push_str("<redweft-swap hidden data-slot=\"$index\"></redweft-swap>")
             if !stream.pending.is_empty() { return .More }
@@ -130,8 +160,27 @@ pub fn AppStreams.new() -> AppStreams {
     AppStreams { active: std.sync.Mutex.new<Map<u64, AppStream>>(Map.new()) }
 }
 
+/// Opt in to progressive soft visits. Ordinary requests still receive HTML.
+/// Check the route and permissions before selecting either representation.
+pub fn AppStreams.respond(streams: AppStreams, meta: http.RequestMeta, req: http.Request, move stream: AppStream) -> http.Outcome {
+    stream.navigation = req.header("Redweft-Stream") == .Some("1")
+    streams.begin(meta, move stream, true)
+}
+
+/// Stream an HTML document regardless of the request headers.
 pub fn AppStreams.start(streams: AppStreams, meta: http.RequestMeta, move stream: AppStream) -> http.Outcome {
-    let head = http.ResponseHead.ok().with_content_type("text/html; charset=utf-8") ?? return .Reply(http.Response.status(500))
+    streams.begin(meta, move stream, false)
+}
+
+priv fn AppStreams.begin(streams: AppStreams, meta: http.RequestMeta, move stream: AppStream, negotiate: bool) -> http.Outcome {
+    let kind = if stream.navigation { "application/x-redweft-stream-v1; charset=utf-8" } else { "text/html; charset=utf-8" }
+    let head = http.ResponseHead.ok().with_content_type(kind) ?? return .Reply(http.Response.status(500))
+    if negotiate {
+        head.headers.set("Vary", "Redweft-Stream") ?? return .Reply(http.Response.status(500))
+    }
+    if stream.navigation {
+        head.headers.set("X-Content-Type-Options", "nosniff") ?? return .Reply(http.Response.status(500))
+    }
     head.headers.set("Cache-Control", "private, no-store") ?? return .Reply(http.Response.status(500))
     head.headers.set("X-Accel-Buffering", "no") ?? return .Reply(http.Response.status(500))
     std.sync.Mutex.with<Map<u64, AppStream>, ()>(streams.active, |mut active: Map<u64, AppStream>| {

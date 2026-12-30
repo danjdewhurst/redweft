@@ -8,6 +8,10 @@ priv layer StreamFixture(waiting: bool): AppBoundary {
     fn render(meta: http.RequestMeta) -> AppChunk {
         if waiting { return .Pending }
         if meta.route_id == 2 { return .Failed(html"<p>Unavailable</p>") }
+        if meta.route_id == 3 {
+            let text = "Étude 🌊\n{\"index\":9}\n<unsafe>"
+            return .Ready(html"<pre>$text</pre>")
+        }
         let name = "Lake & <River>"
         .Ready(html"<p>$name</p>")
     }
@@ -19,11 +23,12 @@ priv layer StreamRoutes: http.Exchange needs { AppBoundary } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(http.Method.Get, "/prints", 1)?
         b.add(http.Method.Get, "/failure", 2)?
+        b.add(http.Method.Get, "/multiline", 3)?
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
-        streams.start(meta, stream_fixture())
+        streams.respond(meta, req, stream_fixture())
     }
 
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
@@ -68,6 +73,38 @@ test "stream transport preserves status, headers, escaping and late failure" {
         assert failed.error is .None && failed.status == 200
         assert failed.body_text()? == "<main><div data-redweft-loading role=\"status\"><p>Loading</p></div><div data-redweft-error role=\"alert\"><p>Unavailable</p></div></main>"
         assert server.get("/missing").status == 404
+    }
+}
+
+test "a navigation stream sends a complete shell and one JSON line per region" {
+    provide { StreamFixture(false), StreamRoutes } {
+        let server = http.TestServer.new()?
+        let ok = server.call(http.TestReq.get("/prints").header("Redweft-Stream", "1"))
+        assert ok.error is .None && ok.status == 200
+        assert ok.header("content-type") == .Some("application/x-redweft-stream-v1; charset=utf-8")
+        assert ok.header("vary") == .Some("Redweft-Stream")
+        assert ok.header("cache-control") == .Some("private, no-store")
+        assert ok.header("x-accel-buffering") == .Some("no")
+        assert ok.header("x-content-type-options") == .Some("nosniff")
+        let lines = ok.body_text()?.lines()
+        assert lines.len() == 2
+        assert std.json.Value.parse(lines[0])?.as_str() == .Some("<main><div data-redweft-stream><div data-redweft-slot=\"0\" role=\"status\"><p>Loading</p></div></div></main>")
+        let result = std.json.Value.parse(lines[1])?
+        assert result.get("index")?.as_u64() == .Some(0)
+        assert result.get("html")?.as_str() == .Some("<div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div>")
+        let failed = server.call(http.TestReq.get("/failure").header("redweft-stream", "1"))
+        assert failed.status == 200
+        assert std.json.Value.parse(failed.body_text()?.lines()[1])?.get("html")?.as_str() ==
+            .Some("<div data-redweft-error role=\"alert\"><p>Unavailable</p></div>")
+        let unknown = server.call(http.TestReq.get("/prints").header("Redweft-Stream", "2"))
+        assert unknown.header("content-type") == .Some("text/html; charset=utf-8")
+        assert unknown.body_text()? == server.get("/prints").body_text()?
+        assert server.call(http.TestReq.get("/missing").header("Redweft-Stream", "1")).status == 404
+        let multiline = server.call(http.TestReq.get("/multiline").header("Redweft-Stream", "1"))
+        let records = multiline.body_text()?.lines()
+        assert records.len() == 2
+        let markup = std.json.Value.parse(records[1])?.get("html")?.as_str() ?? ""
+        assert markup.contains("Étude 🌊\n") && markup.contains("\n&lt;unsafe&gt;")
     }
 }
 
