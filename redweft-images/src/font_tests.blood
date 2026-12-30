@@ -1,0 +1,63 @@
+namespace redweft.images
+
+// Two glyphs, one horizontal metric and a supplementary Unicode character.
+priv fn sample_ttf() -> Vec<u8> {
+    let data = std.bytes.Bytes.zeroed(320).into_vec()
+    data[1] = 1
+    data[5] = 7
+    let p = 12u64
+    let offset = 124u64
+    for tag in ["head", "maxp", "hhea", "hmtx", "loca", "glyf", "cmap"] {
+        let sizes: Vec<u8> = [54,6,36,6,12,20,40]
+        let length = sizes[(p-12)/16]
+        let _ = std.slice.copy_from(mut data.slice_mut(p,p+4), std.bytes.of_str(tag))
+        data[p+10] = (offset/256).to_u8()
+        data[p+11] = (offset%256).to_u8()
+        data[p+15] = length
+        offset += length.to_u64()
+        p += 16
+    }
+    data[142] = 8 // 2048 units per em
+    data[175] = 1 // long loca
+    data[183] = 2
+    data[219] = 1
+    data[220] = 4 // 1024 unit advance
+    data[237] = 20
+    data[239] = 1
+    data[246] = 2 // yMax 512
+    data[252] = 55
+    data[253] = 4
+    data[254] = 6
+    let map: Vec<u8> = [
+        0,0,0,1, 0,3,0,10, 0,0,0,12,
+        0,12,0,0, 0,0,0,28, 0,0,0,0, 0,0,0,1,
+        0,1,246,0, 0,1,246,0, 0,0,0,1,
+    ]
+    let _ = std.slice.copy_from(mut data.slice_mut(258,298), map)
+    data
+}
+
+test "decode long locations, shared advances, Unicode groups and scaled bounds" {
+    let data = sample_ttf()
+    let f = truetype(data)?
+    assert glyph_id(f, 0x1f600) == 1 && glyph_id(f, 65) == 0
+    assert font_advance(f, 1) == 500 && vertical_bounds(f, 1).top == 250
+    assert font_path(f, 1) == "M8 12L8 12Z"
+    assert text_font(f).path_units == 4096
+    for n in 0u64..298 { assert (try truetype(data[0..n])).is_err() }
+    data[237] = 21
+    assert (try truetype(data)).is_err()
+}
+
+test "BMP map checks indirect glyph array bounds" {
+    let map: Vec<u8> = [
+        0,0,0,1, 0,3,0,1, 0,0,0,12,
+        0,4,0,26, 0,0,0,2, 0,0,0,0,0,0,
+        0,65,0,0,0,65,0,0,0,2,0,1,
+    ]
+    let f = truetype(sample_ttf())?
+    f.cmap = unicode_map(map)?
+    assert glyph_id(f, 65) == 1 && glyph_id(f, 66) == 0
+    map[35] = 4
+    assert (try unicode_map(map)).is_err()
+}

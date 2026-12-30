@@ -1,0 +1,117 @@
+namespace redweft.shaping
+
+test "Liang matches overlap by maximum weight and obey scalar minima and anchors" {
+    let d = hyphenator("UTF-8\nLEFTHYPHENMIN 2\nRIGHTHYPHENMIN 3\na1a\n.aa2a\né3b\n")?
+    let a = hyphen_points(d,"AAAAAAA, cafébcd")
+    assert a.marks[1] == 0 && a.marks[2] == 0 && a.marks[3] == 1 && a.marks[4] == 1 && a.marks[5] == 0
+    assert a.marks[14] == 3
+    for invalid in ["", "UTF-8\n", "UTF-8\na1b/c=d,3,1", "UTF-8\na11b", "UTF-8\nNEXTLEVEL"] {
+        assert (try hyphenator(invalid)).is_err()
+    }
+}
+
+test "line breaking measures inserted hyphens and preserves ligatures" {
+    provide { HarfBuzz } {
+        let font = face(layout_sample())?
+        let d: Option<Hyphenator> = .Some(hyphenator("UTF-8\na1a\nf1i")?)
+        let lines = wrap(font,"AAAAAA",100,185,3,"en",.Auto,d)?
+        assert lines.len() == 3 && lines[0].advance == 1450*64
+        assert lines[0].glyphs[2].id == 2 && lines[1].glyphs[2].id == 2
+        assert lines[2].advance == 1200*64
+        let fi = wrap(font,"fififi",100,110,2,"en",.Auto,d)?
+        assert fi[0].glyphs.len() == 2 && fi[0].glyphs[1].id == 3
+    }
+}
+
+test "replacement spans use scalar coordinates and ignore anchor dots" {
+    let dict = hyphenator("UTF-8\n.schif3fahrt/ff=f,5,2\nl·1l/l=l\n.ös3sze/sz=sz,2,3")?
+    let german = hyphen_points(dict,"Schiffahrt")
+    let ff = german.edits.get(5)?
+    assert ff.begin == 4 && ff.end == 6 && ff.left == "ff" && ff.right == "f"
+    let catalan = hyphen_points(dict,"paral·lel")
+    let ll = catalan.edits.get(7)?
+    assert ll.begin == 4 && ll.end == 8 && ll.left == "l" && ll.right == "l"
+    let hungarian = hyphen_points(dict,"össze")
+    let sz = hungarian.edits.get(3)?
+    assert sz.begin == 2 && sz.end == 5
+    for bad in ["a1a/a", "a1a/1=2,0,2", "a1a/a=a,1", "a1a/a=a,1,3", "a1a1a/a=a", "a2a/a=a"] {
+        assert (try hyphenator("UTF-8\n$bad")).is_err()
+    }
+}
+
+test "a replacement applies only to a chosen break and is measured on both sides" {
+    provide { HarfBuzz } {
+        let font = face(layout_sample())?
+        let dict: Option<Hyphenator> = .Some(hyphenator("UTF-8\n.aa3aa./v=v,2,2")?)
+        let plain = wrap(font,"AAAA",100,240,3,"en",.Auto,dict)?
+        assert plain.len() == 1 && plain[0].glyphs[1].id == 4
+        let rows = wrap(font,"AAAA",100,145,3,"en",.Auto,dict)?
+        assert rows.len() == 2 && rows[0].advance == 1370*64
+        assert rows[0].glyphs[1].id == 5 && rows[0].glyphs[2].id == 2
+        assert rows[1].glyphs[0].id == 5 && rows[1].glyphs[1].id == 4
+        let short = wrap(font,"AAAA",100,120,3,"en",.Auto,dict)?
+        assert short[0].glyphs[1].id == 4 && short[1].glyphs[0].id == 4
+    }
+}
+
+test "successive spelling changes preserve original offsets and losing rules stay inactive" {
+    provide { HarfBuzz } {
+        let font = face(layout_sample())?
+        let edits: Option<Hyphenator> = .Some(hyphenator("UTF-8\n.aa3aaaaa/v=v,2,3\naaaaa3aa./v=v,5,2")?)
+        let rows = wrap(font,"AAAAAAA",100,145,4,"en",.Auto,edits)?
+        assert rows.len() == 3
+        assert rows[0].glyphs[1].id == 5
+        assert rows[1].glyphs[0].id == 5 && rows[1].glyphs[1].id == 5
+        assert rows[2].glyphs[0].id == 5 && rows[2].glyphs[1].id == 4
+        let normal: Option<Hyphenator> = .Some(hyphenator("UTF-8\na1a/v=v\n.aa3aa.")?)
+        let plain = wrap(font,"AAAA",100,145,2,"en",.Auto,normal)?
+        assert plain[0].glyphs[1].id == 4 && plain[1].glyphs[0].id == 4
+        let wide: Option<Hyphenator> = .Some(hyphenator("UTF-8\na1a/v=vvvv")?)
+        let skipped = wrap(font,"AAAA",100,145,2,"en",.Auto,wide)?
+        assert skipped[0].glyphs.len() == 2 && skipped[1].glyphs[0].id == 4
+    }
+}
+
+test "a replacement can reshape an entire ligature across a logical break" {
+    provide { HarfBuzz } {
+        let font = face(layout_sample())?
+        let dict: Option<Hyphenator> = .Some(hyphenator("UTF-8\nf1i/i=f")?)
+        let lines = wrap(font,"AfiA",100,120,2,"en",.Auto,dict)?
+        assert lines.len() == 2 && lines[0].glyphs.len() == 3
+        assert lines[0].glyphs[1].id == 2 && lines[0].glyphs[2].id == 2
+        assert lines[1].glyphs[0].id == 1
+    }
+}
+
+test "compound boundaries recur before anchored component patterns" {
+    let d = hyphenator("UTF-8\na1b\n.bbbbb1c\nNEXTLEVEL\n.c1c")?
+    let h = hyphen_points(d,"aaaaabbbbbccccc")
+    assert h.marks[5] == 1 && h.marks[10] == 1 && h.marks[11] == 1
+    assert h.marks[12] == 0
+    let minima = hyphenator("UTF-8\nCOMPOUNDLEFTHYPHENMIN 3\nCOMPOUNDRIGHTHYPHENMIN 2\na1b\nb1c\nNEXTLEVEL\na1a\nb1b\nc1c")?
+    let m = hyphen_points(minima,"aaaaabbbbbccccc")
+    for i in 0u64..15 {
+        let allowed = i == 2 || i == 3 || i == 5 || i == 8 || i == 10 || i == 13
+        assert (m.marks[i] == 1) == allowed
+    }
+}
+
+test "compound exceptions suppress both separator edges and preserve edits" {
+    let d = hyphenator("UTF-8\nNOHYPHEN -,’,xyz\n1-1\n1’1\n1xyz1\nNEXTLEVEL\n.a1a\nb1b.\n.b1b\na1a.")?
+    let h = hyphen_points(d,"aaaa-bbbb aaaa’bbbb aaaaxyzbbbb")
+    for i in [4u64,5,14,17,26,29] { assert h.marks[i] == 0 }
+    for i in [3u64,6,13,18,25,30] { assert h.marks[i] == 1 }
+    let changes = hyphenator("UTF-8\n.schif3fahrt/ff=f,5,2\nNEXTLEVEL\n.f1a")?
+    let word = hyphen_points(changes,"Schiffahrt")
+    assert word.marks[5] == 3 && word.edits.get(5)?.left == "ff"
+    for bad in ["NEXTLEVEL\na1b","a1b\nNEXTLEVEL","a1b\nNEXTLEVEL\na1a\nNEXTLEVEL\na1b",
+        "NOHYPHEN -,,'\na1b","COMPOUNDLEFTHYPHENMIN X\na1a"] {
+        assert (try hyphenator("UTF-8\n$bad")).is_err()
+    }
+}
+
+test "compound dictionaries accept repeated keys and the last weight at a boundary" {
+    let d = hyphenator("UTF-8\na2b\na61b\nNEXTLEVEL\nb1b\nb2b")?
+    let h = hyphen_points(d,"aaabbb")
+    assert h.marks[3] == 1 && h.marks[4] == 0
+}

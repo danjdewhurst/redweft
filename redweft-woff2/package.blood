@@ -1,0 +1,10 @@
+Package {
+    name: "redweft.woff2"
+    version: "0.1.0-beta.3"
+    caps: []
+    ffi: Ffi {
+        symbols: ["rw_unpack_woff2"]
+        common: Link { c_sources: ["src/unpack.c"] }
+        linux: Link { libs: ["dl"] }
+    }
+}

@@ -1,0 +1,121 @@
+namespace redweft.images
+
+pub struct FontAxis { pub tag: str, pub minimum: f64, pub initial: f64, pub maximum: f64 }
+
+priv fn fixed(d: [u8], p: u64) -> f64 {
+    signed16(u16_at(d,p)).to_f64() + u16_at(d,p+2).to_f64()/65536.0
+}
+
+priv fn read_axes(d: [u8]) -> Vec<FontAxis> fails { std.Malformed } {
+    if d.len() < 16 || u32_at(d,0) != 65536 { fail std.Malformed { at: 0 } }
+    let start = u16_at(d,4)
+    let count = u16_at(d,8)
+    let stride = u16_at(d,10)
+    if start < 16 || count == 0 || count > 64 || stride < 20 || start+count*stride > d.len() {
+        fail std.Malformed { at: 4 }
+    }
+    let axes = Vec.new<FontAxis>()
+    for i in 0u64..count {
+        let p = start+i*stride
+        for b in d[p..p+4] { if b < 32 || b > 126 { fail std.Malformed { at: p } } }
+        let tag = std.bytes.to_str(d[p..p+4]) ?? fail std.Malformed { at: p }
+        for axis in axes { if axis.tag == tag { fail std.Malformed { at: p } } }
+        let minimum = fixed(d,p+4)
+        let initial = fixed(d,p+8)
+        let maximum = fixed(d,p+12)
+        if minimum > initial || initial > maximum { fail std.Malformed { at: p+4 } }
+        axes.push(FontAxis { tag, minimum, initial, maximum })
+    }
+    axes
+}
+
+/// Read the design coordinates of a decoded SFNT file. Static fonts have no axes.
+pub fn font_axes(d: [u8]) -> Vec<FontAxis> fails { std.Malformed } {
+    if d.len() < 12 || 12+16*u16_at(d,4) > d.len() ||
+        (u32_at(d,0) != 65536 && u32_at(d,0) != 0x74727565 && u32_at(d,0) != 0x4f54544f) {
+        fail std.Malformed { at: 0 }
+    }
+    let f = sfnt(d, "fvar", 0)?
+    if f.start == f.end { return [] }
+    read_axes(d[f.start..f.end])?
+}
+
+priv fn remap_axes(d: [u8], mut coords: Vec<f64>) fails { std.Malformed } {
+    if d.len() < 8 { fail std.Malformed { at: 0 } }
+    let version = u32_at(d,0)
+    let maps = u16_at(d,6)
+    if (version != 65536 && version != 131072) || (maps != coords.len() && !(version == 131072 && maps == 0)) {
+        fail std.Malformed { at: 0 }
+    }
+    let p = 8u64
+    for i in 0u64..maps {
+        if p+2 > d.len() { fail std.Malformed { at: p } }
+        let count = u16_at(d,p)
+        p += 2
+        if count < 3 || p+4*count > d.len() { fail std.Malformed { at: p } }
+        let x = coords[i]
+        let prev = -1.0
+        let mapped = -1.0
+        let zero = false
+        for j in 0u64..count {
+            let a = signed16(u16_at(d,p)).to_f64()/16384.0
+            let b = signed16(u16_at(d,p+2)).to_f64()/16384.0
+            if (j == 0 && (a != -1.0 || b != -1.0)) || (j > 0 && (a <= prev || b < mapped)) {
+                fail std.Malformed { at: p }
+            }
+            if a == 0.0 && b == 0.0 { zero = true }
+            if x > prev && x <= a { coords[i] = mapped+(x-prev)*(b-mapped)/(a-prev) }
+            prev = a
+            mapped = b
+            p += 4
+        }
+        if !zero || prev != 1.0 || mapped != 1.0 { fail std.Malformed { at: p } }
+    }
+    if version == 65536 { return }
+    if p+8 > d.len() { fail std.Malformed { at: p } }
+    let map = hvar_map(d, u32_at(d,p), p+8)?
+    let offset = u32_at(d,p+4)
+    if offset == 0 { return }
+    if offset < p+8 { fail std.Malformed { at: p+4 } }
+    // Resolve every region against the same intermediate location before
+    // changing any coordinate. One axis may contribute to all other axes.
+    let store = variation_store(d, offset, coords)?
+    for i in 0u64..coords.len() {
+        let delta = hvar_lookup(d, map, store, i)?
+        let adjusted = gv_round(coords[i]*16384.0)+delta
+        coords[i] = std.num.max(-16384i64, std.num.min(16384i64, adjusted)).to_f64()/16384.0
+    }
+}
+
+priv fn design_coordinates(d: [u8], values: Map<str, f64>) -> Vec<f64> fails { std.Malformed } {
+    if values.len() == 0 { return [] }
+    let coords = normalized_axes(d, values)?
+    for coord in coords { if coord != 0.0 { return coords } }
+    []
+}
+
+/// Normalize user-space values in fvar order, applying avar before rounding
+/// to the 2.14 grid. Omitted axes start at their design defaults.
+pub fn normalized_axes(d: [u8], values: Map<str, f64>) -> Vec<f64> fails { std.Malformed } {
+    let axes = font_axes(d)?
+    let coords = Vec.new<f64>()
+    let seen = 0u64
+    for axis in axes {
+        let x = axis.initial
+        if (try values.get(axis.tag)) is .Ok(value) {
+            if !(value >= axis.minimum && value <= axis.maximum) { fail std.Malformed { at: 0 } }
+            x = value
+            seen += 1
+        }
+        let delta = x-axis.initial
+        let scale = if delta < 0.0 { axis.initial-axis.minimum } else { axis.maximum-axis.initial }
+        coords.push(if delta == 0.0 { 0.0 } else { delta/scale })
+    }
+    if seen != values.len() { fail std.Malformed { at: 0 } }
+    if coords.is_empty() { return [] }
+    let a = sfnt(d, "avar", 0)?
+    if a.end > a.start { remap_axes(d[a.start..a.end], mut coords)? }
+    // Quantise after avar mapping to the same 2.14 grid as tuple peaks.
+    for i in 0u64..coords.len() { coords[i] = gv_round(coords[i]*16384.0).to_f64()/16384.0 }
+    coords
+}

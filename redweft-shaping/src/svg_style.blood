@@ -1,0 +1,59 @@
+namespace redweft.shaping
+
+/// SVG-in-OpenType palette entries are RGB or RGBA hex without '#'.
+/// An empty entry keeps the font's value at that index.
+pub struct SvgStyle {
+    pub time_ms: u64 = 0
+    pub palette_index: u64 = 0
+    pub palette: Vec<str> = []
+    pub foreground: str = "000000"
+}
+
+priv fn hex_color(value: str) -> bool {
+    for c in value.chars() {
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}
+
+priv fn svg_colors(style: SvgStyle) -> str fails { std.Malformed } {
+    if style.time_ms > 86400000 || style.palette_index > 65535 || style.palette.len() > 256 ||
+        style.foreground.len() != 6 || !hex_color(style.foreground) { fail std.Malformed { at: 0 } }
+    let colors = style.foreground.clone()
+    for entry in style.palette {
+        if entry.is_empty() { colors.push("--------"); continue }
+        if (entry.len() != 6 && entry.len() != 8) || !hex_color(entry) { fail std.Malformed { at: 0 } }
+        colors.push(entry)
+        if entry.len() == 6 { colors.push("ff") }
+    }
+    colors
+}
+
+/// Add one repeating animation to a standalone SVG. Only sampled artwork
+/// crosses into the output. Without SMIL playback the first frame is visible.
+pub fn append_animated_svg(mut doc: str, font: Face, text: str, x: i64, baseline: i64,
+    size: i64, color: str, duration_ms: u64, frames: u64, style: SvgStyle = SvgStyle {},
+    language: str = "und", direction: Direction = .Auto)
+    needs { HarfBuzz } fails { std.Malformed, Unavailable } {
+    if frames < 2 || frames > 120 || duration_ms < frames || duration_ms > 86400000 ||
+        style.time_ms > 86400000-duration_ms { fail std.Malformed { at: 0 } }
+    let body = ""
+    let sample = SvgStyle {
+        palette_index: style.palette_index, palette: style.palette.clone(), foreground: style.foreground.clone(),
+    }
+    for i in 0u64..frames {
+        sample.time_ms = style.time_ms + duration_ms*i/frames
+        let line = shape(font,text,language,direction,true,sample)?
+        let initial = if i == 0 { "inline" } else { "none" }
+        body.push("<g display=\"$initial\"><animate attributeName=\"display\" calcMode=\"discrete\" dur=\"${duration_ms}ms\" repeatCount=\"indefinite\" values=\"")
+        for j in 0u64..frames {
+            if j > 0 { body.push(";") }
+            body.push(if i == j { "inline" } else { "none" })
+        }
+        body.push("\"/>")
+        append_svg(mut body,line,x,baseline,size,color)?
+        body.push("</g>")
+        if body.len() > 33554432 { fail std.Malformed { at: 0 } }
+    }
+    doc.push(body)
+}

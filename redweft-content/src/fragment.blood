@@ -1,0 +1,103 @@
+namespace redweft.content
+
+priv fn space(s: str, mut at: u64) {
+    while at < s.len() && std.text.is_ascii_space(s.byte(at)) { at += 1 }
+}
+
+priv fn take(s: str, mut at: u64, token: str) -> bool {
+    if !std.text.matches_at(s, at, token) { return false }
+    at += token.len()
+    true
+}
+
+priv fn word(s: str, mut at: u64) -> str fails { std.Malformed } {
+    let start = at
+    while at < s.len() {
+        let b = s.byte(at)
+        if !std.text.is_ascii_alnum(b) && b != '_' && b != '-' && b != ':' { break }
+        at += 1
+    }
+    if start == at || !std.text.is_ascii_alpha(s.byte(start)) { fail std.Malformed { at: start } }
+    s[start..at].clone()
+}
+
+// Only unescaped strings occur in the source subset. Never treat an escape as raw text.
+priv fn quoted(s: str, mut at: u64) -> str fails { std.Malformed } {
+    space(s, mut at)
+    if at == s.len() || (s.byte(at) != 39 && s.byte(at) != '"') { fail std.Malformed { at } }
+    let quote = s.byte(at)
+    at += 1
+    let start = at
+    while at < s.len() && s.byte(at) != quote {
+        if s.byte(at) == 92 || s.byte(at) < 32 { fail std.Malformed { at } }
+        at += 1
+    }
+    if at == s.len() { fail std.Malformed { at } }
+    at += 1
+    s[start..at - 1].clone()
+}
+
+/// Check a trusted static fragment against the application's markup conventions.
+/// The element callback receives the name and whether the tag ends in />.
+/// The attribute callback receives the element, key, literal value and whether
+/// the value was supplied. Values retain entities. This is not an HTML sanitizer.
+@derive(Copy)
+pub struct FragmentRules {
+    pub element: fn(str, bool) -> bool,
+    pub attribute: fn(str, str, str, bool) -> bool,
+}
+
+priv fn check_opening(s: str, mut at: u64, name: str, rules: FragmentRules) -> bool fails { std.Malformed } {
+    let accepts = rules.attribute
+    let seen = Set.new<str>()
+    loop {
+        let before = at
+        space(s, mut at)
+        if take(s, mut at, "/>") { return true }
+        if take(s, mut at, ">") { return false }
+        if before == at { fail std.Malformed { at } }
+        let key = word(s, mut at)?
+        if !seen.insert(std.text.ascii_lower_str(key)) { fail std.Malformed { at: before } }
+        let supplied = take(s, mut at, "=")
+        let value = if supplied { quoted(s, mut at)? } else { "" }
+        if value.contains("{") || value.contains("}") || value.contains("<") ||
+            !accepts(name, key, value, supplied) { fail std.Malformed { at: before } }
+    }
+}
+
+/// Require at least one element, explicit closing tags and quoted values.
+/// Report the source path and byte offset without including any source text.
+pub fn check_fragment(source: str, text: str, rules: FragmentRules) fails { Diagnostic } {
+    try { balanced(text, rules)? } catch {
+        std.Malformed { at } => {
+            fail invalid(source, "fragment_invalid", "Check the static markup at byte $at.")
+        },
+    }
+}
+
+priv fn balanced(s: str, rules: FragmentRules) fails { std.Malformed } {
+    let at = 0u64
+    let stack: Vec<str> = []
+    let accepts = rules.element
+    let found = false
+    while at < s.len() {
+        let start = at
+        if take(s, mut at, "</") {
+            let name = word(s, mut at)?
+            if !take(s, mut at, ">") || (stack.pop() ?? "") != name { fail std.Malformed { at: start } }
+        } else if take(s, mut at, "<") {
+            let name = word(s, mut at)?
+            let closed = check_opening(s, mut at, name, rules)?
+            if !accepts(name, closed) { fail std.Malformed { at: start } }
+            if !closed { stack.push(move name) }
+            found = true
+        } else {
+            let b = s.byte(at)
+            if b == '{' || b == '}' || (stack.is_empty() && !std.text.is_ascii_space(b)) {
+                fail std.Malformed { at }
+            }
+            at += 1
+        }
+    }
+    if !found || !stack.is_empty() { fail std.Malformed { at } }
+}

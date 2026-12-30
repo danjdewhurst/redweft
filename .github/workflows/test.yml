@@ -11,7 +11,8 @@ permissions:
 jobs:
   blood:
     name: Blood / ${{ matrix.suite }}
-    runs-on: ubuntu-24.04
+    # Shaping tests require HarfBuzz 11.2 or later.
+    runs-on: ${{ matrix.target == 'ci-workspace' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -55,6 +56,11 @@ jobs:
           echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
           tar -xzf blood.tar.gz
           echo "$PWD" >> "$GITHUB_PATH"
+      - name: Install font test dependencies
+        if: matrix.target == 'ci-workspace'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libfreetype6 libharfbuzz0b libfribidi0 libicu78 libcairo2 librsvg2-2 libxml2-16
       - name: Fetch locked dependencies
         run: |
           blood --version

@@ -1,0 +1,162 @@
+namespace redweft.search
+
+test "only supplied articles, no chrome, stable JSON, explicit publication metadata" {
+    let pages = [
+        Page { path: "/", title: "Home", rendered: "<main>outside</main>" },
+        Page { path: "/test/", title: "Café", rendered: r#"<script>let x='<article>'</script><!-- <article> --><ARTICLE data-pagefind-body><header><h1>Café</h1><div data-pagefind-ignore="index"><time data-pagefind-meta="published">1 May</time>outside</div></header><p>naï<em>ve</em> &amp; 東京</p><h2 id='a&amp;b'>Two <span>words</span><a data-pagefind-ignore>#</a></h2><nav>outside</nav><div title="a > b" hidden><br><b>outside</b></div><p>one</p><p>two</p><script>if (x < y) outside()</script><style>outside</style></ARTICLE>outside"# },
+    ]
+    let data = index_json(pages)?
+    assert data == index_json(pages)?
+    assert !data.contains("outside")
+    let index = std.json.decode<Index>(data)?
+    assert index.version == 1 && index.pages.len() == 1
+    let doc = index.pages[0]
+    assert doc.title == "Café" && doc.published == "1 May"
+    assert doc.sections.len() == 2
+    assert doc.sections[0].text == "naïve & 東京"
+    assert doc.sections[1].id == "a&b"
+    assert doc.sections[1].heading == "Two words"
+    assert doc.sections[1].text == "one two"
+}
+
+test "a body H1 is searchable without duplicating the title" {
+    let page = Page { path: "/story/", title: "Night", rendered: r#"<article><header><h1>Night</h1></header><h1 id="observatory">Observatory</h1><p>Sky</p></article>"# }
+    let doc = extract(page)? ?? fail std.Malformed { at: 0 }
+    assert doc.sections.len() == 1
+    assert doc.sections[0].id == "observatory"
+    assert doc.sections[0].heading == "Observatory"
+    assert doc.sections[0].text == "Sky"
+}
+
+test "empty list and malformed article" {
+    assert index_json([])? == r#"{"version":1,"pages":[]}"#
+    assert (try extract(Page { path: "/", title: "", rendered: "<article>unfinished" })).is_err()
+}
+
+test "reject external, query and fragment paths at the supplied page" {
+    for path in ["//elsewhere.invalid", "/index/?edition=1", "/index/#one"] {
+        let pages = [Page { path: path.clone(), title: "", rendered: "<article></article>" }]
+        let failed = try { let _ = build(pages)?; false } catch {
+            Error.InvalidPath { page } => page == 0,
+            Error.MalformedPage { .. } => false,
+        }
+        assert failed
+    }
+}
+
+test "compressed asset decodes to the versioned document" {
+    let assets = build([])?
+    let decoded = std.compress.gzip.decompress(assets, 1024)?
+    assert std.text.from_utf8(decoded)? == index_json([])?
+}
+
+test "malformed article reports its position in the published list" {
+    let pages = [
+        Page { path: "/ok/", title: "One", rendered: "<article><p>One</p></article>" },
+        Page { path: "/bad/", title: "Two", rendered: "<article><!--" },
+    ]
+    let failed = try { let _ = build(pages)?; false } catch {
+        Error.MalformedPage { page, at } => page == 1 && at == 9,
+        Error.InvalidPath { .. } => false,
+    }
+    assert failed
+}
+
+test "removing an article removes its title, text and URL" {
+    let pages = [
+        Page { path: "/old/", title: "Obsolete", rendered: "<article><p>Fossil</p></article>" },
+        Page { path: "/new/", title: "Current", rendered: "<article><p>Recent</p></article>" },
+    ]
+    assert index_json(pages)?.contains("Fossil")
+    let updated = index_json(pages[1..2])?
+    assert updated.contains("Recent")
+    assert !updated.contains("Fossil") && !updated.contains("Obsolete") && !updated.contains("/old/")
+}
+
+test "article callouts are searchable while ignored sidebars stay excluded" {
+    let pages = [Page { path: "/wind/", title: "Wind", rendered: r#"<article><aside role="note"><p>Gusts</p></aside><aside data-pagefind-ignore>Sidebar</aside></article>"# }]
+    let index = index_json(pages)?
+    assert index.contains("Gusts")
+    assert !index.contains("Sidebar")
+}
+
+test "main scope indexes static guides and skips alternate templates" {
+    let pages = [Page { path: "/guide/", title: "Guide", rendered: r#"<template><main>Sample</main></template><div hidden><main>Draft</main></div><main><h2 id="ready">Ready</h2><p>Install</p></main>"# }]
+    assert index_json(pages)? == index_json([])?
+    let data = index_json(pages, .Main)?
+    assert data.contains("Install") && data.contains("ready")
+    assert !data.contains("Sample") && !data.contains("Draft")
+}
+
+test "guide JSON matches the published schema" {
+    let pages = [Page {
+        path: "/guide/",
+        title: "Guide",
+        rendered: "<main><h2 id='paper'>Paper</h2><p>Use a smooth sheet.</p></main>"
+    }]
+    let data = std.compress.gzip.decompress(build(pages, .Main)?, 1024)?
+    assert std.text.from_utf8(data)? == r#"{"version":1,"pages":[{"path":"/guide/","title":"Guide","published":"","sections":[{"id":"paper","heading":"Paper","text":"Use a smooth sheet."}]}]}"#
+}
+
+test "filters merge supplied values with explicit, nested and attribute filters in scope" {
+    let page = Page {
+        path: "/guide/", title: "Guide",
+        filters: [Filter { key: "tag", value: "Paper" }, Filter { key: "tag", value: "  " }],
+        rendered: r#"<div data-pagefind-filter="tag:Outside"></div>
+        <article data-pagefind-filter="type: Guide">
+            <span data-pagefind-filter="tag"> Pa<em>per</em> </span>
+            <p data-pagefind-filter="tag"> Ink &amp; <b data-pagefind-filter="colour">Blue</b> </p>
+            <img alt="A &amp; B" data-pagefind-filter="title[alt], tag:Paper, absent[class]">
+            <span data-pagefind-filter="year[datetime]" datetime="2026"></span>
+            <div data-pagefind-ignore><span data-pagefind-filter="hidden">Draft</span></div>
+        </article>"#,
+    }
+    let data = index_json([page.clone()])?
+    assert data == index_json([page])?
+    let index = std.json.decode<Index>(data)?
+    let filters = index.pages[0].filters
+    assert filters.len() == 5
+    assert std.json.encode(filters.get("tag")?) == r#"["Paper","Ink & Blue"]"#
+    assert filters.get("colour")?[0] == "Blue"
+    assert filters.get("type")?[0] == "Guide"
+    assert filters.get("title")?[0] == "A & B"
+    assert filters.get("year")?[0] == "2026"
+}
+
+test "sort keys use the supplied value or the first nonempty HTML field" {
+    let sort = Map.new<str, str>()
+    sort.insert("title", "A & B")
+    sort.insert("empty", " ")
+    let page = Page {
+        path: "/guide/", title: "Guide", sort: move sort,
+        rendered: r#"<div data-pagefind-sort="outside:1"></div>
+        <article data-pagefind-sort="title:Another, edition:12">
+            <time datetime="2025-03-01" data-pagefind-sort="date[datetime]">March</time>
+            <b data-pagefind-sort="label"> </b>
+            <b data-pagefind-filter="tag" data-pagefind-sort="label"> Red &amp; <i>blue</i></b>
+            <span data-pagefind-sort="label">Later</span>
+            <span hidden data-pagefind-sort="secret:123"></span>
+        </article>"#,
+    }
+    let data = index_json([page])?
+    let index = std.json.decode<Index>(data)?
+    let fields = index.pages[0].sort
+    assert fields.len() == 4
+    assert fields.get("title")? == "A & B"
+    assert fields.get("date")? == "2025-03-01"
+    assert fields.get("edition")? == "12"
+    assert fields.get("label")? == "Red & blue"
+    assert index.pages[0].filters.get("tag")?[0] == "Red & blue"
+}
+
+test "reject duplicate indexed paths at the second article" {
+    let pages = [
+        Page { path: "/print/", title: "Red", rendered: "<article>First</article>" },
+        Page { path: "/print/", title: "Blue", rendered: "<article>Second</article>" },
+    ]
+    let rejected = try { let _ = index_json(pages)?; false } catch {
+        Error.InvalidPath { page } => page == 1,
+        Error.MalformedPage { .. } => false,
+    }
+    assert rejected
+}

@@ -1,0 +1,71 @@
+namespace redweft.images
+
+/// A PNG glyph positioned in pixels relative to the artwork origin.
+pub struct Bitmap {
+    pub x: i64, pub y: i64, pub w: u32, pub h: u32, pub png: Vec<u8>
+}
+
+priv fn valid_offset(n: i64) -> bool { n >= -16777216 && n <= 16777216 }
+
+// Straight RGBA source-over. Keep the alpha weights unrounded until the
+// final division, including when the destination is partly transparent.
+priv fn blend_bitmap(mut card: image.Image, layer: image.Image, x: i64, y: i64) {
+    let left = std.num.max(0i64,x)
+    let right = std.num.min(card.w.to_i64(),x+layer.w.to_i64())
+    let top = std.num.max(0i64,y)
+    let bottom = std.num.min(card.h.to_i64(),y+layer.h.to_i64())
+    if left >= right || top >= bottom { return }
+    for row in top.to_u64()..bottom.to_u64() {
+        let src = ((row.to_i64()-y)*layer.w.to_i64()+left-x).to_u64()*4
+        let dst = (row*card.w.to_u64()+left.to_u64())*4
+        for _ in left.to_u64()..right.to_u64() {
+            let alpha = layer.pixels[src+3].to_u32()
+            if alpha != 0 {
+                let back = card.pixels[dst+3].to_u32()*(255-alpha)
+                let front = alpha*255
+                let total = back+front
+                for k in 0u64..3 {
+                    let value = layer.pixels[src+k].to_u32()*front + card.pixels[dst+k].to_u32()*back
+                    card.pixels[dst+k] = ((value+total/2)/total).to_u8()
+                }
+                card.pixels[dst+3] = ((total+127)/255).to_u8()
+            }
+            src += 4
+            dst += 4
+        }
+    }
+}
+
+/// Resize and paint in input order. Decode all layers before modifying the
+/// destination so a malformed glyph leaves the card intact.
+pub fn paint_bitmaps(mut card: image.Image, bitmaps: [Bitmap], x: i64, y: i64) fails { std.Malformed } {
+    check_rect(card,Rect { x: 0, y: 0, w: card.w, h: card.h })?
+    if !valid_offset(x) || !valid_offset(y) || bitmaps.len() > 16384 {
+        fail std.Malformed { at: 0 }
+    }
+    let layers = Vec.new<image.Image>()
+    let source_pixels = 0u64
+    let output_pixels = 0u64
+    let bytes = 0u64
+    for i in 0u64..bitmaps.len() {
+        let item = bitmaps[i]
+        if !valid_offset(item.x) || !valid_offset(item.y) ||
+            item.w == 0 || item.h == 0 || item.w > 2048 || item.h > 2048 ||
+            item.png.len() < 24 || item.png.len() > 4194304 ||
+            std.bytes.load_u32_be(item.png,0) != 0x89504e47 ||
+            std.bytes.load_u32_be(item.png,4) != 0x0d0a1a0a {
+            fail std.Malformed { at: i }
+        }
+        bytes += item.png.len()
+        output_pixels += item.w.to_u64()*item.h.to_u64()
+        if bytes > 16777216 || output_pixels > 16777216 { fail std.Malformed { at: i } }
+        let decoded = image.decode(item.png,image.Caps { max_pixels: 4194304 }) ?? fail std.Malformed { at: i }
+        source_pixels += decoded.w.to_u64()*decoded.h.to_u64()
+        if source_pixels > 16777216 { fail std.Malformed { at: i } }
+        let scaled = image.resize(decoded,item.w,item.h) ?? fail std.Malformed { at: i }
+        layers.push(move scaled)
+    }
+    for i in 0u64..layers.len() {
+        blend_bitmap(mut card,layers[i],x+bitmaps[i].x,y+bitmaps[i].y)
+    }
+}

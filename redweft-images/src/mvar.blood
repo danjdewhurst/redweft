@@ -1,0 +1,72 @@
+namespace redweft.images
+
+/// A registered MVAR metric in the face's original design units. Missing
+/// fields stay absent, including OS/2 heights on older versions.
+pub fn font_metric(f: TrueType, tag: str) -> Option<i64> {
+    let value = f.metrics.get(tag) ?? return .None
+    .Some(value)
+}
+
+pub fn units_per_em(f: TrueType) -> i64 { f.units }
+
+priv fn metric_fields(mut out: Map<str,i64>, d: [u8], start: u64, tags: [str], unsigned: bool = false) {
+    for i in 0u64..tags.len() {
+        let at = start+2*i
+        if at+2 > d.len() { return }
+        let n = u16_at(d,at)
+        out.insert(tags[i].clone(), if unsigned { n.to_i64() } else { signed16(n) })
+    }
+}
+
+priv fn apply_mvar(mut out: Map<str,i64>, d: [u8], coords: [f64]) fails { std.Malformed } {
+    if d.is_empty() || coords.is_empty() { return }
+    if d.len() < 12 || u32_at(d,0) != 65536 || u16_at(d,4) != 0 { fail std.Malformed { at: 0 } }
+    let size = u16_at(d,6)
+    let count = u16_at(d,8)
+    let store = u16_at(d,10)
+    if count == 0 { return }
+    if size < 8 || store < 12+size*count { fail std.Malformed { at: 6 } }
+    let deltas = variation_store(d,store,coords)?
+    let previous = 0u64
+    for i in 0u64..count {
+        let p = 12+i*size
+        let key = u32_at(d,p)
+        if key <= previous { fail std.Malformed { at: p } }
+        previous = key
+        let outer = u16_at(d,p+4)
+        let inner = u16_at(d,p+6)
+        if outer == 65535 && inner == 65535 { continue }
+        if outer >= deltas.len() || inner >= deltas[outer].len() { fail std.Malformed { at: p+4 } }
+        let tag = std.bytes.to_str(d[p..p+4]) ?? fail std.Malformed { at: p }
+        if (try out.get(tag)) is .Ok(base) { out.insert(tag, base+deltas[outer][inner]) }
+    }
+}
+
+priv fn global_metrics(d: [u8], coords: [f64]) -> Map<str,i64> fails { std.Malformed } {
+    let out = Map.new<str,i64>()
+    let os = sfnt(d,"OS/2",0)?
+    let data = d[os.start..os.end]
+    metric_fields(mut out, data, 10, ["sbxs","sbys","sbxo","sbyo","spxs","spys","spxo","spyo","strs","stro"])
+    metric_fields(mut out, data, 68, ["hasc","hdsc","hlgp"])
+    metric_fields(mut out, data, 74, ["hcla","hcld"], true)
+    if data.len() >= 90 && u16_at(data,0) >= 2 { metric_fields(mut out, data, 86, ["xhgt","cpht"]) }
+    let post = sfnt(d,"post",0)?
+    metric_fields(mut out, d[post.start..post.end], 8, ["undo","unds"])
+    let h = sfnt(d,"hhea",0)?
+    metric_fields(mut out, d[h.start..h.end], 18, ["hcrs","hcrn","hcof"])
+    let v = sfnt(d,"vhea",0)?
+    metric_fields(mut out, d[v.start..v.end], 4, ["vasc","vdsc","vlgp"])
+    metric_fields(mut out, d[v.start..v.end], 18, ["vcrs","vcrn","vcof"])
+    let gasp = sfnt(d,"gasp",0)?
+    if gasp.end-gasp.start >= 4 {
+        let n = u16_at(d,gasp.start+2)
+        for i in 0u64..std.num.min(n,10u64) {
+            let at = gasp.start+4+4*i
+            if at+4 > gasp.end { break }
+            out.insert("gsp$i",u16_at(d,at).to_i64())
+        }
+    }
+    let m = sfnt(d,"MVAR",0)?
+    apply_mvar(mut out, d[m.start..m.end], coords)?
+    out
+}

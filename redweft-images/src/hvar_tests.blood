@@ -1,0 +1,51 @@
+namespace redweft.images
+
+// One positive axis region and two item variation data sets.
+priv fn hvar_sample() -> Vec<u8> {
+    [
+        0,1,0,0, 0,0,0,20, 0,0,0,70, 0,0,0,76, 0,0,0,84,
+        0,1, 0,0,0,16, 0,2, 0,0,0,26, 0,0,0,40,
+        0,1,0,1, 0,0,64,0,64,0,
+        0,3,0,1,0,1,0,0, 0,10,255,236,0,30,
+        0,1,0,1,0,1,0,0, 255,216,
+        0,1,0,2, 4,1,
+        1,17,0,0,0,1, 0,2,
+        0,63,0,1, 255,255,255,255,
+    ]
+}
+
+test "HVAR implicit advance mapping leaves side bearings unspecified" {
+    let d = hvar_sample()
+    d[11] = 0
+    d[15] = 0
+    d[19] = 0
+    let values = hvar_deltas(d, [1.0], 3)?
+    assert values.len() == 3 && values[0].advance == 10 && values[1].advance == -20 && values[2].advance == 30
+    assert values[0].left == .None && values[1].right == .None
+    assert (try hvar_deltas(d, [1.0], 4)).is_err()
+    assert hvar_deltas(d, [], 3)?.is_empty()
+    assert hvar_deltas([], [1.0], 3)?.is_empty()
+}
+
+test "HVAR supports both map formats, repeated final entries and explicit zero deltas" {
+    let values = hvar_deltas(hvar_sample(), [1.0], 3)?
+    assert values[0].advance == -40 && values[1].advance == -20 && values[2].advance == -20
+    assert values[2].left == .Some(30) && values[2].right == .Some(0)
+    let half = hvar_deltas(hvar_sample(), [0.5], 3)?
+    assert half[0].advance == -20 && half[1].advance == -10 && half[2].left == .Some(15)
+}
+
+test "HVAR rejects truncated maps, reserved bits and out of range delta indices" {
+    let d = hvar_sample()
+    for end in 1u64..d.len() { assert (try hvar_deltas(d[0..end], [1.0], 3)).is_err() }
+    for entry in [3u8,5,8] {
+        d[74] = entry
+        assert (try hvar_deltas(d, [1.0], 3)).is_err()
+    }
+    d[74] = 4
+    d[71] = 64
+    assert (try hvar_deltas(d, [1.0], 3)).is_err()
+    d[71] = 1
+    d[73] = 0
+    assert (try hvar_deltas(d, [1.0], 3)).is_err()
+}

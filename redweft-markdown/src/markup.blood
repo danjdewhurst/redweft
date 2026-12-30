@@ -1,0 +1,104 @@
+namespace redweft.markdown
+
+priv fn skip_space(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9 || s.byte(i) == 10 || s.byte(i) == 13) { i += 1 }
+    i
+}
+
+priv fn name_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && std.text.is_ascii_alpha(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn static_element(tag: str) -> bool {
+    match tag {
+        "a" | "br" | "div" | "figcaption" | "figure" | "img" | "picture" | "span" => true,
+        _ => false,
+    }
+}
+
+// Rebuild from literal attributes. No input tag is copied into trusted output.
+priv fn element(s: str, mut stack: Vec<str>, mut out: str) -> bool {
+    if !s.starts_with("<") || !s.ends_with(">") { return false }
+    let closing = s.starts_with("</")
+    let start = if closing { 2u64 } else { 1u64 }
+    let end = name_end(s, start)
+    let tag = s[start..end]
+    if !static_element(tag) { return false }
+    if closing {
+        if skip_space(s, end) != s.len() - 1 || (stack.pop() ?? "") != tag { return false }
+        out.push("</$tag>")
+        return true
+    }
+    out.push("<$tag")
+    let at = end
+    let names = Set.new<str>()
+    while at < s.len() {
+        let key = skip_space(s, at)
+        if key >= s.len() { return false }
+        if s.byte(key) == 47 || s.byte(key) == 62 {
+            let empty = s.byte(key) == 47
+            if key + (if empty { 2u64 } else { 1u64 }) != s.len() { return false }
+            if tag == "img" || tag == "br" {
+                if !empty { return false }
+                out.push("/>")
+            } else {
+                out.push(">")
+                if empty { out.push("</$tag>") } else { stack.push(tag.clone()) }
+            }
+            return true
+        }
+        if key == at { return false }
+        let stop = name_end(s, key)
+        let name = s[key..stop]
+        if name != "alt" && name != "class" && name != "decoding" && name != "height"
+            && name != "href" && name != "loading" && name != "src" && name != "title"
+            && name != "width" { return false }
+        if !names.insert(name.clone()) { return false }
+        let eq = skip_space(s, stop)
+        if eq >= s.len() || s.byte(eq) != 61 { return false }
+        let q = skip_space(s, eq + 1)
+        if q >= s.len() || (s.byte(q) != 34 && s.byte(q) != 39) { return false }
+        let last = s.find_from(s[q..q+1], q + 1) ?? s.len()
+        if last == s.len() { return false }
+        let value = html.decode_entities_in(s[q+1..last].clone(), .Attribute)
+        if (name == "href" || name == "src") && !allowed_url(value) { return false }
+        out.push(" $name=\"${attr(value)}\"")
+        at = last + 1
+    }
+    false
+}
+
+// Keep a raw block line-oriented except for newlines inside opening tags.
+// The inline parser and element still validate the complete tag.
+priv fn raw_line_end(raw: str, start: u64, mut parser: md.Inlines) -> u64 {
+    let i = start
+    while i < raw.len() {
+        if raw.byte(i) == 10 { break }
+        if raw.byte(i) != 60 { i += 1; continue }
+        let end = name_end(raw, i + 1)
+        let tag = raw[i+1..end]
+        i = end
+        if !static_element(tag) { continue }
+        if i >= raw.len() || skip_space(raw, i) == i { continue }
+        let quote = 0u8
+        let continued = false
+        while i < raw.len() {
+            let c = raw.byte(i)
+            // A literal example in code or escaped prose already parses on
+            // its own line. Only extend a line with an exposed delimiter.
+            if c == 10 && !continued {
+                if !rejected_text(mut parser, raw[start..i], false) { return i }
+                continued = true
+            }
+            i += 1
+            if quote != 0 {
+                if c == quote { quote = 0 }
+            } else if c == 34 || c == 39 { quote = c }
+            else if c == 62 { break }
+        }
+    }
+    i
+}

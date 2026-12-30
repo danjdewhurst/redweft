@@ -1,0 +1,9 @@
+Package {
+    name: "redweft.images"
+    version: "0.1.0-beta.3"
+    caps: []
+    deps: [
+        Dep { name: "image", source: .Blood, caps: [] }
+        Dep { name: "svg", source: .Blood, caps: [] }
+    ]
+}

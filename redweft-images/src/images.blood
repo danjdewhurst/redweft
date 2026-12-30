@@ -1,0 +1,82 @@
+namespace redweft.images
+
+priv fn raster(doc: str, w: u64, h: u64) -> image.Image fails { svg.Error } {
+    let surface = svg.render(doc, w, h)?
+    image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move surface.pixels }
+}
+
+/// Render a trusted SVG as an editable RGBA social card.
+pub fn social_card(doc: str) -> image.Image fails { svg.Error } {
+    raster(doc, 1200, 630)?
+}
+
+@derive(Copy)
+pub struct Rect { pub x: u32, pub y: u32, pub w: u32, pub h: u32 }
+
+priv fn check_rect(img: image.Image, area: Rect) fails { std.Malformed } {
+    if area.w == 0 || area.h == 0 || area.w > img.w || area.h > img.h ||
+        area.x > img.w-area.w || area.y > img.h-area.h ||
+        img.w.to_u64()*img.h.to_u64() > 16777216 ||
+        img.pixels.len() != img.w.to_u64()*img.h.to_u64()*4 {
+        fail std.Malformed { at: 0 }
+    }
+}
+
+/// Crop and resize before replacing the destination pixels, including alpha.
+/// Check both rectangles before changing the canvas.
+pub fn place_crop(mut canvas: image.Image, dest: Rect, source: image.Image, crop: Rect)
+    fails { std.Malformed, image.Error } {
+    check_rect(canvas, dest)?
+    check_rect(source, crop)?
+    let width = crop.w.to_u64()*4
+    let pixels = std.bytes.Bytes.zeroed(width*crop.h.to_u64())
+    for i in 0u64..crop.h.to_u64() {
+        let start = ((crop.y.to_u64()+i)*source.w.to_u64()+crop.x.to_u64())*4
+        let _ = std.slice.copy_from(mut pixels.slice_mut(i*width, (i+1)*width), source.pixels[start..start+width])
+    }
+    let cropped = image.Image { w: crop.w, h: crop.h, pixels: pixels.into_vec() }
+    let scaled = image.resize(cropped, dest.w, dest.h)?
+    let row = dest.w.to_u64()*4
+    for i in 0u64..dest.h.to_u64() {
+        let start = ((dest.y.to_u64()+i)*canvas.w.to_u64()+dest.x.to_u64())*4
+        let _ = std.slice.copy_from(mut canvas.pixels.slice_mut(start, start+row), scaled.pixels[i*row..(i+1)*row])
+    }
+}
+
+/// Render a viewBox-based SVG on an opaque white square. The inner viewport
+/// is 32 units across regardless of the source viewBox. The maskable option
+/// fits the diagonal inside the central safe circle, with a small margin.
+pub fn icon(source: str, size: u64, maskable: bool = false) -> std.bytes.Bytes
+    fails { svg.Error, image.Error, std.Malformed } {
+    let text = source.trim()
+    let root = text.split_once(">") ?? fail std.Malformed { at: 0 }
+    if size == 0 || size > 2048 || !root.before.starts_with("<svg ") ||
+        !root.before.contains("viewBox=") || root.before.contains(" width=") ||
+        root.before.contains(" height=") || !text.ends_with("</svg>") {
+        fail std.Malformed { at: 0 }
+    }
+    let box = if maskable { "-12.9630937574 -12.9630937574 57.9261875148 57.9261875148" } else { "-4.8 -4.8 41.6 41.6" }
+    let nested = "<svg width=\"32\" height=\"32\" ${text[5..]}"
+    let doc = "<svg viewBox=\"$box\"><rect x=\"-16\" y=\"-16\" width=\"64\" height=\"64\" fill=\"white\"/>$nested</svg>"
+    std.bytes.Bytes.from_vec(image.png_encode(raster(doc, size, size)?)?)
+}
+
+/// ICONDIR and three ICONDIRENTRY records, followed by transparent PNGs.
+pub fn favicon(source: str) -> std.bytes.Bytes fails { svg.Error, image.Error } {
+    let out = std.bytes.Bytes.zeroed(54)
+    out.put_u16_le(2, 1)
+    out.put_u16_le(4, 3)
+    let at = 6u64
+    for n in [16u64, 32u64, 48u64] {
+        let png = image.png_encode(raster(source, n, n)?)?
+        out.put_u16_le(at, (n * 257).to_u16())
+        out.put_u16_le(at + 4, 1)
+        out.put_u16_le(at + 6, 32)
+        out.put_u32_le(at + 8, png.len().to_u32())
+        let offset = out.len().to_u32()
+        out.put_u32_le(at + 12, offset)
+        out.push_bytes(png)
+        at += 16
+    }
+    out
+}

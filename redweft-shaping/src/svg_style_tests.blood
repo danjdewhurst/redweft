@@ -1,0 +1,40 @@
+namespace redweft.shaping
+
+test "sampled transforms, palette entries, inheritance and foreground are independent" {
+    provide { HarfBuzz } {
+        let font = face(motion_sample())?
+        let start = shape(font,"A")?
+        let end = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 1000 })?
+        let mid = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 250 })?
+        let base = start.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let looped = end.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let quarter = mid.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert std.bytes.cmp(base.data,looped.data) == .Equal
+        assert std.bytes.cmp(base.data,quarter.data) != .Equal
+        for style in [SvgStyle { palette_index: 1 },SvgStyle { palette: ["ff777780"] },
+                      SvgStyle { foreground: "ffee88" },SvgStyle { palette: ["","112233"] }] {
+            let frame = shape(font,"A","und",.Auto,true,style)?
+            let changed = frame.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            assert std.bytes.cmp(base.data,changed.data) != .Equal
+            assert start.advance == frame.advance
+        }
+        let rows = wrap(font,"V",100,120,1,"und",.Auto,.None,SvgStyle { time_ms: 2000 })?
+        let frozen = rows[0].glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert frozen.left > 380*64 && frozen.left < 400*64
+    }
+}
+
+test "animated SVG has a static first frame and rejects invalid settings" {
+    provide { HarfBuzz } {
+        let font = face(motion_sample())?
+        let doc = ""
+        append_animated_svg(mut doc,font,"V",0,80,100,"223344",1000,2)?
+        assert doc.contains("values=\"inline;none\"") && doc.contains("values=\"none;inline\"")
+        assert doc.contains("data:image/png;base64,") && !doc.contains("<circle")
+        for style in [SvgStyle { time_ms: 86400001 },SvgStyle { palette_index: 65536 },
+                      SvgStyle { palette: ["#123456"] },SvgStyle { foreground: "red" }] {
+            let invalid: Option<Line> = try shape(font,"A","und",.Auto,true,style)
+            assert invalid.is_none()
+        }
+    }
+}

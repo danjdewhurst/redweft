@@ -1,0 +1,55 @@
+namespace redweft.images
+
+priv fn sample_glyph(units: i64, c: u32) -> u64 {
+    if units == 0 { 0u64 } else { c.to_u64() }
+}
+priv fn sample_advance(units: i64, id: u64) -> i64 { if id == 32 { units/2 } else { units } }
+priv fn sample_kern(units: i64, left: u64, right: u64) -> i64 {
+    if left == 65 && right == 65 { units/4 } else { 0i64 }
+}
+priv fn sample_outline(units: i64, id: u64) -> str {
+    if id == 32 { "" } else { "M0 0L$units 0L0 $units Z" }
+}
+
+priv fn sample_font() -> TextFont<i64> {
+    TextFont { glyph: sample_glyph, advance: sample_advance, kern: sample_kern, outline: sample_outline }
+}
+
+test "word wrapping preserves hyphens and shortens the last row by scalar" {
+    let font = sample_font()
+    let rows = wrap_text(font, 500i64, "  One-two  words", 10, 20, 3)
+    assert rows.len() == 3 && rows[0] == "One-" && rows[1] == "two" && rows[2] == "wor…"
+    assert wrap_text(font, 500i64, "éééé", 10, 15, 1)[0] == "éé…"
+    assert wrap_text(font, 500i64, "A", 10, 5, 0).is_empty()
+    assert wrap_text(font, 500i64, "   ", 10, 5, 1).is_empty()
+    assert shorten_text(font, 500i64, "word", 10, 0, 20, false) == "word"
+    assert shorten_text(font, 500i64, "word", 10, 0, 20, true) == "wor…"
+}
+
+test "pair spacing affects wraps and resets at a space" {
+    let font = sample_font()
+    let pen = text_pen()
+    assert place_glyph(mut pen, font, 500i64, 65, 10, 0, true) == 0
+    assert place_glyph(mut pen, font, 500i64, 65, 10, 0, true) == 6250
+    let _ = place_glyph(mut pen, font, 500i64, 32, 10, 0, true)
+    assert place_glyph(mut pen, font, 500i64, 65, 10, 0, true) == 13000
+    assert wrap_text(font, 500i64, "AA", 10, 10, 2).len() == 2
+}
+
+test "SVG lines use the selected paths and never insert the original text" {
+    let doc = ""
+    text_line(mut doc, sample_font(), 500i64, "< &", 2, 10, 20, 0, "123456", false)
+    assert doc.starts_with("<g fill=\"#123456\" transform=\"translate(2 10)\">")
+    assert doc.split("<path ").len() == 3
+    assert !doc.contains("< &")
+    assert doc.contains("M0 0L500 0L0 500 Z")
+}
+
+test "invalid outline scale or fill cannot add markup" {
+    let doc = ""
+    let font = sample_font()
+    text_line(mut doc, font, 500i64, "x", 2, 10, 20, 0, "ab\"cde", false)
+    font.path_units = 0
+    text_line(mut doc, font, 500i64, "x", 2, 10, 20, 0, "abcdef", false)
+    assert doc.is_empty()
+}

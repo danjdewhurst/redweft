@@ -1,0 +1,136 @@
+namespace redweft.shaping
+
+priv fn break_language(language: str) -> i32 {
+    let tag = std.text.ascii_lower_str(language)
+    if tag == "ja" || tag.starts_with("ja-") { return 0 }
+    if tag == "zh" || tag.starts_with("zh-") { return 1 }
+    if tag == "ko" || tag.starts_with("ko-") { return 2 }
+    -1
+}
+
+priv fn word_byte(c: u8) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+// Break in logical UTF-8 order at cluster starts, even when glyphs appear
+// in reverse visual order. Reshape each candidate so joining forms and
+// ligatures reflect the new line boundary.
+pub fn wrap(font: Face, text: str, size: i64, width: i64, limit: u64, language: str = "und",
+    direction: Direction = .Auto, dictionary: Option<Hyphenator> = .None,
+    style: SvgStyle = SvgStyle {}) -> Vec<Line> needs { HarfBuzz } fails { std.Malformed, Unavailable } {
+    if size < 1 || size > 16384 || width < 1 || width > 1048576 || limit > 64 || text.len() > 16384 {
+        fail std.Malformed { at: 0 }
+    }
+    let lines = Vec.new<Line>()
+    let rest = std.text.join(std.text.split_whitespace(text)," ")
+    let locale = break_language(language)
+    let original = rest.len()
+    let allowed = std.bytes.Bytes.zeroed(original).into_vec()
+    if locale >= 0 && original > 0 {
+        let status = HarfBuzz.breaks(std.bytes.of_str(rest),locale,mut allowed.slice_mut(0,original))
+        if status == -1 { fail Unavailable {} }
+        if status != 0 { fail std.Malformed { at: 0 } }
+    }
+    // Compute once so subsequent rows still use whole-word patterns and minima.
+    let hyphens = if dictionary is .Some(dict) { hyphen_points(dict,rest) } else {
+        Hyphens { marks: [], edits: Map.new<u64, Edit>() }
+    }
+    let prefix = 0u64
+    while !rest.is_empty() && lines.len() < limit {
+        let full = shape(font,rest,language,direction,false)?
+        let capacity = width*full.units/size
+        if full.advance <= capacity {
+            lines.push(shape(font,rest,language,direction,true,style)?)
+            break
+        }
+        let starts = std.bytes.Bytes.zeroed(rest.len()).into_vec()
+        for glyph in full.glyphs { starts[glyph.cluster] = 1 }
+        let breaks = Vec.new<u64>()
+        for i in 1u64..rest.len() {
+            if starts[i] == 0 { continue }
+            // Permit emergency splits inside long ASCII words, but never
+            // override a punctuation prohibition to fill a narrow column.
+            if locale < 0 || allowed[original-rest.len()+i] != 0 ||
+                (word_byte(rest.byte(i-1)) && word_byte(rest.byte(i))) { breaks.push(i) }
+        }
+        let last = lines.len()+1 == limit
+        let suffix = if last { "…" } else { "" }
+        let lo = 0u64
+        let hi = breaks.len()
+        while lo < hi {
+            let mid = (lo+hi)/2
+            let candidate = rest[0..breaks[mid]].trim()
+            let measured = shape(font,"$candidate$suffix",language,direction,false)?
+            if measured.advance <= capacity { lo = mid+1 } else { hi = mid }
+        }
+        if lo == 0 {
+            if last {
+                let dots = shape(font,suffix,language,direction,true,style)?
+                if dots.advance <= capacity { lines.push(move dots); break }
+            }
+            fail std.Malformed { at: 0 }
+        }
+        let end = breaks[lo-1]
+        let resume = 0u64
+        let continuation = ""
+        if locale >= 0 {
+            while lo > 0 && allowed[original-rest.len()+breaks[lo-1]] == 0 { lo -= 1 }
+            if lo > 0 { end = breaks[lo-1] }
+        } else if !last {
+            let offset = original-(rest.len()-prefix)
+            // A replacement can shorten a prefix which did not fit before
+            // substitution. Inspect those extra breaks only for such rules.
+            // The edit can replace a complete ligature even when the
+            // dictionary's logical break lies inside it. Validate the two
+            // outside edges of the removed span instead of splitting it.
+            let pos = if hyphens.edits.len() > 0 { rest.len() } else { end+1 }
+            while pos > 1 {
+                pos -= 1
+                if pos <= end && starts[pos] != 0 &&
+                    (rest.byte(pos) == 32 || rest.byte(pos-1) == 45) { end = pos; break }
+                if pos < prefix || hyphens.marks.is_empty() { continue }
+                let point = offset+pos-prefix
+                let weight = hyphens.marks[point]
+                if weight == 0 { continue }
+                if (try hyphens.edits.get(point)) is .Ok(edit) {
+                    if edit.weight == weight {
+                        if edit.begin < offset { continue }
+                        let begin = prefix+edit.begin-offset
+                        let finish = prefix+edit.end-offset
+                        if begin > end || starts[begin] == 0 || (finish < rest.len() && starts[finish] == 0) { continue }
+                        let candidate = "${rest[0..begin]}${edit.left}-"
+                        let measured = shape(font,candidate,language,direction,false)?
+                        if measured.advance > capacity { continue }
+                        if !edit.right.is_empty() {
+                            let next = shape(font,edit.right,language,direction,false)?
+                            if next.advance > capacity { continue }
+                        }
+                        end = begin
+                        resume = finish
+                        suffix = "${edit.left}-"
+                        continuation = edit.right.clone()
+                        break
+                    }
+                }
+                if pos > end || starts[pos] == 0 { continue }
+                let candidate = rest[0..pos]
+                let measured = shape(font,"$candidate-",language,direction,false)?
+                if measured.advance <= capacity {
+                    suffix = "-"
+                    end = pos
+                    break
+                }
+            }
+        }
+        let row = rest[0..end].trim()
+        lines.push(shape(font,"$row$suffix",language,direction,true,style)?)
+        if resume == 0 {
+            prefix = if prefix > end { prefix-end } else { 0 }
+            rest = rest[end..].trim().clone()
+        } else {
+            prefix = continuation.len()
+            rest = "$continuation${rest[resume..]}"
+        }
+    }
+    lines
+}

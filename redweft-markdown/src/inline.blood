@@ -1,0 +1,151 @@
+namespace redweft.markdown
+
+priv struct InlineOutput {
+    html: str = ""
+    text: str = ""
+    open_quote: bool = true
+    images: u64 = 0
+    alt: str = ""
+    title: str = ""
+    invalid: bool = false
+    check_literals: bool = false
+    base_depth: u64 = 0
+    only_elements: bool = true
+}
+
+priv fn tag_name(tag: md.Tag) -> str {
+    match tag { .Em => "em", .Strong => "strong", .Del => "del" }
+}
+
+priv fn title_attr(title: Option<[u8]>) -> str {
+    if title is .Some(bytes) { return " title=\"${attr(decoded(bytes))}\"" }
+    ""
+}
+
+priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<str>) {
+    // A paragraph inside a container starts at its own nesting depth.
+    if mdx && tags.len() == result.base_depth && !(ev is .Html { .. }) {
+        result.only_elements = false
+    }
+    if result.images > 0 {
+        match ev {
+            .Image { .. } => { result.images += 1 }
+            .EndImage => {
+                result.images -= 1
+                if result.images == 0 {
+                    result.html.push(" alt=\"${attr(result.alt)}\"${result.title}/>")
+                    result.alt = ""
+                }
+            }
+            .Text { text } => {
+                let raw = decoded(text)
+                if mdx && (raw.contains("{") || raw.contains("<")) { result.check_literals = true }
+                result.alt.push(raw)
+            }
+            .Html { .. } => { result.invalid = true }
+            .Code { text } => { result.alt.push(decoded(text)) }
+            .Autolink { text, .. } => { result.alt.push(decoded(text)) }
+            .Break { .. } => { result.alt.push("\n") }
+            _ => {}
+        }
+        return
+    }
+    match ev {
+        .Text { text } => {
+            let raw = decoded(text)
+            if mdx && (raw.contains("{") || raw.contains("<") || module_line(raw)) { result.check_literals = true }
+            let value = smart(raw, result.open_quote)
+            if !value.is_empty() {
+                let last = value.floor_char_boundary(value.len() - 1)
+                result.open_quote = opens_quote(std.text.decode_char(value, last).c)
+            }
+            result.text.push(value)
+            result.html.push(escape(value))
+        }
+        .Code { text } => {
+            let value = decoded(text)
+            // Inline code counts as a word, even when it ends in punctuation.
+            if !value.is_empty() { result.open_quote = false }
+            result.text.push(value)
+            let cls = if length(value) <= 40 { " class=\"code-short\"" } else { "" }
+            result.html.push("<code$cls>${escape(value)}</code>")
+        }
+        .Html { text } => {
+            if !mdx || !element(decoded(text), mut tags, mut result.html) { result.invalid = true }
+        }
+        .Autolink { kind, text, .. } => {
+            let value = decoded(text)
+            result.open_quote = false
+            let prefix = match kind { .Email => "mailto:", .Www => "http://", _ => "" }
+            let url = "$prefix$value"
+            if !allowed_url(url) { result.invalid = true }
+            result.text.push(value)
+            result.html.push("<a href=\"${attr(url)}\">${escape(value)}</a>")
+        }
+        .Open { tag } => { result.html.push("<${tag_name(tag)}>") }
+        .Close { tag } => { result.html.push("</${tag_name(tag)}>") }
+        .Link { dest, title, .. } => {
+            let url = decoded(dest)
+            if !allowed_url(url) { result.invalid = true }
+            result.html.push("<a href=\"${attr(url)}\"${title_attr(title)}>")
+        }
+        .EndLink => { result.html.push("</a>") }
+        .Image { dest, title, .. } => {
+            let url = decoded(dest)
+            if !allowed_url(url) { result.invalid = true }
+            result.images = 1
+            result.title = title_attr(title)
+            result.html.push("<img src=\"${attr(url)}\"")
+        }
+        .EndImage => {}
+        .Break { kind } => {
+            if kind is .Hard { result.html.push("<br/>") }
+            result.html.push("\n")
+            result.open_quote = true
+            result.text.push("\n")
+        }
+    }
+}
+
+// Markdown decodes entities and escapes before emitting Text. If that
+// exposes an MDX delimiter, check again with literal escapes masked. Only
+// the original pass contributes output. Mask paired backslashes first so
+// an even run cannot hide an expression.
+priv fn rejected_text(mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> bool {
+    let source = decoded(bytes).replace("&", "&amp;").replace("\\\\", "\\!")
+        .replace("\\<", "\\!").replace("\\{", "\\!")
+    let invalid = false
+    if cell {
+        parser.parse_cell(source) { ev => if dynamic_text(ev) { invalid = true } }
+    } else {
+        // Match module keywords only at an authored line start. The masked
+        // pass keeps entity-encoded prose, inline code and attributes literal.
+        let start = prose
+        parser.parse(source) { ev =>
+            if dynamic_text(ev) || (start && ev is .Text { text } && module_line(decoded(text))) { invalid = true }
+            start = prose && ev is .Break { .. }
+        }
+    }
+    invalid
+}
+
+priv fn dynamic_text(ev: md.Inline) -> bool {
+    if ev is .Text { text } {
+        let value = decoded(text)
+        return value.contains("<") || value.contains("{")
+    }
+    false
+}
+
+priv fn inline_content(mut doc: Document, mut parser: md.Inlines, bytes: [u8], cell: bool, prose: bool = false) -> InlineOutput {
+    // The reference renderer separates paragraphs, but joins adjacent table cells.
+    let result = InlineOutput { open_quote: !cell || doc.open_quote, base_depth: doc.tags.len() }
+    if cell {
+        parser.parse_cell(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
+    } else {
+        parser.parse(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
+    }
+    if result.invalid || (result.check_literals && rejected_text(mut parser, bytes, cell, prose)) { doc.invalid = true }
+    doc.open_quote = result.open_quote
+    result
+}

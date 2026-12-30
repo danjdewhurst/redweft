@@ -1,0 +1,107 @@
+namespace redweft.images
+
+priv fn k_legacy_sample() -> Vec<u8> {
+    [
+        0u8,0, 0,1, 0,0, 0,32, 0,1, 0,3, 0,12, 0,1, 0,6,
+        0,1, 0,2, 255,216, 0,1, 0,4, 0,50, 0,2, 0,1, 255,255,
+    ]
+}
+
+priv fn k_feature() -> Vec<u8> {
+    [
+        0u8,1, 0,0, 0,0, 0,10, 0,24,
+        0,1, 107,101,114,110, 0,8, 0,0, 0,1, 0,0,
+        0,1, 0,4, 0,2, 0,0, 0,1, 0,8,
+    ]
+}
+
+test "legacy horizontal kerning searches both glyph IDs and keeps signed adjustments" {
+    let data = k_legacy_sample()
+    let k = read_kerning([], data)?
+    assert pair_adjustment(k, 1, 2) == -40
+    assert pair_adjustment(k, 1, 4) == 50
+    assert pair_adjustment(k, 2, 1) == -1
+    assert pair_adjustment(k, 1, 3) == 0
+    assert pair_adjustment(k, 3, 1) == 0
+    assert pair_adjustment(read_kerning([], [])?, 1, 2) == 0
+    for n in 1u64..data.len() {
+        let bad: Option<Kerning> = try read_kerning([], data[0..n])
+        assert bad.is_none()
+    }
+}
+
+test "GPOS explicit pairs take precedence and reject truncated offsets" {
+    let data = k_feature()
+    for b in [
+        0u8,1, 0,18, 0,4, 0,0, 0,1, 0,12,
+        0,1, 0,2, 255,246,
+        0,1, 0,1, 0,1,
+    ] { data.push(b) }
+    let k = read_kerning(data, k_legacy_sample())?
+    assert pair_adjustment(k, 1, 2) == -10
+    assert pair_adjustment(k, 1, 4) == 0
+    assert pair_adjustment(k, 2, 2) == 0
+    for n in 1u64..data.len() {
+        let bad: Option<Kerning> = try read_kerning(data[0..n], [])
+        assert bad.is_none()
+    }
+}
+
+test "GPOS class kerning uses coverage ranges and defaults missing classes to zero" {
+    let data = k_feature()
+    for b in [
+        0u8,2, 0,24, 0,4, 0,0, 0,34, 0,42, 0,2, 0,2,
+        0,0, 0,10, 0,20, 255,226,
+        0,2, 0,1, 0,1, 0,2, 0,0,
+        0,1, 0,1, 0,1, 0,1,
+        0,2, 0,1, 0,2, 0,3, 0,1,
+    ] { data.push(b) }
+    let k = read_kerning(data, [])?
+    assert pair_adjustment(k, 1, 2) == -30
+    assert pair_adjustment(k, 1, 4) == 20
+    assert pair_adjustment(k, 2, 3) == 10
+    assert pair_adjustment(k, 3, 2) == 0
+}
+
+// One positive axis, two deltas (+8 and -20) at its maximum.
+priv fn k_gdef() -> Vec<u8> {
+    [
+        0u8,1, 0,3, 0,0, 0,0, 0,0, 0,0, 0,0, 0,0,0,18,
+        0,1, 0,0,0,12, 0,1, 0,0,0,22,
+        0,1, 0,1, 0,0, 64,0, 64,0,
+        0,2, 0,1, 0,1, 0,0, 0,8, 255,236,
+    ]
+}
+
+test "explicit pair advances use PairSet-relative variation indices and keep base values at default" {
+    let data = k_feature()
+    for b in [
+        0u8,1, 0,26, 0,68, 0,0, 0,1, 0,12,
+        0,2, 0,2, 0,12, 0,0, 0,3, 255,246, 0,20,
+        0,1, 0,1, 0,1,
+        0,0, 0,1, 128,0,
+    ] { data.push(b) }
+    let gdef = k_gdef()
+    assert pair_adjustment(read_kerning(data, [], gdef)?, 1, 3) == -10
+    let k = read_kerning(data, [], gdef, [0.5])?
+    assert pair_adjustment(k, 1, 2) == 12
+    assert pair_adjustment(k, 1, 3) == -20
+    for n in 1u64..gdef.len() {
+        let bad: Option<Kerning> = try read_kerning(data, [], gdef[0..n], [1.0])
+        assert bad.is_none()
+    }
+    data[data.len()-3] = 2
+    assert (try read_kerning(data, [], gdef, [1.0])).is_err()
+}
+
+test "class pair advances use PairPos-relative variation indices with or without a base" {
+    let data = k_feature()
+    for b in [
+        0u8,2, 0,18, 0,64, 0,0, 0,24, 0,24, 0,1, 0,1,
+        0,28, 0,1, 0,1, 0,1, 0,2, 0,0,
+        0,0, 0,0, 128,0,
+    ] { data.push(b) }
+    assert pair_adjustment(read_kerning(data, [], k_gdef(), [1.0])?, 1, 2) == 8
+    data[36+17] = 255
+    assert (try read_kerning(data, [], k_gdef(), [1.0])).is_err()
+}

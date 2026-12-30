@@ -1,0 +1,38 @@
+namespace redweft.publication
+
+priv fn absolute(base: std.url.Url, value: str) -> str {
+    try { base.resolve(value)?.href() } catch {
+        std.Malformed { .. } => value.clone(),
+    }
+}
+
+// A comma inside the URL can be part of an image transform or data URL.
+// Only trailing commas or commas after a descriptor end the candidate.
+priv fn srcset(base: std.url.Url, value: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < value.len() {
+        let start = std.text.skip_bytes(value, at, |b| b == ',' || std.text.is_ascii_space(b))
+        if start == value.len() { break }
+        at = std.text.skip_bytes(value, start, |b| !std.text.is_ascii_space(b))
+        let stop = at
+        while stop > start && value.byte(stop - 1) == ',' { stop -= 1 }
+        if !out.is_empty() { out.push(", ") }
+        out.push(absolute(base, value[start..stop].clone()))
+        if stop == at {
+            let end = value.find_from(",", at) ?? value.len()
+            let descriptor = value[at..end].trim()
+            if !descriptor.is_empty() { out.push(" $descriptor") }
+            at = end
+        }
+    }
+    out
+}
+
+priv fn attribute(base: std.url.Url, key: str, value: str) -> str {
+    if key == "srcset" { return srcset(base, value) }
+    if key == "href" || key == "src" || key == "poster" || key == "cite" || key == "data" {
+        return absolute(base, value)
+    }
+    value.clone()
+}

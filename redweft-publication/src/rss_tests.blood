@@ -1,0 +1,77 @@
+namespace redweft.publication
+
+test "full text, categories and permalink use XML text escaping" {
+    let item = Item {
+        path: "/blog/a/", title: "A & B\u{1b}", description: "<test>\u{fffe}",
+        published: "2024-02-29T03:04:05.000Z", tags: ["x & y", "z\u{ffff}"],
+        html: "<p>α\u{1b}&amp;β &#x1b;😀</p>",
+    }
+    let xml = rss("https://example.org/", "T & U", "<D>", [item])?
+    assert xml.contains("<title>T &amp; U</title><description>&lt;D&gt;</description><link>https://example.org/</link>")
+    assert xml.contains("<item><title>A &amp; B</title><link>https://example.org/blog/a/</link>")
+    assert xml.contains("<guid isPermaLink=\"true\">https://example.org/blog/a/</guid><description>&lt;test&gt;</description>")
+    assert xml.contains("<pubDate>Thu, 29 Feb 2024 03:04:05 GMT</pubDate>")
+    assert xml.contains("<content:encoded>&lt;p&gt;α&amp;amp;β 😀&lt;/p&gt;</content:encoded>")
+    assert xml.ends_with("<category>x &amp; y</category><category>z</category></item></channel></rss>")
+}
+
+test "remove interactive elements but retain adjacent reader links and code" {
+    let post = std.url.parse("https://example.org/blog/a/")?
+    let controls = "<style>h1{}</style><script>if (a < b) run()</script><button><b>copy</b></button>"
+    let heading = "<h2 id='hi'>Hi<a class='x heading-anchor' href='#hi'>#</a></h2>"
+    let code = "<div class='code-block-wrapper wide'><div class='code-block-toolbar'>wrap</div><pre data-language='go'><code><span>  x &lt; y</span>\n\n&amp;</code></pre></div>"
+    let link = "<a href='#hi'>up</a>"
+    let options = FeedOptions { omit_classes: ["heading-anchor", "code-block-toolbar"], code_wrapper: "code-block-wrapper" }
+    let body = feed_html("$controls$heading$code$link", post, options)?
+    assert feed_html(heading, post)?.contains("heading-anchor")
+    assert body == "<h2 id=\"hi\">Hi</h2><pre><code class=\"language-go\">  x &lt; y\n\n&amp;</code></pre><a href=\"https://example.org/blog/a/#hi\">up</a>"
+}
+
+test "raw pre survives, plain languages have no class and empty wrappers disappear" {
+    let post = std.url.parse("https://example.org/blog/a/")?
+    for language in ["text", "txt", "plaintext", "plain"] {
+        let source = "<pre data-language='$language'><span>one</span><br>two</pre>"
+        assert feed_html(source, post)? == "<pre><code>one\ntwo</code></pre>"
+    }
+    let raw = "<pre id=\"raw\"><strong>x</strong></pre>"
+    assert feed_html("<div class='code-block-wrapper'>unused</div>$raw", post, FeedOptions { code_wrapper: "code-block-wrapper" })? == raw
+}
+
+test "relative URLs resolve against the post and quoted attributes stay escaped" {
+    let post = std.url.parse("https://example.org/blog/a/")?
+    let a = feed_html("<a title='a > b' href='../b?q=1&amp;k=2'>B</a>", post)?
+    assert a == "<a title=\"a &gt; b\" href=\"https://example.org/blog/b?q=1&amp;k=2\">B</a>"
+    let media = feed_html("<video poster='/cover'><source src='//cdn.example.org/v'></video><blockquote cite='./x'><object data='file name'></object></blockquote>", post)?
+    assert media.contains("poster=\"https://example.org/cover\"")
+    assert media.contains("src=\"https://cdn.example.org/v\"")
+    assert media.contains("cite=\"https://example.org/blog/a/x\"")
+    assert media.contains("data=\"https://example.org/blog/a/file%20name\"")
+    assert absolute(post, "http://[") == "http://["
+}
+
+test "srcset handles embedded commas, missing descriptors and whitespace" {
+    let post = std.url.parse("https://example.org/blog/a/")?
+    let img = "<img src='/x' srcset=', /cdn/width=400,quality=75/x 400w, small,,   ../big 2x, data:image/png;base64,AAAA 3x'/>"
+    let body = feed_html(img, post)?
+    assert body == "<img src=\"https://example.org/x\" srcset=\"https://example.org/cdn/width=400,quality=75/x 400w, https://example.org/blog/a/small, https://example.org/blog/big 2x, data:image/png;base64,AAAA 3x\">"
+}
+
+test "empty selection succeeds and invalid dates or unbalanced rendered fragments fail" {
+    let empty = rss("https://example.org", "site", "notes", [])?
+    assert empty.ends_with("<link>https://example.org/</link></channel></rss>")
+    let item = Item { path: "/blog/a/", title: "a", description: "a", published: "2025-02-29T00:00:00.000Z", tags: [], html: "" }
+    let invalid = try rss("https://example.org", "site", "notes", [item])
+    assert invalid.is_err()
+    let post = std.url.parse("https://example.org/blog/a/")?
+    for broken in ["<p>", "<a href='x>", "<div></span>", "<script>", "<!--"] {
+        let result = try feed_html(broken, post)
+        assert result.is_err()
+    }
+}
+
+test "omit excluded code before selecting a wrapper's first eligible block" {
+    let post = std.url.parse("https://example.org/")?
+    let options = FeedOptions { omit_classes: ["no-feed"], code_wrapper: "block" }
+    let source = "<div class='block'><pre class='no-feed'>skip</pre><pre>keep</pre><pre>extra</pre></div>"
+    assert feed_html(source, post, options)? == "<pre><code>keep</code></pre>"
+}
