@@ -1,0 +1,31 @@
+---
+import Room from '../Room.astro';
+import Ink from '../Ink.vue';
+import Idle from '../Idle.vue';
+import Visible from '../Visible.vue';
+import Media from '../Media.vue';
+import Proof from '../Proof.vue';
+const order = { label: 'Blue “A” & <B>', privateNote: 'studio-marker-private' };
+---
+<Room title="Ink list">
+  <p class="edition">STUDIO 02 &nbsp; / &nbsp; PAPER GOODS</p>
+  <h1>Ink list</h1>
+  <p>Choose the number of sheets for each colour.</p>
+  <section aria-label="Inks">
+    <Ink client:load ink="blue" label={order.label} sheets={2} />
+    <Ink client:load ink="saffron" label="Saffron" sheets={1} />
+    <Idle client:idle ink="rose" label="Wild rose" sheets={3} />
+    <Media client:media="(min-width: 900px)" ink="moss" label="Moss" sheets={0} />
+  </section>
+  <aside><h2>Proof sheets</h2>
+    <p>Use a single proof to check how the colours overlap on uncoated paper.</p>
+    <Proof client:only="vue" ink="proof" label="One proof">
+      <a slot="fallback" href="/guide/">Order a proof</a>
+    </Proof>
+  </aside>
+  <section aria-label="Special ink">
+    <h2>Finishing ink</h2>
+    <Visible client:visible ink="copper" label="Copper" sheets={1} />
+  </section>
+  <footer><a href="/proof/">View proof notes</a></footer>
+</Room>
