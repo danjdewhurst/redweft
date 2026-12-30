@@ -10,6 +10,7 @@ From a project with a committed `package.lock`, fetch the pinned dependencies on
 
 ```sh
 blood --version
+unset BLOOD_OFFLINE
 blood pkg fetch
 export BLOOD_OFFLINE=1
 blood pkg info redweft --frozen --json
@@ -126,7 +127,7 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 
 ## Upgrade a standalone application
 
-**From beta.1 to beta.2.** Keep your existing routes, grants and tracker database. The [workspace upgrade test](workspace.md#check-a-clean-installation-and-rollback) starts with the unchanged beta.1 tracker. It tests the current Git commit before restoring beta.1 offline. Add the [content reader](static-sites.md#check-page-metadata) only if you need YAML. Browser navigation requires a separate [opt-in](static-sites.md#enable-client-side-navigation).
+**From beta.1 to beta.2.** Use [`v0.1.0-beta.2`](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.2) for each Redweft package you use. Keep your existing routes, grants and tracker database. [Replay the upgrade and offline rollback](../BETA.md#replay-the-beta2-upgrade) with the unchanged beta.1 tracker. Add the [content reader](static-sites.md#check-page-metadata) only if you need YAML. Browser navigation requires a separate [opt-in](static-sites.md#enable-client-side-navigation).
 
 **From alpha.42 to beta.1.** Use [v0.1.0-beta.1](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) for both packages if you use MCP. [Replay that upgrade](../BETA.md#replay-the-public-upgrade) with the unchanged alpha.42 tracker to check a saved request, a new write and recovery from a backup.
 
@@ -245,6 +246,6 @@ The [starter in alpha.42](../starter/README.md#make-a-copy) and [installation gu
 
 The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrading. The attached `redweft-starter.tar.gz` for beta.1 uses the beta tag. Check `source.commit` against the lock file to tell which package you built.
 
-The **beta.2 source tree** keeps the starter and greeting guides on beta.1. Use the workspace to run the [print catalogue](../examples/press/README.md). Upgrade the dependency in a standalone project before using page discovery.
+The **beta.2 source tree** keeps the starter and greeting guides on beta.1 for upgrade practice. The [starter attached to beta.2](../BETA.md#beta2-release-checks) pins beta.2. Use the workspace to run the [print catalogue](../examples/press/README.md). Upgrade a standalone project to beta.2 or later before using page discovery.
 
 **Tracker database.** Alpha.9 introduced schema 2. Trackers from alpha.9 through beta.2 use the same file format. For schema 1, [stop the clients, back up the database and migrate explicitly](tracker.md#upgrade-an-existing-tracker). Updating a package never migrates the database.

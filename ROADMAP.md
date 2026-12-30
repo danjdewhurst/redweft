@@ -2,7 +2,7 @@
 
 Redweft starts with one test. Can a coding agent make a correct, reviewable change to an unfamiliar Blood application? The [issue tracker](docs/workspace.md#run-the-issue-tracker) covers the working example.
 
-The [first beta](BETA.md#public-downloads) shipped for local development with Blood 0.0.25 on Linux x86-64. Keep the [beta compatibility rules](docs/versions.md#beta-compatibility) as we add frontend tools. The existing route, fixture, OpenAPI and MCP tests must still pass.
+[Beta.2](BETA.md#beta2-release-checks) ships the first two catalogue milestones for local development with Blood 0.0.25 on Linux x86-64. Keep the [beta compatibility rules](docs/versions.md#beta-compatibility) as we add frontend tools. The existing route, fixture, OpenAPI and MCP tests must still pass.
 
 ## A content site in Blood
 
