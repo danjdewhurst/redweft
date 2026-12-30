@@ -1,11 +1,19 @@
 namespace redweft
 
+// Index explicit overrides once, including when every public file adds a GET.
+priv fn explicit_heads(contract: http.ApiContract) -> Set<str> {
+    let heads = Set.new<str>()
+    for row in contract.endpoints {
+        if row.method == .Head { heads.insert(row.path.clone()) }
+    }
+    heads
+}
+
 // Blood dispatches implicit HEAD to a reply GET while retaining
 // the incoming method. An explicit HEAD gets its own policy.
-priv fn dispatched_methods(contract: http.ApiContract, endpoint: http.EndpointContract) -> http.MethodSet {
+priv fn dispatched_methods(heads: Set<str>, endpoint: http.EndpointContract) -> http.MethodSet {
     let methods = http.MethodSet.of(endpoint.method)
-    if endpoint.method == .Get && endpoint.route_kind == .Reply &&
-        !(contract.endpoints.any { e => e.method == .Head && e.path == endpoint.path }) {
+    if endpoint.method == .Get && endpoint.route_kind == .Reply && !heads.contains(endpoint.path) {
         methods.insert(.Head)
     }
     methods

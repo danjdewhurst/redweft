@@ -52,6 +52,20 @@ test "deployment uses the same method, path and owner in the manifest and router
     assert missing.code == "unknown_route"
 }
 
+test "deployment preserves a runtime HEAD override for a static page" {
+    let runtime = timetable()
+    runtime.endpoints.push(http.EndpointContract { operation: "probe", method: .Head, path: "/stops/" })
+    let plan = Deployment.new(station_site()?, move runtime)?
+    let builder = http.RouterBuilder.new()
+    plan.routes(mut builder)?
+    let router = builder.compile()?
+    let get = plan.route(route_index(router, .Get, "/stops/")?.to_u32()) ?? { assert false; return }
+    let head = plan.route(route_index(router, .Head, "/stops/")?.to_u32()) ?? { assert false; return }
+    assert get.render == "static" && !get.implicit_head
+    assert head.id == "timetable.probe" && head.render == "runtime" && !head.implicit_head
+    assert plan.bytes(route_index(router, .Head, "/stops/")?.to_u32()) is .None
+}
+
 test "deployment identifies conflicting owners before any file is written" {
     let .Err(conflict) = try Deployment.new(station_site()?, timetable("/stops/")) else { assert false; return }
     assert conflict.code == "duplicate_route"

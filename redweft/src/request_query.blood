@@ -87,6 +87,7 @@ pub struct InvalidQuery {
 /// Require declared query keys on the selected operations. All others pass through.
 pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { Diagnostic } {
     let table = validated_routes(api)?
+    let heads = explicit_heads(api.contract)
     let rules: Vec<QueryRule> = []
     let seen = Set.new<str>()
     for id in operations {
@@ -100,7 +101,7 @@ pub fn Api.query_checks(api: Api, operations: Vec<str>) -> QueryChecks fails { D
         }
         rules.push(QueryRule {
             operation: id.clone(),
-            methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(), names,
+            methods: dispatched_methods(heads, endpoint), pattern: endpoint.path.clone(), names,
         })
     }
     QueryChecks { rules, reply: InvalidQuery.json_response }

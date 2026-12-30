@@ -42,6 +42,7 @@ pub fn Deployment.new(move site: StaticSite, move runtime: http.ApiContract) -> 
     }
     let api = Api { contract: move runtime, handler: "deployment" }
     let operations = api.routes()?
+    let heads = explicit_heads(api.contract)
     let routes: Vec<DeploymentRoute> = []
     for index in 0..operations.len() {
         let op = operations[index]
@@ -49,7 +50,7 @@ pub fn Deployment.new(move site: StaticSite, move runtime: http.ApiContract) -> 
         let row = DeploymentRoute {
             id: op.id.clone(), method: op.method.clone(), path: op.path.clone(),
             render: if index >= count { "static" } else { "runtime" },
-            implicit_head: endpoint.method == .Get && dispatched_methods(api.contract, endpoint).contains(.Head),
+            implicit_head: endpoint.method == .Get && dispatched_methods(heads, endpoint).contains(.Head),
         }
         if index >= count {
             let file = site.files[index - count]

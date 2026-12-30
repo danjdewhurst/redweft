@@ -23,6 +23,7 @@ pub struct BodyChecks {
 
 pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
     let routes = api.routes()?
+    let heads = explicit_heads(api.contract)
     let records: Vec<RequestBody> = []
     for row in 0..routes.len() {
         let op = routes[row]
@@ -46,7 +47,7 @@ pub fn Api.body_checks(api: Api) -> BodyChecks fails { Diagnostic } {
                 kind: if location == .Form { BodyKind.Form } else { BodyKind.Json },
                 max_bytes: input.max_bytes,
                 fields: input.fields.clone(),
-                methods: dispatched_methods(api.contract, endpoint), pattern: endpoint.path.clone(),
+                methods: dispatched_methods(heads, endpoint), pattern: endpoint.path.clone(),
             })
         }
     }
