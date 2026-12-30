@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 
 const origin = 'https://guide.invalid';
 const base = '/atlas/';
@@ -17,29 +18,40 @@ function inventory(root) {
   return files;
 }
 
-async function visit(browser, files, route, edition, width, js, capture) {
+async function checkModules(page, { edition, name }) {
+  await page.waitForFunction(() => window.fieldGuide?.entries.length >= 2, null, { timeout: 5000 });
+  const { loads, entries, icon, iconType } = await page.evaluate(() => window.fieldGuide);
+  assert.equal(iconType, name === 'next' ? 'object' : 'string');
+  assert.equal(icon, await page.locator('img').getAttribute('src'), 'JS import matches the rendered image URL');
+  assert.equal(loads, 1);
+  assert.deepEqual(entries.sort(), ['key/' + edition, 'note/' + edition]);
+}
+
+async function visit(browser, files, options, route, width, js) {
+  const { capture } = options;
   const page = await browser.newPage({ javaScriptEnabled: js, viewport: { width, height: 400 } });
   const requests = [];
   const errors = [];
   try {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
-    await page.route('**/*', request => {
-      const url = new URL(request.request().url());
+    await page.route('**/*', intercepted => {
+      const url = new URL(intercepted.request().url());
       const path = url.pathname;
       const file = files.get(path.endsWith('/') ? path + 'index.html' : path);
       if (url.origin !== origin || !file) {
         errors.push(url.href);
-        return request.abort();
+        return intercepted.abort();
       }
       requests.push(path);
-      return request.fulfill({ path: file });
+      return intercepted.fulfill({ path: file });
     });
     const address = origin + base + route;
     const response = await page.goto(address);
     assert.equal(response.status(), 200);
     assert.deepEqual(errors, []);
     assert.equal(await page.title(), 'Field guide');
+    assert.equal(await page.locator('header a').getAttribute('href'), '/atlas/archive/');
     assert.equal(await rgb(page.locator('.line'), 'borderTopColor'), 'rgb(81, 110, 92)');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (route === '') {
@@ -53,14 +65,10 @@ async function visit(browser, files, route, edition, width, js, capture) {
       assert.equal(await page.locator('img').evaluate(image => image.naturalWidth), 48);
       assert.match(await rgb(page.locator('[data-guide]'), 'backgroundImage'), /water\..+\.svg/);
       assert.equal(requests.filter(path => path.endsWith('.svg')).length, 2);
-      if (js) {
-        await page.waitForFunction(() => window.fieldGuide?.entries.length >= 2, null, { timeout: 5000 });
-        const { loads, entries } = await page.evaluate(() => window.fieldGuide);
-        assert.equal(loads, 1);
-        assert.deepEqual(entries.sort(), ['key/' + edition, 'note/' + edition]);
-      }
+      if (js) await checkModules(page, options);
       if (capture) await page.screenshot({ path: join(capture, 'After-guide-' + width + '.png'), fullPage: true });
       await page.keyboard.press('Tab');
+      assert.equal(await page.locator(':focus').innerText(), 'Archive');
       await page.keyboard.press('Tab');
       assert.equal(await page.locator(':focus').innerText(), 'Skip to field key');
       await page.keyboard.press('Enter');
@@ -71,28 +79,62 @@ async function visit(browser, files, route, edition, width, js, capture) {
       assert.equal(await rgb(page.locator('h1'), 'color'), 'rgb(41, 59, 53)');
       assert.equal(await page.evaluate(() => window.fieldGuide), undefined);
       assert(!requests.some(path => path.endsWith('.svg')));
+      if (capture) await page.screenshot({ path: join(capture, 'After-archive-' + width + '.png'), fullPage: true });
+    }
+    const direct = requests.slice();
+    if (route === 'archive/') {
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.locator(':focus').innerText(), 'River plants');
+      await page.keyboard.press('Enter');
+      await page.waitForURL(origin + base);
+      assert.equal(await page.locator('h1').innerText(), 'River plants');
+      if (js) await checkModules(page, options);
     }
     assert.deepEqual(errors, []);
-    return requests;
+    return direct;
   } finally {
     await page.close();
   }
 }
 
-export async function inspect(browser, output, edition, capture) {
+export async function inspect(browser, output, options) {
+  const { step, edition, name, inputs } = options;
   const files = inventory(output);
-  const requests = await visit(browser, files, '', edition, 1024, true, capture);
-  await visit(browser, files, '', edition, 320, false, capture);
-  const archive = await visit(browser, files, 'archive/', edition, 320, true);
+  const requests = await visit(browser, files, options, '', 1024, true);
+  await visit(browser, files, options, '', 320, false);
+  const archive = await visit(browser, files, options, 'archive/', 320, true);
+  await visit(browser, files, options, 'archive/', 1024, false);
   const contains = (path, term) => readFileSync(files.get(path)).includes(term);
-  const scripts = requests.filter(path => path.endsWith('.js') && contains(path, edition));
-  assert.equal(scripts.length, 1, 'one request for the script containing the edition');
+  const scripts = requests.filter(path => path.endsWith('.js') && !archive.includes(path));
+  assert.equal(scripts.filter(path => contains(path, edition)).length, 1, 'one request for the edition');
+  assert.equal(scripts.length, { astro: 3, next: 1, redweft: 4 }[name], 'page script requests');
+  const images = {};
+  for (const key of ['leaf', 'water']) {
+    const path = requests.find(path => path.includes('/' + key + '.') && path.endsWith('.svg'));
+    assert(path, 'missing request for ' + key);
+    assert.deepEqual(readFileSync(files.get(path)), readFileSync(join(inputs, key + '.svg')));
+    images[key] = path;
+  }
+  const imageModule = scripts.find(path => contains(path, basename(images.leaf)));
+  assert(imageModule, 'expected a page module to reference the image');
   const styles = requests.filter(path => path.endsWith('.css'));
   assert(styles.some(path => archive.includes(path)), 'layout styles shared with archive');
-  assert(styles.some(path => contains(path, 'water.') && !archive.includes(path)), 'route-only CSS');
+  const background = styles.find(path => contains(path, 'water.'));
+  assert(background && !archive.includes(background), 'route-only CSS');
   for (const path of archive.filter(path => /\.(js|css)$/.test(path))) {
     assert(!contains(path, edition) && !contains(path, 'fieldGuide') && !contains(path, 'water.'), path);
   }
-  console.log(edition, JSON.stringify({ requests, archive }));
-  return { files, scripts };
+  if (name === 'redweft') {
+    assert.equal(files.size, 12, 'two pages, four modules, four stylesheets and two images');
+    assert.equal(archive.length, 3, 'archive only uses the two layout stylesheets');
+    for (const [path, file] of files) {
+      if (path.endsWith('.html')) continue;
+      const hash = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 16);
+      assert(path.includes('.' + hash + '.'), 'incorrect fingerprint ' + path);
+      assert.equal(requests.filter(request => request === path).length, 1, 'expected one request for ' + path);
+    }
+  }
+  console.log(step, JSON.stringify({ requests, archive }));
+  return { files, scripts: scripts.sort(), styles: styles.sort(), images, background, imageModule };
 }
