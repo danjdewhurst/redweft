@@ -51,7 +51,8 @@ function retired(paths, next, marker) {
   }
 }
 
-async function compare([folder, name, version]) {
+async function compare(pin) {
+  const [folder, name, version] = pins[pin];
   const project = resolve(root, '..', folder);
   const require = createRequire(join(project, 'package.json'));
   const installed = name => require('./node_modules/' + name + '/package.json').version;
@@ -72,7 +73,8 @@ async function compare([folder, name, version]) {
     const check = (step, edition = 'summer-plate', capture) => inspect(browser, build(), {
       step, edition, name, inputs, capture,
     });
-    const before = await check('clean', 'spring-plate', native ? process.env.CAPTURE_DIR : undefined);
+    const capture = process.env.CAPTURE_DIR;
+    const before = await check('clean', 'spring-plate', capture && (native ? capture : join(capture, pin)));
 
     // StaticSite writes fresh trees. Keep each prior export through the edits.
     if (native) {
@@ -117,4 +119,4 @@ async function compare([folder, name, version]) {
   }
 }
 
-for (const name of target === 'all' ? Object.keys(pins) : [target]) await compare(pins[name]);
+for (const pin of target === 'all' ? Object.keys(pins) : [target]) await compare(pin);
