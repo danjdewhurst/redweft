@@ -1,0 +1,96 @@
+namespace apppages.scopes
+
+priv fn change(kind: str, ms: u64, caption: str = "") -> http.Response needs { http.App } {
+    let input = Change { kind: kind.clone(), ms, caption: caption.clone() }
+    http.call(.Post, Prints.Http.Url {}.change(), "Content-Type: application/json", std.json.encode(input))
+}
+
+priv fn counts() -> Counts needs { http.App } fails { std.json.Bad } {
+    let response = http.call(.Get, Prints.Http.Url {}.counts())
+    std.json.decode_bytes<Counts>(response.body.as_bytes())?
+}
+
+priv fn page(path: str, headers: str = "") -> str needs { http.App } fails { std.Malformed } {
+    let response = http.call(.Get, path, headers)
+    if response.status != 200 || response.header("Cache-Control") != .Some("private, no-store") {
+        fail std.Malformed { at: 0 }
+    }
+    std.text.from_utf8_slice(response.body.as_bytes())?
+}
+
+test "print rooms share the same slug while cards and private readers vary independently" {
+    let state = std.sync.Shared.new_mutex(Studio { cache: redweft.ScopeCache.new("first", 16, 1024)? })
+    defer std.sync.Shared.release_mutex(move state)
+    let url = Prints.Http.Url {}
+    provide { Rooms(state, false), Prints.Http.App } {
+        assert change("source", 0, "Unauthorised").status == 403
+        let gallery = page(url.gallery(), "X-Reader: Ada\r\nX-Visit: 1")?
+        assert gallery.contains("<p>Sunrise</p>") && gallery.contains("<small>On the wall</small>")
+        assert gallery.contains("<aside>Ada · visit 1</aside>")
+        let desk = page(url.desk(), "X-Visit: 2")?
+        assert desk.contains("<p>Sunrise</p>") && desk.contains("<small>In the drawer</small>")
+        assert desk.contains("<aside>Guest · visit 2</aside>") && !desk.contains("Ada")
+        assert !page(url.gallery(), "X-Visit: 3")?.contains("Ada")
+        let hit = counts()?
+        assert hit.data == 1 && hit.card == 2 && hit.viewer == 3 && hit.writes == 0
+        assert page(url.gallery(), "X-Print: flood")?.contains("<p>Moonrise</p>")
+        assert page(url.desk(), "X-Print: flood")?.contains("<p>Moonrise</p>")
+        let both = counts()?
+        assert both.data == 2 && both.card == 4 && both.viewer == 5
+    }
+}
+
+test "print rooms invalidate only the requested path, then both rooms on a tag and an edit" {
+    let state = std.sync.Shared.new_mutex(Studio { cache: redweft.ScopeCache.new("first", 16, 1024)? })
+    defer std.sync.Shared.release_mutex(move state)
+    let url = Prints.Http.Url {}
+    provide { Rooms(state, true), Prints.Http.App } {
+        let _ = page(url.gallery())?
+        let _ = page(url.desk())?
+        assert change("edit", 0).status == 409
+        assert change("source", 1, "Ink & tide").status == 204
+        assert change("path", 1).status == 204
+        assert page(url.gallery())?.contains("<p>Ink &amp; tide</p>")
+        assert page(url.desk())?.contains("<p>Sunrise</p>")
+        assert change("source", 2, "Swell").status == 204
+        assert change("tag", 2).status == 204
+        for path in [url.desk(), url.gallery()] { assert page(path)?.contains("<p>Swell</p>") }
+        assert counts()?.data == 3 && counts()?.writes == 0
+        assert change("bad", 3).status == 400
+        assert change("source", 1, "Time travel").status == 400
+        for _ in 0..2 {
+            let reply = change("edit", 3)
+            assert reply.status == 200
+            assert redweft.check_json<Print>(reply) { print => print.caption == "Revised" }
+            for path in [url.gallery(), url.desk()] { assert page(path)?.contains("<p>Revised</p>") }
+        }
+        assert counts()?.writes == 1 && counts()?.data == 5
+    }
+}
+
+test "print rooms refresh a card alone, retry a failure, expire and replace the template" {
+    let state = std.sync.Shared.new_mutex(Studio { cache: redweft.ScopeCache.new("first", 16, 1024)? })
+    defer std.sync.Shared.release_mutex(move state)
+    let path = Prints.Http.Url {}.gallery()
+    provide { Rooms(state, true), Prints.Http.App } {
+        let _ = page(path)?
+        assert change("source", 30000, "Changed").status == 204
+        let _ = page(path)?
+        assert counts()?.card == 1
+        assert change("source", 120000, "Changed").status == 204
+        assert page(path)?.contains("<p>Sunrise</p>")
+        assert counts()?.card == 2 && counts()?.data == 1
+        assert change("source", 240000).status == 204
+        assert page(path)?.contains("<p>Sunrise</p>")
+        assert counts()?.card == 3 && counts()?.data == 2
+        assert change("source", 250000, "Recovered").status == 204
+        assert page(path)?.contains("<p>Recovered</p>")
+        assert change("source", 850000).status == 204
+        assert page(path)?.contains("<p>Unavailable</p>")
+        assert change("source", 850000, "Dawn").status == 204
+        assert page(path)?.contains("<p>Dawn</p>")
+        assert change("deploy", 850000).status == 204
+        assert page(path)?.contains("<h2>Ebb tide, second edition</h2>")
+        assert counts()?.card == 7 && counts()?.data == 6
+    }
+}
