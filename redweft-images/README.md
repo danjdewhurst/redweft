@@ -1,0 +1,80 @@
+# Social cards and icons
+
+Add `Dep { name: "redweft.images", caps: [] }` to an application in the Blood 0.0.25 workspace. The package works in memory on trusted SVG, RGBA pixels and font data. The application chooses which files to read and publish.
+
+For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
+
+## Render artwork
+
+Use this fragment inside a function that propagates `svg.Error`, `image.Error` and `std.Malformed`. To encode the card, also add `Dep { name: "image", source: .Blood, caps: [] }`.
+
+```blood
+let mark = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="navy"/></svg>"#
+let app = redweft.images.icon(mark, 512, true)?
+let ico = redweft.images.favicon(mark)?
+let canvas = redweft.images.social_card(r#"<svg viewBox="0 0 1200 630"><rect width="1200" height="630" fill="navy"/></svg>"#)?
+let png = image.png_encode(canvas)?
+```
+
+- `icon` returns PNG bytes for a white square of 1 to 2048 pixels per side. Start the source with `<svg viewBox="…">` and omit root width and height. Set the third argument to `true` for maskable icon margins.
+- `favicon` returns ICO bytes containing 16, 32 and 48 pixel PNGs. It preserves transparency.
+- `social_card` returns a 1200 × 630 RGBA image. Before encoding, use `place_crop(mut canvas, dest, source, crop)?` to resize a source region into a destination rectangle. Both rectangles use `redweft.images.Rect { x, y, w, h }` in pixels. The function replaces pixels including alpha. Each image must have at most 16,777,216 pixels. Invalid rectangles fail before the canvas changes.
+
+See the [pixel and container tests](src/images_tests.blood) for examples.
+
+## Decode a TrueType font
+
+Pass the bytes of a local TrueType file to [truetype](src/font.blood) once per typeface. The application reads the file and handles `std.Malformed`. Reuse the decoded face for every card.
+
+```blood
+let face = redweft.images.truetype(bytes)?
+let font = redweft.images.text_font(face)
+let rows = redweft.images.wrap_text(font, face, "A guide to paper", 64, 1040, 3)
+let doc = r#"<svg viewBox="0 0 1200 630">"#
+for i in 0u64..rows.len() {
+    redweft.images.text_line(mut doc, font, face, rows[i], 80, 140+80*i.to_i64(), 64, 0, "202020", true)
+}
+doc.push("</svg>")
+let card = redweft.images.social_card(doc)?
+```
+
+The reader supports standalone SFNT files with TrueType outlines, Unicode cmap formats 4 and 12, short and long loca tables, and shared horizontal advances. It renders simple outlines and nested components with XY offsets and affine transforms. It uses the first supported horizontal GPOS kern pair adjustment or legacy horizontal kern pairs when no supported GPOS table is available. The layout callbacks, `font_kern` and `vertical_bounds` use thousandths of an em. `glyph_id` returns zero for missing characters.
+
+Use TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](../redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.
+
+## Select a variable font instance
+
+Pass decoded TrueType bytes to [font_axes](src/axes.blood) to discover each axis's four-character tag, minimum, initial value and maximum. A static font returns an empty list. To select a weight of 700 on a font that supports it, use this in place of the `truetype` call above.
+
+```blood
+let axes = Map.new<str, f64>()
+axes.insert("wght", 700.0)
+let face = redweft.images.variable_truetype(bytes, axes)?
+```
+
+Set multiple tags in the same map to combine axes. Unspecified axes keep their initial values. Unknown tags and out-of-range values fail with `std.Malformed`. An empty map retains the ordinary TrueType path.
+
+The reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](../redweft-shaping/README.md) for CFF2 outlines or complex text layout.
+
+### Read instance metrics
+
+The selected coordinates also control spacing. The [variation store](src/variation_store.blood) combines region contributions before rounding. The layout functions use the resulting advance and kerning automatically.
+
+- [HVAR](src/hvar.blood) supplies horizontal advance adjustments when present. Otherwise the reader uses the horizontal phantom points. Explicit left and right side-bearing maps override values derived from the varied outline.
+- [GPOS](src/kerning.blood) uses GDEF variation indices for the first glyph's horizontal advance in explicit and class pairs. The reader uses the first supported match. It does not run a full shaping engine or apply pixel-specific device corrections.
+- [MVAR](src/mvar.blood) adjusts global metrics by registered tag. Examples include typographic ascent (`hasc`), x-height (`xhgt`), cap height (`cpht`) and underline thickness (`unds`). A missing field returns `.None`. The caller chooses how to use these values for line spacing and decoration.
+
+```blood
+let id = redweft.images.glyph_id(face, 65)
+let spacing = redweft.images.horizontal_metrics(face, id)
+let underline = redweft.images.font_metric(face, "unds")
+let units = redweft.images.units_per_em(face)
+```
+
+`spacing` contains an optional record with `advance`, `left` and `right`. These values and the underline thickness are in original font units. Multiply by the pixel size and divide by `units` to convert them to pixels.
+
+## Supply custom font callbacks
+
+Supply a [TextFont](src/text.blood) and the data its callbacks read. Use this interface for fonts decoded by the application. Return a glyph ID for each Unicode scalar, advances and pair kerning in thousandths of an em, and trusted SVG path data with positive Y pointing up. Set `path_units` to the outline units per em. It defaults to 1000.
+
+Use `wrap_text` for a limited number of lines or `shorten_text` for a single line with an ellipsis. Append outlines to an open SVG with `text_line`. Supply a six-digit hexadecimal colour without a leading hash. Close the SVG before calling `social_card`. The [synthetic font tests](src/text_tests.blood) show the callback signatures and line breaks.

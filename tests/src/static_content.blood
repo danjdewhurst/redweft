@@ -1,0 +1,30 @@
+namespace integration
+
+// The site selects published pages once. Every output uses the same URL and body.
+test "a moved Markdown guide updates search, RSS links and the sitemap" {
+    let origin = "https://example.org"
+    let guide = redweft.markdown.render("## Paper size\n\nSee the [chart](chart/).")?
+    for path in ["/prints/", "/guides/prints/"] {
+        let rendered = "<main>${guide.html}</main>"
+        let index = redweft.search.index_json([
+            redweft.search.Page { path: path.clone(), title: "Prints", rendered },
+        ], .Main)?
+        assert index.contains("\"path\":\"$path\"")
+        assert index.contains("\"id\":\"paper-size\"")
+        let feed = redweft.publication.rss(origin, "Guides", "Studio notes", [
+            redweft.publication.Item {
+                path: path.clone(), title: "Prints", description: "Choosing paper",
+                published: "2026-01-10T09:00:00Z", tags: ["paper"], html: guide.html.clone(),
+            },
+        ])?
+        assert feed.contains("<link>$origin$path</link>")
+        assert feed.contains("$origin${path}chart/")
+        let xml = redweft.publication.sitemap(origin, [redweft.publication.Entry { path: path.clone() }])?
+        assert xml.contains("<loc>$origin$path</loc>")
+        if path == "/guides/prints/" {
+            assert !index.contains("\"path\":\"/prints/\"")
+            assert !feed.contains("$origin/prints/")
+            assert !xml.contains("$origin/prints/")
+        }
+    }
+}
