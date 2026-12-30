@@ -53,15 +53,15 @@ priv fn element(s: str, mut stack: Vec<str>, mut out: str) -> LiteralCheck {
         if key == at { return .Markup }
         let stop = name_end(s, key)
         let name = s[key..stop]
-        if name != "alt" && name != "class" && name != "decoding" && name != "height"
-            && name != "href" && name != "loading" && name != "src" && name != "title"
-            && name != "width" { return .Markup }
-        if !names.insert(name.clone()) { return .Markup }
         let eq = skip_space(s, stop)
         if eq >= s.len() || s.byte(eq) != 61 { return .Markup }
         let q = skip_space(s, eq + 1)
         if q < s.len() && s.byte(q) == '{' { return .Expression }
         if q >= s.len() || (s.byte(q) != 34 && s.byte(q) != 39) { return .Markup }
+        if name != "alt" && name != "class" && name != "decoding" && name != "height"
+            && name != "href" && name != "loading" && name != "src" && name != "title"
+            && name != "width" { return .Markup }
+        if !names.insert(name.clone()) { return .Markup }
         let last = s.find_from(s[q..q+1], q + 1) ?? s.len()
         if last == s.len() { return .Markup }
         let value = html.decode_entities_in(s[q+1..last].clone(), .Attribute)

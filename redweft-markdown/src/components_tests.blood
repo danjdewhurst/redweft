@@ -75,6 +75,8 @@ test "component diagnostics distinguish literal examples from rejected prose" {
         ("Prose\nimport Card from './file'", "mdx_module"),
         ("Prose\nexport const test = {ok: true}", "mdx_module"),
         ("Prose\n{test}", "mdx_expression"),
+        ("<span className={'track'}>Otter</span>", "mdx_expression"),
+        ("<span className='track'>Otter</span>", "mdx_literal"),
     ] {
         let .Err(problem) = try compose(source, components) else { assert false; return }
         assert problem.code == code && problem.at == 0

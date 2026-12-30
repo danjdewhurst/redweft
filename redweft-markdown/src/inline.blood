@@ -148,8 +148,10 @@ priv fn inline_content(mut doc: Document, mut parser: md.Inlines, bytes: [u8], c
         parser.parse(bytes) { ev => emit(mut result, ev, doc.mdx, mut doc.tags) }
     }
     if doc.validation is .Valid {
-        if !(result.validation is .Valid) { doc.validation = result.validation }
-        else if result.check_literals { doc.validation = rejected_text(mut parser, bytes, cell, prose) }
+        // Markdown can tokenize a JSX opener as text and its closing tag as
+        // HTML. Report the opener before the resulting unmatched closer.
+        if result.check_literals { doc.validation = rejected_text(mut parser, bytes, cell, prose) }
+        if doc.validation is .Valid { doc.validation = result.validation }
     }
     doc.open_quote = result.open_quote
     result
