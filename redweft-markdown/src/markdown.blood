@@ -12,10 +12,13 @@ pub struct Options {
     pub code: Option<fn(str, str, str) -> str> = .None
 }
 
+@derive(Copy)
+priv enum LiteralCheck { Valid, Markup, Module, Expression }
+
 priv struct Document {
     mdx: bool
     tags: Vec<str> = []
-    invalid: bool = false
+    validation: LiteralCheck = .Valid
     html: str = ""
     headings: Vec<Heading> = []
     seen: Set<str> = Set.new<str>()
@@ -30,12 +33,12 @@ pub fn render(markdown: str, mdx: bool = false, options: Options = Options {}) -
     let at = markdown.len()
     md.parse_events(markdown, .Gfm) { batch, mut parser =>
         for i in 0..batch.events.len {
-            if doc.invalid { break }
+            if !(doc.validation is .Valid) { break }
             block(mut doc, batch, i, mut parser, options)
-            if doc.invalid { at = batch.sources[i].start }
+            if !(doc.validation is .Valid) { at = batch.sources[i].start }
         }
     }
-    if doc.invalid || !doc.tags.is_empty() { fail std.Malformed { at } }
+    if !(doc.validation is .Valid) || !doc.tags.is_empty() { fail std.Malformed { at } }
     Rendered { html: doc.html.trim_end(), headings: move doc.headings }
 }
 
@@ -132,7 +135,7 @@ priv fn block(mut doc: Document, batch: md.Batch, i: u64, mut parser: md.Inlines
             code_block(mut doc.html, lang, decoded(text.slice(batch.text)), options)
         }
         .Raw { text } => {
-            if !doc.mdx { doc.invalid = true }
+            if !doc.mdx { doc.validation = .Markup }
             let raw = decoded(text.slice(batch.text))
             if raw.trim_start().starts_with("</") && doc.html.ends_with("\n") {
                 doc.html = doc.html[0..doc.html.len()-1].clone()

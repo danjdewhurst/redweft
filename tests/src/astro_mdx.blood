@@ -1,0 +1,55 @@
+namespace integration.meadow
+
+priv fn callout(title: str, children: html.Html) -> html.Html {
+    html"<aside role=\"note\"><strong>$title</strong>$children</aside>"
+}
+
+priv fn plate(caption: str, children: html.Html) -> html.Html {
+    html"<figure>$children<figcaption>$caption</figcaption></figure>"
+}
+
+priv fn component(name: str, props: Map<str, str>, children: html.Html) -> Option<html.Html> {
+    if props.len() != 1 { return .None }
+    match name {
+        "Callout" => .Some(callout(props.get_cloned("title") ?? return .None, children)),
+        "Plate" => .Some(plate(props.get_cloned("caption") ?? return .None, children)),
+        _ => .None,
+    }
+}
+
+priv fn fence(language: str, _source: str, highlighted: str) -> str {
+    "<pre tabindex=\"0\" data-language=\"$language\"><code>$highlighted</code></pre>"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, redweft.Diagnostic } {
+    provide { std.sys.Host } {
+        let path = "src/article.mdx"
+        let markdown = std.sys.Fs.read_text(path)?
+        let components = redweft.markdown.Components { render: component }
+        let options = redweft.markdown.Options { code: .Some(fence) }
+        let article = try { redweft.markdown.compose(markdown, components, options)? } catch {
+            redweft.markdown.ComponentDiagnostic { code, at, message } => {
+                std.sys.Stdio.eprintln("$code  $path byte $at  $message")
+                return 1
+            },
+        }
+        let body = html.Html.raw_trusted(article.html)
+        let page = html"""
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Meadow walk</title>
+            <link rel="stylesheet" href="/article.css">
+          </head>
+          <body><main><h1>Meadow walk</h1><article>$body</article></main></body>
+        </html>
+        """
+        let site = redweft.StaticSite.new()
+        site.page("/", http.Response.html(200, move page))?
+        site.asset("/article.css", std.sys.Fs.read("public/article.css")?)?
+        site.write("native")?
+        0
+    }
+}

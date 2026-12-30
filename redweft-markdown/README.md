@@ -13,3 +13,11 @@ The renderer uses Blood's GFM parser. It adds smart punctuation, callouts, synta
 For trusted static MDX, pass `true` as the second argument. This enables literal `a`, `br`, `div`, `figcaption`, `figure`, `img`, `picture` and `span` tags with quoted attributes from a limited set. Close void tags with `/>`. The renderer does not execute JavaScript, import components or support general JSX. Rejected blocks raise `std.Malformed` with a byte offset in the body. Use trusted source files. This package is not a sanitizer for arbitrary HTML.
 
 Pass [Options](src/markdown.blood) as the third argument to add anchor links or replace the default code wrapper. Both callbacks return trusted HTML. The anchor receives the generated slug. The code callback receives the escaped language, the original code body for measurements and highlighted HTML. Keep raw code out of generated markup. See the [callback test](src/markdown_tests.blood).
+
+## Compose block components
+
+Use [`compose`](src/components.blood) for a trusted article with application-defined components. Register a function through `Components { render: component }`. It receives the name, a map of decoded string props and the rendered children as `html.Html`. Return `.None` for unsupported names, props or values. Validate URLs separately. Use typed HTML to escape prop values. The [meadow example](../tests/src/astro_mdx.blood) renders this [article](../experiments/astro/mdx/src/article.mdx).
+
+Put each opening, closing or self-closing tag on its own line, with blank lines between blocks. Start a component name with an uppercase letter. Use ASCII letters only in names and prop keys. Quote each literal value and supply each prop once. Nest up to 32 components. Keep component tags outside lists, quotes and literal elements. Ordinary Markdown, including lists, can appear inside the component.
+
+The renderer uses the same Markdown events and heading IDs across component boundaries. Fenced examples stay literal. A `ComponentDiagnostic` gives a stable code, a byte offset in the body and a suggested correction. A rejected component points to its opening block. A module or expression points to its failing block. See the [MDX comparison](../experiments/astro/mdx/README.md) for executable syntax that requires a port.

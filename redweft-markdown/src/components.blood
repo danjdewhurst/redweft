@@ -1,0 +1,150 @@
+namespace redweft.markdown
+
+/// A build-time failure. The offset is in bytes from the start of the input body.
+@derive(std.Json, Show)
+pub struct ComponentDiagnostic {
+    pub code: str, pub at: u64, pub message: str,
+}
+
+/// Return None for an unknown name, missing or unexpected prop, or unsupported value.
+/// Treat props as data. Validate destinations before using them in links or images.
+@derive(Copy)
+pub struct Components {
+    pub render: fn(str, Map<str, str>, html.Html) -> Option<html.Html>,
+}
+
+priv struct Frame {
+    name: str, props: Map<str, str>, at: u64, outer: str = "",
+}
+
+priv fn invalid_component(at: u64) -> ComponentDiagnostic {
+    ComponentDiagnostic {
+        code: "component_syntax", at,
+        message: "Use a standalone component tag and unique, quoted literal props. Separate each tag with blank lines.",
+    }
+}
+
+priv fn finish_component(mut doc: Document, move frame: Frame, components: Components)
+    fails { ComponentDiagnostic } {
+    // The child has already passed the same literal checks as render(..., true).
+    let children = html.Html.raw_trusted(std.mem.replace(mut doc.html, move frame.outer))
+    let render = components.render
+    let output = render(frame.name, frame.props, children) ?? fail ComponentDiagnostic {
+        code: "component_rejected", at: frame.at,
+        message: "Check the registered component name and its accepted props.",
+    }
+    doc.html.push(output.as_str())
+    doc.html.push("\n")
+}
+
+// Only raw Markdown blocks reach this function. A tag inside an example fence
+// or an inline code span can never start a component.
+priv fn component(mut doc: Document, mut stack: Vec<Frame>, tag: str, at: u64,
+    components: Components) fails { ComponentDiagnostic } {
+    let closing = tag.starts_with("</")
+    let first = if closing { 2u64 } else { 1u64 }
+    let stop = name_end(tag, first)
+    let name = tag[first..stop].clone()
+    if !doc.tags.is_empty() || tag.contains("\n") || tag.contains("\r") {
+        fail invalid_component(at)
+    }
+    if closing {
+        if tag[skip_space(tag, stop)..] != ">" { fail invalid_component(at) }
+        let frame = stack.pop() ?? fail invalid_component(at)
+        if frame.name != name { fail invalid_component(at) }
+        finish_component(mut doc, move frame, components)?
+        return
+    }
+    if stack.len() >= 32 {
+        fail ComponentDiagnostic { code: "component_depth", at, message: "Nest at most 32 components." }
+    }
+    let props = Map.new<str, str>()
+    let i = stop
+    loop {
+        let start = skip_space(tag, i)
+        if tag[start..] == ">" || tag[start..] == "/>" {
+            let frame = Frame { name, props, at, outer: std.mem.replace(mut doc.html, "") }
+            if tag[start..] == "/>" { finish_component(mut doc, move frame, components)? }
+            else { stack.push(move frame) }
+            return
+        }
+        let end = name_end(tag, start)
+        if start == i || start == end { fail invalid_component(at + start) }
+        let key = tag[start..end].clone()
+        if props.get_view(key).is_some() { fail invalid_component(at + start) }
+        let eq = skip_space(tag, end)
+        if eq >= tag.len() || tag.byte(eq) != '=' { fail invalid_component(at + eq) }
+        let q = skip_space(tag, eq + 1)
+        if q >= tag.len() || (tag.byte(q) != '"' && tag.byte(q) != 39) {
+            fail invalid_component(at + q)
+        }
+        let last = tag.find_from(tag[q..q+1], q+1) ?? fail invalid_component(at + q)
+        let value = html.decode_entities_in(tag[q+1..last].clone(), .Attribute)
+        props.insert(move key, move value)
+        i = last + 1
+    }
+}
+
+priv fn component_tag(tag: str) -> bool {
+    if !tag.starts_with("<") { return false }
+    let i = if tag.starts_with("</") { 2u64 } else { 1u64 }
+    i < tag.len() && tag.byte(i) >= 'A' && tag.byte(i) <= 'Z'
+}
+
+priv fn unsupported(reason: LiteralCheck, at: u64) -> ComponentDiagnostic {
+    if reason is .Module {
+        return ComponentDiagnostic {
+            code: "mdx_module", at, message: "Register a Blood component instead of importing or exporting a module.",
+        }
+    }
+    if reason is .Expression {
+        return ComponentDiagnostic {
+            code: "mdx_expression", at, message: "Use literal props and text. Escape braces or put examples in code.",
+        }
+    }
+    ComponentDiagnostic {
+        code: "mdx_literal", at, message: "Check literal markup, URL schemes and standalone component tags.",
+    }
+}
+
+/// Render trusted Markdown with application-defined block components and literal MDX.
+/// Both ordinary and nested headings share one outline and slug namespace.
+pub fn compose(markdown: str, components: Components, options: Options = Options {})
+    -> Rendered fails { ComponentDiagnostic } {
+    let doc = Document { mdx: true }
+    let stack = Vec.new<Frame>()
+    let lists = 0u64
+    let problem: Option<ComponentDiagnostic> = .None
+    md.parse_events(markdown, .Gfm) { batch, mut parser =>
+        for i in 0..batch.events.len {
+            if problem.is_some() { break }
+            let span = batch.sources[i]
+            let ev = batch.events[i]
+            if ev is .Item { .. } { lists += 1 }
+            if ev is .EndItem { lists -= 1 }
+            // EndList closes the last item of each collapsed list.
+            if ev is .EndList { count, .. } { lists -= count }
+            if ev is .Raw { text } {
+                let raw = decoded(text.slice(batch.text)).trim()
+                if component_tag(raw) {
+                    if lists != 0 || !doc.quotes.is_empty() {
+                        problem = .Some(invalid_component(span.start))
+                    } else {
+                        let result = try component(mut doc, mut stack, raw, span.start, components)
+                        if result is .Err(error) { problem = .Some(error) }
+                    }
+                    continue
+                }
+            }
+            block(mut doc, batch, i, mut parser, options)
+            if !(doc.validation is .Valid) { problem = .Some(unsupported(doc.validation, span.start)) }
+        }
+    }
+    if problem is .Some(error) { fail error }
+    if !doc.tags.is_empty() { fail invalid_component(markdown.len()) }
+    if !stack.is_empty() {
+        let open = stack[stack.len() - 1]
+        fail ComponentDiagnostic { code: "component_unclosed", at: open.at, message: "Close the component opened here." }
+    }
+    Rendered { html: doc.html.trim_end(), headings: move doc.headings }
+}
