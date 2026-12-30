@@ -9,6 +9,9 @@ pub enum Request { Get, PostJson(str), PostForm { boundary: str, body: str } }
 @derive(Copy)
 pub struct Unavailable {}
 
+@derive(Copy)
+pub struct Rejected { status: u16 }
+
 pub service Tls {
     fn exchange(host: str, wire: str) -> Vec<u8> fails { Unavailable }
 }
@@ -45,7 +48,7 @@ pub layer OpenSSL: Tls needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
 }
 
 pub fn request(api: Api, target: str, token: str, req: Request) -> http.Reply
-    needs { Tls } fails { Unavailable } {
+    needs { Tls } fails { Unavailable, Rejected } {
     let host = match api { .GitHub => "api.github.com", .Pages => "api.cloudflare.com" }
     let url = http.Url { host, scheme: .Https, port: 443, target: target.clone() }
     let headers = "Accept: application/json\r\n"
@@ -64,6 +67,6 @@ pub fn request(api: Api, target: str, token: str, req: Request) -> http.Reply
         },
     }
     let reply = http.parse_reply(Tls.exchange(url.host, wire)?, false) ?? fail Unavailable {}
-    if reply.status < 200 || reply.status >= 300 { fail Unavailable {} }
+    if reply.status < 200 || reply.status >= 300 { fail Rejected { status: reply.status } }
     reply
 }

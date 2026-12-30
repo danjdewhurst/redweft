@@ -67,27 +67,34 @@ priv fn collect(mut bundle: Bundle, dir: str) needs { std.sys.Fs } fails { Failu
 
 // Only retry reads and content-addressed asset operations. A lost reply to
 // deployment creation can mean Pages already accepted the deployment.
-priv fn repeatable(endpoint: str, token: str, req: sitegen.https.Request) -> std.json.Value
+priv fn repeatable(step: str, endpoint: str, token: str, req: sitegen.https.Request) -> std.json.Value
     needs { sitegen.https.Tls, std.sys.Clock } fails { Failure } {
     for delay in [1i64, 2i64] {
-        try { return request(endpoint, token, req)? } catch {
+        try { return request(step, endpoint, token, req)? } catch {
             Failure { .. } => std.time.sleep(std.time.seconds(delay)),
         }
     }
-    request(endpoint, token, req)?
+    request(step, endpoint, token, req)?
 }
 
-priv fn request(endpoint: str, token: str, req: sitegen.https.Request) -> std.json.Value
+// Log a fixed step name. The endpoint contains account or deployment IDs.
+priv fn request(step: str, endpoint: str, token: str, req: sitegen.https.Request) -> std.json.Value
     needs { sitegen.https.Tls } fails { Failure } {
-    let reply = sitegen.https.request(.Pages, "$API$endpoint", token, req) ?? fail Failure {
-        message: "Cloudflare request failed at $endpoint. Check credentials, OpenSSL and network access.",
+    let reply = try { sitegen.https.request(.Pages, "$API$endpoint", token, req)? } catch {
+        sitegen.https.Rejected { status } => {
+            let hint = if status == 401 || status == 403 { " Check the token and its Pages permissions." } else { "" }
+            fail Failure { message: "Cloudflare returned HTTP $status at $step.$hint" }
+        },
+        sitegen.https.Unavailable { .. } => fail Failure {
+            message: "No valid Cloudflare response at $step. Check OpenSSL and network access.",
+        },
     }
-    let text = std.text.from_utf8(reply.body) ?? fail Failure { message: "Expected UTF-8 from Cloudflare." }
-    result(endpoint, text)?
+    let text = std.text.from_utf8(reply.body) ?? fail Failure { message: "Expected UTF-8 from Cloudflare at $step." }
+    result(step, text)?
 }
 
-priv fn result(endpoint: str, body: str) -> std.json.Value fails { Failure } {
-    let bad = Failure { message: "Cloudflare did not confirm success at $endpoint." }
+priv fn result(step: str, body: str) -> std.json.Value fails { Failure } {
+    let bad = Failure { message: "Cloudflare did not confirm success at $step." }
     let reply = std.json.Value.parse(body) ?? fail bad
     if (reply.get("success") ?? .Null).as_bool() != .Some(true) { fail bad }
     reply.get("result") ?? .Null
@@ -95,7 +102,7 @@ priv fn result(endpoint: str, body: str) -> std.json.Value fails { Failure } {
 
 priv fn assets(path: str, token: str, move body: str) -> std.json.Value
     needs { sitegen.https.Tls, std.sys.Clock } fails { Failure } {
-    repeatable("/pages/assets/$path", token, .PostJson(body))?
+    repeatable(path, "/pages/assets/$path", token, .PostJson(body))?
 }
 
 // Pages expects two text fields and one or two named configuration files.
@@ -112,7 +119,7 @@ priv fn create_deployment(project: str, token: str, manifest: str) -> str
         form.push("Content-Type: application/octet-stream\r\n\r\n$data\r\n")
     }
     form.push("--$boundary--\r\n")
-    field(request("$project/deployments", token, .PostForm { boundary, body: form })?, "id")?
+    field(request("create-deployment", "$project/deployments", token, .PostForm { boundary, body: form })?, "id")?
 }
 
 priv fn field(obj: std.json.Value, key: str) -> str fails { Failure } {
@@ -129,7 +136,7 @@ priv fn deploy(account: str, token: str)
         fail Failure { message: "Build the release site before publishing." }
     }
     let project = "/accounts/$account/pages/projects/redweft"
-    let jwt = field(repeatable("$project/upload-token", token, .Get)?, "jwt")?
+    let jwt = field(repeatable("upload-token", "$project/upload-token", token, .Get)?, "jwt")?
     let hashes = std.json.encode(Hashes { hashes: bundle.hashes })
     let missing = assets("check-missing", jwt, hashes.clone())?
     let upload = std.json.decode<Vec<str>>(missing.encode()) ?? fail Failure { message: "Expected a list of asset keys." }
@@ -154,15 +161,20 @@ priv fn deploy(account: str, token: str)
     }
 
     let id = create_deployment(project, token, std.json.encode(bundle.manifest))?
+    wait_for_deployment(project, token, id)?
+}
+
+priv fn wait_for_deployment(project: str, token: str, id: str)
+    needs { sitegen.https.Tls, std.sys.Clock } fails { Failure } {
     for _ in 0..30 {
         std.time.sleep(std.time.seconds(2))
-        let result = repeatable("$project/deployments/$id", token, .Get)?
+        let result = repeatable("deployment-status", "$project/deployments/$id", token, .Get)?
         let stage = result.get("latest_stage") ?? .Null
         let status = field(stage, "status")?
-        if status == "failure" { fail Failure { message: "Cloudflare deployment $id failed." } }
+        if status == "failure" { fail Failure { message: "Redweft deployment failed. Check the logs in Cloudflare Pages." } }
         if status == "success" && field(stage, "name")? == "deploy" { return }
     }
-    fail Failure { message: "Check the status of Cloudflare deployment $id." }
+    fail Failure { message: "Deployment timed out. Check the Redweft project in Cloudflare Pages before retrying." }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
