@@ -8,7 +8,7 @@ priv layer Prints: redweft.AppBoundary needs { std.sys.Clock } {
             if std.sys.Clock.now() < meta.start_ns + 100_000_000 { return .Pending }
             // JSON escaping makes this record larger than the live HTTP queue.
             let proof = std.text.repeat("\\", 140_000)
-            return .Ready(html"<p>$proof</p>")
+            return .Ready(html"<details><summary>Raw proof · 140,000 characters</summary><pre>$proof</pre></details>")
         }
         if std.sys.Clock.now() < meta.start_ns + 1_800_000_000 { return .Pending }
         .Ready(html"<p>Ebb tide · Étude</p>")
@@ -43,6 +43,8 @@ priv const OPEN: str = r#"<!doctype html>
     a { color: inherit; text-underline-offset: .3em }
     :focus-visible { outline: 3px solid #ad411f; outline-offset: 4px }
     [role=alert] { color: #a53718 }
+    [data-redweft-loading]:has(+ [data-redweft-ready], + [data-redweft-error]) { display: none }
+    pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
     [data-redweft-stream]:has(> [data-redweft-end]) > [data-redweft-slot] { display: none }
   </style>
 </head>
@@ -71,7 +73,7 @@ priv layer Catalogue(authority: str): http.Exchange needs { redweft.AppBoundary 
             return .Reply(http.Response.html(200, move page).with_header("Cache-Control", "no-store"))
         }
         if meta.route_id == 5 {
-            let stream = redweft.AppStream.new(html.Html.raw_trusted(OPEN.clone()), html"<p>Loading proof…</p>", html.Html.raw_trusted(CLOSE.clone()))
+            let stream = redweft.AppStream.new(html.Html.raw_trusted("$OPEN<h1>Print proof</h1>"), html"<p>Loading proof…</p>", html.Html.raw_trusted(CLOSE.clone()))
             return streams.respond(meta, req, move stream)
         }
         if meta.route_id != 2 {

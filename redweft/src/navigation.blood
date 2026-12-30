@@ -89,10 +89,8 @@ pub fn navigation_script() -> str {
     rendered = page(location);
     // Filters commonly drop an old fragment. Real anchor navigations
     // have their own navigate and popstate events.
-    if (previous.pathname !== location.pathname) {
-      cancelVisit();
-      stopDelivery();
-    }
+    // A new canonical URL leaves the mounted shell and its regions intact.
+    if (previous.pathname !== location.pathname) cancelVisit();
   });
   addEventListener('pagehide', () => {
     cancelVisit();
@@ -420,6 +418,9 @@ pub fn navigation_script() -> str {
           // The hook may clone the incoming outlet. A restored outlet can
           // also remove some of the slots present in the original shell.
           for (const node of next.body.querySelectorAll(selector)) {
+            // Restored HTML has its own completed groups, numbered from
+            // zero too. Only the destination's placeholders belong to parts.
+            if (restored?.has(node.closest('[data-redweft-outlet]')?.dataset.redweftOutlet)) continue;
             const id = node.dataset.redweftSlot;
             if (targets[id] !== false) throw new Error();
             targets[id] = node;

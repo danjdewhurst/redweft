@@ -197,11 +197,23 @@ async function inspect(browser, origin, name) {
     const [opening, result, end] = (await response.text()).split('\n');
     assert.match(JSON.parse(opening), /Loading proof/);
     assert.equal(end, '');
-    assert.deepEqual(JSON.parse(result), {
-      index: 0, html: '<div data-redweft-ready><p>' + '\\'.repeat(140000) + '</p></div>',
-    });
+    const proof = '\\'.repeat(140000);
+    const region = JSON.parse(result);
+    assert.equal(region.index, 0);
+    assert.equal(region.html.match(/<pre>(.*?)<\/pre>/)?.[1], proof);
     checks.largeRecordBytes = Buffer.byteLength(result);
     assert.ok(checks.largeRecordBytes > 262144);
+    const direct = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 320, height: 540 } });
+    try {
+      const html = await direct.goto(origin + '/large/');
+      assert.equal(html.status(), 200);
+      assert.match(html.headers()['content-type'], /^text\/html/);
+      assert.equal(await direct.getByText('Loading proof…').isVisible(), false);
+      await direct.locator('summary').press('Enter');
+      assert.ok(await direct.locator('pre').isVisible());
+      assert.equal(await direct.locator('pre').textContent(), proof);
+      assert.ok(await direct.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally { await direct.close(); }
   }
   for (const width of [320, 1280]) {
     const viewport = { width, height: width === 320 ? 320 : 800 };

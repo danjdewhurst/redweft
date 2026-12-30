@@ -372,6 +372,45 @@ async function exercise(browser, origin) {
   assert.equal(await page.title(), 'Choose a print');
   assert.equal(await notes.inputValue(), 'Still writing');
 
+  // A canonical URL update does not remove the mounted shell.
+  const canonical = await open('/alias');
+  canonical.reply.write(shell('New name', 1));
+  await heading('New name');
+  await page.evaluate(() => history.replaceState(null, '', '/canonical'));
+  canonical.reply.end(ready(0, 'Same document'));
+  await page.getByText('Same document').waitFor();
+  assert.equal(await page.getByRole('status').count(), 0);
+  assert.equal(page.url(), origin + '/canonical');
+
+  // A separate, buffered outlet can have its own numbered loading slots.
+  // Back restores its completed HTML beside the destination's live stream.
+  const withDetail = (html, detail) => html.replace(/<dialog .*?<\/dialog>/, detail);
+  const selected = withDetail(documentHtml('Selected'), '<aside data-redweft-outlet="detail">' +
+    '<div data-redweft-stream><div data-redweft-slot="0">Loading</div><div data-redweft-slot="1">Waiting</div>' +
+    '<div data-redweft-ready>Last selection</div><redweft-swap hidden data-slot="1"></redweft-swap>' +
+    '<div data-redweft-ready>Price</div><redweft-swap hidden data-slot="0"></redweft-swap>' +
+    '<span hidden data-redweft-end></span></div></aside>');
+  const browse = line(withDetail(JSON.parse(shell('Browse', 1)),
+    '<aside data-redweft-outlet="detail" data-redweft-default>Choose one</aside>'));
+  (await open('/print', 200, 'text/html')).reply.end(selected);
+  await page.getByText('Last selection').waitFor();
+  (await open('/browse')).reply.end(browse + ready(0, 'List one'));
+  await page.getByText('List one').waitFor();
+  assert.ok(await page.getByText('Last selection').isVisible());
+  (await open('/other', 200, 'text/html')).reply.end(documentHtml('Other'));
+  await heading('Other');
+  assert.equal(await page.getByText('Last selection').count(), 0);
+  const reload = hold('/browse');
+  const selectedAgain = hold('/print', 200, 'text/html');
+  await page.goBack();
+  (await reload()).reply.end(browse + ready(0, 'List two'));
+  const restored = await selectedAgain();
+  assert.equal(restored.request.headers['redweft-stream'], undefined);
+  restored.reply.end(selected);
+  await page.getByText('List two').waitFor();
+  assert.ok(await page.getByText('Last selection').isVisible());
+  assert.equal(await notes.inputValue(), 'Still writing');
+
   // An invalid or incompatible first record uses the normal document path.
   for (const [path, status, first] of [
     ['/missing', 404, shell('Not a page')], ['/error', 500, shell('Not a page')],

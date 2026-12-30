@@ -54,7 +54,7 @@ A separate baseline used the same example and delays with the earlier `AppStream
 
 The pending views were captured about 320 ms after activation. Compare [320 px before](../../tests/next/stream-Before-320.png) and [after](../../tests/next/stream-After-320.png), then [1280 px before](../../tests/next/stream-Before-1280.png) and [after](../../tests/next/stream-After-1280.png).
 
-The shared navigation script grew from 18,073 to 24,236 bytes. Applying Node's `zlib.gzipSync` with its default options to the two script bodies gave 5,599 and 7,370 bytes. The example serves the script uncompressed.
+The shared navigation script grew from 18,073 to 24,530 bytes. Applying Node's `zlib.gzipSync` with its default options to the two script bodies gave 5,599 and 7,472 bytes. The example serves the script uncompressed.
 
 ## Behaviour and limits
 
@@ -69,7 +69,7 @@ The shared navigation script grew from 18,073 to 24,236 bytes. Applying Node's `
 | Click away during loading | Fetch aborted. The catalogue stayed visible. | Fetch finished. The catalogue stayed visible. |
 | JavaScript disabled | HTTP 200. The three results replace the loading messages in completion order via HTML and CSS. | HTTP 200. Chrome showed the loading messages. Completed results were in the response but hidden. |
 
-The [native browser regression test](../../tests/stream_navigation.cjs) also covers a disconnect, a late superseded response, a Back interrupted by Forward, cancelled outlets, one-byte reads and malformed records. It also checks an edited input behind a preview, HTTP 204, an attachment, a cloned incoming outlet and a response with no mounted region. It uses a controlled HTTP peer. These transport faults were not injected into Flight. The live Blood exchange serves a separate delayed proof at `/large/`. Escaping 140,000 backslashes in its result exceeds the HTTP queue limit. The driver compares the entire decoded record.
+The [native browser regression test](../../tests/stream_navigation.cjs) also covers a disconnect, a late superseded response, a Back interrupted by Forward, cancelled outlets, one-byte reads and malformed records. It also checks an edited input behind a preview, HTTP 204, an attachment, a cloned incoming outlet and a response with no mounted region. It uses a controlled HTTP peer. These transport faults were not injected into Flight. The live Blood exchange serves a separate delayed proof at `/large/`. Escaping 140,000 backslashes in its result exceeds the HTTP queue limit. The driver compares every decoded character. In a direct script-free visit, Enter reveals the proof after the loading message disappears. Compare the narrow page [before](../../tests/next/Before-proof-320.png) and [after](../../tests/next/After-proof-320.png). The native suite also restores a buffered selection beside a new stream on Back and checks a canonical URL change during delivery.
 
 The application supplies the shell, providers and public stock message. The test covers three Suspense boundaries. None of the eight Next.js visits sampled the [outer loading fallback](streaming/series/loading.tsx) on a frame. A null `openingMs` cannot rule out an appearance between samples. Recovery from uncaught component exceptions remains untested.
 
