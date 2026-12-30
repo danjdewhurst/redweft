@@ -1,0 +1,298 @@
+namespace redweft
+
+/// Milliseconds from a successful load. Stale is a client reuse hint.
+/// Refresh and expiry govern reads on the server.
+@derive(Copy, Eq)
+pub struct CacheLife {
+    pub stale_ms: u64 = 0,
+    pub refresh_ms: u64 = 0,
+    pub expire_ms: u64 = 0,
+}
+
+/// Only public values can outlive the request. Use the same policy for
+/// every call to a given function and argument list.
+@derive(Eq)
+pub struct CachePolicy {
+    pub visibility: PageVisibility,
+    pub life: CacheLife = CacheLife {},
+    pub tags: Vec<str> = [],
+}
+
+@derive(Copy)
+pub struct Cached<T> {
+    pub value: T,
+    pub remaining: CacheLife,
+    pub failed_refresh: bool,
+}
+
+// Separate namespaces keep a JSON string from ever becoming trusted HTML.
+@derive(Eq)
+priv struct ScopeKey {
+    name: str,
+    args: str,
+    component: bool,
+    visibility: PageVisibility,
+}
+
+priv enum ScopeValue { Data(str), Component(html.Html) }
+
+priv struct ScopeFrame {
+    key: ScopeKey,
+    policy: CachePolicy,
+    remaining: CacheLife,
+    tags: Vec<str>,
+    failed_refresh: bool = false,
+}
+
+priv struct ScopeEntry {
+    frame: ScopeFrame,
+    value: ScopeValue,
+    written: u64,
+    generation: u64,
+}
+
+/// A bounded, process-local store. Serialize requests and invalidations.
+/// SharedPageCache remains the durable provider for complete public pages.
+pub struct ScopeCache {
+    priv deployment: str,
+    priv capacity: u64,
+    priv max_bytes: u64,
+    priv clock: u64 = 0,
+    priv generation: u64 = 0,
+    priv paths: Map<str, u64> = Map.new<str, u64>(),
+    priv entries: Vec<ScopeEntry> = [],
+}
+
+pub struct CacheRequest {
+    priv now: u64,
+    priv generation: u64,
+    priv path_generation: u64,
+    priv capacity: u64,
+    priv max_bytes: u64,
+    priv entries: Vec<ScopeEntry>,
+    priv memo: Vec<ScopeEntry> = [],
+    priv stack: Vec<ScopeFrame> = [],
+}
+
+pub fn ScopeCache.new(deployment: str, capacity: u64, max_bytes: u64) -> ScopeCache fails { Diagnostic } {
+    if deployment.is_empty() || deployment.len() > 256 || capacity == 0 || max_bytes == 0 {
+        fail Diagnostic { code: "scope_cache_config", message: "Use a deployment ID of 1 through 256 bytes and positive capacity and max_bytes." }
+    }
+    ScopeCache { deployment: deployment.clone(), capacity, max_bytes }
+}
+
+/// Use the deployment ID supplied to the page store. Repeating it is a no-op.
+pub fn ScopeCache.activate(mut cache: ScopeCache, deployment: str) fails { Diagnostic } {
+    if cache.deployment != deployment {
+        cache = ScopeCache.new(deployment, cache.capacity, cache.max_bytes)?
+    }
+}
+
+pub fn ScopeCache.invalidate_tag(mut cache: ScopeCache, tag: str) -> u64 {
+    remove_tagged_scopes(mut cache.entries, tag)
+}
+
+/// After a write, discard this request's snapshot too. Even a private
+/// result could have used the changed public data.
+pub fn CacheRequest.invalidate_tag(mut request: CacheRequest, tag: str) -> u64 fails { Diagnostic } {
+    if !request.stack.is_empty() {
+        fail Diagnostic { code: "scope_cache_write", message: "Invalidate after the write and outside cached functions." }
+    }
+    request.memo.clear()
+    remove_tagged_scopes(mut request.entries, tag)
+}
+
+priv fn remove_tagged_scopes(mut entries: Vec<ScopeEntry>, tag: str) -> u64 {
+    let count = entries.len()
+    entries.retain { entry => !entry.frame.tags.contains(tag) }
+    count - entries.len()
+}
+
+/// Entries are shared across paths. Only a read through this path must
+/// ignore every older entry, including values first loaded on another path.
+pub fn ScopeCache.invalidate_path(mut cache: ScopeCache, path: str) fails { Diagnostic } {
+    validate_cache_path(path)?
+    if cache.paths.len() == cache.capacity && !cache.paths.contains(path) {
+        // Bound the invalidation history without reviving an old entry.
+        cache.entries.clear()
+        cache.paths.clear()
+    }
+    cache.generation += 1
+    let _ = cache.paths.put(path.clone(), cache.generation)
+}
+
+/// The callback receives a fresh request memo. Only public entries return
+/// to the owner, including when the caller exits early with a failure.
+pub fn ScopeCache.request<T>(mut cache: ScopeCache, path: str, now_ms: u64,
+    render: (mut CacheRequest) -> T from { render } fails E) -> T fails { Diagnostic, E } {
+    validate_cache_path(path)?
+    if now_ms < cache.clock {
+        fail Diagnostic { code: "scope_cache_clock", message: "Use nondecreasing monotonic milliseconds for each cache." }
+    }
+    cache.clock = now_ms
+    let request = CacheRequest { now: now_ms, generation: cache.generation,
+        path_generation: cache.paths.get_cloned(path) ?? 0, capacity: cache.capacity,
+        max_bytes: cache.max_bytes, entries: std.mem.take(mut cache.entries) }
+    defer { cache.entries = std.mem.take(mut request.entries) }
+    render(mut request)?
+}
+
+priv fn validate_cache_scope(request: CacheRequest, key: ScopeKey, policy: CachePolicy) fails { Diagnostic } {
+    if key.name.is_empty() || key.name.len() > 256 || key.args.len() > 2048 {
+        fail Diagnostic { code: "scope_cache_key", message: "Use a function name of 1 through 256 bytes and at most 2048 bytes of encoded arguments." }
+    }
+    if policy.visibility == .Public {
+        validate_cache_tags(policy.tags)?
+        let life = policy.life
+        if life.expire_ms == 0 || life.refresh_ms > life.expire_ms || life.stale_ms > life.expire_ms {
+            fail Diagnostic { code: "scope_cache_life", message: "Use a positive expiry at least as long as stale and refresh." }
+        }
+    } else if !policy.tags.is_empty() || policy.life != (CacheLife {}) {
+        fail Diagnostic { code: "scope_cache_private", message: "Omit public tags and lifetimes for private data and drafts." }
+    }
+    for parent in request.stack {
+        if parent.key == key {
+            fail Diagnostic { code: "scope_cache_cycle", message: "A cached function cannot depend on the same call." }
+        }
+        if key.visibility != .Public && parent.key.visibility == .Public {
+            fail Diagnostic { code: "scope_cache_private", message: "Read private data and drafts outside public cache scopes." }
+        }
+    }
+}
+
+priv fn remaining_ms(limit: u64, age: u64) -> u64 {
+    if age < limit { limit - age } else { 0 }
+}
+
+// Compute remaining times before memoizing. A parent built from a
+// five-second-old child cannot make that child's data five seconds younger.
+priv fn previous_scope(mut request: CacheRequest, key: ScopeKey, policy: CachePolicy) -> Option<ScopeEntry> {
+    if key.visibility != .Public { return .None }
+    for i in 0..request.entries.len() {
+        if request.entries[i].frame.key != key { continue }
+        let stored = request.entries.remove(i) ?? return .None
+        if stored.frame.policy != policy || stored.generation < request.path_generation { return .None }
+        let age = request.now - stored.written
+        let life = stored.frame.remaining
+        if age >= life.expire_ms { return .None }
+        request.entries.push(stored.clone())
+        stored.frame.remaining = CacheLife { stale_ms: remaining_ms(life.stale_ms, age),
+            refresh_ms: remaining_ms(life.refresh_ms, age), expire_ms: life.expire_ms - age }
+        return .Some(move stored)
+    }
+    .None
+}
+
+priv fn inherit_scope(mut request: CacheRequest, child: ScopeFrame) fails { Diagnostic } {
+    if request.stack.is_empty() { return }
+    let i = request.stack.len() - 1
+    if request.stack[i].key.visibility != .Public { return }
+    let parent = request.stack[i].remaining
+    request.stack[i].remaining = CacheLife {
+        stale_ms: std.num.min(parent.stale_ms, child.remaining.stale_ms),
+        refresh_ms: std.num.min(parent.refresh_ms, child.remaining.refresh_ms),
+        expire_ms: std.num.min(parent.expire_ms, child.remaining.expire_ms),
+    }
+    if child.failed_refresh { request.stack[i].failed_refresh = true }
+    for tag in child.tags {
+        if !request.stack[i].tags.contains(tag) { request.stack[i].tags.push(tag.clone()) }
+    }
+    validate_cache_tags(request.stack[i].tags)?
+}
+
+priv fn append_scope(mut entries: Vec<ScopeEntry>, capacity: u64, entry: ScopeEntry) {
+    if entries.len() == capacity { let _ = entries.remove(0) ?? return }
+    entries.push(entry.clone())
+}
+
+priv fn remember_scope(mut request: CacheRequest, entry: ScopeEntry, publish: bool) {
+    let size = match entry.value {
+        .Data(text) => text.len(),
+        .Component(body) => body.as_str().len(),
+    }
+    if publish { request.entries.retain { old => old.frame.key != entry.frame.key } }
+    if size > request.max_bytes { return }
+    if publish { append_scope(mut request.entries, request.capacity, entry) }
+    append_scope(mut request.memo, request.capacity, entry)
+}
+
+priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CachePolicy,
+    load: (mut CacheRequest) -> Option<ScopeValue> from { load } fails E)
+    -> Option<ScopeEntry> fails { Diagnostic, E } {
+    validate_cache_scope(request, key, policy)?
+    for saved in request.memo {
+        if saved.frame.key == key {
+            if saved.frame.policy != policy {
+                fail Diagnostic { code: "scope_cache_policy", message: "Use one policy per cache key in a request." }
+            }
+            let hit = saved.clone()
+            inherit_scope(mut request, hit.frame)?
+            return .Some(move hit)
+        }
+    }
+    let previous = previous_scope(mut request, key, policy)
+    if previous is .Some(hit) && hit.frame.remaining.refresh_ms > 0 {
+        inherit_scope(mut request, hit.frame)?
+        remember_scope(mut request, hit, false)
+        return previous
+    }
+    request.stack.push(ScopeFrame { key, policy: policy.clone(), remaining: policy.life, tags: policy.tags.clone() })
+    let value = {
+        errdefer { request.stack.truncate(request.stack.len() - 1) }
+        load(mut request)?
+    }
+    let frame = request.stack.pop() ?? return .None
+    if frame.failed_refresh {
+        frame.remaining.stale_ms = 0
+        frame.remaining.refresh_ms = 0
+    }
+    let entry = if value is .Some(body) {
+        ScopeEntry { frame, value: body, written: request.now, generation: request.generation }
+    } else {
+        let .Some(fallback) = previous else {
+            // A caller may render an unavailable message. Do not cache it.
+            if !request.stack.is_empty() {
+                let parent = request.stack.len() - 1
+                request.stack[parent].failed_refresh = true
+            }
+            return .None
+        }
+        fallback.frame.failed_refresh = true
+        fallback.frame.remaining.stale_ms = 0
+        fallback
+    }
+    inherit_scope(mut request, entry.frame)?
+    remember_scope(mut request, entry, policy.visibility == .Public && !entry.frame.failed_refresh)
+    .Some(move entry)
+}
+
+/// Encode public arguments structurally. Use one stable name and result
+/// type per data function. Return None only for a temporary source outage.
+pub fn CacheRequest.data<A: std.Json, T: std.Json>(mut request: CacheRequest, name: str, args: A,
+    policy: CachePolicy, load: (mut CacheRequest) -> Option<T> from { load } fails E)
+    -> Option<Cached<T>> fails { Diagnostic, E } {
+    let key = ScopeKey { name: name.clone(), args: std.json.encode(args), component: false, visibility: policy.visibility }
+    let entry = read_scope(mut request, move key, policy, { mut inner =>
+        let value = load(mut inner)? ?? return .None
+        .Some(ScopeValue.Data(std.json.encode(value)))
+    })? ?? return .None
+    let .Data(text) = entry.value else { return .None }
+    let value = std.json.decode<T>(text) ?? fail Diagnostic {
+        code: "scope_cache_data", message: "Use one round-trippable JSON result type per data function.",
+    }
+    .Some(Cached { value, remaining: entry.frame.remaining, failed_refresh: entry.frame.failed_refresh })
+}
+
+/// Nested calls contribute their tags and remaining lifetimes to the
+/// component. Private and draft scopes are limited to this request.
+pub fn CacheRequest.component<A: std.Json>(mut request: CacheRequest, name: str, props: A,
+    policy: CachePolicy, render: (mut CacheRequest) -> Option<html.Html> from { render } fails E)
+    -> Option<Cached<html.Html>> fails { Diagnostic, E } {
+    let key = ScopeKey { name: name.clone(), args: std.json.encode(props), component: true, visibility: policy.visibility }
+    let entry = read_scope(mut request, move key, policy, { mut inner =>
+        let body = render(mut inner)? ?? return .None
+        .Some(ScopeValue.Component(move body))
+    })? ?? return .None
+    let .Component(value) = entry.value else { return .None }
+    .Some(Cached { value, remaining: entry.frame.remaining, failed_refresh: entry.frame.failed_refresh })
+}

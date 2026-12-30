@@ -80,13 +80,21 @@ pub fn PageCache.begin(mut cache: PageCache, path: str, policy: PagePolicy, now_
 }
 
 priv fn validate_page_policy(path: str, policy: PagePolicy) fails { Diagnostic } {
+    validate_cache_path(path)?
+    validate_cache_tags(policy.tags)?
+}
+
+priv fn validate_cache_path(path: str) fails { Diagnostic } {
     if path.len() > 2048 || !path.ends_with("/") || !static_path("${path}index.html") {
         fail Diagnostic { code: "page_cache_path", message: "Use a canonical app path up to 2048 bytes with a trailing slash and no query." }
     }
-    if policy.tags.len() > 128 {
-        fail Diagnostic { code: "page_cache_tags", message: "Use at most 128 tags per page." }
+}
+
+priv fn validate_cache_tags(tags: Vec<str>) fails { Diagnostic } {
+    if tags.len() > 128 {
+        fail Diagnostic { code: "page_cache_tags", message: "Use at most 128 tags per cache entry." }
     }
-    for tag in policy.tags {
+    for tag in tags {
         if tag.is_empty() || tag.len() > 256 {
             fail Diagnostic { code: "page_cache_tag", message: "Use tags of 1 through 256 bytes." }
         }
