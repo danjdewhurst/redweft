@@ -23,7 +23,7 @@ Each Node command creates a fresh reference project, uses the [loopback helpers]
 
 To try just the native example, build the development binary above with the Blood dependencies installed. Run `../../../build/routing-dev serve` from `experiments/next/routing`. Open `/studio/show/ebb/` on the printed loopback origin. Use **Open original** to visit `/studio/prints/ebb/`. Stop the server with Ctrl+C. This path needs no Node installation.
 
-The recorded runs used Redweft base `b1af6ba19a3f621447d962701d84bd2a2dc89cdf` plus this implementation on Linux x86-64. Blood was 0.0.25 (store vintage `e480e909`). The [npm lock](../package-lock.json) supplied Next.js 16.5.3, React and React DOM 19.3.1 and Playwright 1.66.1. Node was 26.15.1 and npm was 11.21.3. The [server layout](app/layout.jsx) reported bundled React `19.3.0-canary-89d7b2b4-20261123`.
+The recorded runs used Redweft base [`35275b6`](https://github.com/danjdewhurst/redweft/commit/35275b6f7cd956d749f6e312f721b2dd1bf1e8c8) plus this implementation on Linux x86-64. Blood was 0.0.25 (store vintage `e480e909`). The [npm lock](../package-lock.json) supplied Next.js 16.5.3, React and React DOM 19.3.1 and Playwright 1.66.1. Node was 26.15.1 and npm was 11.21.3. The [server layout](app/layout.jsx) reported bundled React `19.3.0-canary-89d7b2b4-20261123`.
 
 Next used the App Router, Node.js runtime and Turbopack. All runs set `basePath: '/studio'`, `trailingSlash: true`, `cacheComponents: false`, `devIndicators: false`, `experimental.cpus: 2`, `RAYON_NUM_THREADS=2` and `NEXT_TELEMETRY_DISABLED=1`. Automatic slash redirects stayed enabled.
 
@@ -32,6 +32,8 @@ Next used the App Router, Node.js runtime and Turbopack. All runs set `basePath:
 | Dev | `next dev` | Development binary with `serve_local` | 44 |
 | Production | `next build` then `next start` | Release binary with `serve_local` | 44 |
 | Export | `next build` with `output: 'export'` and no request handler | Release binary with `StaticSite.write` | 11 |
+
+The keyboard check focuses **Open original** under the rewritten URL. See the [320 px](../../../tests/next/routing-320.png) and [1280 px](../../../tests/next/routing-1280.png) production views.
 
 ## Configure a Blood application
 
