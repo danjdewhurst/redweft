@@ -1,0 +1,135 @@
+namespace integration.press_release
+
+// Only extract a locally built bundle in this test. Keep the expected
+// digest at the build end of the transfer. No checksum paths come from it.
+priv fn install(download: str, checksum: str, identity: str, dest: str) -> bool
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    if integration.run(download, "sha256sum", [ARCHIVE], 0)?.stdout != checksum { return false }
+    std.sys.Fs.create_dir_mode(dest, 0o700)?
+    tar(dest, ["--no-same-owner", "-xzf", "$download/$ARCHIVE"])?
+    std.sys.Fs.read("$dest/VERSION")? == std.bytes.of_str(identity)
+}
+
+// Run both copies with the same empty search path and no Blood or Git settings.
+priv fn press(root: str, args: Vec<str>, code: u8 = 0) -> std.json.Value
+    needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad, NotFound, integration.Failure } {
+    let cmd = std.sys.command("$root/press")
+    cmd.cwd = root.clone()
+    cmd.args = args.clone()
+    cmd.args.push("--json")
+    cmd.env = .Some(["PATH=$root/absent", "HOME=$root"])
+    cmd.timeout_ns = 15_000_000_000
+    let out = std.sys.Process.run_status(cmd)?
+    integration.require(out.status == (.Code { code }) && out.stderr.is_empty() && out.stdout.lines().len() == 1,
+        "Unexpected exit or output for press ${std.text.join(args, " ")} in $root")?
+    integration.guide.result(out.stdout, code)?
+}
+
+priv fn lookup(root: str) needs { std.sys.Process }
+    fails { std.sys.IoError, std.json.Bad, NotFound, integration.Failure } {
+    let url = "/editions/low-water/"
+    let page = press(root, ["page", url.clone()])?
+    let missing = press(root, ["page", "/missing/"], 1)?
+    integration.require(page.get("source")?.as_str() == .Some("editions/low-water.md") &&
+        page.get("path")?.as_str() == .Some(url) && missing.get("code")?.as_str() == .Some("unknown_page"),
+        "Check the installed page lookup in $root")?
+}
+
+priv fn same_tree(expected: str, actual: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    let left = std.sys.Fs.list(expected)?
+    let right = std.sys.Fs.list(actual)?
+    integration.require(left.len() == right.len(), "Unexpected inventory in $actual")?
+    for i in 0..left.len() {
+        let name = left[i].name
+        integration.require(name == right[i].name && left[i].kind == right[i].kind, "Expected $actual/$name")?
+        if left[i].kind == .Dir { same_tree("$expected/$name", "$actual/$name")? }
+        else {
+            integration.require(left[i].kind == .File &&
+                std.sys.Fs.read("$expected/$name")? == std.sys.Fs.read("$actual/$name")?, "Check $actual/$name")?
+        }
+    }
+}
+
+// A single rename switches both the private CLI and its public directory.
+priv fn activate(parent: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.symlink(name, "$parent/next")?
+    std.sys.Fs.rename("$parent/next", "$parent/current")?
+}
+
+priv fn stage(root: str, name: str, commit: str, version: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound, integration.Failure } {
+    let download = "$root/$name/download"
+    let src = bundle("$root/$name", commit, download)?
+    let app = "$root/$name/studio"
+    let site = "$root/$name/prints"
+    let checksum = std.sys.Fs.read_text("$download/$ARCHIVE.sha256")?
+    let identity = "Redweft $version\nSource $commit\n"
+    integration.require(std.sys.Fs.read_text("$download/VERSION")? == identity, "Check the build record for $commit")?
+    if name == "update" {
+        let _ = bundle("$root/repeat", commit, "$root/repeat/download")?
+        same_tree(download, "$root/repeat/download")?
+        integration.require(!install(download, checksum, "Redweft 0.1.0-beta.2\nSource $BETA2\n", "$root/wrong")?,
+            "Wrong build identity accepted")?
+        // Trailing damage can leave the tar members intact.
+        let bytes = std.sys.Fs.read("$download/$ARCHIVE")?
+        bytes.push(42)
+        std.sys.Fs.write("$download/$ARCHIVE", bytes)?
+        integration.require(!install(download, checksum, identity, app)? && !std.sys.Fs.exists(app)?,
+            "Rejected update must leave no installation")?
+        verify(root, "first", "after-rejection")?
+        let _ = bytes.pop()?
+        std.sys.Fs.write("$download/$ARCHIVE", bytes)?
+    }
+    integration.require(install(download, checksum, identity, app)?, "Check digest and version for $commit")?
+    integration.require(std.sys.Fs.list(app)?.len() == 5 && std.sys.Fs.list("$app/examples")?.len() == 1 &&
+        std.sys.Fs.list("$app/examples/press")?.len() == 3, "Unexpected Press build at $app")?
+    for file in ["press", "LICENSE", "examples/press/public.json"] {
+        integration.require(std.sys.Fs.read("$app/$file")? == std.sys.Fs.read("$src/$file")?, "Check $app/$file")?
+    }
+    same_tree("$src/blood-notices", "$app/blood-notices")?
+    for dir in ["assets", "pages"] { same_tree("$src/examples/press/$dir", "$app/examples/press/$dir")? }
+    if name == "update" {
+        integration.require(std.sys.Fs.exists("$app/examples/press/assets/compare-inks.js")?,
+            "Keep the optional comparison script in the working catalogue.")?
+    }
+    lookup(src)?
+    lookup(app)?
+    let _ = press(src, ["export", "reference"])?
+    let _ = press(app, ["export", site.clone()])?
+    same_tree("$src/reference", site)?
+    integration.require(std.sys.Fs.exists("$site/index.html")? && !std.sys.Fs.exists("$site/editions/winter")? &&
+        std.sys.Fs.exists("$site/bench-384.jpg")? == (name == "update"), "Check the static selection at $site")?
+    activate(root, name)?
+}
+
+priv fn verify(root: str, name: str, fresh: str)
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, NotFound, integration.Failure } {
+    let app = "$root/current/studio"
+    let site = "$root/current/prints"
+    integration.require(std.sys.Fs.read_link("$root/current")? == name,
+        "Expected the $name application and site")?
+    lookup(app)?
+    let _ = press(app, ["export", "$root/$fresh"])?
+    same_tree("$root/$name/source/reference", site)?
+    same_tree(site, "$root/$fresh")?
+}
+
+priv fn rehearse(root: str, head: str, version: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, NotFound, integration.Failure } {
+    stage(root, "first", BETA2, "0.1.0-beta.2")?
+    stage(root, "update", head, version)?
+    verify(root, "update", "after-update")?
+
+    let app = "$root/current/studio"
+    integration.replace(app, "examples/press/pages/editions/low-water.md", "run: 35", "run: -1")?
+    let err = press(app, ["export", "$root/invalid"], 1)?
+    integration.require(err.get("code")?.as_str() == .Some("edition_run") &&
+        !std.sys.Fs.exists("$root/invalid")?, "Invalid print run must not stage a site")?
+    same_tree("$root/update/source/reference", "$root/current/prints")?
+
+    activate(root, "first")?
+    verify(root, "first", "after-rollback")?
+}

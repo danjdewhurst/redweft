@@ -43,6 +43,52 @@ Use a trusted, stable source tree. The [builder](src/book.blood) renders selecte
 
 The output uses root-relative links. Use the directory as a static site root with directory indexes. Opening a single HTML file directly from disk will not resolve those links. The command refuses an existing output directory. Choose a fresh name for each build.
 
+## Install a standalone copy
+
+To build a copy, use the [workspace tools](../../docs/workspace.md#tests), GNU tar, gzip and Coreutils. Keep the license and notice files beside the Blood 0.0.25 compiler. After fetching the locked packages, run `make press-bundle` at the root of a complete Git checkout. This builds the **committed** example at `HEAD` offline. Local edits stay out. Move any previous `build/press-bundle` aside first.
+
+To run the copy, use Linux x86-64 with the same CPU and glibc support as the build host. We tested Ubuntu 26.04 on AMD Ryzen 7 3800X with glibc 2.43. That executable needs the Linux loader and `libc.so.6` with symbols through `GLIBC_2.42`. A different build host can change this requirement. The install uses GNU tar, gzip, Coreutils and `cmp`. It needs neither Git nor Blood.
+
+Create a private directory with an empty `first/` inside. Put the archive from `build/press-bundle` in `first/`. Get `VERSION` and the `.sha256` file from the trusted builder and put them alongside it. The checksum detects damage. It cannot protect you if someone replaces both the archive and the checksum.
+
+From the private directory, check the archive and the build identity before running the CLI.
+
+```sh
+(
+  set -eu
+  cd first
+  unset TAR_OPTIONS GZIP
+  archive=tidemark-press-linux-x86_64.tar.gz
+  sha256sum -c "$archive.sha256"
+  cat VERSION
+  mkdir studio
+  tar -xzf "$archive" -C studio
+  cmp VERSION studio/VERSION
+  cd studio
+  ./press page /editions/low-water/ --json
+  ./press export ../prints
+)
+```
+
+Two commits can have the same Redweft version. `VERSION` records the full source commit as well. The `1` in the lookup identifies the JSON format.
+
+### Switch builds and roll back
+
+Check the five pages under `first/prints/`. The winter proof must be absent. Keep the archive, draft and working files private. Use only `current/prints/` as the static root.
+
+```sh
+(
+  set -eu
+  ln -sT first next
+  mv -T next current
+  readlink current
+  cd current/studio
+  ./press pages
+)
+```
+
+To update, repeat the install and checks in a fresh `second/` with its own three files. If a check fails, leave `current` alone. On success, run `ln -sT second next && mv -T next current`. To roll back, run the block above again. A single rename [switches both directories](../../docs/static-sites.md#stage-a-rebuild). If interrupted, check `readlink current` and move any leftover `next` link aside before retrying. The [offline rehearsal](../../docs/workspace.md#check-a-clean-installation-and-rollback) tests both directions from a source checkout.
+
 ## Compare inks
 
 Which ink do both prints use? In a disposable copy, add `"compare_inks": true,` just below the opening brace in [public.json](public.json). Keep both sample editions. Run `./build/press dev` and open **Editions**.

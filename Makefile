@@ -3,14 +3,14 @@
 EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press cli-skill
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES)
-OFFLINE := unit smoke tracker-http tracker-agent bakery cli-driver $(CLI)
+OFFLINE := unit smoke tracker-http tracker-agent bakery cli-driver press-bundle press-recovery $(CLI)
 
 .PHONY: test test-all workspace ci-workspace cli-tracker examples $(OFFLINE)
 .PHONY: standalone guide starter upgrade
 
 test: cli-tracker examples workspace
 
-test-all: upgrade standalone test
+test-all: upgrade standalone press-recovery test
 
 workspace: unit tracker-agent bakery
 
@@ -36,6 +36,13 @@ guide starter upgrade:
 	@echo "Passed $@"
 
 $(OFFLINE): export override BLOOD_OFFLINE := 1
+
+press-bundle press-recovery: press-driver
+	./build/press-release-tests $(@:press-%=%)
+
+.PHONY: press-driver
+press-driver:
+	BLOOD_OFFLINE=1 $(COMPILER) build integration.press_release.main --dev --frozen -o ./build/press-release-tests
 
 unit:
 	$(COMPILER) check --frozen
