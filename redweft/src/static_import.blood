@@ -1,0 +1,37 @@
+namespace redweft
+
+/// Start a publication from explicit public files in a completed, trusted build.
+/// Each URL names its file under root. A trailing slash selects index.html.
+/// Keep root and its contents private and immutable while reading.
+pub fn StaticSite.from_export(root: str, urls: [str]) -> StaticSite
+    needs { std.sys.Fs } fails { Diagnostic } {
+    let invalid = Diagnostic { code: "static_import_root", message: "Choose an existing build directory without a symlink at its root." }
+    let end = root.len()
+    while end > 1 && root.byte(end - 1) == 47 { end -= 1 }
+    let base = root[0..end].clone()
+    if base.is_empty() || base.ends_with("/.") || base.ends_with("/..") ||
+        (std.sys.Fs.stat(base) ?? fail invalid).kind != .Dir { fail invalid }
+
+    let site = StaticSite.new()
+    for url in urls {
+        let path = if url.ends_with("/") { "${url}index.html" } else { url.clone() }
+        if !static_path(path) {
+            fail Diagnostic { code: "invalid_static_path", message: "Select a root-relative URL without dot segments, queries or fragments." }
+        }
+        let missing = Diagnostic {
+            code: "static_import_file", message: "Check that $path is a readable, regular build output without symlinks.",
+        }
+        let file = base.clone()
+        let parts = path[1..path.len()].clone().split("/")
+        for i in 0..parts.len() {
+            file = "$file/${parts[i]}"
+            let info = std.sys.Fs.stat(file) ?? fail missing
+            if i + 1 == parts.len() {
+                if info.kind != .File { fail missing }
+            } else if info.kind != .Dir { fail missing }
+        }
+        let bytes = std.sys.Fs.read(file) ?? fail missing
+        site.asset(path, move bytes)?
+    }
+    site
+}

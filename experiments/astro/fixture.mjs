@@ -43,7 +43,7 @@ async function project(sourceDir, scratch, pin, binary, check) {
     await check({
       pin, work, browser,
       astro: () => run(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build', '--silent'], work),
-      native: () => run(binary, [], work),
+      native: (...args) => run(binary, args, work),
       capture: pin === 'baseline' ? process.env.CAPTURE_DIR : undefined,
     });
   } finally {

@@ -1,0 +1,24 @@
+namespace integration.astro_static
+
+// Run only after a successful, trusted, static Astro build. This example owns
+// robots.txt. The caller selects each public page and stylesheet explicitly.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let paths = std.os.args()
+        for path in paths {
+            if !path.ends_with("/") && !path.ends_with(".css") {
+                std.sys.Stdio.eprintln("astro_output  Select a directory page or a CSS file.")
+                return 2
+            }
+        }
+        try {
+            let site = redweft.StaticSite.from_export("dist", paths)?
+            site.asset("/robots.txt", std.bytes.of_str("User-agent: *\nDisallow: /\n"))?
+            site.write("native")?
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("astro_write  Check the output directory."); 1 },
+        }
+    }
+}

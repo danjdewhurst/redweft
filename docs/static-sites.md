@@ -28,6 +28,12 @@ Pass `true` as the second argument to `render` for the [literal MDX subset](../r
 
 For interactive search, publish the [browser script](../redweft-search/src/browser.blood) returned by `browser_script()` alongside the compressed index. After the script loads, use `new RedweftSearch({ element: '#search', indexUrl: '/finder.bin' })` with an existing container. The optional Pagefind adapters implement a subset of its API.
 
+### Import selected files from a trusted build
+
+Use [`StaticSite.from_export("dist", ["/notes/", "/notes.css"])`](../redweft/src/static_import.blood) to start a plan with an existing index page and its stylesheet. Each root-relative URL selects one regular file. A trailing slash selects `index.html`. The importer preserves all bytes, including active content. Review every selected output. Keep the build directory and its parents under your control and unchanged during import. The importer rejects symlinks at the root and inside it. It does not scan for extra files, rewrite links or run a compiler.
+
+Add native files to the returned plan before writing a fresh destination. Imports use the [same conflict checks](../redweft/src/static_import_tests.blood) as other assets. The [Astro example](../experiments/astro/static/README.md) exercises this with two independent projects.
+
 ### Font test dependencies
 
 The two native packages are optional for applications. Set `allow_ffi: true` only on the dependencies you use. Supply trusted font files. [redweft.woff2](../redweft-woff2/src/woff2.blood) uses FreeType with Brotli to decode compressed fonts. [redweft.shaping](../redweft-shaping/src/shaping.blood) uses HarfBuzz 11.2 or later for glyph layout, FriBidi for bidirectional text and ICU for line breaks. Colour glyphs use Cairo 1.18 or later, librsvg, zlib and libxml2. These bridges cover font formats and layout operations outside the Blood image renderer.
