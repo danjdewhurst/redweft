@@ -107,6 +107,19 @@ priv fn restore(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoErr
     std.sys.Fs.write("$root/$path", std.sys.Fs.read(path)?)?
 }
 
+// Check the entire output tree, including unexpected files in nested directories.
+priv fn export_files(root: str, dir: str, mut files: Vec<str>)
+    needs { std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    for item in std.sys.Fs.list("$root/$dir")? {
+        let file = "$dir${item.name}"
+        if item.kind == .Dir { export_files(root, "$file/", mut files)? }
+        else {
+            integration.require(item.kind == .File, "Expected a regular file at $file")?
+            files.push(file.clone())
+        }
+    }
+}
+
 priv fn desk_http(root: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed } {
     integration.build(root, "desk.local.main", "local")?
@@ -133,7 +146,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             if !args.is_empty() && args[0] == "map" && std.sys.Fs.exists("compiler-mode")? {
                 return fake_compiler(args)?
             }
-            integration.require(args.len() == 1, "Expected tracker, tracker-commands, tracker-edits, mounts, notes, desk, postcards, lending or press")?
+            integration.require(args.len() == 1, "Expected tracker, tracker-commands, tracker-edits, mounts, notes, desk, postcards, lending, press or skill")?
             let dir = std.r#test.TempDir.new()?
             defer std.r#test.TempDir.close(move dir)?
             let root = dir.path()
@@ -152,6 +165,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 "postcards" => { integration.build(root, "postcards.main", "app")?; postcards(root)? },
                 "lending" => { integration.build(root, "lending.main", "app")?; lending(root)? },
                 "press" => { integration.build(root, "press.main", "app")?; check_press(root)? },
+                "skill" => check_skill(root)?,
                 _ => fail integration.Failure { message: "Unknown CLI suite" },
             }
             check_no_database(root)?

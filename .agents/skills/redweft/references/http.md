@@ -1,8 +1,10 @@
 # HTTP routes and fixture checks
 
-## URL → operation → layer → checks
+## Find a handler
 
-Find the project target that calls `redweft.Cli.run_in_project` or `Cli.run`. Build it with the project's command and check its `--help`. Use the actual HTTP method and a quoted local path with query, dropping origin and fragment. Use concrete values for path parameters.
+Find the project target that calls `redweft.Cli.run_in_project` or `Cli.run`. Build it with the project's command and check its `--help`. Use the actual HTTP method and a quoted local path. Drop the origin, fragment and unnecessary query parameters. Replace private path or query values with synthetic values of the same type before typing a command. Arguments can appear in process listings and shell history.
+
+### Desk lookup
 
 These commands use the Desk example in the Redweft workspace. In another app substitute its target, binary, URL and returned ID. The standalone greeting example below works without a framework checkout.
 
@@ -18,7 +20,13 @@ app=./build/desk
 - For a single lookup, use `"$app" locate GET '/api/projects/7' --json`. Read `result.operation.id`, `result.operation.handler` (the layer), `result.file` relative to the workspace and `result.checks`. Here `desk.ProjectsLive` in `examples/desk/src/projects.blood` implements `Projects.show`. Open the layer and the service declaration.
 - Without `locate`, resolve the handler with `blood map --frozen --json desk.ProjectsLive` or `blood show desk.ProjectsLive --frozen`. List `examples --operation projects.show` and `scenarios --operation projects.show` on the app if supported. Lookup alone runs no checks.
 
-After any edit, rebuild. Run the returned `result.verify_args` as separate arguments to the same executable. For Desk this is the first command below. The second directly calls the optional local fixture.
+## Verify a change
+
+After any edit, rebuild. Use `locate` again with the current URL. Run the returned `result.verify_args` as separate arguments to the same executable.
+
+### Desk checks
+
+Use the binary from [Desk lookup](#desk-lookup). The first command verifies the operation. The second calls the optional local fixture.
 
 ```sh
 "$app" verify --all --operation projects.show --json

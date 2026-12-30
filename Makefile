@@ -1,6 +1,6 @@
 # GNU Make only schedules the same Blood commands used in CI. Never infer
 # freshness from a binary's timestamp. Blood checks the sources and lock.
-EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press
+EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press cli-skill
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES)
 OFFLINE := unit smoke tracker-http tracker-agent bakery cli-driver $(CLI)

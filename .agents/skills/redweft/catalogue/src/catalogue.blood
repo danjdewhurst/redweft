@@ -1,0 +1,96 @@
+namespace catalogue
+
+@derive(std.Json)
+priv struct Guide {
+    id: str,
+    title: str,
+    terms: str,
+    symbols: Vec<str>,
+    example: str,
+    recipe: str,
+    check: str,
+    availability: str,
+}
+
+priv const PRINT: str = "references/pages.md#print-generator"
+priv const DISCOVERY: str = "Requires redweft.discover_pages, added after beta.1. On beta.1 trace explicit StaticSite.page calls."
+
+// Keep IDs in ascending order so filtering preserves the same order for every query.
+priv fn guides() -> Vec<Guide> {
+    [
+        Guide {
+            id: "http.find",
+            title: "Find an HTTP handler by URL",
+            terms: "route finding handlers endpoint match locate inspect method path layer service mount operation desk projects.show",
+            symbols: ["redweft.Cli.run_in_project", "redweft.Api.lookup"],
+            example: "references/http.md#desk-lookup",
+            recipe: "references/http.md#find-a-handler",
+            check: "Locate GET /api/projects/7 in Desk. Confirm projects.show and desk.ProjectsLive before editing.",
+            availability: "beta.1 and later. For locate the app must use Cli.run_in_project.",
+        },
+        Guide {
+            id: "http.verify",
+            title: "Check an HTTP change with fixtures",
+            terms: "route handler endpoint checking changes verify test example scenario response operation desk projects.show",
+            symbols: ["redweft.Cli.verify", "redweft.Example"],
+            example: "references/http.md#desk-checks",
+            recipe: "references/http.md#verify-a-change",
+            check: "Rebuild Desk and run verify --all --operation projects.show --json. Require project-seven with response_checked true.",
+            availability: "beta.1 and later. Use the app's registered checks.",
+        },
+        Guide {
+            id: "pages.compare",
+            title: "Compare two static exports",
+            terms: "migration parity manifest inventory verify assets draft files content hash checksum links",
+            symbols: ["redweft.StaticSite", "redweft.StaticSite.write"],
+            example: "references/export.md#compare-every-file",
+            recipe: "references/export.md#capture-before-and-after",
+            check: "Compare the full inventories and digests. Confirm the expected public pages and check for drafts independently.",
+            availability: "Use Bash and GNU tools with two local export trees. The print fixture uses page discovery added after beta.1.",
+        },
+        Guide {
+            id: "pages.find",
+            title: "Find a page by URL or filename",
+            terms: "lookup path source index list inspect discovery markdown mdx draft duplicate diagnostic Tidemark Press",
+            symbols: ["redweft.discover_pages", "redweft.PageRoute", "redweft.PageDiagnostic"],
+            example: "references/pages.md#tidemark-lookup",
+            recipe: "references/pages.md#find-a-page-by-url-or-filename",
+            check: "Find /editions/winter/ in Tidemark Press. Require editions/winter.md in discovery and no winter proof in the export.",
+            availability: DISCOVERY,
+        },
+        Guide {
+            id: "pages.layout",
+            title: "Share a typed HTML layout across static pages",
+            terms: "component template render heading escape print generator export asset",
+            symbols: ["redweft.StaticSite.page", "redweft.StaticSite.asset"],
+            example: PRINT,
+            recipe: "references/pages.md#component-layout-and-export",
+            check: "Check both headings inside main and require Ebb &amp; Flow on the print page.",
+            availability: DISCOVERY,
+        },
+        Guide {
+            id: "pages.move",
+            title: "Move a page and check the old URL disappears",
+            terms: "moving rename filename markdown md mdx discovery static site export parity migration draft path print ebb flow delete remove",
+            symbols: ["redweft.discover_pages", "redweft.StaticSite.write"],
+            example: PRINT,
+            recipe: "references/pages.md#move-a-page",
+            check: "Move prints/ebb.md to prints/flow.mdx and update selection. Compare clean exports. Require prints/flow/index.html, no prints/ebb directory and no draft.",
+            availability: DISCOVERY,
+        },
+    ]
+}
+
+priv fn search(query: str) -> Vec<Guide> {
+    let words = std.text.split_whitespace(std.text.ascii_lower_str(query))
+    let found = Vec.new<Guide>()
+    for guide in guides() {
+        let symbols = std.text.join(guide.symbols, " ")
+        let text = std.text.ascii_lower_str("${guide.id} ${guide.title} ${guide.terms} $symbols")
+        let matches = for word in words {
+            if !text.contains(word) { break false }
+        } else { true }
+        if matches { found.push(guide.clone()) }
+    }
+    found
+}

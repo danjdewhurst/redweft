@@ -1,0 +1,70 @@
+namespace catalogue
+
+test "empty search lists each exact ID once in order and show returns the same guide" {
+    let all = search("")
+    let ids = ["http.find", "http.verify", "pages.compare", "pages.find", "pages.layout", "pages.move"]
+    assert all.len() == ids.len()
+    for i in 0..ids.len() {
+        assert all[i].id == ids[i]
+        let shown = execute(["show", ids[i].clone(), "--json"])
+        assert shown.exit == 0
+        let doc = std.json.Value.parse(shown.text)?
+        assert doc.get("version")?.as_u64() == .Some(1)
+        assert doc.get("result")? == std.json.Value.parse(std.json.encode(all[i]))?
+    }
+    assert execute(["search", "--json"]).text == execute(["search", "  ", "--json"]).text
+}
+
+priv fn ids_for(query: str) -> Vec<str> {
+    [guide.id.clone() for guide in search(query)]
+}
+
+test "search combines words across fields and preserves ID order" {
+    let hits = search("  PAGE\tMoVe ")
+    assert hits.len() == 1 && hits[0].id == "pages.move"
+    assert hits[0].availability.contains("after beta.1")
+    assert ids_for("mdx redweft.discover_pages") == ["pages.find", "pages.move"]
+    assert ids_for("typed component") == ["pages.layout"]
+    assert ids_for("locate handler") == ["http.find"]
+    assert ids_for("verify fixtures") == ["http.verify"]
+    assert ids_for("verify HTTP endpoint") == ["http.verify"]
+    assert ids_for("page by URL") == ["pages.find"]
+    assert ids_for("compare exports") == ["pages.compare"]
+    assert ids_for("REDWEFT.PageRoute") == ["pages.find"]
+    assert ids_for("projects.show") == ["http.find", "http.verify"]
+    let missing = execute(["search", "move handler", "--json"])
+    assert missing.exit == 0
+    assert missing.text == r#"{"version":1,"result":[]}"#
+}
+
+test "show uses exact IDs and usage errors remain JSON even with misplaced flags" {
+    for id in ["pages", "PAGES.MOVE", "pages.move "] {
+        let output = execute(["show", id.clone(), "--json"])
+        assert output.exit == 2
+        let doc = std.json.Value.parse(output.text)?
+        assert doc.get("version")?.as_u64() == .Some(1)
+        assert doc.get("error")?.get("code")?.as_str() == .Some("unknown_id")
+    }
+    let invalid: Vec<Vec<str>> = [
+        ["--json"], ["show", "--json"], ["show", "", "--json"], ["bad", "--json"],
+        ["search", "--json", "move"], ["search", "--json", "--json"],
+        ["search", "move", "page", "--json"], ["search", "--bad", "--json"],
+    ]
+    for args in invalid {
+        let output = execute(args)
+        assert output.exit == 2
+        let doc = std.json.Value.parse(output.text)?
+        assert doc.get("version")?.as_u64() == .Some(1)
+        assert doc.get("error")?.get("code")?.as_str() == .Some("usage")
+    }
+}
+
+test "human output names the guide and links the example and recipe" {
+    assert execute(["search", "move page"]).text.starts_with("pages.move  ")
+    let shown = execute(["show", "pages.move"])
+    assert shown.exit == 0
+    assert shown.text.contains("redweft.discover_pages")
+    assert shown.text.contains("references/pages.md#print-generator")
+    assert shown.text.contains("references/pages.md#move-a-page")
+    assert execute([]).exit == 2
+}
