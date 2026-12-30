@@ -1,0 +1,19 @@
+---
+import { published } from "../../posts.js";
+export async function getStaticPaths({ paginate }) {
+  return paginate(await published("tides"), { pageSize: 2 });
+}
+const { page } = Astro.props;
+---
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width" />
+<title>Tides {page.currentPage}</title>
+</head><body><main>
+<h1>Tides {page.currentPage}</h1>
+{page.data.length ? (
+  <ol>{page.data.map(({ post, url }) => <li><a href={url}>{post.data.title}</a></li>)}</ol>
+) : <p>No tide notes.</p>}
+{page.url.prev && <a rel="prev" href={page.url.prev}>Newer notes</a>}
+{page.url.next && <a rel="next" href={page.url.next}>Older notes</a>}
+</main></body></html>

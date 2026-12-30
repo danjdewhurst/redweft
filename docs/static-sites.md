@@ -16,6 +16,7 @@ These additions are available in the development workspace. The beta.3 release d
 
 | Task | Package and entry points |
 | --- | --- |
+| Load typed records, resolve references and exclude drafts | [redweft.content](../redweft-content/README.md) · `Loader`, `load`, `Collection.query` and `paginate` |
 | Validate shared HTML against your own element and attribute rules | [redweft.content](../redweft-content/src/fragment.blood) · `check_fragment` |
 | Render a body after reading its frontmatter | [redweft.markdown](../redweft-markdown/src/markdown.blood) · `render` returns HTML and headings |
 | Combine text assets in order and register a URL that changes with the bytes | [redweft](../redweft/src/static.blood) · `read_text_assets` and `StaticSite.fingerprinted_asset` |

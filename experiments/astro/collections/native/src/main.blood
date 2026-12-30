@@ -1,0 +1,147 @@
+namespace harbour
+
+priv const SITE: str = "https://journal.example"
+
+priv fn source(path: str) -> redweft.content.Source needs { std.sys.Fs } fails { redweft.content.Diagnostic } {
+    let text = std.sys.Fs.read_text("fixtures/$path") ?? fail redweft.content.Diagnostic {
+        code: "collection_input", source: path.clone(), message: "Supply readable UTF-8 text in $path.",
+    }
+    redweft.content.Source { source: path.clone(), text }
+}
+
+// A build never needs the live provider. Only this layer can read the fixtures.
+priv layer Files: redweft.content.Loader needs { std.sys.Fs } {
+    fn read(name: str) -> Vec<redweft.content.Source> fails { redweft.content.Diagnostic } {
+        if name == "authors" { return [source("authors.yaml")?] }
+        if name != "posts" {
+            fail redweft.content.Diagnostic { code: "unknown_collection", source: name.clone(), message: "Use posts or authors." }
+        }
+        let pages = try { redweft.discover_pages("fixtures/posts")? } catch {
+            redweft.PageDiagnostic { code, source, message, .. } => fail redweft.content.Diagnostic { code, source, message },
+        }
+        let inputs: Vec<redweft.content.Source> = []
+        for page in pages { inputs.push(source("posts/${page.source}")?) }
+        inputs
+    }
+}
+
+priv struct Author { name: str }
+priv struct Post { title: str, author: str, date: std.time.Date, topic: str }
+
+priv fn catalogue() -> redweft.content.Collection<Post>
+    needs { redweft.content.Loader } fails { redweft.content.Diagnostic } {
+    let authors = redweft.content.load("authors") { row =>
+        Author { name: row.nonempty_text("name")? }
+    }?
+    redweft.content.load("posts") { row =>
+        let author = row.reference("author", authors)?
+        Post {
+            title: row.nonempty_text("title")?, author: author.data.name.clone(),
+            date: row.date("published")?, topic: row.nonempty_text("topic", .Some("tides"))?,
+        }
+    }?
+}
+
+priv fn layout(title: str, body: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <title>$title</title>
+    </head><body>$body</body></html>
+    """
+}
+
+priv fn publish(out: str) -> u64 needs { redweft.content.Loader, std.sys.Fs }
+    fails { redweft.content.Diagnostic, redweft.Diagnostic, redweft.search.Error, std.Malformed, std.sys.IoError } {
+    let posts = catalogue()?
+    let selected = posts.query { _ => true }
+    selected.sort_by { a, b =>
+        if a.data.date == b.data.date { std.text.cmp(a.id, b.id) }
+        else if a.data.date > b.data.date { .Less }
+        else { .Greater }
+    }
+    let site = redweft.StaticSite.new()
+    let pages: Vec<redweft.search.Page> = []
+    let items: Vec<redweft.publication.Item> = []
+    let links: Vec<redweft.publication.Entry> = []
+    for entry in selected {
+        let path = "/posts/${entry.id}/"
+        let date = std.time.format_date(entry.data.date)
+        let title = entry.data.title
+        let article = redweft.markdown.render(entry.body, entry.source.ends_with(".mdx"))?
+        let body = html.Html.raw_trusted(article.html.clone())
+        let doc = layout(title, html"""
+        <article><header><h1>$title</h1><p>${entry.data.author}</p>
+        <time data-pagefind-meta="published">$date</time></header>$body</article>
+        """)
+        pages.push(redweft.search.Page { path: path.clone(), title: title.clone(), rendered: doc.as_str().to_owned() })
+        items.push(redweft.publication.Item {
+            path: path.clone(), title: title.clone(), description: title.clone(),
+            published: "${date}T00:00:00Z", tags: [entry.data.topic.clone()], html: move article.html,
+        })
+        links.push(redweft.publication.Entry { path: path.clone() })
+        site.page(path, http.Response.html(200, move doc))?
+    }
+    let tides = selected.filter { entry => entry.data.topic == "tides" }
+    let number = 1u64
+    loop {
+        let batch = redweft.content.paginate(tides, number, 2)?
+        let list: Vec<html.Html> = []
+        for entry in batch {
+            let url = "/posts/${entry.id}/"
+            list.push(html"<li><a href=\"$url\">${entry.data.title}</a></li>")
+        }
+        let title = "Tides $number"
+        let entries = if list.is_empty() { html"<p>No tide notes.</p>" } else { html"<ol>$list</ol>" }
+        let more = number * 2 < tides.len()
+        let prev = if number == 1 { html.Html.empty() } else {
+            html"<a rel=\"prev\" href=\"/tides/${number - 1}/\">Newer notes</a>"
+        }
+        let next = if more {
+            html"<a rel=\"next\" href=\"/tides/${number + 1}/\">Older notes</a>"
+        } else { html.Html.empty() }
+        let doc = layout(title, html"<main><h1>$title</h1>$entries$prev$next</main>")
+        site.page("/tides/$number/", http.Response.html(200, move doc))?
+        if !more { break }
+        number += 1
+    }
+    let feed = redweft.publication.rss(SITE, "Harbour", "Field notes", items)?
+    let sitemap = redweft.publication.sitemap(SITE, links)?
+    let index = redweft.search.index_json(pages)?
+    site.asset("/feed.xml", std.bytes.of_str(feed))?
+    site.asset("/sitemap.xml", std.bytes.of_str(sitemap))?
+    site.asset("/search.json", std.bytes.of_str(index))?
+    site.write(out)?
+    selected.len()
+}
+
+@derive(std.Json)
+priv struct Failure { version: u64 = 1, error: redweft.content.Diagnostic }
+
+priv fn rejected(error: redweft.content.Diagnostic, status: u8 = 1) -> u8
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let result = std.json.encode(Failure { error: error.clone() })
+    std.sys.Stdio.write_out("$result\n")?
+    status
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, Files } {
+        let args = std.os.args()
+        if args.len() != 1 || args[0].is_empty() || args[0].starts_with("-") {
+            return rejected(redweft.content.Diagnostic { code: "usage", source: ".", message: "Supply a new output directory." }, 2)?
+        }
+        let count = try { publish(args[0])? } catch {
+            redweft.content.Diagnostic { code, message, source, field } =>
+                return rejected(redweft.content.Diagnostic { code, message, source, field })?,
+            redweft.Diagnostic { code, message } =>
+                return rejected(redweft.content.Diagnostic { code, message, source: "." })?,
+            _ => return rejected(redweft.content.Diagnostic {
+                code: "export", source: ".", message: "Check the rendered fixture and output directory.",
+            })?,
+        }
+        std.sys.Stdio.write_out("{\"version\":1,\"result\":{\"posts\":$count}}\n")?
+        0
+    }
+}

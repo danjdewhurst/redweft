@@ -1,0 +1,10 @@
+[
+  { "input": null, "expected": null },
+  { "input": { "id": "east", "sampled": 90, "level": "falling" }, "expected": "falling" },
+  { "input": { "id": "east", "sampled": 99, "level": "rising" }, "expected": "rising" },
+  { "input": { "id": "east", "sampled": 89, "level": "stale" }, "expected": null },
+  { "input": { "id": "east", "sampled": 101, "level": "future" }, "expected": null },
+  { "input": { "id": "east", "sampled": 100, "level": false }, "expected": null },
+  { "input": null, "expected": null },
+  { "input": { "id": "east", "sampled": 100, "level": "slack" }, "expected": "slack" }
+]

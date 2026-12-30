@@ -1,0 +1,13 @@
+Package {
+    name: "harbour"
+    entry: "harbour.main"
+    deps: [
+        Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "redweft", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "redweft.content", caps: [] }
+        Dep { name: "redweft.markdown", caps: [] }
+        Dep { name: "redweft.publication", caps: [] }
+        Dep { name: "redweft.search", caps: [] }
+    ]
+}
