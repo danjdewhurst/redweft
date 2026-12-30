@@ -1,0 +1,14 @@
+---
+import { frontmatter as note } from '../note.md';
+import Shelf from '../Shelf.astro';
+import Note from '../Note.astro';
+const wetland = { 'data-habitat': 'marsh', 'aria-label': note.label };
+---
+<Shelf title="Field cards">
+  <a slot="tools" href="#second">Next card</a>
+  <Note id="first" title={note.title} featured={note.featured} {...wetland}>
+    <small slot="credit">June survey</small>
+    <p>A young willow grows where the <em>two paths</em> meet.</p>
+  </Note>
+  <Note id="second" title="Sand martin" aria-label="Birds" data-habitat="bank" />
+</Shelf>

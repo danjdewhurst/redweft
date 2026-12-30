@@ -1,0 +1,19 @@
+---
+interface Props {
+  title: string;
+  featured?: boolean;
+  id: string;
+  'aria-label': string;
+  'data-habitat': string;
+}
+const { title, featured = false, ...attributes } = Astro.props;
+if (typeof featured !== 'boolean') throw new Error('Note.astro featured must be a boolean');
+---
+<li {...attributes}>
+  <div><slot name="credit"><small>Archive</small></slot></div>
+  <article>
+    <h2>{title}</h2>
+    {featured && <strong>Field pick</strong>}
+    <slot><p>No observation yet.</p></slot>
+  </article>
+</li>

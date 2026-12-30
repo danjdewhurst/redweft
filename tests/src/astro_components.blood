@@ -1,0 +1,97 @@
+namespace integration.cards
+
+// A named slot is an explicit argument. Only these attributes reach the list item.
+priv struct Note {
+    title: str, featured: bool = false,
+    id: str, label: str, habitat: str,
+    credit: Option<html.Html> = .None, body: Option<html.Html> = .None,
+}
+
+priv fn card(note: Note) -> html.Html {
+    let credit = note.credit ?? html"<small>Archive</small>"
+    let body = note.body ?? html"<p>No observation yet.</p>"
+    let badge = if note.featured { html"<strong>Field pick</strong>" } else { html.Html.empty() }
+    html"""
+    <li id="${note.id}" data-habitat="${note.habitat}" aria-label="${note.label}">
+      <div>$credit</div>
+      <article><h2>${note.title}</h2>$badge$body</article>
+    </li>
+    """
+}
+
+priv fn frame(title: str, tools: html.Html, body: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$title · Alder &amp; Reed</title>
+        <link rel="stylesheet" href="/journal.css">
+      </head>
+      <body id="top">
+        <header><a href="#top">Alder &amp; Reed</a>$tools</header>
+        <main>$body</main>
+        <footer><a href="#top">Back to top</a></footer>
+      </body>
+    </html>
+    """
+}
+
+priv fn shelf(title: str, tools: html.Html, cards: [html.Html]) -> html.Html {
+    frame(title, tools, html"<h1>$title</h1><ol>$cards</ol>")
+}
+
+priv fn compose(markdown: str) -> html.Html fails { redweft.content.Diagnostic } {
+    let data = redweft.content.frontmatter("src/note.md", markdown)?
+    let first = Note {
+        id: "first", title: data.text("title")?, featured: data.optional_bool("featured")? ?? false,
+        habitat: "marsh", label: data.text("label")?,
+        credit: .Some(html"<small>June survey</small>"),
+        body: .Some(html"<p>A young willow grows where the <em>two paths</em> meet.</p>"),
+    }
+    let second = Note { id: "second", title: "Sand martin", habitat: "bank", label: "Birds" }
+    let tools = html"<a href=\"#second\">Next card</a>"
+    shelf("Field cards", tools, [card(first), card(second)])
+}
+
+pub fn main() -> u8 fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        // Probe unchanged source separately from the port. Review this result if discovery evolves.
+        if !redweft.discover_pages("src/pages")?.is_empty() ||
+            !redweft.discover_app("src/pages")?.pages.is_empty() {
+            std.sys.Stdio.eprintln("Review .astro source support before comparing the port.")
+            return 1
+        }
+        let source = std.sys.Fs.read_text("src/note.md")?
+        let page = try { compose(source)? } catch {
+            redweft.content.Diagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                return 1
+            },
+        }
+        let site = redweft.StaticSite.new()
+        site.page("/", http.Response.html(200, move page))?
+        site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
+        site.write("native")?
+        0
+    }
+}
+
+test "field cards distinguish omitted and explicitly empty content" {
+    let note = Note { title: "A & B", label: "Look \"here\"", habitat: "bank", id: "first" }
+    let fallback = card(note).into_str()
+    assert fallback.contains("<small>Archive</small>") && fallback.contains("No observation yet.")
+    assert fallback.contains("A &amp; B") && fallback.contains("Look &quot;here&quot;")
+    note.credit = .Some(html.Html.empty())
+    note.body = .Some(html.Html.empty())
+    let empty = card(note).into_str()
+    assert !empty.contains("Archive") && !empty.contains("No observation yet.")
+}
+
+test "field cards report the source and the prop before publishing" {
+    let .Err(problem) = try compose("---\ntitle: Walk\nfeatured: 1\nlabel: Birds\n---\n")
+        else { assert false; return }
+    assert problem.source == "src/note.md" && problem.field == "featured"
+    assert problem.code == "frontmatter_type" && problem.message.contains("true or false")
+}

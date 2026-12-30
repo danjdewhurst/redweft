@@ -1,0 +1,10 @@
+---
+import Frame from './Frame.astro';
+interface Props { title: string }
+const { title } = Astro.props;
+---
+<Frame title={title}>
+  <slot name="tools" slot="tools" />
+  <h1>{title}</h1>
+  <ol><slot /></ol>
+</Frame>
