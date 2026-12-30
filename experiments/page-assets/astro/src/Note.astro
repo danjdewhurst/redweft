@@ -1,0 +1,13 @@
+---
+import Label from './Label.astro';
+const { title, pick } = Astro.props;
+---
+<article data-pick={pick}>
+  <h2 class="title">{title}</h2>
+  <Label class="stamp" />
+</article>
+<style>
+  .title { color: #165c53; }
+  .stamp { border-left: 3px solid #165c53; padding-left: .5rem; }
+</style>
+<script src="../assets/note.js"></script>
