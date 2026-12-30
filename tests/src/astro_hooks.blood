@@ -1,0 +1,121 @@
+namespace integration.hours
+
+// The two publications own different home pages. Both install the same
+// opening-hours integration and supply its complete input explicitly.
+priv struct Hours {
+    venue: str,
+    opening: str,
+    css: str,
+}
+
+@derive(std.Json)
+priv struct Card { title: str, path: str, hours: str }
+
+@derive(std.Json)
+priv struct Step { integration: str, phase: redweft.SitePhase }
+
+@derive(std.Json)
+priv struct Plan { version: u64 = 1, steps: Vec<Step> }
+
+priv fn listing(phase: redweft.SitePhase, mode: redweft.SiteRun, data: Hours,
+    previous: redweft.StaticSite, mut output: redweft.StaticSite) -> Result<(), redweft.Diagnostic> {
+    try {
+        match phase {
+            .Configure => output.asset("/visit.css", std.bytes.of_str(data.css))?,
+            .Routes => {
+                if data.opening.is_empty() {
+                    fail redweft.Diagnostic { code: "missing_hours", message: "Add opening times to hours.txt." }
+                }
+                output.page("/visit/", http.Response.html(200, html"""
+                  <!doctype html>
+                  <html lang="en"><head><meta charset="utf-8">
+                    <meta name="viewport" content="width=device-width, initial-scale=1">
+                    <title>Visit · ${data.venue}</title><link rel="stylesheet" href="/visit.css">
+                  </head><body><main>
+                    <a href="/">← ${data.venue}</a>
+                    <h1>Opening hours</h1>
+                    <dl><dt>Today</dt><dd>${data.opening}</dd></dl>
+                    <p>Admission is free. Last entry is half an hour before closing.</p>
+                  </main></body></html>
+                """))?
+            },
+            .Refresh => {
+                if mode is .Refresh("hours.txt") {
+                    output.asset("/changed.txt", std.bytes.of_str("/visit/"))?
+                }
+            },
+            .Complete => {
+                if previous.lookup("/visit/") is .None || previous.lookup("/index.html") is .None {
+                    fail redweft.Diagnostic { code: "missing_page", message: "Add the home page and visiting hours." }
+                }
+                let card = Card { title: data.venue.clone(), path: "/visit/", hours: data.opening.clone() }
+                output.asset("/visit.json", std.bytes.of_str(std.json.encode(card)))?
+            },
+        }
+        ()
+    }
+}
+
+priv fn museum(link: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+      <!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Salt Museum</title></head><body><main><h1>Salt Museum</h1><p>Stone, sea and the salt works</p>$link</main></body></html>
+    """)
+}
+
+priv fn garden(link: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+      <!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Elm Garden</title></head><body><main><h1>Elm Garden</h1><ul><li>Orchard walk</li><li>Glasshouse</li></ul>
+      <nav>$link</nav></main></body></html>
+    """)
+}
+
+priv fn generate(venue: str, command: str, target: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, redweft.Diagnostic } {
+    let hooks: Vec<redweft.SiteHook<Hours>> = []
+    if command != "off" { hooks.push(redweft.SiteHook<Hours> { name: "opening-hours", run: listing }) }
+    let mode: redweft.SiteRun = match command {
+        "dev" => redweft.SiteRun.Dev, "refresh" => .Refresh("hours.txt"), _ => .Build,
+    }
+    let steps: Vec<Step> = []
+    for step in redweft.site_steps(mode, hooks)? {
+        steps.push(Step { integration: step.name.clone(), phase: step.phase.clone() })
+    }
+    if command != "inspect" {
+        let site = redweft.StaticSite.new()
+        let link = if hooks.is_empty() { html"" } else { html"<a href=\"/visit/\">Plan a visit</a>" }
+        site.page("/", if venue == "museum" { museum(link) } else { garden(link) })?
+        if command == "route" { site.page("/visit/", http.Response.html(200, html"<p>Existing guide</p>"))? }
+        if command == "asset" { site.asset("/visit.css", [32u8])? }
+        let data = Hours {
+            venue: if venue == "museum" { "Salt Museum" } else { "Elm Garden" },
+            opening: if hooks.is_empty() { "" } else { std.sys.Fs.read_text("hours.txt")?.trim().clone() },
+            css: if hooks.is_empty() { "" } else { std.sys.Fs.read_text("visit.css")? },
+        }
+        let result = site.integrate(mode, data, hooks)?
+        result.write(target)?
+    }
+    std.sys.Stdio.write_out("${std.json.encode(Plan { steps })}\n")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let valid = args.len() == 3 && (args[0] == "museum" || args[0] == "garden") && match args[1] {
+            "inspect" | "build" | "dev" | "refresh" | "off" | "route" | "asset" => true, _ => false,
+        }
+        if !valid {
+            std.sys.Stdio.eprintln("usage  Choose museum or garden, a hook command and a fresh output path.")
+            return 2
+        }
+        try {
+            generate(args[0], args[1], args[2])?
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("hours_text  Save the inputs as UTF-8."); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hours_io  Check the inputs and output directory."); 1 },
+        }
+    }
+}
