@@ -1,6 +1,6 @@
 # Build the Estuary log application
 
-[Matrix](../README.md#source-compatibility) · [Build boundary #294](https://github.com/danjdewhurst/redweft/issues/294) · [App Router #263](https://github.com/danjdewhurst/redweft/issues/263)
+[Matrix](../README.md#source-compatibility) · [Build boundary #294](https://github.com/danjdewhurst/redweft/issues/294) · [Server Actions](actions.md) · [App Router #263](https://github.com/danjdewhurst/redweft/issues/263)
 
 The [TypeScript application](../app-router/app) lists two synthetic field stations. The server reads the database. The client keeps notes and a draft title. Both use the same [record label](../app-router/app/shared.ts).
 
@@ -71,4 +71,4 @@ This check covers the fixture's strict TypeScript, TSX and global CSS. Server Co
 
 The adapter targets this compiler release, file layout and set of client entries. Its source checks use fixture-specific markers and an explicit source list. These checks cannot detect arbitrary secrets or prove isolation for other applications. Direct action imports in client code, additional packages, custom aliases or loaders, other asset types, the Pages Router, Proxy, Edge, static export, standalone output, custom URL prefixes, production browser maps and Cache Components are outside this example.
 
-The separate [production HTTP and Flight comparison](flight.md) runs these compiled entries through Redweft. It checks the nested [survey](../app-router/app/stations/%5Bslug%5D/page.tsx) with `?slow=1` and `?fault=reading`. See [hydration and navigation](hydration.md) for the [shared layout](../app-router/app/stations/layout.tsx) and [action invocation and reconciliation](https://github.com/danjdewhurst/redweft/issues/297) for the bound form and programmatic save. The fixture requires an explicit `STATION_DATABASE`. Only the local `STATION_ROLE=editor` provider permits edits.
+The separate [production HTTP and Flight comparison](flight.md) runs these compiled entries through Redweft. It checks the nested [survey](../app-router/app/stations/%5Bslug%5D/page.tsx) with `?slow=1` and `?fault=reading`. See [hydration and navigation](hydration.md) for the [shared layout](../app-router/app/stations/layout.tsx) and [action invocation and reconciliation](actions.md) for the bound form and programmatic save. The fixture requires an explicit `STATION_DATABASE`. Only the local `STATION_ROLE=editor` provider permits edits.
