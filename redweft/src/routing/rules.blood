@@ -1,0 +1,158 @@
+namespace redweft
+
+pub enum RouteField { Header(str), Cookie(str), Query(str) }
+
+/// Match all conditions. With no value, test presence. Set missing to
+/// invert that test (or to exclude a particular value).
+pub struct RouteCondition {
+    pub field: RouteField,
+    pub value: Option<str> = .None,
+    pub missing: bool = false,
+}
+
+pub enum RouteAction {
+    Header { name: str, value: str },
+    Temporary(str),
+    Permanent(str),
+    BeforeFiles(str),
+    AfterFiles(str),
+    Fallback(str),
+}
+
+/// Use a Blood HTTP pattern for the source. A destination is a local path
+/// with an optional query. Both it and header values can refer to {name}.
+pub struct RouteRule {
+    pub source: str,
+    pub action: RouteAction,
+    pub conditions: Vec<RouteCondition> = [],
+}
+
+@derive(Copy)
+pub enum TrailingSlash { Preserve, Add, Remove }
+
+priv enum RulePart { Text(str), Capture { slot: u64, query: bool } }
+priv struct RuleMatcher {
+    router: http.Router,
+    conditions: Vec<RouteCondition>,
+    parts: Vec<RulePart>,
+}
+
+pub struct RouteRules {
+    priv base_path: str,
+    priv trailing_slash: TrailingSlash,
+    priv headers: Vec<(str, RuleMatcher)>,
+    priv redirects: Vec<(u16, RuleMatcher)>,
+    priv before_files: Vec<RuleMatcher>,
+    priv after_files: Vec<RuleMatcher>,
+    priv fallback: Vec<RuleMatcher>,
+}
+
+priv fn rule_error(source: str, code: str, advice: str) -> Diagnostic {
+    Diagnostic { code: code.clone(), message: "Rule for $source. $advice" }
+}
+
+priv fn rule_header(name: str, value: str) -> bool {
+    if !http.is_valid_header(name, value) { return false }
+    // A rule must not change response framing or replace a handler's redirect or cookies.
+    match std.text.ascii_lower_str(name) {
+        "connection" | "content-length" | "keep-alive" | "te" | "trailer" | "transfer-encoding" |
+        "upgrade" | "proxy-authenticate" | "proxy-authorization" | "location" | "refresh" | "set-cookie" => false,
+        _ => true,
+    }
+}
+
+priv fn rule_destination(text: str) -> bool {
+    if !local_destination(text) { return false }
+    let end = text.find("?") ?? text.len()
+    let path = text[0..end]
+    !path.contains("//") && !path.contains("\\")
+}
+
+priv fn rule_condition(condition: RouteCondition) -> bool {
+    match condition.field {
+        .Header(name) | .Cookie(name) => http.is_valid_header(name, condition.value.clone() ?? ""),
+        .Query(name) => !name.is_empty(),
+    }
+}
+
+priv fn compile_rule(rule: RouteRule, template: str, header: bool) -> RuleMatcher fails { Diagnostic } {
+    let source = rule.source
+    let invalid = rule_error(source, "invalid_rule_source", "Use a Blood HTTP path pattern without a query or fragment.")
+    // Blood checks the braces when compiling the pattern. Check the other bytes as a path.
+    let spelling = source.replace("{", "x").replace("}", "x")
+    if source.contains("?") || !rule_destination(spelling) { fail invalid }
+    // Match every method. Separate routers preserve declaration order even
+    // for overlapping patterns and for several rules with the same source.
+    let router = http.Router.compile([http.route(.Get, source)]) ?? fail invalid
+    for condition in rule.conditions {
+        if !rule_condition(condition) {
+            fail rule_error(source, "invalid_rule_condition", "Check the field name and use a single-line header value.")
+        }
+    }
+
+    let parts = Vec.new<RulePart>()
+    let sample = ""
+    let at = 0u64
+    let capture = rule_error(source, "invalid_rule_capture", "Use {name} for a parameter in the source pattern.")
+    // Bind names once. A captured value cannot introduce new placeholders.
+    while at < template.len() {
+        let rest = template[at..]
+        let open = rest.find("{") ?? rest.len()
+        let literal = rest[0..open]
+        if literal.contains("}") { fail capture }
+        if !literal.is_empty() {
+            parts.push(.Text(literal.clone()))
+            sample.push(literal)
+        }
+        if open == rest.len() { break }
+        let name = rest[open + 1..]
+        let close = name.find("}") ?? fail capture
+        if close == 0 { fail capture }
+        let slot = 0u64
+        while router.param_name(0, slot) != name[0..close] {
+            slot += 1
+            if slot == 16 { fail capture }
+        }
+        parts.push(.Capture { slot, query: !header && sample.contains("?") })
+        sample.push("x")
+        at += open + close + 2
+    }
+    if !header {
+        let end = sample.find("?") ?? sample.len()
+        if !rule_destination(sample) || (end < sample.len() && (try http.parse_query_pairs(sample[end + 1..])) is .Err(_)) {
+            fail rule_error(source, "invalid_rule_destination",
+                "Use a local absolute path without dot segments or a fragment. Check the query encoding.")
+        }
+    }
+    RuleMatcher { router, conditions: rule.conditions.clone(), parts }
+}
+
+/// Validate once without rendering or calling any route. Order within each
+/// phase is the order in rules. The empty base path mounts at the origin.
+pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slash: TrailingSlash = .Preserve)
+    -> RouteRules fails { Diagnostic } {
+    if !base_path.is_empty() && !static_path(base_path) {
+        fail Diagnostic { code: "invalid_base_path", message: "Use an empty base path or a local prefix such as /studio." }
+    }
+    let result = RouteRules {
+        base_path: base_path.clone(), trailing_slash,
+        headers: [], redirects: [], before_files: [], after_files: [], fallback: [],
+    }
+    for rule in rules {
+        match rule.action {
+            .Header { name, value } => {
+                if !rule_header(name, value) {
+                    fail rule_error(rule.source, "invalid_rule_header",
+                        "Choose a single-line response header. Leave framing, cookies and redirects to the handler.")
+                }
+                result.headers.push((name.clone(), compile_rule(rule, value, true)?))
+            },
+            .Temporary(text) => result.redirects.push((307, compile_rule(rule, text, false)?)),
+            .Permanent(text) => result.redirects.push((308, compile_rule(rule, text, false)?)),
+            .BeforeFiles(text) => result.before_files.push(compile_rule(rule, text, false)?),
+            .AfterFiles(text) => result.after_files.push(compile_rule(rule, text, false)?),
+            .Fallback(text) => result.fallback.push(compile_rule(rule, text, false)?),
+        }
+    }
+    result
+}

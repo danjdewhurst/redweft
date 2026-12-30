@@ -10,6 +10,7 @@ Run `redweft.discover_app(root)?` on a trusted tree. Keep the tree stable until 
 - Look up a canonical path with `app.resolve(path)`. Build a concrete path with `app.generate(source, params)?`. Both use the same precedence rules.
 - Provide a `redweft.AppRenderer` and `redweft.AppPages(app)` to Blood's HTTP dispatcher. The renderer receives the match and request. Read query fields, headers and cookies there. Keep private responses out of shared caches.
 - To serve an existing HTTP service too, install `redweft.WithPages(app)` outside its HTTP layer. A registered endpoint owns its path, including wrong methods and handlers that return 404. Only a router miss reaches the page tree. Use separate URLs for actions.
+- For [configured redirects, rewrites and response headers](../experiments/next/routing/README.md#configure-a-blood-application), use `redweft.ConfiguredPages(rules, app)` in place of `WithPages`. A fallback rewrite applies only when both the service and page tree miss.
 
 The [renderer](../examples/app-pages/src/studio.blood) checks the source and record before rendering typed HTML. `.Ready(body)` gets the page's layouts. Return `.Missing` for absent or unpublished records and `.Failed` for unexpected failures. A page accepts GET and HEAD. Responses use `Cache-Control: private, no-store`.
 

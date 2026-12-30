@@ -1,0 +1,160 @@
+namespace apppages.routing
+
+// Local fixture for experiments/next/routing. The HTTP handlers report only
+// synthetic routing data and whether the known POST payload arrived intact.
+@derive(std.Json)
+priv struct Observation {
+    pub method: str,
+    pub slug: str,
+    pub url: str,
+    pub query: str,
+    pub sent: bool,
+}
+
+@derive(http.Api)
+priv service Prints {
+    @http.get(path: "/cover.txt")
+    fn cover() -> str
+
+    @http.get(path: "/echo/{slug}/")
+    @http.request(req)
+    fn read(slug: str, req: http.Request) -> http.Response
+
+    @http.post(path: "/echo/{slug}/", max_body: 64)
+    @http.request(req)
+    fn submit(slug: str, req: http.Request) -> http.Response
+}
+
+priv fn observe(slug: str, req: http.Request) -> http.Response {
+    let url = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+    let query = std.text.from_utf8_slice(req.query()) ?? return http.Response.status(400)
+    let result = Observation {
+        method: http.method_name(req.method()), slug: slug.clone(), url, query,
+        sent: std.bytes.eq(req.body_bytes(), "a+b=2&card=ebb"),
+    }
+    http.Response.json(200, result).with_header("X-Handler", "target")
+}
+
+priv layer PrintHandlers(file: str): Prints {
+    fn cover() -> str { file.clone() }
+
+    fn read(slug: str, req: http.Request) -> http.Response { observe(slug, req) }
+    fn submit(slug: str, req: http.Request) -> http.Response { observe(slug, req) }
+}
+
+priv const SOURCE: str = "prints/ebb/page.md"
+
+priv layer PrintPage(title: str): redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
+        let _ = req
+        if hit.source != SOURCE { return .Missing }
+        .Ready(html"""
+            <!doctype html>
+            <html lang="en"><head><title>Print routing</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1"></head>
+            <body><main><h1>$title</h1><a href="/studio/prints/ebb/">Open original</a></main></body></html>
+        """)
+    }
+}
+
+priv fn rule(source: str, move action: redweft.RouteAction,
+    move conditions: Vec<redweft.RouteCondition> = []) -> redweft.RouteRule {
+    redweft.RouteRule { source: source.clone(), action, conditions }
+}
+
+priv fn print_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    let proof: Vec<redweft.RouteCondition> = [
+        redweft.RouteCondition { field: .Header("X-Edition"), value: .Some("proof") },
+        redweft.RouteCondition { field: .Query("view"), value: .Some("full") },
+        redweft.RouteCondition { field: .Cookie("skip"), missing: true },
+    ]
+    redweft.RouteRules.compile([
+        rule("/old/{slug}/", .Header { name: "X-From", value: "old" }),
+        rule("/via/{slug}/", .Header { name: "X-From", value: "{slug}" }),
+        rule("/via/{slug}/", .Header { name: "X-Order", value: "first" }),
+        rule("/via/{slug}/", .Header { name: "X-Handler", value: "source" }),
+        rule("/via/{slug}/", .Header { name: "X-Order", value: "second" }),
+        rule("/echo/{slug}/", .Header { name: "X-Direct", value: "{slug}" }),
+        rule("/prints/ebb/", .Header { name: "X-Print", value: "ebb" }),
+        rule("/prints/ebb/", .Header { name: "X-Preview", value: "proof" }, proof.clone()),
+        rule("/show/{slug}/", .Header { name: "X-Show", value: "{slug}" }),
+        rule("/gone/", .Header { name: "X-Gone", value: "missing" }),
+
+        rule("/old/{slug}/", .Temporary("/echo/{slug}/?from={slug}&via=old")),
+        rule("/retired/{slug}/", .Permanent("/echo/{slug}/?from={slug}&via=retired")),
+        rule("/proof/{slug}/", .Temporary("/echo/{slug}/"), proof.clone()),
+        rule("/prints/ebb/", .Temporary("/echo/moved/"), [
+            redweft.RouteCondition { field: .Query("move"), value: .Some("yes") },
+        ]),
+        rule("/loop-a/", .Temporary("/loop-b/")),
+        rule("/loop-b/", .Temporary("/loop-a/")),
+        rule("/move/", .Temporary("/nowhere/")),
+
+        rule("/old/{slug}/", .BeforeFiles("/echo/wrong/")),
+        rule("/via/{slug}/", .BeforeFiles("/echo/{slug}/?from={slug}&via=rewrite")),
+        rule("/show/{slug}/", .BeforeFiles("/prints/{slug}/")),
+        rule("/prints/ebb/", .BeforeFiles("/echo/preview/"), move proof),
+        rule("/cover.txt", .BeforeFiles("/echo/covered/"), [
+            redweft.RouteCondition { field: .Header("X-Edition"), value: .Some("proof") },
+        ]),
+        rule("/start/", .BeforeFiles("/step/")),
+        rule("/step/", .BeforeFiles("/echo/chain/")),
+        rule("/cycle-a/", .BeforeFiles("/cycle-b/")),
+        rule("/cycle-b/", .BeforeFiles("/cycle-a/")),
+        rule("/gone/", .BeforeFiles("/nowhere/")),
+        // Pass this capture explicitly. Next forwards an unused capture to the next rule.
+        rule("/pick/{slug}/", .BeforeFiles("/stage/?slug={slug}")),
+        rule("/stage/", .BeforeFiles("/echo/chosen/"), [
+            redweft.RouteCondition { field: .Query("slug"), value: .Some("ebb") },
+        ]),
+        rule("/stage/", .BeforeFiles("/echo/other/")),
+
+        rule("/cover.txt", .AfterFiles("/echo/wrong/")),
+        rule("/prints/ebb/", .AfterFiles("/echo/wrong/")),
+        rule("/alias/{slug}/", .AfterFiles("/echo/{slug}/")),
+        rule("/echo/overridden/", .AfterFiles("/echo/replaced/")),
+        rule("/late/", .AfterFiles("/absent/")),
+
+        rule("/echo/{slug}/", .Fallback("/prints/ebb/")),
+        rule("/last/{slug}/", .Fallback("/echo/{slug}/")),
+        rule("/absent/", .Fallback("/echo/recovered/")),
+        rule("/unresolved/", .Fallback("/missing/")),
+    ], "/studio", .Add)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let serve = args.len() == 1 && args[0] == "serve"
+        if !serve && (args.len() != 2 || args[0] != "export") {
+            std.sys.Stdio.eprintln("usage  routing serve | export NEW_DIRECTORY")
+            return 2
+        }
+        try {
+            let app = redweft.discover_app("app")?
+            let print = app.generate(SOURCE, Map.new<str,str>())?
+            let title = std.sys.Fs.read_text("app/$SOURCE")?
+            let cover = std.sys.Fs.read_text("public/cover.txt")?
+            provide { PrintPage(title.trim()) } {
+                if serve {
+                    let rules = print_rules()?
+                    provide { PrintHandlers(cover), Prints.Http.App, redweft.ConfiguredPages(rules, app) } {
+                        redweft.serve_local()?
+                    }
+                } else {
+                    let site = redweft.StaticSite.new()
+                    site.asset("/cover.txt", std.bytes.of_str(cover))?
+                    provide { redweft.AppPages(app) } { site.page(print.path, http.call(.Get, print.path))? }
+                    site.write(args[1])?
+                }
+            }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } | redweft.PageDiagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                1
+            },
+            _ => { std.sys.Stdio.eprintln("Check the routing fixture directory and output path."); 1 },
+        }
+    }
+}

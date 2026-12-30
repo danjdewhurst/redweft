@@ -1,0 +1,265 @@
+namespace redweft
+
+priv struct RuleTarget {
+    path: str,
+    query: str,
+    pairs: Vec<(str, str)>,
+}
+
+priv fn invalid_rule_request() -> http.Answered {
+    http.Answered { answer: http.Response.status(400) }
+}
+
+priv fn condition_matches(condition: RouteCondition, target: RuleTarget, req: http.Request) -> bool {
+    let actual = match condition.field {
+        .Header(name) => req.header(name),
+        .Cookie(name) => http.Cookie.get(req.header("Cookie") ?? "", name),
+        .Query(name) => {
+            let value: Option<str> = .None
+            for (key, text) in target.pairs {
+                if key == name { value = .Some(text.clone()) }
+            }
+            value
+        },
+    }
+    let matched = actual.is_some() && (condition.value.is_none() || actual == condition.value)
+    matched != condition.missing
+}
+
+priv fn rule_value(rule: RuleMatcher, target: RuleTarget, req: http.Request) -> Option<str> fails { http.Answered } {
+    let hit = http.Hit { index: 0, params: [], query: "" }
+    if !(rule.router.resolve(.Get, target.path, "", mut hit) is .Some { .. }) { return .None }
+    for condition in rule.conditions {
+        if !condition_matches(condition, target, req) { return .None }
+    }
+    let value = ""
+    for part in rule.parts {
+        match part {
+            .Text(text) => value.push(text),
+            .Capture { slot, query } => {
+                let raw = hit.params[slot].value
+                if query {
+                    // '+' in a path is a plus, '&' is data, and '%26' must not become '%2526'.
+                    let decoded = ""
+                    std.url.decode_segment(raw, mut decoded) ?? fail invalid_rule_request()
+                    std.url.encode_component(mut value, decoded)
+                } else {
+                    value.push(raw)
+                }
+            },
+        }
+        if value.len() > http.MAX_HEAD { fail invalid_rule_request() }
+    }
+    .Some(value)
+}
+
+priv fn target_text(target: RuleTarget) -> str {
+    if target.query.is_empty() { target.path.clone() } else { "${target.path}?${target.query}" }
+}
+
+// Keep all forwarded values, including repeated keys. A destination replaces
+// every incoming value for the keys it names.
+priv fn change_target(mut target: RuleTarget, text: str) fails { http.Answered } {
+    if !rule_destination(text) { fail invalid_rule_request() }
+    let end = text.find("?") ?? text.len()
+    target.path = text[0..end].clone()
+    if end == text.len() { return }
+    let fixed = http.parse_query_pairs(text[end + 1..]) ?? fail invalid_rule_request()
+    let replaced = Set.new<str>()
+    for (key, _) in fixed { replaced.insert(key.clone()) }
+    let pairs = Vec.new<(str, str)>()
+    for (key, value) in target.pairs {
+        if !replaced.contains(key) { pairs.push((key.clone(), value.clone())) }
+    }
+    for pair in fixed { pairs.push(pair.clone()) }
+    let query = ""
+    for (key, value) in pairs {
+        if !query.is_empty() { query.push("&") }
+        std.url.push_query(mut query, key, value, .Percent)
+    }
+    target.query = query
+    target.pairs = pairs
+}
+
+priv fn canonical_slash(rules: RouteRules, mut target: RuleTarget) -> bool {
+    if rules.trailing_slash is .Preserve { return false }
+    let path = target.path
+    if path == "/" && rules.base_path.is_empty() { return false }
+    let end = if path.ends_with("/") { path.len() - 1 } else { path.len() }
+    let last = path[0..end].rfind("/") ?? 0u64
+    let file = path[last..end].contains(".") || path.starts_with("/.well-known/")
+    let slash = rules.trailing_slash is .Add && !file
+    if slash == path.ends_with("/") { return false }
+    target.path = if slash { "$path/" } else { path[0..end].clone() }
+    true
+}
+
+priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Request)
+    -> Option<u16> fails { http.Answered } {
+    if canonical_slash(rules, mut target) { return .Some(308) }
+    if target.path.is_empty() { target.path = "/" }
+    for (status, rule) in rules.redirects {
+        if rule_value(rule, target, req)? is .Some(text) {
+            change_target(mut target, text)?
+            return .Some(status)
+        }
+    }
+    .None
+}
+
+priv fn rule_redirect(rules: RouteRules, mut target: RuleTarget, req: http.Request)
+    -> Option<http.Response> fails { http.Answered } {
+    let status = redirect_step(rules, mut target, req)? ?? return .None
+    let location = "${rules.base_path}${target_text(target)}"
+    if !rule_destination(location) { fail invalid_rule_request() }
+    // Only inspect configured redirects. Never follow a handler's response
+    // or run a handler to find out whether a destination exists.
+    let seen = Set.new<str>()
+    loop {
+        if seen.len() == 16 || !seen.insert(target_text(target)) {
+            return .Some(http.Response.error_json(508, "redirect_loop", "Check the configured redirect chain."))
+        }
+        if redirect_step(rules, mut target, req)? is .None { break }
+    }
+    .Some(http.Response.status(status).with_header("Location", location))
+}
+
+@derive(Copy)
+priv enum RoutePresence { Terminal, Dynamic, Missing }
+
+priv fn route_presence(routes: http.Router, pages: Option<view AppRouter>, method: http.Method, path: str) -> RoutePresence {
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    match routes.match_bytes(method, path, mut spans) {
+        .Found { param_count, .. } => if param_count == 0 { .Terminal } else { .Dynamic },
+        // A method mismatch still belongs to the registered endpoint.
+        .WrongMethod { .. } => .Terminal,
+        .NotFound => {
+            if pages is .Some(app) && resolve_app_page(app, path) is .Some((index, _)) {
+                if app.pages[index].pattern == path { return .Terminal }
+                return .Dynamic
+            }
+            .Missing
+        },
+    }
+}
+
+priv fn rewrite_target(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
+    mut target: RuleTarget, req: http.Request) fails { http.Answered } {
+    // Each rule runs at most once, even if another rewrite restores its source.
+    for rule in rules.before_files {
+        if rule_value(rule, target, req)? is .Some(text) { change_target(mut target, text)? }
+    }
+    if rules.after_files.is_empty() && rules.fallback.is_empty() { return }
+    let found = route_presence(routes, pages, req.method(), target.path)
+    if found is .Terminal { return }
+    for rule in rules.after_files {
+        if rule_value(rule, target, req)? is .Some(text) {
+            change_target(mut target, text)?
+            found = route_presence(routes, pages, req.method(), target.path)
+            if !(found is .Missing) { return }
+        }
+    }
+    if found is .Dynamic { return }
+    for rule in rules.fallback {
+        if rule_value(rule, target, req)? is .Some(text) {
+            change_target(mut target, text)?
+            if !(route_presence(routes, pages, req.method(), target.path) is .Missing) { return }
+        }
+    }
+}
+
+// A request hook can return here before rewrites. The caller still applies
+// the original path's response headers to that early reply.
+priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
+    mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
+    rewrite_target(rules, routes, pages, mut target, req)?
+    let text = target_text(target)
+    let length = req.rx.len()
+    if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() { return http.Response.status(414) }
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    match routes.match_target_bytes(req.method(), text, mut spans) {
+        .Found { policy, .. } => {
+            if policy.body_plan.effective_max_body(policy.max_body) is .Some(limit) &&
+                (req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit)) {
+                return http.Response.status(413)
+            }
+        },
+        .BadTarget | .OptionsStar { .. } => return http.Response.status(400),
+        .WrongMethod { .. } | .NotFound => (),
+    }
+    if std.bytes.eq(req.path(), target.path) && std.bytes.eq(req.query(), target.query) {
+        return http.App.handle(mut req)
+    }
+    // Re-match the final target with Blood. Reuse the receive buffer and the
+    // original method, headers, body and trailers. Leave the caller's spans intact.
+    let wire = req.wire()
+    wire.head.target = std.bytes.Span { off: length.to_u32(), len: text.len().to_u32() }
+    wire.head.path_len = target.path.len().to_u32()
+    wire.head.authority = std.bytes.Span { off: 0, len: 0 }
+    let rx = std.mem.replace(mut req.rx, std.bytes.Bytes.new())
+    rx.push_str(text)
+    let inner = http.Request.from_wire(wire, move rx)
+    let reply = http.dispatch(routes, mut inner)
+    req.rx = inner.into_rx()
+    req.rx.truncate(length)
+    reply
+}
+
+priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>, mut req: http.Request)
+    -> http.Response needs { http.App } fails { http.Answered } {
+    let path = std.text.from_utf8_slice(req.path()) ?? fail invalid_rule_request()
+    let base = rules.base_path
+    if !base.is_empty() && path != base && !path.starts_with("$base/") { return http.Response.status(404) }
+    if !path.starts_with("/") || path.contains("//") || path.contains("\\") || has_dot_segment(path) {
+        fail invalid_rule_request()
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? fail invalid_rule_request()
+    let pairs = http.parse_query_pairs(query) ?? fail invalid_rule_request()
+    let target = RuleTarget { path: path[base.len()..].clone(), query, pairs }
+    if rule_redirect(rules, mut target, req)? is .Some(redirect) { return move redirect }
+
+    let headers = Vec.new<(str, str)>()
+    for (name, rule) in rules.headers {
+        if rule_value(rule, target, req)? is .Some(value) { headers.push((name.clone(), value)) }
+    }
+    let reply = dispatch_after_redirects(rules, routes, pages, mut target, mut req)?
+    for (name, value) in headers { reply = reply.with_header(name, value) }
+    reply
+}
+
+priv fn configured_request(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>, mut req: http.Request)
+    -> http.Response needs { http.App } {
+    try { configured_response(rules, routes, pages, mut req)? } catch { http.Answered { answer } => answer }
+}
+
+// The outer listener and its body limits see the same public mount as the
+// application. Inner dispatch uses the unmounted table compiled by the layer.
+priv fn mounted_routes(rules: RouteRules, mut builder: http.RouterBuilder) needs { http.App }
+    fails { http.RouteConflict } {
+    if rules.base_path.is_empty() { return http.App.routes(mut builder)? }
+    builder.push_prefix(rules.base_path)?
+    defer { let _ = builder.pop_prefix() }
+    http.App.routes(mut builder)?
+}
+
+/// Wrap an HTTP application. Compile its own route table once when installing the layer.
+pub layer ConfiguredRoutes(rules: RouteRules): http.App needs { http.App } fails { http.RouteConflict } {
+    let endpoints: http.Router = http.compile_app()?
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        configured_request(rules, endpoints, .None, mut req)
+    }
+}
+
+/// Like WithPages, but configured rules can also check page precedence without
+/// invoking a renderer or treating a handler's deliberate 404 as a route miss.
+pub layer ConfiguredPages(rules: RouteRules, app: AppRouter): http.App
+    needs { http.App, AppRenderer, std.sys.Fs } fails { http.RouteConflict } {
+    let endpoints: http.Router = http.compile_app()?
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        provide { WithPages(app) } {
+            configured_request(rules, endpoints, .Some(app), mut req)
+        }
+    }
+}

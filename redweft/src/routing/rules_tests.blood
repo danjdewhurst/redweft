@@ -1,0 +1,373 @@
+namespace redweft
+
+@derive(http.Api)
+priv service RuleEndpoints {
+    @http.get(path: "/echo/{slug}/")
+    @http.request(req)
+    fn echo(slug: str, req: http.Request) -> http.Response
+
+    @http.post(path: "/echo/{slug}/", max_body: 16)
+    @http.request(req)
+    fn send(slug: str, req: http.Request) -> http.Response
+
+    @http.get(path: "/card/")
+    fn card() -> http.Response
+
+    @http.get(path: "/sheets/{id}")
+    @http.query_params(tags: "tag")
+    fn sheet(id: u64, label: str, tags: Vec<str>) -> str
+}
+
+priv fn rule_echo(slug: str, req: http.Request) -> http.Response {
+    let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+    let query = std.text.from_utf8_slice(req.query()) ?? return http.Response.status(400)
+    if slug == "private" { return http.Response.status(404).with_header("X-Private", "hidden") }
+    http.Response.text(200, "${http.method_name(req.method())} $slug $path?$query").with_header("X-Order", "handler")
+}
+
+priv layer RuleHandlers: RuleEndpoints {
+    fn echo(slug: str, req: http.Request) -> http.Response { rule_echo(slug, req) }
+    fn send(slug: str, req: http.Request) -> http.Response {
+        if req.header("X-Role") != .Some("editor") { return http.Response.status(403) }
+        if !std.bytes.eq(req.body_bytes(), "expected") { return http.Response.status(422) }
+        rule_echo(slug, req)
+    }
+    fn card() -> http.Response { http.Response.text(200, "Card") }
+    fn sheet(id: u64, label: str, tags: Vec<str>) -> str {
+        let list = std.text.join(tags, ",")
+        "$id/$label/$list"
+    }
+}
+
+priv fn rule_text(reply: http.Response) -> str {
+    assert reply.status == 200
+    std.text.from_utf8_slice(reply.body.as_bytes()) ?? ""
+}
+
+test "configured rules redirect POST before rewriting and retain captures and repeated queries" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/old/{slug}/", action: .BeforeFiles("/card/") },
+        RouteRule { source: "/old/{slug}/", action: .Temporary("/echo/{slug}/?from={slug}&via=old") },
+        RouteRule { source: "/old/{slug}/", action: .Permanent("/card/") },
+        RouteRule { source: "/retired/{slug}/", action: .Permanent("/echo/{slug}/") },
+        RouteRule { source: "/series/{year}/{slug}/", action: .Temporary("/echo/{slug}/?edition={year}") },
+        RouteRule { source: "/archive/*rest", action: .Permanent("/prints/{rest}") },
+        RouteRule { source: "/lookup/*rest", action: .Temporary("/card/?path={rest}") },
+    ], "/studio", .Add)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let post = http.call(.Post, "/studio/old/ebb/?tag=a&tag=b&via=stale&via=older", "X-Role: editor", "expected")
+        assert post.status == 307
+        assert post.header("Location") == .Some("/studio/echo/ebb/?tag=a&tag=b&from=ebb&via=old")
+        let archived = http.call(.Post, "/studio/retired/flood/?tag=a&tag=b")
+        assert archived.status == 308
+        assert archived.header("Location") == .Some("/studio/echo/flood/?tag=a&tag=b")
+        let escaped = http.call(.Get, "/studio/old/a+b%26c/?n=1")
+        assert escaped.header("Location") == .Some("/studio/echo/a+b%26c/?n=1&from=a%2Bb%26c&via=old")
+        let multiple = http.call(.Get, "/studio/series/2026/ebb/")
+        assert multiple.header("Location") == .Some("/studio/echo/ebb/?edition=2026")
+        let tail = http.call(.Get, "/studio/archive/2026/ebb/")
+        assert tail.header("Location") == .Some("/studio/prints/2026/ebb/")
+        assert http.call(.Get, "/studio/archive/").header("Location") == .Some("/studio/prints/")
+        let lookup = http.call(.Get, "/studio/lookup/2026/ebb/")
+        assert lookup.header("Location") == .Some("/studio/card/?path=2026%2Febb%2F")
+    }
+}
+
+test "configured rules run target query checks and decode typed parameters after a rewrite" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/s/{id}/{name}", action: .BeforeFiles("/sheets/{id}?label={name}") },
+        RouteRule { source: "/sheets/{id}", action: .Fallback("/card/") },
+    ], "/studio", .Remove)?
+    let api = Api { contract: RuleEndpoints.Http.contract(), handler: "redweft.RuleHandlers" }
+    let checks = api.query_checks(["ruleendpoints.sheet"])?
+    // Blood treats a non-numeric path ID as a miss inside the endpoint.
+    provide { RuleHandlers, RuleEndpoints.Http.App } {
+        assert http.call(.Get, "/sheets/old?label=ebb").status == 404
+    }
+    provide { RuleHandlers, RuleEndpoints.Http.App, CheckedQueries(checks), ConfiguredRoutes(rules) } {
+        let url = "/studio/s/7/ink+gold%26salt?label=old&tag=blue&tag=red"
+        assert rule_text(http.call(.Get, url)) == "7/ink+gold&salt/blue,red"
+        assert http.call(.Get, "$url&unknown=1").status == 400
+        assert http.call(.Get, "/studio/s/old/ebb").status == 404
+        assert http.call(.Get, "/studio/s/7/ebb?tag=%FF").status == 400
+        assert http.call(.Get, "/studio/s/7/ebb/").header("Location") == .Some("/studio/s/7/ebb")
+    }
+}
+
+test "configured rules re-match the destination without losing body limits or permission checks" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/via/{slug}/", action: .Header { name: "X-Order", value: "first" } },
+        RouteRule { source: "/via/{slug}/", action: .Header { name: "x-order", value: "{slug}" } },
+        RouteRule { source: "/echo/{slug}/", action: .Header { name: "X-Direct", value: "{slug}" } },
+        RouteRule { source: "/via/{slug}/", action: .BeforeFiles("/echo/{slug}/?from={slug}") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let direct = http.call(.Get, "/echo/flood/")
+        assert direct.header("X-Direct") == .Some("flood")
+        assert direct.header("X-Order") == .Some("handler")
+        let req = "/via/ebb/?x=1&x=2"
+        let reply = http.call(.Post, req, "X-Role: editor", "expected")
+        assert rule_text(reply) == "POST ebb /echo/ebb/?x=1&x=2&from=ebb"
+        assert reply.header("X-Order") == .Some("ebb") && reply.header("X-Direct").is_none()
+        assert reply.header("Location").is_none()
+        assert http.call(.Post, req, "", "expected").status == 403
+        assert http.call(.Post, req, "X-Role: editor", "bad").status == 422
+        assert http.call(.Post, req, "X-Role: editor", "more than 16 bytes").status == 413
+        assert http.call(.Delete, req).status == 405
+        assert http.call(.Head, req).status == 200
+    }
+}
+
+test "configured rules match headers cookies and decoded query fields together" {
+    let conditions: Vec<RouteCondition> = [
+        RouteCondition { field: .Header("X-Edition"), value: .Some("proof") },
+        RouteCondition { field: .Query("q"), value: .Some("Ebb tide") },
+        RouteCondition { field: .Cookie("skip"), missing: true },
+    ]
+    let rules = RouteRules.compile([
+        RouteRule { source: "/proof/", action: .Temporary("/card/"), conditions: conditions.clone() },
+        RouteRule { source: "/card/", action: .BeforeFiles("/echo/proof/"), conditions: conditions.clone() },
+        RouteRule { source: "/card/", action: .Header { name: "X-Edition", value: "proof" }, conditions },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let header = "X-Edition: proof"
+        let path = "/card/?q=Ebb+tide"
+        let proof = http.call(.Get, path, header)
+        assert proof.header("X-Edition") == .Some("proof")
+        assert rule_text(proof) == "GET proof /echo/proof/?q=Ebb+tide"
+        assert http.call(.Get, "/proof/?q=Ebb%20tide", header).status == 307
+        assert http.call(.Get, "/proof/?q=old&q=Ebb%20tide", header).status == 307
+        assert http.call(.Get, "/proof/?q=Ebb%20tide&q=old", header).status == 404
+        assert http.call(.Get, "/proof/?q=Ebb+tide", "X-Edition: print").status == 404
+        assert rule_text(http.call(.Get, "/card/", header)) == "Card"
+        assert rule_text(http.call(.Get, path)) == "Card"
+        let blocked = http.call(.Get, path, "$header\r\nCookie: one=1; skip=yes")
+        assert rule_text(blocked) == "Card" && blocked.header("X-Edition").is_none()
+    }
+}
+
+test "configured rules stop at real routes and never retry a private 404" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/start/", action: .BeforeFiles("/card/") },
+        RouteRule { source: "/card/", action: .BeforeFiles("/echo/early/"),
+            conditions: [RouteCondition { field: .Header("X-Early") }] },
+        RouteRule { source: "/card/", action: .AfterFiles("/echo/wrong/") },
+        RouteRule { source: "/echo/early/", action: .AfterFiles("/echo/winner/") },
+        RouteRule { source: "/echo/winner/", action: .AfterFiles("/echo/wrong/") },
+        RouteRule { source: "/late/", action: .AfterFiles("/absent/") },
+        RouteRule { source: "/absent/", action: .Fallback("/echo/winner/") },
+        RouteRule { source: "/echo/{slug}/", action: .Fallback("/card/") },
+        RouteRule { source: "/gone/", action: .Fallback("/nowhere/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        assert rule_text(http.call(.Get, "/start/")) == "Card"
+        assert rule_text(http.call(.Get, "/start/", "X-Early: yes")) == "GET winner /echo/winner/?"
+        assert rule_text(http.call(.Get, "/echo/winner/")) == "GET wrong /echo/wrong/?"
+        assert rule_text(http.call(.Get, "/late/")) == "GET winner /echo/winner/?"
+        let hidden = http.call(.Get, "/echo/private/")
+        assert hidden.status == 404 && hidden.header("X-Private") == .Some("hidden")
+        assert http.call(.Post, "/card/").status == 405
+        assert http.call(.Get, "/gone/").status == 404
+    }
+}
+
+test "configured rules terminate cycles and distinguish a missing destination" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/a/", action: .Temporary("/b/") },
+        RouteRule { source: "/b/", action: .Permanent("/a/") },
+        RouteRule { source: "/one/", action: .Temporary("/one") },
+        RouteRule { source: "/grow/{part}/", action: .Temporary("/grow/{part}x/") },
+        RouteRule { source: "/gone/", action: .Permanent("/missing/") },
+        RouteRule { source: "/left/", action: .BeforeFiles("/right/") },
+        RouteRule { source: "/right/", action: .BeforeFiles("/left/") },
+    ], "", .Add)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        for path in ["/a/", "/b/", "/one/", "/one", "/grow/x/"] {
+            let cycle = http.call(.Get, path)
+            assert cycle.status == 508 && cycle.header("Location").is_none()
+        }
+        assert http.call(.Get, "/left/").status == 404
+        let gone = http.call(.Get, "/gone/")
+        assert gone.status == 308 && gone.header("Location") == .Some("/missing/")
+        assert http.call(.Get, "/missing/").status == 404
+    }
+}
+
+test "configured rules scope mount prefixes and preserve queries on canonical slashes" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/old/", action: .Temporary("/card/") },
+    ], "/shop", .Add)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let mounted = http.compile_app()?
+        let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+        assert mounted.match_bytes(.Get, "/shop/card/", mut spans) is .Found { .. }
+        assert mounted.match_bytes(.Get, "/card/", mut spans) is .NotFound
+        assert http.call(.Get, "/shop").header("Location") == .Some("/shop/")
+        assert http.call(.Get, "/shop/").status == 404
+        assert http.call(.Get, "/shopper/card/").status == 404
+        assert http.call(.Get, "/card/").status == 404
+        assert http.call(.Get, "/old/").status == 404
+        assert rule_text(http.call(.Get, "/shop/card/")) == "Card"
+        let first = http.call(.Get, "/shop/old?name=Ebb+tide")
+        assert first.status == 308 && first.header("Location") == .Some("/shop/old/?name=Ebb+tide")
+        assert http.call(.Get, "/shop/old/").header("Location") == .Some("/shop/card/")
+        assert http.call(.Get, "/shop/file.json").status == 404
+        assert http.call(.Get, "/shop/file.json/").header("Location") == .Some("/shop/file.json")
+        assert http.call(.Get, "/shop/.well-known/details").status == 404
+    }
+    let remove = RouteRules.compile([], "/shop", .Remove)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(remove) } {
+        assert http.call(.Get, "/shop/").header("Location") == .Some("/shop")
+        assert http.call(.Get, "/shop").status == 404
+        assert http.call(.Get, "/shop/path/?tag=1").header("Location") == .Some("/shop/path?tag=1")
+        assert http.call(.Get, "/shop/path").status == 404
+    }
+    let exact = RouteRules.compile([])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(exact) } {
+        assert http.call(.Get, "/card").status == 404
+        assert rule_text(http.call(.Get, "/card/")) == "Card"
+    }
+}
+
+test "configured rules reject invalid policy before a request" {
+    for base in ["/", "/shop/", "//origin", "/../shop", "shop"] {
+        let .Err(problem) = try RouteRules.compile([], base) else { fail std.NotFound {} }
+        assert problem.code == "invalid_base_path"
+    }
+    for text in ["https://example.invalid/", "//example.invalid/", "/a/../b", "/%2e./b", "/a#b", "/x\\y", "/a\r\n", "/a?q=%FF"] {
+        let .Err(problem) = try RouteRules.compile([
+            RouteRule { source: "/a", action: .Temporary(text.clone()) },
+        ]) else { fail std.NotFound {} }
+        assert problem.code == "invalid_rule_destination"
+    }
+    for text in ["/{unknown}", "/{slug", "/{}"] {
+        let .Err(problem) = try RouteRules.compile([
+            RouteRule { source: "/{slug}", action: .Fallback(text.clone()) },
+        ]) else { fail std.NotFound {} }
+        assert problem.code == "invalid_rule_capture"
+    }
+    for (name, value) in [("X-Bad", "bad\r\nX-Other: value"), ("Content-Length", "2"), ("LOCATION", "/")] {
+        let .Err(problem) = try RouteRules.compile([
+            RouteRule { source: "/card/", action: .Header { name: name.clone(), value: value.clone() } },
+        ]) else { fail std.NotFound {} }
+        assert problem.code == "invalid_rule_header"
+    }
+    for pattern in ["/{id}/{id}", "/bad name", "/bad%xx", "/old?name=ebb", "/bad/../path"] {
+        let .Err(source) = try RouteRules.compile([
+            RouteRule { source: pattern.clone(), action: .BeforeFiles("/card/") },
+        ]) else { fail std.NotFound {} }
+        assert source.code == "invalid_rule_source"
+    }
+    let .Err(condition) = try RouteRules.compile([
+        RouteRule { source: "/card/", action: .AfterFiles("/echo/flood/"),
+            conditions: [RouteCondition { field: .Header("X Invalid") }] },
+    ]) else { fail std.NotFound {} }
+    assert condition.code == "invalid_rule_condition"
+}
+
+priv layer RulePages: AppRenderer {
+    fn render(hit: AppMatch, req: http.Request) -> PageResult {
+        let _ = req
+        if hit.params.get_cloned("slug") == .Some("private") { return .Missing }
+        let label = hit.path
+        .Ready(html"<h1>$label</h1>")
+    }
+}
+
+test "configured rules use the discovered page tree for collisions moves and fallback" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["card", "(public)/print", "prints/[slug]", "echo/ebb", "series/[[...tail]]"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        let rules = RouteRules.compile([
+            RouteRule { source: "/show/", action: .BeforeFiles("/print/") },
+            RouteRule { source: "/print/", action: .AfterFiles("/echo/retired/") },
+            RouteRule { source: "/prints/ebb/", action: .AfterFiles("/echo/ebb/") },
+            RouteRule { source: "/series/", action: .AfterFiles("/echo/series/") },
+            RouteRule { source: "/prints/{slug}/", action: .Fallback("/card/") },
+            RouteRule { source: "/last/", action: .Fallback("/prints/flood/") },
+        ])?
+        let app = discover_app(root)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, RulePages, ConfiguredPages(rules, app) } {
+            assert rule_text(http.call(.Get, "/card/")) == "Card"
+            assert rule_text(http.call(.Get, "/echo/ebb/")) == "GET ebb /echo/ebb/?"
+            assert rule_text(http.call(.Get, "/show/")) == "<h1>/print/</h1>"
+            assert rule_text(http.call(.Get, "/prints/ebb/")) == "GET ebb /echo/ebb/?"
+            assert rule_text(http.call(.Get, "/series/")) == "GET series /echo/series/?"
+            assert rule_text(http.call(.Get, "/last/")) == "<h1>/prints/flood/</h1>"
+            assert http.call(.Get, "/prints/private/").status == 404
+            assert http.call(.Post, "/show/").status == 405
+        }
+        let slashless = RouteRules.compile([
+            RouteRule { source: "/print", action: .BeforeFiles("/print/") },
+        ], "/studio", .Remove)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, RulePages, ConfiguredPages(slashless, app) } {
+            assert http.call(.Get, "/studio/print/").header("Location") == .Some("/studio/print")
+            assert rule_text(http.call(.Get, "/studio/print")) == "<h1>/print/</h1>"
+        }
+        std.sys.Fs.rename("$root/(public)/print", "$root/moved")?
+        let moved = discover_app(root)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, RulePages, ConfiguredPages(rules, moved) } {
+            assert rule_text(http.call(.Get, "/show/")) == "GET retired /echo/retired/?"
+            assert rule_text(http.call(.Get, "/moved/")) == "<h1>/moved/</h1>"
+        }
+    }
+}
+
+// Middleware outside the rules must see the original request, including the
+// positional spans that point into Blood's reusable receive buffer.
+priv layer OriginalRuleRequest: http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let wire = req.wire()
+        let size = req.rx.len()
+        let reply = http.App.handle(mut req)
+        assert req.wire() == wire && req.rx.len() == size
+        assert std.bytes.eq(req.path(), "/echo/ebb/") && req.param(0) == .Some("ebb")
+        assert std.bytes.eq(req.query(), "slug=old&tag=1") && std.bytes.eq(req.body_bytes(), "expected")
+        assert req.header("X-Role") == .Some("editor")
+        reply
+    }
+}
+
+test "configured rules pass captures to later conditions and leave the original request intact" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/echo/{slug}/", action: .BeforeFiles("/stage/?slug={slug}") },
+        RouteRule { source: "/stage/", action: .BeforeFiles("/echo/flood/"),
+            conditions: [RouteCondition { field: .Query("slug"), value: .Some("ebb") }] },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules), OriginalRuleRequest } {
+        let reply = http.call(.Post, "/echo/ebb/?slug=old&tag=1", "X-Role: editor", "expected")
+        assert rule_text(reply) == "POST flood /echo/flood/?tag=1&slug=ebb"
+    }
+}
+
+priv layer CountRuleCalls(calls: std.sync.Shared<std.sync.Mutex<u64>>): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(calls, { mut count => count += 1 })
+        http.App.handle(mut req)
+    }
+}
+
+test "configured rules inspect without running handlers and dispatch a rewritten POST once" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    let rules = RouteRules.compile([
+        RouteRule { source: "/old/", action: .Temporary("/echo/ebb/") },
+        RouteRule { source: "/save/", action: .AfterFiles("/step/") },
+        RouteRule { source: "/step/", action: .Fallback("/echo/ebb/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        let _ = http.compile_app()?
+        assert http.call(.Post, "/old/").status == 307
+        assert http.call(.Post, "/save/", "X-Role: editor", "more than 16 bytes").status == 413
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+        assert http.call(.Post, "/save/", "X-Role: editor", "expected").status == 200
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 1
+    }
+}
