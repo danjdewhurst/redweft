@@ -65,8 +65,7 @@ Use the optional [redweft.content package](../redweft-content/package.blood)
 to read YAML frontmatter. It needs no capabilities. A project that uses only
 `redweft` does not pull in the YAML parser.
 
-For a standalone project, add this entry to `deps` in `package.blood` once
-`v0.1.0-beta.2` appears in the [release list](https://github.com/danjdewhurst/redweft/releases).
+For a standalone project, add this entry to `deps` in `package.blood`.
 Use the [same tag](versions.md#supported-source) for any other Redweft packages.
 
 ```blood

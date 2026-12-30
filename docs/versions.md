@@ -21,7 +21,7 @@ blood pkg info redweft --frozen --json
 
 ## Beta compatibility
 
-The [beta releases](../BETA.md) target **local development on Linux x86-64 with Blood 0.0.25**. The policy below starts at `0.1.0-beta.1` and covers later `0.1.0-beta.N` releases. Check the [release list](https://github.com/danjdewhurst/redweft/releases) before using a tag.
+The [beta releases](../BETA.md) target **local development on Linux x86-64 with Blood 0.0.25**. The policy below starts at `0.1.0-beta.1` and covers later `0.1.0-beta.N` releases. Check [GitHub Tags](https://github.com/danjdewhurst/redweft/tags) for the source and [GitHub Releases](https://github.com/danjdewhurst/redweft/releases) for downloads such as the starter archive.
 
 ### Supported source
 
@@ -65,7 +65,7 @@ Keep the previous manifest, lock file and a backup of application data before an
 
 ## Find a feature
 
-These are the first 0.1.0 releases with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/releases) before changing a Git dependency. The current guides show the APIs in this checkout.
+These are the first 0.1.0 releases with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/tags) before changing a Git dependency. The current guides show the APIs in this checkout.
 
 | Feature | First release |
 | --- | --- |
