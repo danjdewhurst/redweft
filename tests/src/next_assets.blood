@@ -1,0 +1,92 @@
+namespace integration.next_assets
+
+// Only the opt-in App Router build supplies this plan. Server entry points,
+// action references and source maps never belong to the public StaticSite.
+@derive(std.Json)
+priv struct Asset { path: str, sha256: str }
+
+@derive(std.Json)
+priv struct Plan { version: u64, assets: Vec<Asset> }
+
+priv fn stage(plan: Plan, root: str) -> redweft.StaticSite
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    if plan.version != 1 || plan.assets.is_empty() {
+        fail redweft.Diagnostic { code: "asset_plan", message: "Supply a nonempty version 1 client asset list." }
+    }
+    if std.sys.Fs.stat(root)?.kind != .Dir {
+        fail redweft.Diagnostic { code: "asset_path", message: "Choose a build directory without a symbolic link." }
+    }
+    let site = redweft.StaticSite.new()
+    for asset in plan.assets {
+        let path = asset.path.clone()
+        if !path.starts_with("/_next/static/") || !(path.ends_with(".js") || path.ends_with(".css")) ||
+            path.contains("/../") || path.contains("/./") || path.contains("//") || path.contains("\u{0}") {
+            fail redweft.Diagnostic { code: "asset_path", message: "Choose a JavaScript or CSS file under /_next/static/." }
+        }
+        let file = root.clone()
+        let relative = path["/_next/".len()..].clone()
+        for segment in relative.split("/") {
+            file.push("/$segment")
+            let kind = std.sys.Fs.stat(file)?.kind
+            if !(kind == .Dir || kind == .File) {
+                fail redweft.Diagnostic { code: "asset_path", message: "Use regular files without symbolic links." }
+            }
+        }
+        let bytes = std.sys.Fs.read(file)?
+        if std.enc.hex_str(std.crypto.sha256(bytes)) != asset.sha256 {
+            fail redweft.Diagnostic { code: "asset_changed", message: "Rebuild the changed client asset $path." }
+        }
+        site.asset(path, move bytes)?
+    }
+    site
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if !std.os.args().is_empty() {
+            std.sys.Stdio.eprintln("usage  Run next-assets in a new project with a client asset plan on stdin.")
+            return 2
+        }
+        try {
+            let bytes = std.sys.Stdio.read_all_bytes(1048576)?
+            let plan = std.json.decode_bytes<Plan>(bytes)?
+            let site = stage(plan, ".next")?
+            site.write_staged("redweft-static")?
+            0
+        } catch {
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("asset_plan  Supply the client asset plan as JSON."); 1 },
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("asset_io  Check access to $path."); 1 },
+        }
+    }
+}
+
+test "Next assets must be declared, unchanged and under the public chunk directory" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("output")?
+        std.sys.Fs.make_dir_all("$root/static/chunks")?
+        let path = "/_next/static/chunks/app.js"
+        let file = "$root/static/chunks/app.js"
+        let bytes = std.bytes.of_str("app()")
+        let sha256 = std.enc.hex_str(std.crypto.sha256(bytes))
+        std.sys.Fs.write(file, bytes)?
+        let plan = Plan { version: 1, assets: [Asset { path: path.clone(), sha256 }] }
+        let site = stage(plan, root)?
+        assert site.lookup(path).is_some()
+        assert site.lookup("/_next/server/app/page.js").is_none()
+        std.sys.write_text(file, "changed()")?
+        try { let _ = stage(plan, root)?; assert false } catch {
+            redweft.Diagnostic { code, .. } => assert code == "asset_changed",
+            _ => ?,
+        }
+        for bad in ["/_next/server/app/page.js", "/_next/static/../server/app.js", "/_next/static/app.js.map"] {
+            plan.assets[0].path = bad.clone()
+            try { let _ = stage(plan, root)?; assert false } catch {
+                redweft.Diagnostic { code, .. } => assert code == "asset_path",
+                _ => ?,
+            }
+        }
+    }
+}

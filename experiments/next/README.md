@@ -1,8 +1,8 @@
 # Next.js comparison
 
-This is the first evidence matrix for [#264](https://github.com/danjdewhurst/redweft/issues/264). It covers [#299](https://github.com/danjdewhurst/redweft/issues/299). A reader opens a list of prints, takes a note and visits both prints. An editor changes a title in a separate issue tracker and retries after a restart.
+This is the evidence matrix for [#264](https://github.com/danjdewhurst/redweft/issues/264). In the [first comparison](https://github.com/danjdewhurst/redweft/issues/299), a reader opens a list of prints, takes a note and visits both prints. An editor changes a title in a separate issue tracker and retries after a restart.
 
-Both implementations passed those checks on loopback. They differ in keyboard focus, navigation responses, missing-page media types and production cache headers. Redweft ran a Blood port. The [source compatibility checks](#source-compatibility) remain open.
+Both implementations passed those checks on loopback. They differ in keyboard focus, navigation responses, missing-page media types and production cache headers. Redweft ran a Blood port. The separate [Estuary log build](adapter/README.md) checks unchanged TypeScript source with the same package lock.
 
 ## Reproduce the comparison
 
@@ -37,7 +37,7 @@ Run `npm --offline test` to check all three commands, all three [faults](#fault-
 
 ## Recorded environment
 
-All results below use the same [Redweft base revision](https://github.com/danjdewhurst/redweft/tree/27a6a4345a47bb229ac752017264e969217326d7) (`27a6a43`) and the fixture additions in this directory. The comparison ran on Linux x86-64 with only loopback available. The [npm lock](package-lock.json) is independent of the [Blood lock](../../package.lock).
+The print and tracker results use the same [Redweft base revision](https://github.com/danjdewhurst/redweft/tree/27a6a4345a47bb229ac752017264e969217326d7) (`27a6a43`) and the fixture additions in this directory. The comparison ran on Linux x86-64 with only loopback available. The [npm lock](package-lock.json) is independent of the [Blood lock](../../package.lock). See the separate [Estuary log environment](adapter/README.md#recorded-run) for the source build.
 
 | Component | Version or setting |
 | --- | --- |
@@ -79,16 +79,18 @@ Verified applies only to the stated check. Partial means that the results differ
 | Scenario | Result | Evidence and limits |
 | --- | --- | --- |
 | Offline builds and local startup | Verified | The [three commands](#reproduce-the-comparison) passed. The native build passed 660 tests with zero lint findings. Next compiled the TypeScript fixtures in both builds. |
+| App Router build and module diagnostics | Verified for Estuary log | The [opt-in adapter](adapter/README.md) built the same source in dev and production. Both modes rejected the two invalid import directions and a type error. The [tests](adapter/build.test.mjs) also reject server code in client bundles and source maps. |
 | Detect a stale route or duplicate write | Verified | [Fault results](#fault-results). Each fault fails its own invocation. |
-| Edit loop and recovery | Untested | A development visit does not establish Fast Refresh, compiler diagnostics or recovery. See [#272](https://github.com/danjdewhurst/redweft/issues/272). |
-| Production deployment and rollback | Untested | The two local release processes do not exercise an adapter, proxies or replacement. See [#262](https://github.com/danjdewhurst/redweft/issues/262) and [#276](https://github.com/danjdewhurst/redweft/issues/276). |
+| Edit loop and recovery | Untested | Clean development builds do not establish Fast Refresh or recovery after editing a running application. See [#272](https://github.com/danjdewhurst/redweft/issues/272). |
+| Production deployment and rollback | Untested | The local previews and build adapter do not exercise a deployment, proxies or replacement. See [#262](https://github.com/danjdewhurst/redweft/issues/262) and [#276](https://github.com/danjdewhurst/redweft/issues/276). |
 | Cold builds and warm request timings | Untested | No performance comparison was made. |
 
 ## Source compatibility
 
 | Router | Result | Evidence and next check |
 | --- | --- | --- |
-| App Router | Untested | Only Next.js compiled the [TypeScript application](catalogue/app). The Blood port uses different source. Start [#263](https://github.com/danjdewhurst/redweft/issues/263) with [unchanged compilation](https://github.com/danjdewhurst/redweft/issues/294) before [Flight](https://github.com/danjdewhurst/redweft/issues/295), [hydration](https://github.com/danjdewhurst/redweft/issues/296) and [Server Actions](https://github.com/danjdewhurst/redweft/issues/297). |
+| App Router build [#294](https://github.com/danjdewhurst/redweft/issues/294) | Verified for one fixture | The [unchanged application](app-router/app) compiled with Next.js 16.5.3. Redweft checked the build manifests and staged the production client assets. See [commands, evidence and limits](adapter/README.md). |
+| App Router runtime [#263](https://github.com/danjdewhurst/redweft/issues/263) | Untested | The build preserves Next.js server entries. [Flight](https://github.com/danjdewhurst/redweft/issues/295), [hydration and navigation](https://github.com/danjdewhurst/redweft/issues/296) and [Server Actions](https://github.com/danjdewhurst/redweft/issues/297) still need separate Redweft runtime checks. |
 | Pages Router | Untested | No Pages Router fixture or coexistence test ran. See [#293](https://github.com/danjdewhurst/redweft/issues/293). |
 
 ## Page results
