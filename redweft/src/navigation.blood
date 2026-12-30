@@ -33,7 +33,9 @@ pub fn navigation_script() -> str {
     const previous = new URL(event.from.url);
     if (page(previous) !== rendered) return;
     rendered = page(location);
-    if (previous.pathname !== location.pathname || previous.hash !== location.hash) revision++;
+    // Filters commonly drop an old fragment. Real anchor navigations
+    // have their own navigate and popstate events.
+    if (previous.pathname !== location.pathname) revision++;
   });
   addEventListener('pagehide', () => {
     revision++;
@@ -139,7 +141,12 @@ pub fn navigation_script() -> str {
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: traversal ? 'traverse' : 'push'
         }));
+        if (ticket !== revision) return;
+        // Cleanup has run. If it changed the destination, a full load avoids
+        // dispatching cleanup twice or showing the previous response.
+        if (traversal && url.href !== location.href) return location.reload();
         if (!traversal) history.pushState(null, '', url);
+        const previous = rendered;
         rendered = key;
         for (const name of root.getAttributeNames()) root.removeAttribute(name);
         for (const attr of next.documentElement.attributes) root.setAttribute(attr.name, attr.value);
@@ -147,7 +154,9 @@ pub fn navigation_script() -> str {
         const incoming = [...next.head.querySelectorAll(metadata)];
         for (const node of document.head.querySelectorAll(metadata)) {
           // Reattaching an unchanged preload can request a shared font again.
-          if (node.matches('link[rel~=preload][href^="/"], link[rel~=modulepreload][href^="/"]')) {
+          const href = node.getAttribute('href');
+          if (href && node.matches('link[rel~=preload], link[rel~=modulepreload]') &&
+              new URL(href, previous).href === new URL(href, url).href) {
             const index = incoming.findIndex(other => node.isEqualNode(other));
             if (index >= 0) {
               incoming.splice(index, 1);

@@ -13,6 +13,7 @@ function fixture(path) {
     <head><title>${path}</title><meta name="description" content="${path}">
     <link rel="canonical" href="${path}">
     <link rel="preload" href="/badge.svg" as="image">
+    <link rel="preload" href="https://test.invalid/face.woff2" as="font" crossorigin>
     <script type="application/ld+json">{"path":"${path}"}</script>
     <script>window.initial = "${path}"</script>
     <style>nav{position:fixed;top:0}main{padding:1000px 0 1200px}</style>
@@ -31,7 +32,7 @@ function fixture(path) {
       window.boots = (window.boots || 0) + 1;
       window.events = [];
       window.shared = document.querySelector('style');
-      window.preload = document.querySelector('link[rel=preload]');
+      window.preload = [...document.querySelectorAll('link[rel=preload]')];
       document.addEventListener('redweft:before-swap', event => {
         event.newDocument.documentElement.dataset.theme = 'night';
         event.newDocument.body.dataset.navigation = event.navigationType;
@@ -68,6 +69,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     };
   }
   let freshRequests = 0;
+  let fontRequests = 0;
   await tab.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -76,6 +78,10 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
       return route.abort();
     }
     const path = url.pathname;
+    if (path === '/face.woff2') {
+      fontRequests++;
+      return route.fulfill({ contentType: 'font/woff2', body: Buffer.alloc(0) });
+    }
     if (path === '/badge.svg') return route.fulfill({
       contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>'
     });
@@ -146,13 +152,14 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     boots, events, transitions
   ]), ['/b', 'fr', '/b', origin + '/b', 'two words', 0, 1,
     ['before/a', 'after/b'], reducedMotion === 'reduce' ? 0 : 1]);
-  assert(await tab.evaluate(() => preload === document.querySelector('link[rel=preload]')));
+  assert(await tab.evaluate(() => preload.length === 2 && preload.every(link => link.isConnected)));
   assert.deepEqual(await tab.evaluate(() => [
     document.documentElement.dataset.theme, document.body.dataset.navigation,
     shared === document.querySelector('style'), window.initial,
     ...Array.from(document.head.querySelectorAll('script[type="application/ld+json"]'),
       node => JSON.parse(node.textContent).path)
   ]), ['night', 'push', true, '/a', '/b']);
+  assert.equal(fontRequests, 1, 'shared absolute font preload');
   await tab.evaluate(() => scrollTo(0, 620));
   await tab.evaluate(() => {
     document.addEventListener('redweft:after-swap', () => {
@@ -229,7 +236,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   assert.equal(freshRequests, 3);
   // Observe the actual signals supplied to fetch, including an activation
   // followed by a hover on a different link before the response arrives.
-  await tab.goto(origin + '/a');
+  await tab.goto(origin + '/a#filters');
   await tab.evaluate(() => {
     const original = window.fetch;
     window.signals = [];
@@ -302,6 +309,20 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   assert.equal(tab.url(), origin + '/a?filter=3');
   assert.deepEqual(requests.at(-1), ['fetch', '/a?filter=3']);
   assert.deepEqual(await tab.evaluate(() => [scrollY, history.state]), [470, { filter: 3 }]);
+  await link('Last').click();
+  await rendered('/c');
+  assert.deepEqual(requests.at(-1), ['fetch', '/c?x=1']);
+  // Cleanup may change the destination synchronously. Do not commit
+  // obsolete HTML or initialise the same page twice.
+  await tab.evaluate(() => {
+    document.addEventListener('redweft:before-swap', () => {
+      history.replaceState(null, '', '?filter=updated');
+    }, { once: true });
+  });
+  await tab.goBack();
+  await tab.waitForURL(origin + '/a?filter=updated');
+  await rendered('/a');
+  assert.deepEqual(requests.at(-1), ['document', '/a?filter=updated']);
   await link('Last').click();
   await rendered('/c');
   assert.deepEqual(requests.at(-1), ['fetch', '/c?x=1']);
