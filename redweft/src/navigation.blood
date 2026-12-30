@@ -20,9 +20,14 @@ pub fn navigation_script() -> str {
   let intent;
   let active;
 
-  function cancelVisit() {
-    active?.abort();
+  function finishVisit() {
+    if (active?.body) active.body.inert = false;
     active = null;
+  }
+
+  function cancelVisit() {
+    active?.controller.abort();
+    finishVisit();
   }
 
   // Leave native scroll restoration enabled for full document loads. Swaps
@@ -86,11 +91,12 @@ pub fn navigation_script() -> str {
 
   // Keep only the latest intent. Parse only on activation, never on hover.
   function prefetch(event) {
+    if (rendered !== page(location)) return;
     if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
     const url = eligible(event);
     if (!url || navigator.connection?.saveData) return;
     const key = page(url);
-    if (intent?.key === key && performance.now() < intent.until) return;
+    if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
     intent = { key, until: performance.now() + 10000, controller: new AbortController() };
     intent.result = load(key, intent.controller, intent).catch(() => null);
@@ -132,7 +138,11 @@ pub fn navigation_script() -> str {
     else intent?.controller.abort();
     intent = null;
     const controller = pending?.controller ?? new AbortController();
-    active = controller;
+    // Back and Forward change the URL immediately. Until the swap, the old
+    // body's relative links and forms would resolve against the wrong URL.
+    const body = traversal && !document.body.inert ? document.body : null;
+    if (body) body.inert = true;
+    active = { key, controller, body };
     try {
       let html = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
@@ -198,7 +208,7 @@ pub fn navigation_script() -> str {
       if (traversal || location.href === url.href) location.reload();
       else location.assign(url);
     } finally {
-      if (active === controller) active = null;
+      if (active?.controller === controller) finishVisit();
     }
   }
 

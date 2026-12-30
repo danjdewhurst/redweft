@@ -189,6 +189,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await tab.goForward();
   await finishBack();
   assert.equal(await tab.title(), '/b');
+  assert.equal(await tab.evaluate(() => document.body.inert), false);
   assert.equal(await tab.evaluate(() => scrollY), 620);
   await link('Last').click();
   await rendered('/c');
@@ -262,6 +263,8 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   const finishVisit = delay('/slow');
   await link('Next').hover();
   await link('Slow').click();
+  // Moving within the activated link cannot start a second download.
+  await link('Slow').dispatchEvent('pointermove', { pointerType: 'mouse' });
   await link('Last').hover();
   await tab.evaluate(() => {
     history.replaceState({ filter: 1 }, '');
@@ -350,6 +353,26 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   });
   await link('Other').hover();
   await tab.waitForFunction(() => window.cancelledBody);
+  // Back changes the address before it changes the body. An outgoing relative
+  // link must never resolve against the new directory, even speculatively.
+  await tab.goto(origin + '/news/');
+  await link('Next').evaluate(el => { el.href = '/guides/'; });
+  await link('Next').click();
+  await rendered('/guides/');
+  await link('Next').evaluate(el => { el.href = 'install/'; });
+  const box = await link('Next').boundingBox();
+  await tab.mouse.move(355, 520);
+  const finishNews = delay('/news/');
+  const news = tab.waitForRequest(origin + '/news/');
+  await tab.goBack();
+  await news;
+  await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const blockedLink = await tab.evaluate(() => document.body.inert);
+  await finishNews();
+  await rendered('/news/');
+  assert(blockedLink);
+  assert.equal(await tab.evaluate(() => document.body.inert), false);
+  assert(!requests.some(([, path]) => path === '/news/install/'));
   await tab.goto(origin + '/plain');
   await link('Last').click();
   await rendered('/c');
