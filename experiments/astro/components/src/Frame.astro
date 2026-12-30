@@ -1,0 +1,18 @@
+---
+interface Props { title: string }
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · Alder &amp; Reed</title>
+    <link rel="stylesheet" href="/journal.css" />
+  </head>
+  <body id="top">
+    <header><a href="#top">Alder &amp; Reed</a><slot name="tools" /></header>
+    <main><slot /></main>
+    <footer><a href="#top">Back to top</a></footer>
+  </body>
+</html>

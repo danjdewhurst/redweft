@@ -30,7 +30,7 @@ li a { text-decoration-thickness: 1px; text-decoration-color: #bd8769 }
 li p { margin: .65em 0 0; color: #3b5248 }
 article time { display: block; margin-bottom: 1.25rem }
 article p { max-width: 55ch }
-article h2 { margin: 1.4em 0 0; font-style: italic }
+main > article h2 { margin: 1.4em 0 0; font-style: italic }
 footer { border-top: 1px solid #264d41 }
 @media (max-width: 37rem) {
   li { display: block }
