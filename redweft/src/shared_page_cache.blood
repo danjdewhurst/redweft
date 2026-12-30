@@ -76,12 +76,29 @@ priv fn load_page_index(store: SharedPageCache) -> PageIndex needs { std.sys.Fs 
     index
 }
 
+// While holding pages.lock the index and all body slots can share one
+// exclusive staging name. Even a process killed before rename leaves at
+// most one partial file. Never open a previous writer's file for writing.
+priv fn replace_page_file(store: SharedPageCache, name: str, bytes: [u8])
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pending = "${store.directory}/.pages.pending"
+    if std.sys.Fs.exists(pending)? { std.sys.Fs.remove(pending)? }
+    {
+        let fd = std.sys.Fs.open(pending, .CreateNew)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.rename(pending, "${store.directory}/$name")?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory))?
+}
+
 priv fn save_page_index(store: SharedPageCache, index: PageIndex) needs { std.sys.Fs } fails { Diagnostic } {
     let text = std.json.encode(index)
     if text.len() > PAGE_INDEX_BYTES {
         fail Diagnostic { code: "page_cache_limits", message: "Keep path and tag metadata within the 16 MiB index limit." }
     }
-    std.sys.Fs.write_durable("${store.directory}/pages.json", text, .Stable) ?? fail page_store_error()
+    replace_page_file(store, "pages.json", text) ?? fail page_store_error()
 }
 
 /// Deploy once before starting workers. Repeating a deployment preserves the
@@ -98,6 +115,9 @@ pub fn SharedPageCache.activate(store: SharedPageCache, capacity: u64, max_page_
             if old.table.capacity != capacity || old.table.max_page_bytes != max_page_bytes {
                 fail Diagnostic { code: "page_cache_limits", message: "Change the deployment ID to change cache limits." }
             }
+            // A previous activation may have renamed the index and failed
+            // its final directory sync. Finish that step before success.
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory)) ?? fail page_store_error()
             return
         }
         sequence = old.table.sequence
@@ -193,12 +213,19 @@ pub fn SharedPageCache.commit(store: SharedPageCache, move token: PageRefresh, m
         let _ = store.cancel(token)?
         return false
     }
-    let checksum = std.hash.crc32c(body.as_str())
     update_pages(store, { mut table =>
+        let size = body.as_str().len()
+        if size > table.max_page_bytes {
+            let _ = cancel_refresh(mut table, token)
+            return false
+        }
         let now = page_time(table)?
-        let file = PageFile { slot: free_page_slot(table), checksum }
-        if !publish_page(mut table, token, file, body.as_str().len(), now) { return false }
-        std.sys.Fs.write_durable("${store.directory}/page-${file.slot}.html", body.as_str(), .Stable) ?? fail page_store_error()
+        let file = PageFile { slot: free_page_slot(table), checksum: std.hash.crc32c(body.as_str()) }
+        if !publish_page(mut table, token, file, size, now) { return false }
+        // A peer might have freed this slot but failed its last directory
+        // sync. Make the current index durable before reusing the slot.
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory)) ?? fail page_store_error()
+        replace_page_file(store, "page-${file.slot}.html", body.as_str()) ?? fail page_store_error()
         true
     })?
 }

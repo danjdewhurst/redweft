@@ -146,9 +146,12 @@ The [file provider](../redweft/src/shared_page_cache.blood) serializes operation
 on `pages.lock`. It reads and durably replaces the index, including access order,
 on each public lookup. It reads only the selected HTML file. Use it for small
 catalogues. The index has a 16 MiB limit. A commit writes an unused body slot
-before it replaces the index. Allow for one extra body slot, staging files and
-the index. Invalidation removes the reference. Old public files can remain until
-reuse. Stop all workers before removing files or replacing the directory.
+before it replaces the index. Allow for one extra body slot, the index and
+one staging file. Under the lock, the next writer discards any interrupted
+`.pages.pending` file before writing. Retrying activation for the same
+deployment flushes the directory again. Invalidation removes the reference.
+Old public files can remain until reuse. Stop all workers before removing
+files or replacing the directory.
 
 On `page_cache_store`, restore storage and repeat the lookup. A failed flush can
 leave the new index visible. On `page_cache_corrupt`, check the files and
@@ -171,8 +174,11 @@ make regeneration
 
 The [unit tests](../redweft/src/shared_page_cache_tests.blood) interrupt simulated
 filesystem operations during replacement. They check that recovery sees either
-complete render, then retries after expiry. They also cover tag fan-out, bounded
-eviction, corrupt files, clock rollback and foreign refresh tokens.
+complete render, then retries after expiry. After an acknowledged refresh,
+only the new render may survive a crash. The tests interrupt a deployment's
+final directory flush, retry activation and cut power again. They also cover
+tag fan-out, bounded eviction, corrupt files, clock rollback and foreign
+refresh tokens.
 
 The [HTTP test](../examples/app-pages/src/regeneration_tests.blood) supplies
 authorised public, private and draft views of the same print. It verifies the
@@ -180,7 +186,7 @@ rendered HTML and `Cache-Control: private, no-store`. Sharing public HTML on the
 server leaves the HTTP policy unchanged.
 
 The [process test](../tests/src/regeneration.blood) starts two independent
-[Blood workers](../examples/app-pages/src/regeneration.blood) in a temporary
+[release-mode Blood workers](../examples/app-pages/src/regeneration.blood) in a temporary
 directory. It releases both stale reads together, races the workers for the job
 and verifies one render. It stops both processes and checks the next pair's
 responses. A simulated clock tests the exact expiry and lease boundaries.
@@ -219,7 +225,9 @@ Each invocation builds the [Ebb print](../experiments/next/regeneration/app/prin
 in a fresh directory and starts two App Router processes with the same build
 and the stock memory and filesystem caches. The harness holds renders after
 reading their caption. It counts the workers that started rendering before
-it releases them. It checks direct HTTP responses, restarts the server and
+it releases them. It changes the source caption before the peer read and
+before restart. It checks the stored captions, cache headers and actual
+render events, including revalidation after a stale restart read. It then
 rebuilds a changed template. The last command adds a five-minute wait after
 killing a worker. Each run writes one versioned JSON result to stdout. Build
 logs, the injected render error and the expected cache write warning go to

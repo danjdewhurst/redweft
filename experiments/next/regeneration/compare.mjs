@@ -182,8 +182,11 @@ async function compare() {
   fixture('solo', 'Sunset');
   const before = await stale(a, 'solo');
   const updated = await fresh(a, 'solo', 'Sunset');
+  fixture('solo', 'Unpublished');
   rows.solo = { before, updated, other: await visit(b, 'solo') };
   assert.equal(rows.solo.other.caption, 'Sunset');
+  assert.equal(rows.solo.other.cache, 'HIT');
+  assert.deepEqual(events('solo'), ['A Sunset']);
 
   for (const [kind, replacement] of [['path', 'Tide'], ['tag', 'Swell']]) {
     active = kind;
@@ -268,13 +271,23 @@ async function compare() {
   await b.stop();
 
   active = 'restart';
+  const persisted = {
+    ebb: 'Sunset', solo: 'Sunset', path: 'Delayed', tag: 'Delayed', crash: 'Recovered', outage: 'Recovered',
+  };
+  // A cold render must not reproduce the body we expect from storage.
+  for (const slug of Object.keys(persisted)) fixture(slug, 'Unpublished');
   const restarted = await start('C');
   rows.restart = {};
-  for (const [slug, caption] of Object.entries({
-    ebb: 'Sunset', solo: 'Sunset', path: 'Delayed', tag: 'Delayed', crash: 'Recovered', outage: 'Recovered',
-  })) {
-    rows.restart[slug] = await visit(restarted, slug);
-    assert.equal(rows.restart[slug].caption, caption, slug);
+  for (const [slug, caption] of Object.entries(persisted)) {
+    const reply = await visit(restarted, slug);
+    assert.equal(reply.caption, caption, slug);
+    assert.ok(['HIT', 'STALE'].includes(reply.cache), slug);
+    if (reply.cache === 'STALE') {
+      await until(() => events(slug).includes('C Unpublished'), slug + ' restart refresh');
+    }
+    const renders = events(slug).filter(event => event.startsWith('C '));
+    assert.deepEqual(renders, reply.cache === 'STALE' ? ['C Unpublished'] : [], slug);
+    rows.restart[slug] = { ...reply, renders };
   }
   await restarted.stop();
 

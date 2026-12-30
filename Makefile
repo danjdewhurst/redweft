@@ -71,8 +71,8 @@ bakery:
 	$(COMPILER) run integration.bakery.main --dev --frozen -- ./build/bakery
 
 regeneration:
-	$(COMPILER) build apppages.regeneration.main --dev --frozen -o ./build/page-worker
-	$(COMPILER) run integration.regeneration.main --dev --frozen -- ./build/page-worker
+	$(COMPILER) build apppages.regeneration.main --frozen -o ./build/page-worker
+	$(COMPILER) run integration.regeneration.main --frozen -- ./build/page-worker
 
 cli-driver:
 	$(COMPILER) build integration.cli.main --dev --frozen -o ./build/cli-tests

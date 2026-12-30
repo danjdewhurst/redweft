@@ -249,3 +249,64 @@ test "shared page cache survives simulated power loss during refresh" {
     assert sweep.edges() > 1
     assert sweep.passed()
 }
+
+test "shared page cache makes a deployment durable when retrying a failed directory flush" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed } {
+        let old = SharedPageCache.new("/", "old")?
+        let new = SharedPageCache.new("/", "new")?
+        old.activate(1, 100)?
+        let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+        new.activate(1, 100)?
+        // Find the last mutating edge (sync_dir) without depending on the
+        // number of writes in the stdlib's lock and filesystem providers.
+        let .Cut { edges, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        assert edges > 1
+        for seed in 0u64..16u64 {
+            let _ = std.sim.Disk.run(.Reset)?
+            old.activate(1, 100)?
+            let _ = std.sim.Disk.run(.Cut { at: edges, before: true })?
+            let .Err(err) = try new.activate(1, 100) else { assert false; return }
+            assert err.code == "page_cache_store"
+            assert load_page_index(new)?.deployment == "new"
+            let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+            new.activate(1, 100)?
+            let _ = std.sim.Disk.run(.CutCrash { seed })?
+            assert load_page_index(new)?.deployment == "new"
+        }
+    }
+}
+
+test "shared page cache preserves an acknowledged refresh through power loss" {
+    provide { std.sim.SimDisk, std.sys.SimFs, PageCacheCrash, std.sys.Clock.Fixed } {
+        let cache = SharedPageCache.new("/", "studio")?
+        for seed in 0u64..16u64 {
+            let _ = std.sim.Disk.run(.Reset)?
+            std.sim.CutSweepTarget.setup()?
+            std.sim.CutSweepTarget.run()?
+            let _ = std.sim.Disk.run(.CutCrash { seed })?
+            let read = cache.begin("/", PagePolicy { fresh_ms: 0, stale_ms: 10 }, .Public)?
+            assert read.body == .Some(html"Second")
+        }
+    }
+}
+
+test "shared page cache reclaims an interrupted writer and releases oversize renders" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        let pending = dir.join(".pages.pending")?
+        let other = dir.join(".other.pending")?
+        cache.activate(1, 4)?
+        std.sys.write_text(other, "keep")?
+        for _ in 0..12 {
+            std.sys.write_text(pending, "torn")?
+            let read = cache.begin("/", PagePolicy { fresh_ms: 10 }, .Public)?
+            let token = read.refresh ?? fail std.Malformed { at: 0 }
+            assert !cache.commit(token, html"oversized", .Public)?
+            assert !std.sys.Fs.exists(pending)?
+            assert std.sys.Fs.list(dir.path())?.len() == 3
+        }
+        assert std.sys.Fs.read_text(other)? == "keep"
+    }
+}
