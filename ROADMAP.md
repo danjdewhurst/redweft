@@ -4,6 +4,15 @@ Redweft starts with one test. Can a coding agent make a correct, reviewable chan
 
 [Beta.2](BETA.md#beta2-release-checks) introduced the print catalogue. [Beta.3](BETA.md#beta3-release-checks) adds collections, responsive images, local refresh, optional ink comparison and a standalone build. Use Blood 0.0.25 on Linux x86-64 for local development. Keep the [beta compatibility rules](docs/versions.md#beta-compatibility) as we add frontend tools. The existing route, fixture, OpenAPI and MCP tests must still pass.
 
+## What to investigate next
+
+Start with either comparison. They can run independently. Both need synthetic data, locked dependencies and a recorded Redweft revision. The versions below are proposed test inputs. Neither comparison has published results yet.
+
+- **[Astro parity](https://github.com/danjdewhurst/redweft/issues/266)** — [Build the journal comparison](https://github.com/danjdewhurst/redweft/issues/298) with Astro 7.3.3. Run 7.5.5 separately to check for changes. Rename a nested post and turn another into a draft. Check the pages, search results, feeds and sitemaps for stale entries. A production blog already uses Redweft. Use a fresh application to distinguish reusable framework features from site-specific code.
+- **[Next.js parity](https://github.com/danjdewhurst/redweft/issues/264)** — [Build the reference applications](https://github.com/danjdewhurst/redweft/issues/299) with Next.js 16.5.3 and React 19.3.1. Compare a listing and detail page, then retry an edit and check the stored result. Report [unchanged App Router source](https://github.com/danjdewhurst/redweft/issues/263) and [Pages Router compatibility](https://github.com/danjdewhurst/redweft/issues/293) separately.
+
+For each workflow, record the command, expected result, observation and test link. Mark untested cases explicitly. Compare native behaviour, development tools and source compatibility separately. When the trackers share an implementation issue, run the example against each reference before claiming parity.
+
 ## A content site in Blood
 
 Start with a print studio’s catalogue. Add a page for a new edition. A developer should be able to find it by URL, preview the result and publish just that edition without exposing a draft. The same steps must work for a coding agent offline after package setup.
@@ -17,6 +26,8 @@ Each milestone needs a working example and a test that fails when the behavior b
 5. **Refresh a local browser · implemented.** [Refresh while editing](examples/press/README.md#refresh-while-editing) with `press dev` on IPv4 loopback. The [server test](tests/src/cli/press_dev.blood) checks the last good build, recovery, renames and draft removal. The [Chrome test](tests/press-dev.cjs) follows open tabs across edits and a 404. Inspection stays offline. Exports and previews contain no refresh script.
 6. **Add optional interactivity · implemented.** [Compare inks](examples/press/README.md#compare-inks) in the catalogue. The default export ships no JavaScript. The [Chrome test](tests/press.cjs) follows every link with scripts disabled, checks that only the catalogue requests the comparison assets and blocks each in turn. The [CLI test](tests/src/cli/press.blood) retires the assets when fewer than two prints remain.
 7. **Rehearse deployment and recovery · published download and local rollback.** [Install the standalone catalogue](examples/press/README.md#install-a-standalone-copy) without Blood. The [clean runner check](.github/workflows/press-download.yml) verifies the public beta.3 archive and compares all 13 exported files with the tagged build offline. The [local recovery test](tests/src/press_recovery.blood) rejects a damaged archive and restores the previous CLI and every exported file. Keep the [public runtime blockers](#before-a-public-runtime-release) in force.
+
+The [publication packages](docs/static-sites.md#build-a-publication) in this checkout add site search, feeds, sitemaps, social cards and font support beyond beta.3. The Markdown renderer accepts a literal MDX subset. [Component expressions and imports](https://github.com/danjdewhurst/redweft/issues/268) remain open. Press demonstrates a catalogue, local refresh and optional scripts. The Astro comparison still needs to test [reusable collections](https://github.com/danjdewhurst/redweft/issues/267) and [independent client islands](https://github.com/danjdewhurst/redweft/issues/273).
 
 Local search can show a developer where to edit. It must never add a public action, grant a role, run an example or open a database on its own.
 
@@ -96,4 +107,4 @@ The tracker now [edits a title](docs/tracker.md#edit-a-title) through one operat
 
 The [version guide](docs/versions.md) covers the tested toolchain, package upgrades and compatibility rules for CLI JSON. The [installation test](tests/src/guide.blood) builds a standalone application from published packages with a fresh cache.
 
-Keep Redweft [on a trusted machine](docs/local.md#public-deployment-is-blocked). A public runtime still needs suitable transport, per-client authentication and authorization, resource limits and deployment and recovery tests. Blood 0.0.25 warns against production use of its TLS and cryptography.
+Keep Redweft [on a trusted machine](docs/local.md#public-deployment-is-blocked). Publishing static files does not establish [public runtime readiness](https://github.com/danjdewhurst/redweft/issues/262). A public runtime still needs suitable transport, per-client authentication and authorization, resource limits and deployment and recovery tests. Blood 0.0.25 warns against production use of its TLS and cryptography.
