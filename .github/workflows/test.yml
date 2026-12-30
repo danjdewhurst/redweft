@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   blood:
@@ -23,11 +24,20 @@ jobs:
             target: cli-tracker
             jobs: 2
           - suite: example CLIs
-            target: examples
+            target: ci-examples
             jobs: 2
-          - suite: standalone
-            target: standalone
-            jobs: 2
+          - suite: skill
+            target: cli-skill
+            jobs: 1
+          - suite: guide
+            target: guide
+            jobs: 1
+          - suite: starter
+            target: starter
+            jobs: 1
+          - suite: Press recovery
+            target: press-recovery
+            jobs: 1
           - suite: upgrade
             target: upgrade
             jobs: 1
@@ -35,6 +45,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Install Blood 0.0.25
         run: |
           mkdir "$RUNNER_TEMP/blood"
@@ -51,16 +62,64 @@ jobs:
           git diff --exit-code -- package.lock
           BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
       - name: Fetch the beta.2 tracker and print catalogue
-        if: matrix.target == 'upgrade'
+        if: matrix.target == 'upgrade' || matrix.target == 'press-recovery'
         run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
-      - name: Rehearse the offline CLI update and static site rollback
-        if: matrix.target == 'upgrade'
+      - name: Test local result invalidation
+        if: matrix.target == 'ci-workspace'
+        run: |
+          bash tests/incremental_test.sh
+          bash tests/ci-inputs_test.sh
+      - name: Identify test inputs
+        id: inputs
         env:
-          # The optional script must survive local tar defaults.
-          TAR_OPTIONS: --exclude=compare-inks.js
-        run: make press-recovery
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          key=$({
+            bash tests/ci-inputs.sh inputs "$TARGET"
+            echo "${ImageVersion:?}"
+            git ls-remote --tags origin
+          } | sha256sum)
+          echo "key=${key%% *}" >> "$GITHUB_OUTPUT"
+      - name: Check for matching results
+        if: runner.debug != '1'
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ matrix.suite }}
+          KEY: ${{ steps.inputs.outputs.key }}
+        run: bash tests/ci-inputs.sh previous
+      - name: Check packages at the new commit
+        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'upgrade'
+        run: |
+          BLOOD_OFFLINE=1 blood build integration.upgrade.main --dev --frozen -o ./build/upgrade-tests
+          ./build/upgrade-tests --check-install
+      - name: Check the new Press archive
+        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'press-recovery'
+        run: |
+          make press-bundle
+          cd build/press-bundle
+          sha256sum -c tidemark-press-linux-x86_64.tar.gz.sha256
+          tar -xOf tidemark-press-linux-x86_64.tar.gz VERSION | cmp VERSION -
+          grep -Fx "Source $GITHUB_SHA" VERSION
       - name: Test ${{ matrix.suite }}
+        if: steps.previous.outputs.passed != 'true'
         env:
           TARGET: ${{ matrix.target }}
           JOBS: ${{ matrix.jobs }}
-        run: make -j"$JOBS" "$TARGET"
+        run: |
+          # The optional script must survive local tar defaults.
+          if [ "$TARGET" = press-recovery ]; then export TAR_OPTIONS=--exclude=compare-inks.js; fi
+          make -j"$JOBS" "$TARGET"
+      - name: Verified ${{ steps.inputs.outputs.key }}
+        run: echo "Verified $GITHUB_SHA"
+
+  # Keep the existing required status and cover every new matrix entry.
+  standalone:
+    name: Blood / standalone
+    needs: blood
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every suite to pass
+        run: test "${{ needs.blood.result }}" = success

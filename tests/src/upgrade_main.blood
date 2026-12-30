@@ -6,11 +6,14 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         try {
             let args = std.os.args()
-            if !args.is_empty() && args != ["--published"] {
-                std.sys.Stdio.eprintln("Usage: upgrade [--published]")
-                return 2
-            }
-            integration.tracker.upgrade(!args.is_empty())?
+            let mode: integration.tracker.UpgradeMode = if args.is_empty() { .Local }
+                else if args == ["--published"] { .Published }
+                else if args == ["--check-install"] { .CheckInstall }
+                else {
+                    std.sys.Stdio.eprintln("Usage: upgrade [--published | --check-install]")
+                    return 2
+                }
+            integration.tracker.upgrade(mode)?
             0
         } catch {
             integration.Failure { message } => { std.sys.Stdio.eprintln(message); 1 },
