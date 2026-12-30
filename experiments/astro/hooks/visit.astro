@@ -1,0 +1,23 @@
+---
+import { readFileSync } from 'node:fs';
+const { title } = JSON.parse(readFileSync('venue.json', 'utf8'));
+const hours = readFileSync('hours.txt', 'utf8').trim();
+if (!hours) throw new Error('Add opening times to hours.txt.');
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Visit · {title}</title>
+    <link rel="stylesheet" href="/visit.css" />
+  </head>
+  <body>
+    <main>
+      <a href="/">← {title}</a>
+      <h1>Opening hours</h1>
+      <dl><dt>Today</dt><dd>{hours}</dd></dl>
+      <p>Admission is free. Last entry is half an hour before closing.</p>
+    </main>
+  </body>
+</html>

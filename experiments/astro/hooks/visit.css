@@ -1,0 +1,12 @@
+* { box-sizing: border-box }
+:root { color: #1c2945; background: #faf7ef; font: 1.1rem/1.5 system-ui, sans-serif }
+body, p, dd { margin: 0 }
+main { margin: 0 auto; max-width: 40rem; padding: clamp(1.25rem, 5vw, 3rem) 1.25rem 5rem }
+a { color: inherit; text-underline-offset: .25em; font-weight: 550 }
+a:focus-visible { outline: 3px solid #9e3918; outline-offset: 4px }
+h1 { font: 400 clamp(2.65rem, 7.5vw, 4.9rem)/1 Georgia, serif; margin: .95em 0 .5em; letter-spacing: -.04em }
+dl { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: .45rem 2rem; margin: 0 0 1.4rem; border-block: 1px solid #1c2945; padding: 1.2rem 0 }
+dt { font-size: .8rem; letter-spacing: .14em; text-transform: uppercase; font-weight: bold }
+dd { color: #973510; font: 500 clamp(1.7rem, 5vw, 2.75rem)/1.25 Georgia, serif; font-variant-numeric: tabular-nums }
+p { max-width: 23rem }

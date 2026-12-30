@@ -87,7 +87,7 @@ priv fn generate(venue: str, command: str, target: str)
         let link = if hooks.is_empty() { html"" } else { html"<a href=\"/visit/\">Plan a visit</a>" }
         site.page("/", if venue == "museum" { museum(link) } else { garden(link) })?
         if command == "route" { site.page("/visit/", http.Response.html(200, html"<p>Existing guide</p>"))? }
-        if command == "asset" { site.asset("/visit.css", [32u8])? }
+        if command == "asset" { site.asset("/visit.json", [32u8])? }
         let data = Hours {
             venue: if venue == "museum" { "Salt Museum" } else { "Elm Garden" },
             opening: if hooks.is_empty() { "" } else { std.sys.Fs.read_text("hours.txt")?.trim().clone() },
