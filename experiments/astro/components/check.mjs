@@ -26,6 +26,7 @@ async function visit(browser, output, width, capture) {
     assert.equal(await page.locator('#first').getAttribute('data-habitat'), 'marsh');
     assert.equal(await page.locator('#first strong').innerText(), 'Field pick');
     assert.equal(await page.locator('#second strong').count(), 0);
+    assert.equal(await page.locator('#first p').innerText(), 'A young willow grows where the two paths meet.');
     assert.equal(await page.locator('#first p em').innerText(), 'two paths');
     assert.equal(await page.locator('#second p').innerText(), 'No observation yet.');
     assert.deepEqual(await page.locator('li small').allTextContents(), ['June survey', 'Archive']);
