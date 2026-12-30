@@ -67,6 +67,41 @@ Choose **Edit title** on either issue. Change the text and select **Save title**
 
 Restart the tracker as a reader to see your saved changes without the editing controls. Its role applies to every local client. Keep this example on a trusted machine.
 
+## Install the Redweft skill
+
+Ask a coding agent to find the handler for a URL or check a static page move. The [Redweft skill](../.agents/skills/redweft/SKILL.md) includes local guides to [HTTP routes](../.agents/skills/redweft/references/http.md), [pages and layouts](../.agents/skills/redweft/references/pages.md) and [export checks](../.agents/skills/redweft/references/export.md). It uses the tools and dependencies in your project.
+
+This checkout already includes the skill. In another application, run the following from the repository root with Bash, curl, GNU tar and GNU coreutils. It extracts just the skill from the current `main` archive. It refuses to replace an existing copy.
+
+```bash
+(
+  set -eu
+  mkdir -p .agents/skills
+  target=.agents/skills/redweft
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    echo "Review the existing $target first." >&2
+    exit 1
+  fi
+  tmp=$(mktemp -d .agents/skills/.install.XXXXXXXX)
+  trap 'rm -rf -- "$tmp"' EXIT
+  curl -fsSL https://github.com/danjdewhurst/redweft/archive/refs/heads/main.tar.gz \
+    -o "$tmp/source.tar.gz"
+  tar -xzf "$tmp/source.tar.gz" -C "$tmp" --strip-components=3 \
+    redweft-main/.agents/skills/redweft
+  test -s "$tmp/redweft/SKILL.md"
+  mv -nT "$tmp/redweft" "$target"
+  test ! -e "$tmp/redweft"
+)
+```
+
+Review the files and commit the directory with your app to pin that copy. To update, run the installer in an empty directory and compare the two copies before replacing yours. Installing the skill leaves the Blood lock file unchanged.
+
+Start a new Codex session in the application. If your agent needs a path, point it to `.agents/skills/redweft/SKILL.md`. For example, try this in the [starter](../starter/README.md) after setup.
+
+> Use $redweft to find the code for GET /hello?name=Ada and run the registered checks offline.
+
+Expect `greetings.hello` in `src/main.blood`, a passing example and a passing form scenario. For a static generator try “Move a page, prove the old URL disappeared and explain every change in the export.” [Check the installed version](versions.md#check-a-locked-project) before using newer APIs.
+
 ## Let an agent use the tracker
 
 The [action guide](actions.md) shows how to publish selected operations through OpenAPI and the Model Context Protocol (MCP). A reader can list issues. An editor can create, [rename](tracker.md#edit-a-title) and close them. An edit includes the title you read, so a different title saved by another editor causes a conflict.
