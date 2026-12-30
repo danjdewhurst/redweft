@@ -328,3 +328,37 @@ test "cache scopes refuse ambiguous inputs before invoking a loader" {
     })?
     assert calls == 0 && cache.entries.is_empty()
 }
+
+test "cache scopes memoize a failed cold lookup only for the current request" {
+    let cache = ScopeCache.new("one", 4, 128)?
+    let calls = 0u64
+    for available in [false, true] {
+        cache.request("/", 0, { mut request =>
+            for _ in 0..2 {
+                let read = request.data("caption", "ebb", scope_policy(), { mut _scope =>
+                    calls += 1
+                    if available { return Option.Some("Recovered") }
+                    return .None
+                })?
+                assert read.is_some() == available
+            }
+        })?
+        if !available { assert calls == 1 && cache.entries.is_empty() }
+    }
+    assert calls == 2
+}
+
+test "cache scopes reject oversized inherited tag sets even if the component catches the error" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let child = scope_policy()
+    child.tags = ["tag-$i" for i in 0..128]
+    let fallback = cache.request("/", 0, { mut request =>
+        request.component("card", "", scope_policy(), { mut inner =>
+            let result = try inner.data("stock", "ebb", child, { mut _scope => Option.Some(1u64) })
+            let .Err(problem) = result else { return .None }
+            if problem.code != "page_cache_tags" { return .None }
+            return .Some(html"<p>Unavailable</p>")
+        })?
+    })? ?? fail std.Malformed { at: 0 }
+    assert fallback.failed_refresh && cache.entries.is_empty()
+}

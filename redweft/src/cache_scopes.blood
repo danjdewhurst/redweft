@@ -34,7 +34,7 @@ priv struct ScopeKey {
     visibility: PageVisibility,
 }
 
-priv enum ScopeValue { Data(str), Component(html.Html) }
+priv enum ScopeValue { Data(str), Component(html.Html), Unavailable }
 
 priv struct ScopeFrame {
     key: ScopeKey,
@@ -194,6 +194,11 @@ priv fn inherit_scope(mut request: CacheRequest, child: ScopeFrame) fails { Diag
         expire_ms: std.num.min(parent.expire_ms, child.remaining.expire_ms),
     }
     if child.failed_refresh { request.stack[i].failed_refresh = true }
+    let prior = request.stack[i].tags.len()
+    errdefer {
+        request.stack[i].tags.truncate(prior)
+        request.stack[i].failed_refresh = true
+    }
     for tag in child.tags {
         if !request.stack[i].tags.contains(tag) { request.stack[i].tags.push(tag.clone()) }
     }
@@ -209,6 +214,7 @@ priv fn remember_scope(mut request: CacheRequest, entry: ScopeEntry, publish: bo
     let size = match entry.value {
         .Data(text) => text.len(),
         .Component(body) => body.as_str().len(),
+        .Unavailable => 0,
     }
     if publish { request.entries.retain { old => old.frame.key != entry.frame.key } }
     if size > request.max_bytes { return }
@@ -248,18 +254,16 @@ priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CacheP
     }
     let entry = if value is .Some(body) {
         ScopeEntry { frame, value: body, written: request.now, generation: request.generation }
-    } else {
-        let .Some(fallback) = previous else {
-            // A caller may render an unavailable message. Do not cache it.
-            if !request.stack.is_empty() {
-                let parent = request.stack.len() - 1
-                request.stack[parent].failed_refresh = true
-            }
-            return .None
-        }
+    } else if previous is .Some(fallback) {
         fallback.frame.failed_refresh = true
         fallback.frame.remaining.stale_ms = 0
         fallback
+    } else {
+        // Deduplicate a cold failure without publishing it or a parent
+        // component that chose to display its own unavailable message.
+        frame.failed_refresh = true
+        frame.remaining = CacheLife {}
+        ScopeEntry { frame, value: .Unavailable, written: request.now, generation: request.generation }
     }
     inherit_scope(mut request, entry.frame)?
     remember_scope(mut request, entry, policy.visibility == .Public && !entry.frame.failed_refresh)
