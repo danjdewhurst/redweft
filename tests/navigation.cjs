@@ -1,10 +1,9 @@
-// Optional browser check. Run with Node and Playwright available to the test
-// runner. No server, bundler or application dependencies are required.
+// Pass the asset exported by the two-page example in docs/static-sites.md.
+// The optional browser check runs entirely against synthetic responses.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
-const script = fs.readFileSync(__dirname + '/../redweft/src/navigation.blood', 'utf8')
-  .split('r#"')[1].split('"#')[0];
+const script = fs.readFileSync(process.argv[2] || 'dist/navigation.js', 'utf8');
 const origin = 'https://test.invalid';
 
 function fixture(path) {

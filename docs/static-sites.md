@@ -128,7 +128,7 @@ returns `frontmatter_required`.
 
 ## Build a page
 
-Both examples use the workspace versions of `redweft`, `http` and `html`.
+The page examples use the workspace versions of `redweft`, `http` and `html`.
 See the [site package](../site/package.blood) for the dependencies.
 Run the executable from a directory where `dist` does not exist.
 
@@ -160,6 +160,70 @@ The generator holds all pages and assets in memory until you write them.
 | `page("/about", …)` or `page("/about/", …)` | `about/index.html` |
 | `page("/404.html", …)` | `404.html` |
 | `asset("/images/logo.png", …)` | `images/logo.png` |
+
+## Enable client-side navigation
+
+Static exports use ordinary links by default. To swap pages in the browser,
+publish `redweft.navigation_script()` as an asset and load it with `defer`.
+Mark the pages that share styles and startup scripts with the same
+`data-redweft-navigation` value. Change the value when those assets change.
+This example is available in the checkout after beta.1.
+
+```blood
+namespace sitegen
+
+priv fn garden(title: str, next: str, label: str) -> http.Response {
+    let page = html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="garden-1">
+    <head>
+      <title>$title</title>
+      <script src="/navigation.js" defer></script>
+    </head>
+    <body>
+      <main><h1>$title</h1><a href="$next">$label</a></main>
+    </body>
+    </html>
+    """
+    http.Response.html(200, move page)
+}
+
+pub fn main() fails { redweft.Diagnostic, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let site = redweft.StaticSite.new()
+        site.page("/", garden("Garden", "/seeds/", "Choose seeds"))?
+        site.page("/seeds/", garden("Seeds", "/", "Back to the garden"))?
+        site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+        site.write("dist")?
+    }
+}
+```
+
+Serve `dist` over HTTP or HTTPS. Follow **Choose seeds**, then go Back.
+The browser keeps the document, updates the title and restores the garden's
+scroll position. With JavaScript off or without the required Navigation and
+AbortSignal APIs, the same links load complete pages.
+
+Use this only for public static pages that are safe to fetch before a click.
+Pointer intent or keyboard focus can start a same-origin GET. Set
+`data-redweft-reload` on a link or its container to skip both prefetch and
+swapping. Downloads, external links and modified clicks keep their usual
+behaviour. Failed fetches and incompatible pages use native navigation.
+
+The router replaces the body, HTML attributes and page metadata. It keeps
+stylesheets and startup scripts. It does not rerun page scripts. Run setup
+once on initial load, then listen on `document` for these events.
+
+- Use `redweft:before-swap` to clean up listeners and apply preferences to
+  `event.newDocument`. The `event.navigationType` is `push` or `traverse`.
+- Use `redweft:after-swap` to initialise the new body before focus and scroll
+  restoration. The router focuses the fragment target or `main` and skips
+  the view transition when the reader prefers reduced motion.
+
+To check the exported script with Chrome, install Playwright for your test
+runner. From the repository root, run
+`node tests/navigation.cjs /absolute/path/to/dist/navigation.js`.
+The [browser tests](../tests/navigation.cjs) use local fixtures and open no port.
 
 ## Stage a rebuild
 
