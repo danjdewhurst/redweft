@@ -359,7 +359,13 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await link('Next').evaluate(el => { el.href = '/guides/'; });
   await link('Next').click();
   await rendered('/guides/');
-  await link('Next').evaluate(el => { el.href = 'install/'; });
+  await link('Next').evaluate(el => {
+    el.href = 'install/';
+    el.addEventListener('click', event => {
+      window.staleClick = el.href;
+      event.preventDefault();
+    });
+  });
   const box = await link('Next').boundingBox();
   await tab.mouse.move(355, 520);
   const finishNews = delay('/news/');
@@ -367,10 +373,10 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await tab.goBack();
   await news;
   await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  const blockedLink = await tab.evaluate(() => document.body.inert);
+  const staleClick = await tab.evaluate(() => window.staleClick);
   await finishNews();
   await rendered('/news/');
-  assert(blockedLink);
+  assert.equal(staleClick, undefined);
   assert.equal(await tab.evaluate(() => document.body.inert), false);
   assert(!requests.some(([, path]) => path === '/news/install/'));
   await tab.goto(origin + '/plain');
