@@ -1,0 +1,86 @@
+namespace press
+
+test "choose a fallback from the requested sizes only" {
+    assert fallback_width([360, 640, 1280], 1280)? == 640
+    assert fallback_width([360, 720, 1200], 1280)? == 720
+    assert fallback_width([160, 320], 320)? == 320
+    assert fallback_width([1280], 1280)? == 1280
+    let invalid: Vec<Vec<u32>> = [[], [0], [481], [240, 240], [320, 160], [1, 2, 3, 4, 5, 6, 7]]
+    for widths in invalid {
+        let .Err(error) = try fallback_width(widths, 480) else { assert false; return }
+        assert error.code == "image_widths" && error.source == "public.json"
+        assert error.field == "studio_widths" && error.message.contains("480")
+    }
+}
+
+test "the descriptor, JPEG dimensions and picture agree for odd and full widths" {
+    provide { std.sys.MemFs } {
+        let caps = image.Caps.default()
+        let master = image.decode("P3\n2 2\n255\n0 0 0 255 255 255 0 0 0 255 255 255\n", caps)?
+        std.sys.Fs.make_dir_all("$ROOT/assets")?
+        std.sys.Fs.write("$ROOT/$BENCH", image.png_encode(master)?)?
+        let site = redweft.StaticSite.new()
+        let art = studio_art(mut site, [1, 2])?
+        assert art.candidates.as_str() == "/bench-1.jpg 1w, /bench-2.jpg 2w"
+        assert art.width == 2 && art.src == "/bench-2.jpg"
+        site.write("output")?
+        let tiny = image.jpeg_decode(std.sys.Fs.read("output/bench-1.jpg")?, caps, 8)?
+        assert tiny.w == 1 && tiny.h == 1
+        assert tiny.pixels[0] > 110 && tiny.pixels[0] < 145
+        let full = image.jpeg_decode(std.sys.Fs.read("output/bench-2.jpg")?, caps, 8)?
+        assert full.w == 2 && full.h == 2
+        assert full.pixels[0] < 15 && full.pixels[4] > 240
+    }
+}
+
+priv fn rejection() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let _ = studio_master()?
+        ""
+    } catch {
+        redweft.content.Diagnostic { code, source, .. } => {
+            assert source == BENCH
+            code
+        },
+        _ => ?,
+    }
+}
+
+test "check metadata before and after the compressed pixels" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ROOT/assets")?
+        let master = image.decode("P3\n1 1\n255\n90 30 10\n", image.Caps.default())?
+        let png = image.png_encode(master)?
+        // A tEXt chunk with the keyword Proof, value One and a known good CRC.
+        let note: Vec<u8> = [0, 0, 0, 9, 't', 'E', 'X', 't', 'P', 'r', 'o', 'o', 'f', 0, 'O', 'n', 'e', 83, 79, 68, 5]
+        for at in [33u64, png.len() - 12] {
+            let bytes = std.slice.to_vec(png[0..at])
+            bytes.push_bytes(note)
+            bytes.push_bytes(png[at..png.len()])
+            std.sys.Fs.write("$ROOT/$BENCH", bytes)?
+            assert rejection()? == ""
+            bytes[at + note.len() - 1] = 4
+            std.sys.Fs.write("$ROOT/$BENCH", bytes)?
+            assert rejection()? == "image_data"
+        }
+    }
+}
+
+test "reject oversized, rectangular and transparent masters before JPEG conversion" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ROOT/assets")?
+        let path = "$ROOT/$BENCH"
+        std.sys.write_text(path, std.text.repeat("x", 6 * 1024 * 1024 + 1))?
+        assert rejection()? == "image_file"
+        let caps = image.Caps.default()
+        let source = image.decode("P3\n2 1\n255\n10 50 120 180 225 190\n", caps)?
+        std.sys.Fs.write(path, image.png_encode(source)?)?
+        assert rejection()? == "image_size"
+        let large = image.resize_with_cap(source, 1281, 1281, caps.max_pixels)?
+        std.sys.Fs.write(path, image.png_encode(large)?)?
+        assert rejection()? == "image_size"
+        let clear = image.Image { w: 1, h: 1, pixels: [30, 90, 10, 0] }
+        std.sys.Fs.write(path, image.png_encode(clear)?)?
+        assert rejection()? == "image_format"
+    }
+}

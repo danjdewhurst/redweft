@@ -3,7 +3,13 @@ namespace press
 priv const ROOT: str = "examples/press"
 
 @derive(std.Json)
-priv struct Publication { home: str, catalogue: str, studio: str, editions: Vec<str> }
+priv struct Publication {
+    home: str,
+    catalogue: str,
+    studio: str,
+    editions: Vec<str>,
+    studio_widths: Option<Vec<u32>> = .None,
+}
 
 // Proofs can change the copy, never the selected pages, artwork or links.
 @derive(std.Json)
@@ -170,7 +176,7 @@ priv fn preview_edition(mut book: Book, preview: Preview)
 priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Preview> = .None)
     needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.sys.IoError } {
     let list = std.json.decode_bytes<Publication>(std.sys.Fs.read("$ROOT/public.json")?) ?? fail redweft.Diagnostic {
-        code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths.",
+        code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers.",
     }
     let book = select(pages, list)?
     if preview is .Some(proof) { preview_edition(mut book, proof)? }
@@ -179,7 +185,7 @@ priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Pr
     asset(mut site, "estuary.svg")?
     site.page(book.home, home(book, section(list.home)?))?
     site.page(book.catalogue, cover(book, section(list.catalogue)?))?
-    site.page(book.studio, studio(book, section(list.studio)?))?
+    let story = section(list.studio)?
     for i in 0..book.prints.len() {
         let print = book.prints[i]
         asset(mut site, "${print.id}.svg")?
@@ -187,5 +193,7 @@ priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Pr
         // Cross-links need the metadata only. Release the essay as the site buffers its HTML.
         book.prints[i].body = ""
     }
+    let art = studio_art(mut site, list.studio_widths ?? [640u32])?
+    site.page(book.studio, studio(book, story, art))?
     site.write(dest)?
 }

@@ -142,6 +142,43 @@ priv fn press_collection(root: str)
     integration.require(!std.sys.Fs.exists("$root/broken")?, "Invalid collection created output")?
 }
 
+priv fn press_artwork(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let master = "examples/press/assets/bench.png"
+    let list = "examples/press/public.json"
+    let initial = std.sys.Fs.read("$root/public/bench-640.jpg")?
+    let page = std.sys.Fs.read_text("$root/public/studio/index.html")?
+    integration.require(page.contains(r#"src="/bench-640.jpg" srcset="/bench-384.jpg 384w, /bench-640.jpg 640w, /bench-896.jpg 896w, /bench-1280.jpg 1280w""#) &&
+        page.contains(r#"width="640" height="640""#) && !page.contains("bench.png"), "Check the studio image and fallback")?
+    integration.replace(root, list, "[384, 640, 896, 1280]", "[300, 450]")?
+    check(root, "app", ["export", "small"], 0, "Wrote small\n")?
+    let small = std.sys.Fs.read_text("$root/small/studio/index.html")?
+    integration.require(small.contains(r#"src="/bench-450.jpg" srcset="/bench-300.jpg 300w, /bench-450.jpg 450w""#) &&
+        small.contains(r#"width="450" height="450""#), "Stale image selection")?
+    let found: Vec<str> = []
+    export_files("$root/small", "", mut found)?
+    let images = [file.clone() for file in found if file.ends_with(".jpg")]
+    integration.require(images == ["bench-300.jpg", "bench-450.jpg"], "Generate only the requested sizes")?
+
+    integration.replace(root, list, "[300, 450]", "[300, 300]")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"image_widths","source":"public.json","field":"studio_widths","message":"List one to six increasing studio_widths in public.json, from 1 to 1280 pixels."}}"#)?
+    restore(root, list)?
+    let bytes = std.sys.Fs.read("$root/$master")?
+    // Remove IEND. Header inspection still succeeds, but a full decode must fail.
+    std.sys.Fs.write("$root/$master", std.slice.to_vec(bytes[0..bytes.len() - 12]))?
+    check(root, "app", ["page", "/studio/"], 0, "/studio/  studio.md\n")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"image_data","source":"assets/bench.png","field":"","message":"assets/bench.png  Check the PNG data. Use at most 128 chunks."}}"#)?
+    std.sys.write_text("$root/ink.json", r#"{"title":"Early","alt":"One print","run":1,"inks":"Blue"}"#)?
+    check(root, "app", ["preview", "low-water", "ink.json", "broken"], 1,
+        "assets/bench.png  Check the PNG data. Use at most 128 chunks.\n")?
+    restore(root, master)?
+    integration.require(!std.sys.Fs.exists("$root/broken")? &&
+        std.sys.Fs.read("$root/public/bench-640.jpg")? == initial, "Bad artwork changed output")?
+}
+
 priv fn check_press(root: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
@@ -177,6 +214,7 @@ priv fn check_press(root: str)
     let files: Vec<str> = []
     export_files("$root/public", "", mut files)?
     integration.require(files == [
+        "bench-1280.jpg", "bench-384.jpg", "bench-640.jpg", "bench-896.jpg",
         "editions/index.html", "editions/low-water/index.html", "editions/night-ferry/index.html",
         "estuary.svg", "index.html", "low-water.svg", "night-ferry.svg", "press.css", "studio/index.html",
     ], "Unexpected public files")?
@@ -187,6 +225,7 @@ priv fn check_press(root: str)
         r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. public already exists."}}"#)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
     press_preview(root, files)?
+    press_artwork(root)?
     press_collection(root)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Earlier export changed")?
 
@@ -194,7 +233,7 @@ priv fn check_press(root: str)
     std.sys.write_text("$root/$base/public.json",
         r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[{"source":"editions/low-water.md","id":"low-water","title":"Low Water","alt":"Bird","run":1,"inks":"Red"}]}"#)?
     check(root, "app", ["export", "broken", "--json"], 1,
-        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue and studio in public.json. List editions as Markdown source paths."}}"#)?
+        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers."}}"#)?
     restore(root, "$base/public.json")?
     std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
     check(root, "app", ["export", "broken", "--json"], 1,
@@ -248,7 +287,7 @@ priv fn check_press(root: str)
     check(root, "app", ["export", "empty"], 0, "Wrote empty\n")?
     let remaining: Vec<str> = []
     export_files("$root/empty", "", mut remaining)?
-    integration.require(remaining == ["editions/index.html", "estuary.svg", "index.html", "press.css", "studio/index.html"],
+    integration.require(remaining == ["bench-640.jpg", "editions/index.html", "estuary.svg", "index.html", "press.css", "studio/index.html"],
         "Retired prints or unselected artwork escaped into the export")?
     let empty = std.sys.Fs.read_text("$root/empty/editions/index.html")?
     integration.require(!std.sys.Fs.read_text("$root/empty/index.html")?.contains("class=\"work\""), "Retired print on the home page")?

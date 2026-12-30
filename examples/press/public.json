@@ -2,6 +2,7 @@
   "home": "index.md",
   "catalogue": "editions/index.md",
   "studio": "studio.md",
+  "studio_widths": [384, 640, 896, 1280],
   "editions": [
     "editions/low-water.md",
     "editions/night-ferry.md"

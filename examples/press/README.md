@@ -27,9 +27,19 @@ Use the exact URL, including its last slash. Source paths start in `examples/pre
 
 [The publication list](public.json) names the home page, catalogue and studio journal. Give these three pages plain Markdown. Reserve a first line of `---` for edition headers. The `editions` array lists Markdown paths in display order. The first published print appears on the home page. The [static export](../../docs/static-sites.md) contains the selected pages, their artwork, the frontispiece and one stylesheet. Selecting an MDX file reports `unsupported_page` before the writer creates a directory.
 
-Use a trusted, stable source tree. The [builder](src/book.blood) renders selected Markdown with raw HTML escaped. It copies the chosen artwork as supplied. Review SVG files and links before including them. The [layout](src/layout.blood) gets URLs from the discovered pages. It never needs the filesystem.
+Use a trusted, stable source tree. The [builder](src/book.blood) renders selected Markdown with raw HTML escaped. It copies the frontispiece and edition SVGs as supplied. Review SVG files and links before including them. The [layout](src/layout.blood) gets page URLs from discovery and studio image URLs from the [image builder](src/artwork.blood). It never needs the filesystem.
 
 The output uses root-relative links. Use the directory as a static site root with directory indexes. Opening a single HTML file directly from disk will not resolve those links. The command refuses an existing output directory. Choose a fresh name for each build.
+
+## Choose studio image sizes
+
+Open `build/prints/studio/index.html` in a text editor. The `srcset` lists four JPEGs made from [one workbench illustration](assets/bench.png). The browser uses `sizes` and the screen density to pick a file. Keep `sizes` in step with the [studio column](assets/press.css) when you change the layout. The source PNG stays local.
+
+In a disposable copy, set `studio_widths` in [public.json](public.json) to `[300, 450]`. Run `./build/press export ./build/small --json`. Look for just two JPEGs, `bench-300.jpg` and `bench-450.jpg`. The studio page uses the 450-pixel image for `src`. Restore the list before following the rest of this guide.
+
+- Choose one to six increasing whole numbers from 1 to the width of the original. The fallback is the first width of at least 640 pixels, or the largest available. Omitting the field or using `null` requests only 640 pixels.
+- To replace the illustration, use a square PNG up to 1280 pixels wide, 6 MiB and 128 chunks. Omit the alpha channel and transparency. Press checks chunk checksums and uses Blood’s PNG decoder, which displays missing palette entries as black. Adjust the widths, alternative text and caption to match.
+- Try `[300, 300]` with a fresh destination. Expect exit 1 and `image_widths` with the field and file name. A truncated PNG can give `image_data`. In either case the writer leaves previous exports intact and creates no new directory. You can still run `./build/press page /studio/`.
 
 ## Edit the collection
 
@@ -56,7 +66,9 @@ In a disposable copy, put `"editions/winter.md"` first and `"editions/night-ferr
 
 Now change `run: 24` to `run: -1` in [Night Ferry](pages/editions/night-ferry.md). Run `./build/press export ./build/check --json`. Expect exit 1, no new directory and an `edition_run` error with `source`, `field` and a suggested fix. Restore the original files before the preview.
 
-**Moving from beta.2.** Move the five print fields from each edition object into the corresponding Markdown header. Replace the object with its `source` string. Keep the same order, filenames and IDs to preserve the links and artwork. If you used `--json` as an ID, rename it and its SVG. If the home page, catalogue or journal starts with a `---` horizontal rule, change that line to `***`. Rebuild the example. An old list of objects gives `invalid_publication`.
+**Moving from beta.2.** Move the five print fields from each edition object into the corresponding Markdown header. Replace the object with its `source` string. Keep the same order, filenames and IDs to preserve the links and artwork. If you used `--json` as an ID, rename it and its SVG. If the home page, catalogue or journal starts with a `---` horizontal rule, change that line to `***`.
+
+Keep [the new studio image](assets/bench.png) and [stylesheet](assets/press.css) when bringing your content into this checkout. Run the setup and build commands again. An old list of objects gives `invalid_publication`. A missing `assets/bench.png` gives `site_io`.
 
 ## Preview an edition
 
@@ -107,6 +119,8 @@ node tests/press.cjs "$preview" "$sample/ink.json"
 ```
 
 The check uses the keyboard with JavaScript disabled at 320, 768 and 1440 pixels. It follows the featured print, checks focus and activates both scroll links. It injects four CSS mistakes in memory. Each must report the page, viewport and affected element for overflow, a clipped title, a hidden title or overlapping links.
+
+With the original widths, the check also opens the studio at single and double density. It checks that Chrome requests one JPEG and decodes it at the expected dimensions. A separate pass removes `srcset` to exercise the 640-pixel fallback.
 
 ## Move an edition
 
