@@ -20,14 +20,26 @@ pub fn navigation_script() -> str {
   let intent;
   let active;
 
-  function finishVisit() {
-    if (active?.body) active.body.inert = false;
-    active = null;
+  // A traversal changes the URL before the body. Relative links and forms
+  // must stay inactive even if the fetch falls back to a slow native reload.
+  // Modal dialogs escape inherited inertness. Preserve existing inert flags.
+  const suspended = [];
+  function syncInteraction() {
+    if (rendered === page(location)) {
+      for (const node of suspended) node.inert = false;
+      suspended.length = 0;
+      return;
+    }
+    for (const node of [document.body, ...document.querySelectorAll('dialog[open]')]) {
+      if (node.inert) continue;
+      node.inert = true;
+      suspended.push(node);
+    }
   }
 
   function cancelVisit() {
     active?.controller.abort();
-    finishVisit();
+    active = null;
   }
 
   // Leave native scroll restoration enabled for full document loads. Swaps
@@ -138,11 +150,7 @@ pub fn navigation_script() -> str {
     else intent?.controller.abort();
     intent = null;
     const controller = pending?.controller ?? new AbortController();
-    // Back and Forward change the URL immediately. Until the swap, the old
-    // body's relative links and forms would resolve against the wrong URL.
-    const body = traversal && !document.body.inert ? document.body : null;
-    if (body) body.inert = true;
-    active = { key, controller, body };
+    active = { key, controller };
     try {
       let html = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
@@ -192,6 +200,7 @@ pub fn navigation_script() -> str {
         document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
         document.body.replaceWith(next.body);
+        syncInteraction();
         document.dispatchEvent(new Event('redweft:after-swap'));
         restore(url, position);
       }
@@ -208,7 +217,7 @@ pub fn navigation_script() -> str {
       if (traversal || location.href === url.href) location.reload();
       else location.assign(url);
     } finally {
-      if (active?.controller === controller) finishVisit();
+      if (active?.controller === controller) active = null;
     }
   }
 
@@ -220,6 +229,7 @@ pub fn navigation_script() -> str {
   });
   addEventListener('popstate', () => {
     cancelVisit();
+    syncInteraction();
     const url = new URL(location.href);
     if (page(url) !== rendered) return visit(url, true);
     const entry = navigation.currentEntry;

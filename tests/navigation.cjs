@@ -359,24 +359,55 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await link('Next').evaluate(el => { el.href = '/guides/'; });
   await link('Next').click();
   await rendered('/guides/');
-  await link('Next').evaluate(el => {
-    el.href = 'install/';
-    el.addEventListener('click', event => {
-      window.staleClick = el.href;
-      event.preventDefault();
+  const staleClicks = [];
+  await tab.exposeFunction('reportStaleClick', url => staleClicks.push(url));
+  async function staleLink(modal = false) {
+    await link('Next').evaluate((el, modal) => {
+      el.href = 'install/';
+      el.addEventListener('click', event => {
+        window.reportStaleClick(el.href);
+        event.preventDefault();
+      });
+      if (modal) {
+        const dialog = document.createElement('dialog');
+        document.body.append(dialog);
+        dialog.append(el);
+        dialog.showModal();
+      }
+    }, modal);
+    await tab.waitForFunction(() => {
+      const el = document.querySelector('a[href="install/"]');
+      const box = el.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
     });
-  });
-  const box = await link('Next').boundingBox();
-  await tab.mouse.move(355, 520);
+    const box = await link('Next').boundingBox();
+    await tab.mouse.move(355, 520);
+    return () => tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  const clickLink = await staleLink();
   const finishNews = delay('/news/');
   const news = tab.waitForRequest(origin + '/news/');
   await tab.goBack();
   await news;
-  await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  const staleClick = await tab.evaluate(() => window.staleClick);
+  await clickLink();
   await finishNews();
   await rendered('/news/');
-  assert.equal(staleClick, undefined);
+  assert.deepEqual(staleClicks, []);
+  assert.equal(await tab.evaluate(() => document.body.inert), false);
+  // Modal dialogs escape the body's inertness. A failed fetch must also
+  // protect the page until the replacement document arrives.
+  await tab.goForward();
+  await rendered('/guides/');
+  const clickModal = await staleLink(true);
+  await tab.route(origin + '/news/', route => route.abort(), { times: 1 });
+  const finishReload = delay('/news/');
+  const reloading = tab.waitForRequest(req => req.isNavigationRequest() && req.url() === origin + '/news/');
+  await tab.goBack();
+  await reloading;
+  await clickModal();
+  await finishReload();
+  await rendered('/news/');
+  assert.deepEqual(staleClicks, []);
   assert.equal(await tab.evaluate(() => document.body.inert), false);
   assert(!requests.some(([, path]) => path === '/news/install/'));
   await tab.goto(origin + '/plain');
