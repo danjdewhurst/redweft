@@ -25,7 +25,8 @@ priv fn sample_book(list: Publication, text: str = DAY) -> Book
         std.sys.Fs.make_dir_all("$ROOT/pages/prints")?
         std.sys.write_text("$ROOT/pages/prints/day.md", text)?
         std.sys.write_text("$ROOT/pages/proof.md", DAY)?
-        select(routes(), list)?
+        let inputs = Inputs {}
+        select(mut inputs, routes(), list)?
     }
 }
 

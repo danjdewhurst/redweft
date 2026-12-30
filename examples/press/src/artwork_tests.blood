@@ -20,7 +20,8 @@ test "the descriptor, JPEG dimensions and picture agree for odd and full widths"
         std.sys.Fs.make_dir_all("$ROOT/assets")?
         std.sys.Fs.write("$ROOT/$BENCH", image.png_encode(master)?)?
         let site = redweft.StaticSite.new()
-        let art = studio_art(mut site, [1, 2])?
+        let inputs = Inputs {}
+        let art = studio_art(mut inputs, mut site, [1, 2])?
         assert art.candidates.as_str() == "/bench-1.jpg 1w, /bench-2.jpg 2w"
         assert art.width == 2 && art.src == "/bench-2.jpg"
         site.write("output")?
@@ -35,7 +36,8 @@ test "the descriptor, JPEG dimensions and picture agree for odd and full widths"
 
 priv fn rejection() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     try {
-        let _ = studio_master()?
+        let inputs = Inputs {}
+        let _ = studio_master(mut inputs)?
         ""
     } catch {
         redweft.content.Diagnostic { code, source, .. } => {

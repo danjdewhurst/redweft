@@ -1,0 +1,35 @@
+namespace press
+
+// Record the exact bytes the builder used. Only dev retains a copy.
+priv struct Input { path: str, bytes: Vec<u8> }
+priv struct Inputs {
+    track: bool = false,
+    files: Vec<Input> = [],
+    retry: bool = false,
+}
+
+// If the file fails a preflight check or cannot be read, try again on the next poll.
+priv fn input_stat(mut inputs: Inputs, path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    inputs.retry = true
+    std.sys.Fs.stat(path)?
+}
+
+priv fn read_input(mut inputs: Inputs, path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    inputs.retry = true
+    let bytes = std.sys.Fs.read(path)?
+    if inputs.track { inputs.files.push(Input { path: path.clone(), bytes: bytes.clone() }) }
+    inputs.retry = false
+    bytes
+}
+
+priv fn inputs_changed(inputs: Inputs) -> bool needs { std.sys.Fs } {
+    if inputs.retry { return true }
+    // The manifest comes first. Stop before opening any deselected files.
+    for file in inputs.files {
+        let stat = std.sys.Fs.stat(file.path) ?? return true
+        if stat.kind != .File || stat.len != file.bytes.len() { return true }
+        let bytes = std.sys.Fs.read(file.path) ?? return true
+        if !std.bytes.eq(file.bytes, bytes) { return true }
+    }
+    false
+}

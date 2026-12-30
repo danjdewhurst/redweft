@@ -1,5 +1,7 @@
 namespace integration.cli
 
+priv const PRESS_USAGE: str = r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output. Use dev alone for a local server."}}"#
+
 priv fn press_preview(root: str, files: Vec<str>)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
@@ -9,8 +11,7 @@ priv fn press_preview(root: str, files: Vec<str>)
     let sample = r#"{"title":"Night & <Day>","alt":"A bird named \"Pip\"","run":1,"inks":"Red & blue"}"#
     let input = "$root/proof.json"
     let args: Vec<str> = ["preview", "low-water", "proof.json", "local", "--json"]
-    check(root, "app", ["preview", "low-water", "proof.json", "--json"], 2,
-        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."}}"#)?
+    check(root, "app", ["preview", "low-water", "proof.json", "--json"], 2, PRESS_USAGE)?
     check(root, "app", ["preview", "low-water", ".", "local"], 1, "Use a regular JSON file for the preview.\n")?
     check(root, "app", ["preview", "winter", "proof.json", "local", "--json"], 1,
         r#"{"version":1,"error":{"code":"unknown_edition","message":"Choose the id of a selected, published edition."}}"#)?
@@ -65,8 +66,12 @@ priv fn press_preview(root: str, files: Vec<str>)
         integration.require(before[i] == std.sys.Fs.read("$root/public/$file")? &&
             before[i] == std.sys.Fs.read("$root/again/$file")?, "Preview changed public $file")?
         if file.ends_with(".html") {
-            integration.require(std.sys.Fs.read_text("$root/local/$file")?.contains("Local preview") &&
-                !std.bytes.to_str(before[i])?.contains("Local preview"), "Check the preview label in $file")?
+            let preview = std.sys.Fs.read_text("$root/local/$file")?
+            let published = std.bytes.to_str(before[i])?
+            integration.require(preview.contains("Local preview") && !published.contains("Local preview"), "Check the preview label in $file")?
+            for text in [preview, published] {
+                integration.require(!text.contains("<script") && !text.contains("/__redweft/"), "Dev script escaped into $file")?
+            }
         }
     }
 }
@@ -180,7 +185,7 @@ priv fn press_artwork(root: str)
 }
 
 priv fn check_press(root: str)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
     let base = "examples/press"
     let pages = "$root/$base/pages"
@@ -208,8 +213,9 @@ priv fn check_press(root: str)
         r#"{"version":1,"result":{"source":"editions/low-water.md","path":"/editions/low-water/"}}"#)?
     check(root, "app", ["page", "/editions/winter/"], 0, "/editions/winter/  editions/winter.md\n")?
     check(root, "app", ["page", "/missing/"], 1, "Run pages and use a listed URL, including its final slash.\n")?
-    check(root, "app", ["page", "--json"], 2,
-        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."}}"#)?
+    check(root, "app", ["page", "--json"], 2, PRESS_USAGE)?
+    check(root, "app", ["dev", "--json"], 2, PRESS_USAGE)?
+    check(root, "app", ["dev", "public", "--json"], 2, PRESS_USAGE)?
     check(root, "app", ["export", "public", "--json"], 0, r#"{"version":1,"result":"public"}"#)?
     let files: Vec<str> = []
     export_files("$root/public", "", mut files)?
@@ -224,6 +230,7 @@ priv fn check_press(root: str)
     check(root, "app", ["export", "public", "--json"], 1,
         r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. public already exists."}}"#)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
+    press_dev(root)?
     press_preview(root, files)?
     press_artwork(root)?
     press_collection(root)?
