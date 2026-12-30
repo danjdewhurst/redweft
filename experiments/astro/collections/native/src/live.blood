@@ -47,7 +47,7 @@ priv layer Now(now: u64): Gauge needs { redweft.content.Loader } {
 test "HTTP reads fresh data on every request and recovers from unavailable fixtures" {
     provide { std.sys.Host } {
         let readings = std.json.decode<Vec<Reading>>(std.sys.Fs.read_text("fixtures/readings.json")?)?
-        assert readings.len() == 8
+        assert readings.len() == 12
         let inputs = [row.input.clone() for row in readings]
         provide { Samples(inputs), Now(100), Gauge.Http.App } {
             for sample in readings {

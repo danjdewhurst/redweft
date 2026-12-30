@@ -63,7 +63,7 @@ def verify(root, posts, astro, excluded):
     offsets = range(0, max(1, len(pages)), 2)
     expected = {post.url[1:] + "index.html" for post in posts}
     expected |= {f"tides/{i // 2 + 1}/index.html" for i in offsets}
-    expected |= {"feed.xml", "search.json"}
+    expected |= {"feed.xml", "search.json", "harbour.css"}
     expected |= {"sitemap-index.xml", "sitemap-0.xml"} if astro else {"sitemap.xml"}
     actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
     assert actual == expected, (root, actual ^ expected)
@@ -132,12 +132,14 @@ def reference(project, upgrade):
     assert command(project, ["node", "--version"]).stdout.strip() == "v26.15.1"
     assert command(project, ["npm", "--version"]).stdout.strip() == "11.21.3"
     shutil.copytree(HERE / "reference", project, dirs_exist_ok=True)
+    (project / "public").mkdir()
+    shutil.copy(project / "fixtures/harbour.css", project / "public/harbour.css")
     shutil.copy(pin / "package.json", project)
     (project / "node_modules").symlink_to(pin / "node_modules", target_is_directory=True)
     print("Astro", versions["astro"], "with Node 26.15.1 and npm 11.21.3")
 
 
-def exercise(project, binary, astro):
+def exercise(project, binary, astro, upgrade):
     src = project / "fixtures"
     build = ["node", "node_modules/astro/bin/astro.mjs", "build"]
     old = ("harbour/dawn", "First light", "Ada Vale", "At dawn")
@@ -169,8 +171,26 @@ def exercise(project, binary, astro):
     assert native(["--unknown"], 2)["code"] == "usage"
     initial = [RIDGE, BELLS, EBB, DAWN]
     snapshot("initial", initial)
+    if astro:
+        command(project, ["node", "check-pages.mjs", project.parent / "initial"])
     assert native([project.parent / "initial"], 1)["code"] == "static_output_exists"
     verify(project.parent / "initial", initial, False, ())
+
+    # Same bytes and ID, different source. Exercise the warm-cache path as
+    # well as the different-body duplicates below.
+    twin = src / "posts/twin.md"
+    shutil.copy(src / "posts/bells.md", twin)
+    error = native(["duplicate"], 1)
+    assert (error["code"], error["field"], error["source"]) == ("collection_duplicate", "id", "posts/twin.md")
+    assert "posts/bells.md" in error["message"] and not (project / "duplicate").exists()
+    if astro:
+        copy = reference_build(1 if upgrade else 0)
+        if upgrade:
+            assert all(s in copy.stderr for s in ("DuplicateContentEntrySlugError", "bells.md", "twin.md"))
+        else:
+            verify(project / "dist", initial, True, ())
+        print("Identical copy rejected" if upgrade else "Difference: identical copy accepted by warm Astro build")
+    twin.unlink()
 
     # Retain the reference's content cache. A successful exit can hide stale data.
     authors = src / "authors.yaml"
@@ -185,8 +205,19 @@ def exercise(project, binary, astro):
         print("Difference: missing authors.yaml reused cached authors in Astro. Redweft rejected the build.")
     shutil.copy(HERE / "fixtures/authors.yaml", authors)
 
+    content = authors.read_text()
+    authors.write_text(content.replace("id: ada", "id: ada\n  draft: true"))
+    error = native(["draft-author"], 1)
+    assert error["code"] == "collection_reference" and error["field"] == "author"
+    assert error["source"] == "posts/bells.md" and not (project / "draft-author").exists()
+    if astro:
+        assert "author who is published" in reference_build(1).stderr
+    authors.write_text(content)
+
     # Each refused build must identify this edit. An unrelated crash is a failure.
     cases = [
+        ("posts/bells.md", "id: bells", "id: bad id", "id", "harbour_id", "Invalid string"),
+        ("posts/bells.md", "id: bells", "id: ../outside", "id", "harbour_id", "Invalid string"),
         ("posts/harbour/dawn.md", "2024-02-29", "2023-02-29", "published", "frontmatter_type", "Invalid ISO date"),
         ("posts/harbour/dawn.md", "author: ada", "author: absent", "author", "collection_reference", "existing author"),
         ("posts/notes/proof.md", "author: ada", "author: absent", "author", "collection_reference", "existing author"),
@@ -256,7 +287,7 @@ def main():
         shutil.copytree(HERE / "fixtures", project / "fixtures", ignore=shutil.ignore_patterns("readings.json"))
         if not options.native_only:
             reference(project, options.upgrade)
-        exercise(project, binary, not options.native_only)
+        exercise(project, binary, not options.native_only, options.upgrade)
 
 
 if __name__ == "__main__":

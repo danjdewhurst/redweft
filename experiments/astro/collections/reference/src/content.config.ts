@@ -8,13 +8,13 @@ import { z } from "astro/zod";
 const id = z.string().regex(/^[a-z0-9-]+(\/[a-z0-9-]+)*$/);
 const authors = defineCollection({
   loader: file("./fixtures/authors.yaml"),
-  schema: z.object({ id, name: z.string().trim().min(1) }),
+  schema: z.object({ id, name: z.string().trim().min(1), draft: z.boolean().default(false) }),
 });
 
 const base = "fixtures/posts";
 const markdown = glob({ base, pattern: "**/*.md", generateId: ({ data }) => String(data.id) });
 
-// The journal pin has no MDX integration. Use Astro's Markdown renderer for
+// This fixture does not enable an MDX integration. Use Astro's Markdown renderer for
 // the literal subset in this fixture. No imports, JSX or expressions run.
 const postsLoader: Loader = {
   name: "fixture-posts",

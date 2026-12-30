@@ -28,12 +28,28 @@ priv layer Files: redweft.content.Loader needs { std.sys.Fs } {
 priv struct Author { name: str }
 priv struct Post { title: str, author: str, date: std.time.Date, topic: str }
 
+// IDs are opaque to the library. Harbour uses them as URL segments.
+priv fn check_id(row: redweft.content.Document) fails { redweft.content.Diagnostic } {
+    let id = row.text("id")?
+    let invalid = redweft.content.Diagnostic {
+        code: "harbour_id", source: row.source.clone(), field: "id",
+        message: "Use lowercase letters, digits or hyphens in each slash-separated id segment.",
+    }
+    if id.starts_with("/") || id.ends_with("/") || id.contains("//") { fail invalid }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if (b < 'a' || b > 'z') && (b < '0' || b > '9') && b != '-' && b != '/' { fail invalid }
+    }
+}
+
 priv fn catalogue() -> redweft.content.Collection<Post>
     needs { redweft.content.Loader } fails { redweft.content.Diagnostic } {
     let authors = redweft.content.load("authors") { row =>
+        check_id(row)?
         Author { name: row.nonempty_text("name")? }
     }?
     redweft.content.load("posts") { row =>
+        check_id(row)?
         let author = row.reference("author", authors)?
         Post {
             title: row.nonempty_text("title")?, author: author.data.name.clone(),
@@ -47,6 +63,7 @@ priv fn layout(title: str, body: html.Html) -> html.Html {
     <!doctype html>
     <html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <link rel="stylesheet" href="/harbour.css">
     <title>$title</title>
     </head><body>$body</body></html>
     """
@@ -62,6 +79,7 @@ priv fn publish(out: str) -> u64 needs { redweft.content.Loader, std.sys.Fs }
         else { .Greater }
     }
     let site = redweft.StaticSite.new()
+    site.asset("/harbour.css", std.sys.Fs.read("fixtures/harbour.css")?)?
     let pages: Vec<redweft.search.Page> = []
     let items: Vec<redweft.publication.Item> = []
     let links: Vec<redweft.publication.Entry> = []

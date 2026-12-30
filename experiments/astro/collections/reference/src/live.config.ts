@@ -5,7 +5,7 @@ import { z } from "astro/zod";
 // A fresh read on each call. No credentials, remote fallback or global clock.
 async function sample() {
   const data = JSON.parse(await readFile("fixtures/current.json", "utf8"));
-  return { id: "east", data };
+  return { id: data.id, data };
 }
 
 export const collections = {
@@ -15,6 +15,11 @@ export const collections = {
       loadEntry: async ({ filter }) => filter.id === "east" ? sample() : undefined,
       loadCollection: async () => ({ entries: [await sample()] }),
     },
-    schema: z.object({ level: z.string().min(1), sampled: z.int().nonnegative() }),
+    schema: z.object({
+      id: z.literal("east"),
+      draft: z.literal(false).default(false),
+      level: z.string().trim().min(1),
+      sampled: z.int().nonnegative(),
+    }),
   }),
 };
