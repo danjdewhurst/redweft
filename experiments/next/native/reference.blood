@@ -1,0 +1,20 @@
+namespace apppages.reference
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args != ["serve"] && !(args.len() == 2 && args[0] == "export") {
+            std.sys.Stdio.eprintln("usage  Run studies serve or studies export NEW_DIRECTORY.")
+            return 2
+        }
+        try {
+            apppages.compare_studies(args)?
+            0
+        } catch {
+            redweft.PageDiagnostic { code, message, .. } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("study_io  Check $path and the working directory."); 1 },
+            _ => { std.sys.Stdio.eprintln("route_conflict  Check the study routes."); 1 },
+        }
+    }
+}

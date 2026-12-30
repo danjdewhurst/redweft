@@ -1,0 +1,143 @@
+# Next.js comparison
+
+This is the first evidence matrix for [#264](https://github.com/danjdewhurst/redweft/issues/264). It covers [#299](https://github.com/danjdewhurst/redweft/issues/299). A reader opens a list of prints, takes a note and visits both prints. An editor changes a title in a separate issue tracker and retries after a restart.
+
+Both implementations passed those checks on loopback. They differ in keyboard focus, navigation responses, missing-page media types and production cache headers. Redweft ran a Blood port. The [source compatibility checks](#source-compatibility) remain open.
+
+## Reproduce the comparison
+
+Use Linux x86-64, Git, Bash, GNU coreutils, [Blood 0.0.25 and its build prerequisites](../../docs/workspace.md#run-the-issue-tracker), Node 26.15.1, npm 11.21.3 and an installed Google Chrome with a working sandbox. Start from a clean checkout that includes this experiment. Give the reference a disposable directory without credentials or live data. The editor role applies to every local client. Keep all listeners private.
+
+Fetch dependencies once from the repository root. Only this step needs network access.
+
+```sh
+blood --version
+blood pkg fetch --frozen
+cd experiments/next
+node --version
+npm --version
+npm ci --ignore-scripts --no-audit --no-fund
+npm ls --depth=0
+```
+
+Stay in `experiments/next`. Disconnect external networking and keep IPv4 loopback available. Build the native fixtures once per revision. Move any previous `native-build` directory aside first.
+
+```sh
+bash build-native.sh native-build
+node compare.mjs export
+node compare.mjs dev
+node compare.mjs production
+```
+
+The [native build](build-native.sh) uses `BLOOD_OFFLINE=1`, the workspace lock and a temporary copy of the packages. It runs `blood check`, `blood lint` and `blood test` with `--frozen`. It needs no Node installation or npm packages. The [comparison](compare.mjs) creates a fresh Next project under this directory for each run. It uses separate temporary SQLite files, starts [loopback servers](servers.mjs) on free ports and removes the project on exit.
+
+Each successful command exits 0 and writes one version 1 JSON report to stdout. It includes the native revision, tools, flags and named scenarios. Build output goes to stderr. A failed check exits 1 and names the mode, implementation and scenario on stderr. Bad arguments exit 2. For private screenshots, set `STUDIES_CAPTURE_DIR` to a fresh absolute path outside the checkout.
+
+Run `npm --offline test` to check all three commands, both [faults](#fault-results) and invalid arguments in separate processes. The [test driver](compare.test.mjs) checks stdout, stderr and exit status independently.
+
+## Recorded environment
+
+All results below use the same [Redweft base revision](https://github.com/danjdewhurst/redweft/tree/27a6a4345a47bb229ac752017264e969217326d7) (`27a6a43`) and the fixture additions in this directory. The comparison ran on Linux x86-64 with only loopback available. The [npm lock](package-lock.json) is independent of the [Blood lock](../../package.lock).
+
+| Component | Version or setting |
+| --- | --- |
+| Blood | 0.0.25, store vintage `e480e909`. Development uses `--dev`. Export and local production use `--release`. |
+| Reference packages | Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1, TypeScript 5.9.3. See the [manifest](package.json). |
+| Observed App Router runtime | The [server](catalogue/app/layout.tsx) and [hydrated client](catalogue/app/notes.tsx) reported React `19.3.0-canary-89d7b2b4-20261123`. React DOM reported the same build. These are the versions bundled by this Next.js release. |
+| Browser | Playwright 1.66.1, Chrome 159.0.8154.112, headless with the Chromium sandbox enabled. Viewports were 320 × 320 and 1280 × 800. |
+| [Next configuration](catalogue/next.config.mjs) | App Router, Node.js runtime, Turbopack, default cache model with `cacheComponents: false`. `trailingSlash` and `skipTrailingSlashRedirect` are true. Development indicators are off. Two build workers, `RAYON_NUM_THREADS=2`, `NEXT_TELEMETRY_DISABLED=1`. |
+
+| Command | Next.js | Redweft |
+| --- | --- | --- |
+| `node compare.mjs export` | `next build` with `output: 'export'` and only the catalogue | `StaticSite.write` for pages and assets. Both outputs use the same file server without a fallback route. |
+| `node compare.mjs dev` | `next dev` with the tracker Route Handlers added | Development binaries with `serve_local` for the catalogue and tracker. No file watcher. |
+| `node compare.mjs production` | `next build` then `next start` with the same handlers | Release binaries with `serve_local`. This exercises a local preview only. |
+
+**Unsupported modes.** Neither static output can accept a persistent edit or retry without a server. The export report says so. This runner has no Edge target, public deployment, or native Fast Refresh. Cache Components enabled is untested.
+
+## Native behaviour
+
+Verified applies only to the stated check. Partial means that the results differ or that the check covers only part of a feature. Untested means that no comparison ran. A missing feature needs its own evidence.
+
+| Scenario | Modes | Result | Evidence and application work |
+| --- | --- | --- | --- |
+| Listing, two detail pages and links | All three | Verified | [Page results](#page-results). The [Blood adapter](native/comparison.blood) adds a listing to Tidal studies. Next uses a [listing](catalogue/app/%28public%29/prints/page.tsx) and [static parameters](catalogue/app/%28public%29/prints/%5Bslug%5D/page.tsx). |
+| Keep Notes through a soft visit, Back, Forward and a sibling link | All three | Verified | [Browser checks](pages.mjs). The [native layout](native/layout.html) keeps the input outside the replaced outlet. Next uses a shared layout and Link. |
+| Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
+| Navigation transport | All three | Partial | [Response results](#response-results). HTML and Flight differ. See [#295](https://github.com/danjdewhurst/redweft/issues/295). |
+| Missing print | All three | Partial | [Response results](#response-results). The status agrees. The live media types differ. See [#306](https://github.com/danjdewhurst/redweft/issues/306). |
+| Cache-Control on successful page requests | Export and dev | Verified | [Response results](#response-results). The static host supplies no cache policy. Both development servers use `no-store`. |
+| Cache-Control on successful page requests | Production | Partial | [Response results](#response-results). A local listener and a self-hosted static render use different cache policies. See [#276](https://github.com/danjdewhurst/redweft/issues/276). |
+| Typed JSON title edit, rejection, restart, retry and conflict | Dev and production | Verified | [Edit results](#edit-results). The [Next handler](tracker/issues/%5Bid%5D/title/route.ts) implements the tested subset of the [tracker operation](../../examples/tracker/src/edit.blood). Both use explicit SQLite stores. |
+
+## Developer experience
+
+| Scenario | Result | Evidence and limits |
+| --- | --- | --- |
+| Offline builds and local startup | Verified | The [three commands](#reproduce-the-comparison) passed. The native build passed 660 tests with zero lint findings. Next compiled the TypeScript fixtures in both builds. |
+| Detect a stale route or duplicate write | Verified | [Fault results](#fault-results). Each fault fails its own invocation. |
+| Edit loop and recovery | Untested | A development visit does not establish Fast Refresh, compiler diagnostics or recovery. See [#272](https://github.com/danjdewhurst/redweft/issues/272). |
+| Production deployment and rollback | Untested | The two local release processes do not exercise an adapter, proxies or replacement. See [#262](https://github.com/danjdewhurst/redweft/issues/262) and [#276](https://github.com/danjdewhurst/redweft/issues/276). |
+| Cold builds and warm request timings | Untested | No performance comparison was made. |
+
+## Source compatibility
+
+| Router | Result | Evidence and next check |
+| --- | --- | --- |
+| App Router | Untested | Only Next.js compiled the [TypeScript application](catalogue/app). The Blood port uses different source. Start [#263](https://github.com/danjdewhurst/redweft/issues/263) with [unchanged compilation](https://github.com/danjdewhurst/redweft/issues/294) before [Flight](https://github.com/danjdewhurst/redweft/issues/295), [hydration](https://github.com/danjdewhurst/redweft/issues/296) and [Server Actions](https://github.com/danjdewhurst/redweft/issues/297). |
+| Pages Router | Untested | No Pages Router fixture or coexistence test ran. See [#293](https://github.com/danjdewhurst/redweft/issues/293). |
+
+## Page results
+
+The [browser checks](pages.mjs) loaded `/prints/`, `/prints/ebb/` and `/prints/flood/` directly with scripts disabled. All returned 200 and rendered the expected title, heading, links and print details. The narrow view scrolled to the last link without horizontal overflow. The keyboard followed a link with scripts disabled.
+
+With scripts enabled, Tab and Enter opened Ebb tide from the listing. After the transition, `document.activeElement` was `main` in Redweft and `body` in Next at both widths. Back returned to the list. Forward reopened Ebb tide. The sibling link opened Flood tide. The Notes input kept its DOM identity and typed value throughout. The check also covers the main landmark, console warnings and page errors. This is a limited keyboard and layout check.
+
+The [native adapter](native/comparison.blood) joins the Tidal studies package only in the temporary workspace. It reuses the [existing print renderer](../../examples/app-pages/src/main.blood), route group, print layout and paragraph. Both native modes use the same page dispatch as the export. The reference uses the same synthetic titles, copy, illustration and [stylesheet](catalogue/app/studies.css).
+
+## Response results
+
+All successful direct responses had `Content-Type: text/html; charset=utf-8`. The [checks](pages.mjs) also record a matching 200 detail fetch during navigation. Next can prefetch several resources. These observations do not measure request counts.
+
+| Mode | Redweft detail fetch | Next.js detail fetch | Cache-Control on direct pages |
+| --- | --- | --- | --- |
+| Export | HTML | Static Flight file served as `text/plain` | Absent on both |
+| Dev | HTML | `text/x-component` | `no-store` on both |
+| Production | HTML | `text/x-component` | Redweft `no-store`, Next.js `s-maxage=31536000` |
+
+Both implementations returned 404 for `/prints/retired/` in each mode. The common export host returned no content type. Live Redweft returned `text/plain`. Next returned `text/html`. Both prevented storage of the live 404. The [local Redweft server](../../redweft/src/local.blood) sets `no-store` on every reply.
+
+## Edit results
+
+The [edit checks](edits.mjs) use the [unmodified tracker server](../../examples/tracker/src/local.blood) and a separate Next.js database. Both start with issue 1 open and issue 2 closed. This repeats the tracker's [typed edit](../../examples/tracker/src/edit_tests.blood) and [persistent retry](../../examples/tracker/src/sqlite_tests.blood) cases through HTTP.
+
+Requests use `GET /issues` and `POST /issues/1/title` with JSON fields `expected_title` and `title`. Both servers returned JSON with `Cache-Control: no-store`.
+
+1. A foreign origin (403), numeric title (422) and blank title (400) left both rows unchanged.
+2. A valid edit returned 200 with `changed: true`. The store trimmed the title to **Fix tab order & focus**.
+3. After a server restart, a read saw the new title. Repeating the original request returned 200 with `changed: false`.
+4. A different title based on the old value returned 409 with `title_conflict`. Both HTTP and SQLite showed issue 1 still open with the saved title and issue 2 still closed as **Update the handbook**.
+
+A separate read-only SQLite connection observed `PRAGMA data_version` throughout. It changed on the accepted edit and stayed stable over rejection, restart, retry and conflict. This detects another connection committing a change even when the resulting rows are equal. It does not count SQL statements or simulate power loss.
+
+## Fault results
+
+These commands deliberately fail. The [test driver](compare.test.mjs) requires exit 1, empty stdout and the affected scenario on stderr for each one.
+
+```sh
+node compare.mjs export --inject=stale-route
+node compare.mjs production --inject=duplicate-write
+```
+
+- `export/redweft.retired-route` saw 200 instead of 404 after the [runner](compare.mjs) copied an extra page into the disposable native export.
+- `production/redweft.retry` detected a second commit after the [fault](edits.mjs) replaced issue 1 with the same values. The response and final rows still looked correct.
+
+## Other untested work in #264
+
+These remain untested against this pin, including any native unit tests that pass in isolation.
+
+- Rendering and data include [partial prerendering](https://github.com/danjdewhurst/redweft/issues/279), [Cache Components](https://github.com/danjdewhurst/redweft/issues/280), [shared regeneration](https://github.com/danjdewhurst/redweft/issues/260), [streaming](https://github.com/danjdewhurst/redweft/issues/261) and [nested recovery](https://github.com/danjdewhurst/redweft/issues/306).
+- Navigation includes [segment reuse](https://github.com/danjdewhurst/redweft/issues/281), [prefetch policies](https://github.com/danjdewhurst/redweft/issues/282), [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
+- Routing includes [other Route Handler cases](https://github.com/danjdewhurst/redweft/issues/304), precedence, [Proxy](https://github.com/danjdewhurst/redweft/issues/283), [redirects and rewrites](https://github.com/danjdewhurst/redweft/issues/284), [locales](https://github.com/danjdewhurst/redweft/issues/285), [metadata inheritance](https://github.com/danjdewhurst/redweft/issues/286) and [draft access](https://github.com/danjdewhurst/redweft/issues/287).
+- Publishing includes [CSS and asset splitting](https://github.com/danjdewhurst/redweft/issues/270), [responsive images](https://github.com/danjdewhurst/redweft/issues/271), [image optimisation](https://github.com/danjdewhurst/redweft/issues/288), [fonts](https://github.com/danjdewhurst/redweft/issues/289) and [script lifecycle](https://github.com/danjdewhurst/redweft/issues/290).
+- Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292), [environment configuration](https://github.com/danjdewhurst/redweft/issues/305) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).

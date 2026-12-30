@@ -1,0 +1,71 @@
+namespace apppages
+
+// Added only to the disposable copy of Tidal studies. Use the example's
+// parameter generator and print renderer for both export and live requests.
+priv const LIST: str = "(public)/prints/page.md"
+
+priv layer Studies(ebb: str, flood: str, title: str, copy: str): redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
+        if hit.source == LIST {
+            let heading = title.trim()
+            return .Ready(html"""
+                <h1>$heading</h1>
+                <ol>
+                  <li><a href="$ebb">Ebb tide</a></li>
+                  <li><a href="$flood">Flood tide</a></li>
+                </ol>
+            """)
+        }
+        if hit.source != SOURCE { return .Missing }
+        if hit.path == ebb { return .Ready(print_body(hit, copy, flood)) }
+        if hit.path == flood { return .Ready(print_body(hit, copy, ebb)) }
+        .Missing
+    }
+}
+
+priv layer StudyAssets(assets: redweft.StaticSite): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut builder)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        if assets.lookup(path) is .Some(bytes) {
+            if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+            let kind = if path.ends_with(".js") { "text/javascript" } else { "text/css" }
+            return http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind)
+        }
+        http.App.handle(mut req)
+    }
+}
+
+priv fn study_text(source: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, redweft.PageDiagnostic } {
+    let bytes = std.sys.Fs.read("app/$source")?
+    std.text.from_utf8_slice(bytes) ?? fail redweft.PageDiagnostic {
+        code: "page_text", source: source.clone(), message: "Save $source as UTF-8 text.",
+    }
+}
+
+pub fn compare_studies(args: Vec<str>) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio
+} fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError, http.RouteConflict } {
+    let app = redweft.discover_app("app")?
+    let listing = app.generate(LIST, Map.new<str,str>())?
+    let ebb = print_page(app, "ebb")?
+    let flood = print_page(app, "flood")?
+    let site = redweft.StaticSite.new()
+    site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+    site.asset("/studies.css", std.sys.Fs.read("studies.css")?)?
+    let title = study_text(LIST)?
+    let copy = study_text(SOURCE)?
+    provide { Studies(ebb.path, flood.path, title, copy), redweft.AppPages(app) } {
+        if args[0] == "serve" {
+            provide { StudyAssets(site) } { redweft.serve_local()? }
+        } else {
+            for path in [listing.path, ebb.path.clone(), flood.path.clone()] {
+                site.page(path, http.call(.Get, path))?
+            }
+            site.write(args[1])?
+        }
+    }
+}
