@@ -41,7 +41,7 @@ Keep the project private. Only `redweft-static/` contains the staged browser fil
 
 ## Recorded run
 
-The application was added in `7db391d` on the [#299](https://github.com/danjdewhurst/redweft/issues/299) base `6752cf1`. All 14 [build tests](build.test.mjs) passed at `01737b1`. They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
+All 14 [build tests](build.test.mjs) passed with the [locked compiler setup](../README.md#reproduce-the-comparison). They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
 
 Both modes used the [existing lock](../package-lock.json), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1 and TypeScript 5.9.3. Next.js bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123` for the App Router. The [configuration](../app-router/next.config.mjs) uses Node.js, Turbopack, two workers and `cacheComponents: false`. The driver set `NEXT_TELEMETRY_DISABLED=1` and `RAYON_NUM_THREADS=2`. Blood 0.0.25 used the frozen workspace lock.
 
@@ -53,7 +53,7 @@ Both modes used the [existing lock](../package-lock.json), Node 26.15.1, npm 11.
 | Failed builds | A type error and both forbidden imports failed in each mode. The compiler named the offending modules and their import chains. A leaked SQL marker failed production inspection. A direct client import of an action exposed its original TypeScript in the development map and failed inspection. |
 | Independent native build | With Node.js and npm absent from `PATH`, `blood check --frozen`, `blood lint --frozen` and `blood test --frozen` passed with zero lint findings and 662 passing tests. The [App Pages example](../../../examples/app-pages/src/main.blood) exported the same two files in dev and release. Each file matched byte for byte across modes. |
 
-Two additional manual checks used the same isolated environment. Plain `next dev` and `next build` without the adapter produced the same three application entries and two action names as the adapter. All 15 input files stayed unchanged. Headless Chrome 159.0.8154.112 loaded the listing and detail views at 320 and 1280 pixels with scripts on and off. Next.js supplied the HTML. Playwright intercepted static requests and returned the files staged by Blood. Keyboard navigation, typing and narrow scrolling worked without horizontal overflow.
+Two additional manual checks used the same isolated environment. Plain `next dev` and `next build` without the adapter produced the same three application entries and two action names as the adapter. All 15 input files stayed unchanged. Headless Chrome 159.0.8154.112 loaded the [listing](../../../tests/next/stations.png) and [detail](../../../tests/next/marsh.png) views at 320 and 1280 pixels with scripts on and off. Next.js supplied the HTML. Playwright intercepted static requests and returned the files staged by Blood. Keyboard navigation, typing and narrow scrolling worked without horizontal overflow.
 
 To repeat the native export check, start at the repository root with `BLOOD_OFFLINE=1` and the `build/` directory from setup. Use two fresh output directories.
 
