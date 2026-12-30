@@ -1,0 +1,139 @@
+namespace integration.next_request
+
+// One call per request in the isolated App Router experiment. Only the route
+// catalogue and request metadata cross stdin. React owns the body streams.
+@derive(std.Json)
+priv struct Route { path: str, kind: str, post: bool }
+
+@derive(std.Json)
+priv struct Request {
+    version: u64,
+    routes: Vec<Route>,
+    method: str,
+    target: str,
+    build: str,
+    deployment: Option<str>,
+    flight: bool,
+    fetch_action: bool,
+}
+
+@derive(std.Json)
+priv struct Decision {
+    version: u64 = 1,
+    status: u16,
+    code: str,
+    path: str = "",
+}
+
+priv fn reject(status: u16, code: str) -> Decision {
+    Decision { status, code: code.clone() }
+}
+
+priv fn dispatch(request: Request) -> Decision fails { redweft.Diagnostic } {
+    if request.version != 1 || request.routes.is_empty() || request.build.is_empty() {
+        fail redweft.Diagnostic { code: "request_plan", message: "Supply a version 1 request and production routes." }
+    }
+    let method: http.Method = match request.method {
+        "GET" => .Get,
+        "HEAD" => .Head,
+        "POST" => .Post,
+        _ => return reject(405, "wrong_method"),
+    }
+    // Next sends the deployment advertised by the document on client fetches.
+    // A new document can always load the current build after a stale response.
+    if request.deployment is .Some(id) {
+        if id != request.build { return reject(409, "stale_build") }
+    } else if request.flight || request.fetch_action {
+        return reject(409, "missing_build")
+    }
+    let contract = http.ApiContract { name: "Estuary" }
+    let owners = Map.new<str, Route>()
+    for route in request.routes {
+        // This fixture uses literal paths and single-segment [name] parameters.
+        let path = route.path.replace("[", "{").replace("]", "}")
+        contract.endpoints.push(http.EndpointContract {
+            method: .Get, operation: "get${route.path}", path: path.clone(),
+        })
+        if route.post && route.kind == "APP_PAGE" {
+            contract.endpoints.push(http.EndpointContract {
+                method: .Post, operation: "post${route.path}", path: path.clone(),
+            })
+        }
+        owners.insert(path, route.clone())
+    }
+    let api = redweft.Api { contract, handler: "Estuary" }
+    let hit = try { api.lookup(method, request.target)? } catch {
+        redweft.Diagnostic { code: "unknown_route", .. } => return reject(404, "unknown_route"),
+        redweft.Diagnostic { code: "invalid_target", .. } => return reject(400, "invalid_target"),
+        redweft.Diagnostic { code: "wrong_method", .. } => return reject(405, "wrong_method"),
+        _ => ?,
+    }
+    let route = owners.get_cloned(hit.path) ?? return reject(500, "request_plan")
+    let code = match route.kind {
+        "APP_PAGE" => if method == .Post { "action" } else if request.flight { "flight" } else { "document" },
+        "APP_ROUTE" => "route",
+        "ASSET" => "asset",
+        _ => return reject(500, "request_plan"),
+    }
+    Decision { status: 200, code, path: route.path.clone() }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if !std.os.args().is_empty() {
+            std.sys.Stdio.eprintln("usage  Supply the request plan on stdin.")
+            return 2
+        }
+        try {
+            let bytes = std.sys.Stdio.read_all_bytes(65536)?
+            let request = std.json.decode_bytes<Request>(bytes)?
+            let result = dispatch(request)?
+            std.sys.Stdio.write_out("${std.json.encode(result)}\n")?
+            0
+        } catch {
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("request_plan  Supply the request plan as JSON."); 1 },
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("request_io  Check the request streams."); 1 },
+        }
+    }
+}
+
+test "Next requests select only the current compiled entry or staged asset" {
+    let request = Request {
+        version: 1, method: "GET", target: "/stations/marsh?slow=1", build: "today",
+        deployment: .None, flight: false, fetch_action: false,
+        routes: [
+            Route { path: "/stations/[slug]", kind: "APP_PAGE", post: true },
+            Route { path: "/api/stations", kind: "APP_ROUTE", post: false },
+            Route { path: "/_next/static/chunks/app.js", kind: "ASSET", post: false },
+        ],
+    }
+    assert dispatch(request)?.code == "document"
+    request.flight = true
+    assert dispatch(request)?.code == "missing_build"
+    request.deployment = .Some("yesterday")
+    assert dispatch(request)?.code == "stale_build"
+    request.deployment = .Some("today")
+    let response = dispatch(request)?
+    assert response.code == "flight" && response.path == "/stations/[slug]"
+    request.flight = false
+    request.method = "POST"
+    assert dispatch(request)?.code == "action"
+    request.target = "/api/stations"
+    assert dispatch(request)?.status == 405
+    request.method = "HEAD"
+    assert dispatch(request)?.code == "route"
+    request.routes[1].path = "/api/readings"
+    assert dispatch(request)?.status == 404
+    request.target = "/api/readings"
+    assert dispatch(request)?.code == "route"
+    request.target = "/_next/static/chunks/app.js"
+    assert dispatch(request)?.code == "asset"
+    request.target = "/_next/server/app/page.js"
+    assert dispatch(request)?.status == 404
+    request.target = "/stations/a%2Fb"
+    assert dispatch(request)?.status == 400
+    request.routes.push(request.routes[0].clone())
+    let .Err(error) = try dispatch(request) else { fail std.NotFound {} }
+    assert error.code == "duplicate_route"
+}

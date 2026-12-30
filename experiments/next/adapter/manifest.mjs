@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { normalizeAppPath } from 'next/dist/shared/lib/router/utils/app-paths.js';
-import { clientEntries, inspectAssets } from './isolation.mjs';
+import { clientEntries, digest, inspectAssets } from './isolation.mjs';
 
 const readJSON = file => JSON.parse(readFileSync(file, 'utf8'));
 const internal = new Set(['/_global-error/page', '/_not-found/page']);
@@ -19,7 +19,8 @@ function clients(file, route, prefix, assets, dist, production) {
   // Next 16.5.3 emits executable, compressed reference tables. Read only tables
   // from this fresh build, inside the same disposable environment as Next.
   const context = {};
-  runInNewContext(readFileSync(file, 'utf8'), context, {
+  const bytes = readFileSync(file);
+  runInNewContext(bytes.toString('utf8'), context, {
     timeout: 1000, contextCodeGeneration: { strings: false, wasm: false },
   });
   const table = context.__RSC_MANIFEST?.[route];
@@ -55,7 +56,9 @@ function clients(file, route, prefix, assets, dist, production) {
     }
     found.push({ source, id, chunks: [...chunks] });
   }
-  return found.sort((a, b) => a.source.localeCompare(b.source));
+  // A valid descriptor can be reassigned to another client without
+  // changing its shape or the set of chunk paths.
+  return { clientManifestSha256: digest(bytes), clients: found.sort((a, b) => a.source.localeCompare(b.source)) };
 }
 
 function actions(dist, project, routes) {
@@ -96,7 +99,7 @@ export function inspect(project, mode) {
       'server_manifest  Missing source or entry for ' + source);
     const clientManifest = entry.slice(0, -3) + '_client-reference-manifest.js';
     const references = clients(join(dist, clientManifest), sourcePage, prefix, paths, dist, production);
-    routes.push({ sourcePage, path: normalizeAppPath(sourcePage), type, entry, source, clientManifest, clients: references });
+    routes.push({ sourcePage, path: normalizeAppPath(sourcePage), type, entry, source, clientManifest, ...references });
   }
   assert.deepEqual(routes.flatMap(route => route.clients.map(ref => ref.source)).sort(), clientEntries,
     'client_manifest  Check the three station client entries.');
