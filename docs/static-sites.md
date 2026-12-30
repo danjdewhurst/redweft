@@ -24,7 +24,7 @@ These additions are available in the development workspace. The beta.3 release d
 | Write feeds and sitemaps | [redweft.publication](../redweft-publication/src) · `rss`, `sitemap` and `sitemap_index` |
 | Render artwork and icons | [redweft.images](../redweft-images/src/images.blood) · `social_card`, `place_crop`, `icon` and `favicon` |
 
-Pass `true` as the second argument to `render` for the [literal MDX subset](../redweft-markdown/src/markdown_tests.blood). Keep executable JSX, imports and expressions out of the input. Tidemark Press still accepts Markdown only.
+Pass `true` as the second argument to `render` for the [literal MDX subset](../redweft-markdown/src/markdown_tests.blood). Use [`compose`](../redweft-markdown/README.md#compose-block-components) to bind named block components to typed Blood functions. Keep executable JSX, imports and expressions out of the input. Tidemark Press still accepts Markdown only.
 
 For interactive search, publish the [browser script](../redweft-search/src/browser.blood) returned by `browser_script()` alongside the compressed index. After the script loads, use `new RedweftSearch({ element: '#search', indexUrl: '/finder.bin' })` with an existing container. The optional Pagefind adapters implement a subset of its API.
 

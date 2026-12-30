@@ -1,0 +1,59 @@
+namespace redweft.markdown
+
+priv fn banner(name: str, props: Map<str, str>, children: html.Html) -> Option<html.Html> {
+    if name != "Banner" || props.len() != 1 { return .None }
+    let label = props.get_cloned("label") ?? return .None
+    .Some(html"<aside aria-label=\"$label\">$children</aside>")
+}
+
+test "component composition keeps nested Markdown, escaping, order and heading identity" {
+    let source = r#"## Walk
+
+<Banner label="A &amp; &quot;B&quot;">
+
+## Walk
+
+*Look* [here](/path/).
+
+<Banner label='&lt;leaf&gt;' />
+
+</Banner>
+
+## Walk"#
+    let result = compose(source, Components { render: banner })?
+    assert result.headings.len() == 3
+    assert result.headings[1].slug == "walk-1" && result.headings[2].slug == "walk-2"
+    assert result.html.contains("<aside aria-label=\"A &amp; &quot;B&quot;\">")
+    assert result.html.contains("<em>Look</em> <a href=\"/path/\">here</a>")
+    assert result.html.contains("<aside aria-label=\"&lt;leaf&gt;\"></aside>\n</aside>")
+    assert (try render(source, true)).is_err()
+}
+
+test "component examples stay literal and imports and expressions identify the failing block" {
+    let components = Components { render: banner }
+    for input in ["`<Banner />`", "```text\n<Banner label={sample} />\n```", "<span>Visible</span>", "## Hi\n\n*Hello*"] {
+        assert compose(input, components)?.html == render(input, true)?.html
+    }
+    for (body, code) in [("import Thing from './file'", "mdx_module"), ("{summary}", "mdx_expression"),
+        ("<Other />", "component_rejected"), ("<Banner label='a'>", "component_unclosed"),
+        ("</Banner>", "component_syntax"), ("<span class={value}>Hello</span>", "mdx_expression")] {
+        let prefix = "## Café\n\n"
+        let .Err(problem) = try compose("$prefix$body", components) else { assert false; return }
+        assert problem.at == prefix.len() && problem.code == code
+    }
+}
+
+test "component tags cannot cross containers, hide prose or silently accept invalid props" {
+    let components = Components { render: banner }
+    for input in ["<Banner label='A' label='B' />", "<Banner label='a' extra='b' />",
+        "<Banner />", "<Banner label={name} />", "<Banner label='a'>\nLost text\n</Banner>",
+        "<Banner label='a'>\n\n</Other>", "<Banner label='a'>\n\n<div>\n\n</Banner>\n\n</div>",
+        "<div>\n\n<Banner label='a'>\n\n</div>\n\n</Banner>", "> <Banner label='a' />",
+        "- <Banner label='a' />", "Before <Banner label='a' /> after",
+        "<Banner label='a'>\n\n[bad](javascript:run)\n\n</Banner>"] {
+        assert (try compose(input, components)).is_err()
+    }
+    let deep = std.text.repeat("<Banner label='a'>\n\n", 33)
+    let .Err(problem) = try compose(deep, components) else { assert false; return }
+    assert problem.code == "component_depth"
+}

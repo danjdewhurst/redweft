@@ -1,0 +1,10 @@
+body { margin: 0 auto; padding: 2rem 6%; max-width: 38rem; color: #173e35; background: #f9f7ed; font: 1.125rem/1.5 Georgia, serif }
+h1, h2 { margin: 0 0 .5rem; font-weight: normal; line-height: 1.1 }
+h1 { font-size: clamp(2.6rem, 8vw, 4.5rem); padding-bottom: .5em; border-bottom: 1px solid }
+h2 { margin-top: 1.5em }
+a { color: #8c3716; text-underline-offset: .18em }
+aside { padding: 1.25rem; margin: 2rem 0; background: #e8ebdb; border-left: .25rem solid #627356 }
+figure { margin: 0; border-top: 1px solid #a6b69a }
+figcaption { font: .875rem system-ui, sans-serif; color: #3c5844 }
+pre { overflow-x: auto; padding: 1rem; font-size: .875rem; background: #fff }
+pre code { white-space: pre-wrap; overflow-wrap: anywhere }
