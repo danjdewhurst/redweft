@@ -55,6 +55,8 @@ Checked with sandboxed Chrome 159.0.8154.112 at 320, 768 and 1120 px. The harnes
 | JavaScript disabled | Both preloads run. The links remain and Enter opens the help desk. | No fragment requests. Both links remain. |
 | Locker fails with 503 or its request is cancelled | The link remains. The pass completes. A cancelled fetch can raise a browser TypeError. | The link remains and the pass completes without an uncaught error. |
 | Leave with a pending request, return as another visitor | The first fetch resolves after the second visit. The old target is gone. The second locker stays visible. | The first fetch rejects with AbortError. The second locker stays visible. |
-| History cache and unexpected HTML | Outside this comparison. | Synthetic pagehide and pageshow events restore public fallbacks and recheck permissions. A missing marker or wrong media type leaves the link in place. |
+| History cache and unexpected HTML | Outside this comparison. | Synthetic pagehide and pageshow events restore public fallbacks and recheck permissions. An invalid status, missing marker or wrong media type cancels the unread body and leaves the link in place. |
+
+A separate native check inserts a locker into an intercepted help dialog. Escape aborted its held request. Forward opened a new locker for Jay. Releasing the first response did not overwrite it. Reopening as a guest kept the link. Preview changes leave the original background mounted. An application changing the signed-in user must refresh the whole page to remove earlier content.
 
 The navigation check uses Astro's ClientRouter and Redweft's navigation script. It observes fetch completion and the resulting DOM. It does not prove that a disconnected origin stops work, or that Chrome used its real back/forward cache. See the [waiting page](../../../tests/astro/ferry-waiting.png), [completed page](../../../tests/astro/ferry-320.png) and [wide page](../../../tests/astro/ferry-1120.png).

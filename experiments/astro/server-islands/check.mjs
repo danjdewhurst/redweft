@@ -227,12 +227,92 @@ async function departure(app) {
   });
 }
 
+async function preview(app) {
+  const gates = {};
+  await visit(app, { gates, track: true }, async (page, requests) => {
+    await value(page, 'pass').waitFor();
+    await value(page, 'locker').waitFor();
+    await page.evaluate(() => {
+      document.body.dataset.redweftLayout = 'ferry';
+      document.querySelector('footer a').dataset.redweftIntercept = 'desk';
+      const dialog = document.createElement('dialog');
+      dialog.dataset.redweftOutlet = 'desk';
+      document.body.append(dialog);
+    });
+    const dialog = page.locator('dialog');
+    const template = '<template data-redweft-modal="desk"><button data-redweft-close>Close</button>' +
+      '<div data-redweft-fragment="/sailings/8/locker"><a href="/">Ask for a locker</a></div></template>';
+    await page.route(app.origin + '/desk/', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('</body>', template + '</body>') });
+    });
+    const held = gates.locker = gate();
+    await page.locator('footer a').click();
+    await dialog.waitFor();
+    assert.equal(await within(held.arrived.promise), 200);
+    await page.keyboard.press('Escape');
+    await page.waitForURL(app.origin + '/');
+    await page.waitForFunction(() => deliveries[1]?.result === 'AbortError');
+    delete gates.locker;
+    await page.setExtraHTTPHeaders(credentials('jay'));
+    await page.goForward();
+    assert.equal(await value(dialog, 'locker').innerText(), 'Locker 14');
+    held.release.resolve();
+    await within(held.done.promise);
+    await frames(page);
+    assert.equal(await value(dialog, 'locker').innerText(), 'Locker 14');
+    await dialog.getByRole('button').click();
+    await page.waitForURL(app.origin + '/');
+    await page.setExtraHTTPHeaders(credentials('guest'));
+    await page.goForward();
+    await dialog.waitFor();
+    await page.waitForFunction(() => deliveries[3]?.result === 'delivered');
+    await frames(page);
+    assert.equal(await dialog.locator('a').innerText(), 'Ask for a locker');
+    assert.equal(await dialog.locator('[data-value]').count(), 0);
+    // The parent document is the same visit. Only the dialog was replaced.
+    assert.deepEqual(requests.slice(2), ['locker', 'locker', 'locker']);
+    assert.equal(await page.evaluate(() => document.querySelector('#locker [data-value]').textContent), 'Locker 27');
+  });
+}
+
+async function rejectedBodies(app) {
+  await visit(app, {}, async page => {
+    await value(page, 'locker').waitFor();
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.cancelled = [];
+      window.fetch = (input, init) => {
+        const path = new URL(input).pathname;
+        if (!path.startsWith('/rejected/')) return real(input, init);
+        const reason = path.split('/').at(-1);
+        const body = new ReadableStream({ cancel() { cancelled.push(reason); } });
+        const headers = { 'Content-Type': reason === 'type' ? 'text/plain' : 'text/html' };
+        if (reason !== 'marker') headers['X-Redweft-Fragment'] = '1';
+        return Promise.resolve(new Response(body, { status: reason === 'status' ? 403 : 200, headers }));
+      };
+      for (const reason of ['status', 'marker', 'type']) {
+        const root = document.createElement('div');
+        root.dataset.redweftFragment = '/rejected/' + reason;
+        root.textContent = 'Keep this link';
+        document.body.append(root);
+      }
+      document.dispatchEvent(new Event('redweft:after-swap'));
+    });
+    await page.waitForFunction(() => cancelled.length === 3);
+    assert.deepEqual(await page.evaluate(() => cancelled.sort()), ['marker', 'status', 'type']);
+    assert.equal(await page.getByText('Keep this link').count(), 3);
+  });
+}
+
 async function verify(app) {
   console.log(app.native ? 'Blood' : 'Astro', 'shell bytes', await boundaries(app));
   for (const width of [320, 768, 1120]) await independently(app, width);
   await alternatives(app);
   await departure(app);
   if (app.native) {
+    await rejectedBodies(app);
+    await preview(app);
     for (const headers of [{ 'Content-Type': 'text/html' }, { 'Content-Type': 'application/json', 'X-Redweft-Fragment': '1' }]) {
       await visit(app, { inject: { status: 200, headers, body: '<p>Wrong page</p>' } }, async page => {
         await value(page, 'pass').waitFor();

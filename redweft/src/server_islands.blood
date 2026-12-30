@@ -41,7 +41,10 @@ async function resolve(root, controller) {
       headers: { Accept: 'text/html' }
     });
     if (response.status !== 200 || response.headers.get('X-Redweft-Fragment') !== '1' ||
-        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') return;
+        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') {
+      await response.body?.cancel();
+      return;
+    }
     const source = await response.text();
     if (signal.aborted || !root.isConnected || root.dataset.redweftFragment !== target) return;
     const template = document.createElement('template');
@@ -61,8 +64,13 @@ function reset() {
 }
 
 function scan() {
-  reset();
+  for (const [root, { controller }] of active) {
+    if (root.isConnected) continue;
+    controller.abort();
+    active.delete(root);
+  }
   for (const root of document.querySelectorAll('[data-redweft-fragment]')) {
+    if (active.has(root)) continue;
     const controller = new AbortController();
     const fallback = document.createDocumentFragment();
     for (const child of root.childNodes) fallback.append(child.cloneNode(true));
@@ -73,7 +81,10 @@ function scan() {
 
 // A retained layout needs the new visit's permission checks too. Do not
 // leave private HTML in a page frozen in the browser's history cache.
-document.addEventListener('redweft:after-swap', scan);
+document.addEventListener('redweft:after-swap', () => { reset(); scan(); });
+// Preview changes only add or remove the dialog's own fragment roots.
+document.addEventListener('redweft:modal-open', scan);
+document.addEventListener('redweft:modal-close', scan);
 window.addEventListener('pagehide', reset);
 window.addEventListener('pageshow', event => { if (event.persisted) scan(); });
 scan();
