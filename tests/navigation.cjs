@@ -82,7 +82,14 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
       contentType: 'text/html', headers: { 'Cache-Control': 'no-store' },
       body: fixture('/fresh' + ++freshRequests)
     });
-    if (path === '/error' && !request.isNavigationRequest()) return route.abort();
+    if (!request.isNavigationRequest()) {
+      if (path === '/error') return route.abort();
+      if (path === '/redirect') return route.fulfill({ status: 302, headers: { Location: '/b' } });
+      if (path === '/text') return route.fulfill({ contentType: 'text/plain', body: fixture(path) });
+      if (path === '/attachment') return route.fulfill({
+        contentType: 'text/html', headers: { 'Content-Disposition': 'attachment' }, body: fixture(path)
+      });
+    }
     await route.fulfill({ contentType: 'text/html', body: fixture(path) });
   });
   const link = name => tab.getByRole('link', { name, exact: true });
@@ -142,6 +149,11 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
       node => JSON.parse(node.textContent).path)
   ]), ['night', 'push', true, '/a', '/b']);
   await tab.evaluate(() => scrollTo(0, 620));
+  await tab.evaluate(() => {
+    document.addEventListener('redweft:after-swap', () => {
+      history.replaceState(history.state, '', location.href);
+    }, { once: true });
+  });
   await tab.goBack();
   await rendered('/a');
   assert.equal(tab.url(), origin + '/a?filter=open');
@@ -175,6 +187,7 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   await tab.waitForFunction(() => scrollY === 0);
   await tab.goForward();
   await tab.waitForFunction(() => scrollY > 900);
+  await tab.evaluate(() => scrollTo(0, 430));
   const hover = tab.waitForResponse(origin + '/b');
   await link('Next').hover();
   await hover;
@@ -193,21 +206,81 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   assert.equal(freshRequests, 2);
   await link('Last').click();
   await rendered('/c');
+  // The two /c entries have different fragments and intervening page visits.
+  await tab.evaluate(() => {
+    scrollTo(0, 210);
+    history.go(-3);
+  });
+  await tab.waitForFunction(() => location.hash && scrollY === 430);
+  await tab.goBack();
+  await tab.waitForFunction(() => !location.hash && scrollY === 0);
+  await tab.evaluate(() => history.go(4));
+  await tab.waitForFunction(() => !location.hash && scrollY === 210);
+  assert.equal(tab.url(), origin + '/c?x=1');
   const finishFresh = delay('/fresh');
   await link('Fresh').click();
   await finishFresh();
   await rendered('/fresh3');
   assert.equal(freshRequests, 3);
-  for (const name of ['Plain', 'Other', 'Error']) {
+  // Observe the actual signals supplied to fetch, including an activation
+  // followed by a hover on a different link before the response arrives.
+  await tab.goto(origin + '/a');
+  await tab.evaluate(() => {
+    const original = window.fetch;
+    window.signals = [];
+    window.fetch = (url, options) => {
+      signals.push(options.signal);
+      return original(url, options);
+    };
+  });
+  let resume;
+  const paused = new Promise(resolve => { resume = resolve; });
+  const speculative = /^https:\/\/test\.invalid\/(b|c)(\?|$)/;
+  await tab.route(speculative, async route => {
+    await paused;
+    await route.abort();
+  });
+  const beforeVisit = requests.length;
+  const finishVisit = delay('/slow');
+  await link('Next').hover();
+  await link('Slow').click();
+  await link('Last').hover();
+  await tab.evaluate(() => {
+    history.replaceState({ filter: 1 }, '');
+    history.replaceState({ filter: 2 }, '', '?filter=2');
+  });
+  await finishVisit();
+  await rendered('/slow');
+  const aborted = await tab.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+    return signals.map(signal => signal.aborted);
+  });
+  resume();
+  await tab.unroute(speculative);
+  assert.deepEqual(aborted, [true, false, true]);
+  assert.deepEqual(requests.slice(beforeVisit), [['fetch', '/slow']]);
+  await tab.evaluate(() => Object.defineProperty(navigator.connection, 'saveData', { value: true }));
+  await link('Next').hover();
+  assert.equal(await tab.evaluate(() => signals.length), 3);
+  await link('Next').click();
+  await rendered('/b');
+  assert.equal(await tab.evaluate(() => signals.length), 4);
+  for (const path of ['/plain', '/other', '/error', '/redirect', '/text', '/attachment']) {
     await tab.goto(origin + '/a');
-    await link(name).click();
-    await rendered('/' + name.toLowerCase());
-    assert.deepEqual(requests.at(-1), ['document', '/' + name.toLowerCase()]);
+    await link('Plain').evaluate((el, path) => { el.href = path; }, path);
+    await link('Plain').click();
+    await rendered(path);
+    assert.deepEqual(requests.slice(-2), [['fetch', path], ['document', path]]);
   }
   await tab.goto(origin + '/plain');
   await link('Last').click();
   await rendered('/c');
   assert.deepEqual(requests.slice(-2), [['document', '/plain'], ['document', '/c?x=1']]);
+  await tab.addInitScript(() => { AbortSignal.any = undefined; });
+  await tab.goto(origin + '/a');
+  await link('Last').click();
+  await rendered('/c');
+  assert.deepEqual(requests.slice(-2), [['document', '/a'], ['document', '/c?x=1']]);
   assert.deepEqual(errors, []);
   await tab.close();
 }

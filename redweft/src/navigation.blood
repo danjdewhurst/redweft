@@ -11,7 +11,7 @@ pub fn navigation_script() -> str {
     r#"(() => {
   const root = document.documentElement;
   const shell = root.getAttribute('data-redweft-navigation');
-  if (shell === null || !window.navigation?.currentEntry || !window.AbortSignal?.timeout ||
+  if (shell === null || !window.navigation?.currentEntry || !window.AbortSignal?.timeout || !AbortSignal.any ||
       document.querySelector('base') || !/^https?:$/.test(location.protocol)) return;
 
   const page = url => url.origin + url.pathname + url.search;
@@ -29,13 +29,15 @@ pub fn navigation_script() -> str {
   });
   // A filter can replace the query without replacing the current body.
   navigation.addEventListener('currententrychange', event => {
-    if (event.navigationType === 'replace' && page(new URL(event.from.url)) === rendered) {
-      rendered = page(location);
-      revision++;
-    }
+    if (event.navigationType !== 'replace') return;
+    const previous = new URL(event.from.url);
+    if (page(previous) !== rendered) return;
+    rendered = page(location);
+    if (previous.pathname !== location.pathname || previous.hash !== location.hash) revision++;
   });
   addEventListener('pagehide', () => {
     revision++;
+    intent?.controller.abort();
     intent = null;
   });
 
@@ -56,8 +58,10 @@ pub fn navigation_script() -> str {
   }
 
   async function load(key, prefetch) {
+    const timeout = AbortSignal.timeout(10000);
     const response = await fetch(key, {
-      mode: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(10000),
+      mode: 'same-origin', redirect: 'error',
+      signal: prefetch ? AbortSignal.any([timeout, prefetch.controller.signal]) : timeout,
       headers: { Accept: 'text/html' }
     });
     if (response.status !== 200 || !/^text\/html(?:;|$)/i.test(response.headers.get('Content-Type')) ||
@@ -76,7 +80,8 @@ pub fn navigation_script() -> str {
     if (!url || navigator.connection?.saveData) return;
     const key = page(url);
     if (intent?.key === key && performance.now() < intent.until) return;
-    intent = { key, until: performance.now() + 10000 };
+    intent?.controller.abort();
+    intent = { key, until: performance.now() + 10000, controller: new AbortController() };
     intent.result = load(key, intent).catch(() => null);
   }
   for (const type of ['pointerover', 'focusin', 'pointerdown']) {
@@ -104,6 +109,8 @@ pub fn navigation_script() -> str {
   async function visit(url, traversal) {
     const ticket = ++revision;
     const key = page(url);
+    // Initialisation may replace the destination entry before restore runs.
+    const position = traversal ? positions.get(navigation.currentEntry) : undefined;
     const pending = intent;
     intent = null;
     try {
@@ -111,7 +118,7 @@ pub fn navigation_script() -> str {
       if (pending?.key === key && performance.now() < pending.until) {
         pending.claimed = true;
         html = await pending.result;
-      }
+      } else pending?.controller.abort();
       if (ticket !== revision) return;
       if (html === undefined) html = await load(key);
       if (ticket !== revision) return;
@@ -136,7 +143,7 @@ pub fn navigation_script() -> str {
         // DOMParser scripts stay inert. Never recreate script elements.
         document.body.replaceWith(next.body);
         document.dispatchEvent(new Event('redweft:after-swap'));
-        restore(url, positions.get(navigation.currentEntry));
+        restore(url, position);
       }
 
       if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
