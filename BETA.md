@@ -2,15 +2,27 @@
 
 **Use Redweft for local development with Blood 0.0.25 on Linux x86-64.** Keep HTTP on loopback and use disposable data. Check the [published releases](https://github.com/danjdewhurst/redweft/releases) before choosing a tag. The [compatibility policy](docs/versions.md#beta-compatibility) covers the packages and the CLI.
 
-## Beta.3 from source
+## Beta.3 release checks
+
+[Choose a beta.3 download](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.3). Follow the checksum steps in the release notes before extracting an archive.
+
+- **Try Press without Blood.** Download `tidemark-press-linux-x86_64.tar.gz`, its `.sha256` file and `VERSION`. The executable requires Linux x86-64 and glibc symbols through `GLIBC_2.42`. Keep the sample draft private. Publish only the exported `prints/` directory.
+- **Start an application.** The [starter archive](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.3/redweft-starter.tar.gz) and [checksum](https://github.com/danjdewhurst/redweft/releases/download/v0.1.0-beta.3/redweft-starter.tar.gz.sha256) come from [the beta.3 starter update](https://github.com/danjdewhurst/redweft/tree/c281229d7057babb3c6fc5956403edad6f717213/starter). After the first package fetch, all 18 tests passed offline in both build profiles.
+- **Build from source.** The GitHub ZIP and tarball each matched all 391 files at [the beta.3 tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3). Its starter and greeting guides still use beta.2 for upgrade practice.
+
+We ran the published Press archive offline in a fresh Ubuntu 26.04 container with glibc 2.43, without Git or Blood. Press found Low Water and returned `unknown_page` for a missing URL. All 13 exported files matched the tagged build byte for byte. The winter draft stayed out. We also restored the previous catalogue and executable on the build host.
+
+To repeat the download and export check, run [Published Press download](.github/workflows/press-download.yml) from GitHub Actions. It downloads the public files without checking out the repository, verifies the archive and runs Press with networking disabled.
+
+### Beta.3 from source
 
 [Tidemark Press](examples/press/README.md) now builds a catalogue from an ordered list of Markdown files. [Change a print](examples/press/README.md#refresh-while-editing) and watch the browser refresh. If you enter an invalid print run, the last good page stays visible. Fix the number and the browser shows the new page.
 
-- **Building an app?** [Inspect a static build in memory](docs/static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files`. The [starter](starter/README.md) and [greeting guide](docs/start.md) in this checkout pin beta.3. The [starter in the beta.3 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.3/starter) pins beta.2 for upgrade practice.
+- **Building an app?** [Inspect a static build in memory](docs/static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files`. The [starter](starter/README.md) and [greeting guide](docs/start.md) in this checkout pin beta.3.
 - **Bringing a beta.2 catalogue?** [Move each print’s details into its Markdown header](examples/press/README.md#move-a-beta2-catalogue). This change affects the example’s publication list. Applications using the three Redweft packages keep their existing grants.
 - **Testing a handoff?** [Build and install a standalone copy](examples/press/README.md#install-a-standalone-copy) on a compatible Linux system. Keep the source and drafts private. Only the exported `prints/` directory belongs on a static host.
 
-The [upgrade and recovery checks](docs/workspace.md#check-a-clean-installation-and-rollback) start with the beta.2 tracker and print catalogue. They use a Git checkout. For published downloads, check the [release list](https://github.com/danjdewhurst/redweft/releases).
+The [upgrade and recovery checks](docs/workspace.md#check-a-clean-installation-and-rollback) start with the beta.2 tracker and print catalogue. They use a Git checkout.
 
 ## Beta.2 release checks
 
