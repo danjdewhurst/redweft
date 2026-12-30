@@ -23,8 +23,11 @@ These additions are available in the development workspace. The beta.3 release d
 | Index published articles or main elements | [redweft.search](../redweft-search/src/search.blood) · `index_json` for inspection and `build` for gzip output |
 | Write feeds and sitemaps | [redweft.publication](../redweft-publication/src) · `rss`, `sitemap` and `sitemap_index` |
 | Render artwork and icons | [redweft.images](../redweft-images/src/images.blood) · `social_card`, `place_crop`, `icon` and `favicon` |
+| Resize local PNGs and JPEGs for articles and components | [redweft.images](../redweft-images/README.md#render-a-responsive-image) · `responsive` and [redweft.markdown](../redweft-markdown/README.md#bind-local-images) · `render_images` |
 
 Pass `true` as the second argument to `render` for the [literal MDX subset](../redweft-markdown/src/markdown_tests.blood). Use [`compose`](../redweft-markdown/README.md#compose-block-components) to bind named block components to typed Blood functions. Keep executable JSX, imports and expressions out of the input. Tidemark Press still accepts Markdown only.
+
+[Cape Finch](../experiments/astro/images/README.md) uses a cropped WebP picture with a JPEG fallback and a separate Markdown illustration. Its [generator](../tests/src/astro_images.blood) maps known sources to local files. It caches encoded variants outside each export. The image and Markdown packages need no filesystem or network access.
 
 For interactive search, publish the [browser script](../redweft-search/src/browser.blood) returned by `browser_script()` alongside the compressed index. After the script loads, use `new RedweftSearch({ element: '#search', indexUrl: '/finder.bin' })` with an existing container. The optional Pagefind adapters implement a subset of its API.
 
@@ -217,7 +220,7 @@ Add only the packages you use to your application's dependencies. Each accepts
 | --- | --- | --- |
 | [redweft.markdown](../redweft-markdown/README.md) | Trusted Markdown body after front matter removal | HTML and a heading outline |
 | [redweft.search](../redweft-search/README.md) | Public page paths, titles and rendered HTML | Filterable, sortable JSON or gzip index and optional browser controls |
-| [redweft.images](../redweft-images/README.md) | Trusted SVG, static or variable TrueType fonts and RGBA images | Social cards, PNG icons and ICO favicons |
+| [redweft.images](../redweft-images/README.md) | PNG, JPEG, trusted SVG, static or variable TrueType fonts and RGBA images | Responsive images, social cards, PNG icons and ICO favicons |
 | [redweft.woff2](../redweft-woff2/README.md) | WOFF2 with FreeType and `allow_ffi: true` | Font data for redweft.images or redweft.shaping |
 | [redweft.shaping](../redweft-shaping/README.md) | TrueType or CFF2, HarfBuzz, FriBidi, zlib, optional ICU, Cairo, librsvg and libxml2, and `allow_ffi: true` | Font fallback, colour emoji, horizontal or vertical text, locale-aware wrapping, compound hyphenation and event-triggered SVG animation |
 | [redweft.publication](../redweft-publication/README.md) | Ordered feed items or public URLs | RSS, a sitemap or a sitemap index |

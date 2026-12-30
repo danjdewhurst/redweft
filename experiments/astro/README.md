@@ -66,6 +66,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 | Content selection | Verified for this journal. Each application chooses draft policy, tag filtering, order and URLs. Astro uses a [content collection](https://docs.astro.build/en/guides/content-collections/). | [Schema](journal/src/content.config.js), [published selection](journal/src/posts.js) |
 | Props and slots (#269) | Verified native port on both pins. Nested layouts, forwarding, fallbacks, escaping and invalid props passed. Native discovery skips unchanged `.astro` pages. | [Field cards and required rewrites](components/README.md), [browser and build checks](components/check.mjs) |
 | Markdown components (#268) | Verified literal block composition in this checkout on both pins. Modules, expressions and dynamic JSX require a rewrite in native Blood. | [Article and observed diagnostics](mdx/README.md), [browser and build checks](mdx/check.mjs) |
+| Responsive images (#271) | Verified local Markdown images and typed pictures in this checkout. Both pins selected the same WebP and JPEG sizes. Markdown alt escaping differed on 7.3.3. Both Astro builds emitted broken files for a truncated PNG. Remote input uses an explicit fixture. | [Cape Finch results and limits](images/README.md), [build and recovery checks](images/check.mjs), [Chrome checks](images/visit.mjs) |
 | Unchanged Astro source (#310) | Verified optional static build on both pins. Astro executes trusted imports. Blood selects the compiled pages and CSS. Native discovery remains unchanged. | [Boundaries and diagnostics](static/README.md), [move and deletion checks](static/check.mjs) |
 | Scoped styles and modules (#270) | Verified native classes, child styling, ordered layout styles and dependency edits under a base path. Each reachable ES module stays separate. | [Guide, requests and limits](../page-assets/README.md), [browser checks](../page-assets/inspect.mjs) |
 | Client islands (#273) | Verified on both pins. Six instances, all five triggers, a script-free page, keyboard fallback and soft navigation. The Blood port uses JavaScript modules. | [Ink room and limits](islands/README.md), [browser checks](islands/check.mjs) |
@@ -79,7 +80,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
-- Responsive images and local updates (#271–#272).
+- Local updates (#272).
 - Deployment adapters, build hooks and transitions (#276–#278).
 - Middleware, sessions, actions and caching (#300–#303).
 - Endpoints and environment settings (#304–#305), routing and locales (#284–#285), fonts (#289), prefetch (#282), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).

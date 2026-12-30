@@ -1,0 +1,185 @@
+namespace integration.watch
+
+priv const CACHE: str = ".cache/watch"
+priv const REMOTE: str = "https://plates.invalid/terns.png"
+
+priv fn prepare(path: str, options: redweft.images.ResponsiveOptions) -> redweft.images.ResponsiveImage
+    needs { std.sys.Fs } fails { redweft.Diagnostic } {
+    let bytes = try {
+        std.sys.Fs.read_regular_bounded_nofollow(path, redweft.images.MAX_SOURCE_BYTES)?
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail redweft.Diagnostic {
+            code: "image_missing", message: "$path  Restore the missing artwork.",
+        },
+        _ => fail redweft.Diagnostic {
+            code: "image_file", message: "$path  Supply a readable regular file of at most 8 MiB.",
+        },
+    }
+    try {
+        redweft.images.responsive(bytes, options) { key =>
+            let entry = std.sys.Fs.read_regular_bounded_nofollow("$CACHE$key", 32 * 1024 * 1024) ?? return .None
+            .Some(entry.into_vec())
+        }?
+    } catch {
+        redweft.images.ImageDiagnostic { code, message } => fail redweft.Diagnostic {
+            code, message: "$path  $message",
+        },
+    }
+}
+
+@derive(Copy)
+priv struct Counts { generated: u64 = 0, reused: u64 = 0 }
+
+priv fn publish(mut site: redweft.StaticSite, mut counts: Counts, move art: redweft.images.ResponsiveImage)
+    needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    for file in move art.files {
+        if file.reused { counts.reused += 1 }
+        else {
+            std.sys.Fs.write_atomic("$CACHE${file.path}", file.cache_record())?
+            counts.generated += 1
+        }
+        site.asset(file.path, move file.bytes)?
+    }
+}
+
+// Markdown can select only this plate or an explicit offline fixture.
+// Neither filenames nor URLs from the article go to the filesystem.
+priv fn article(markdown: str, fixtures: Map<str, str>, mut site: redweft.StaticSite, mut counts: Counts)
+    -> html.Html needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let plates = Map.new<str, redweft.images.ResponsiveImage>()
+    let problem: Option<redweft.Diagnostic> = .None
+    let result = try redweft.markdown.render_images(markdown, false, redweft.markdown.Options {}) { ref =>
+        let path = if ref.src == "./terns.png" { "src/terns.png" }
+            else { fixtures.get_cloned(ref.src) ?? return .None }
+        if !plates.contains(path) {
+            let options = redweft.images.ResponsiveOptions { width: 640, widths: [320, 640] }
+            match try prepare(path, options) {
+                .Ok(plate) => { plates.insert(path.clone(), move plate) }
+                .Err(error) => { problem = .Some(error); return .None }
+            }
+        }
+        let plate = plates.get_view(path) ?? return .None
+        .Some(plate.render(ref.alt, ref.title))
+    }
+    if problem is .Some(error) { fail error }
+    let rendered = match move result {
+        .Ok(value) => move value,
+        .Err(error) => fail redweft.Diagnostic {
+            code: "watch_article",
+            message: "src/watch.md  Check the Markdown and registered image sources at byte ${error.at}.",
+        },
+    }
+    for (_, plate) in move plates.into_entries() { publish(mut site, mut counts, move plate)? }
+    html.Html.raw_trusted(rendered.html)
+}
+
+priv fn cover(coast: redweft.images.ResponsiveImage, content: html.Html) -> html.Html {
+    let picture = coast.render("Two sails off Cape Finch")
+    html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>The evening watch</title>
+        <link rel="stylesheet" href="/watch.css">
+      </head>
+      <body>
+        <main>
+          <header><p>Cape Finch <span>Field notes · 09</span></p>
+            <h1>The evening watch</h1>
+            <a href="#last-light">Follow the terns ↓</a>
+          </header>
+          $picture
+          <article>$content</article>
+        </main>
+      </body>
+    </html>
+    """
+}
+
+priv fn export(destination: str, fixtures: Map<str, str>) -> Counts
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    let counts = Counts {}
+    std.sys.Fs.make_dir_all("$CACHE/images")?
+    let markdown = std.sys.Fs.read_text("src/watch.md")?
+    let content = article(markdown, fixtures, mut site, mut counts)?
+    let coast = prepare("src/coast.png", redweft.images.ResponsiveOptions {
+        width: 800, widths: [320, 640, 800, 1600], priority: true,
+        crop: .Some(redweft.images.Rect { x: 0, y: 100, w: 1600, h: 800 }),
+        format: .Jpeg, preferred: .Some(.Webp),
+    })?
+    site.page("/", http.Response.html(200, cover(coast, content)))?
+    publish(mut site, mut counts, move coast)?
+    site.asset("/watch.css", std.sys.Fs.read("public/watch.css")?)?
+    site.write(destination)?
+    counts
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage  Supply one fresh export directory.")
+            return 2
+        }
+        let fixtures = Map.new<str, str>()
+        fixtures.insert(REMOTE.clone(), "src/terns.png")
+        let counts = try { export(args[0], fixtures)? } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); return 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("watch_io  Check the project and output directories."); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("watch_text  Use UTF-8 for src/watch.md."); return 1 },
+        }
+        std.sys.Stdio.write_out("{\"version\":1,\"result\":{\"generated\":${counts.generated},\"reused\":${counts.reused}}}\n")?
+        0
+    }
+}
+
+test "watch requires a fixture provider for remote sources and publishes shared plates once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$CACHE/images")?
+        std.sys.Fs.make_dir_all("src")?
+        let mark = redweft.images.icon(r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#, 640)?
+        std.sys.Fs.write("src/terns.png", mark.into_vec())?
+        let fixtures = Map.new<str, str>()
+        let site = redweft.StaticSite.new()
+        let counts = Counts {}
+        for path in [REMOTE, "../src/terns.png", "https://other.invalid/terns.png"] {
+            let refused = try {
+                let _ = article("![Remote]($path)", fixtures, mut site, mut counts)?
+                false
+            } catch {
+                redweft.Diagnostic { code, .. } => code == "watch_article", _ => ?,
+            }
+            assert refused
+        }
+        assert counts.generated == 0 && counts.reused == 0
+        fixtures.insert(REMOTE.clone(), "src/terns.png")
+        let html = article("![First]($REMOTE) and ![Second](./terns.png)", fixtures, mut site, mut counts)?
+        assert html.as_str().contains("alt=\"First\"") && html.as_str().contains("alt=\"Second\"")
+        assert !html.as_str().contains("https://") && !html.as_str().contains("src/terns.png")
+        assert counts.generated == 2 && counts.reused == 0
+        let again = redweft.StaticSite.new()
+        let _ = article("![]($REMOTE)", fixtures, mut again, mut counts)?
+        assert counts.reused == 2 && again.same_files(site)
+    }
+}
+
+test "Markdown and typed components share both responsive forms and escape captions once" {
+    let mark = redweft.images.icon(r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#, 8)?
+    let options = redweft.images.ResponsiveOptions { width: 4, widths: [2, 4, 8], format: .Png }
+    for picture in [false, true] {
+        if picture { options.preferred = .Some(.Webp) }
+        let art = redweft.images.responsive(mark, options) { _ => .None }?
+        let component = art.render("Sun & sea", .Some("High <tide>"))
+        let page = redweft.markdown.render_images("![Sun & sea](./sun.png \"High &lt;tide&gt;\")",
+            false, redweft.markdown.Options {}) { ref =>
+            if ref.src != "./sun.png" { return .None }
+            .Some(art.render(ref.alt, ref.title))
+        }?
+        assert page.html == "<p>${component.as_str()}</p>"
+        assert page.html.contains("<picture>") == picture
+        assert page.html.contains("Sun &amp; sea") && page.html.contains("High &lt;tide&gt;")
+    }
+}

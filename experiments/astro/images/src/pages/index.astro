@@ -1,0 +1,26 @@
+---
+import { Picture } from 'astro:assets';
+import coast from '../coast.png';
+import { Content } from '../watch.md';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>The evening watch</title>
+    <link rel="stylesheet" href="/watch.css">
+  </head>
+  <body>
+    <main>
+      <header><p>Cape Finch <span>Field notes · 09</span></p>
+        <h1>The evening watch</h1>
+        <a href="#last-light">Follow the terns ↓</a>
+      </header>
+      <Picture src={coast} alt="Two sails off Cape Finch" width={800} height={400}
+        sizes="(min-width: 800px) 800px, 100vw" formats={['webp']} fallbackFormat="jpeg"
+        fit="cover" position="center" priority />
+      <article><Content /></article>
+    </main>
+  </body>
+</html>
