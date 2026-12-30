@@ -14,8 +14,7 @@ priv fn dispatched_methods(contract: http.ApiContract, endpoint: http.EndpointCo
 // Use a contract row as the route ID even when generated dispatch numbers
 // mounted operations after the parent's own routes. Unlike to_endpoints(),
 // RoutePolicy preserves encoded path parameters and implicit HEAD behavior.
-priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http.RouteConflict } {
-    let builder = http.RouterBuilder.new()
+priv fn register_contract(contract: http.ApiContract, mut builder: http.RouterBuilder) fails { http.RouteConflict } {
     for index in 0..contract.endpoints.len() {
         let row = contract.endpoints[index]
         if index >= http.NO_ROUTE.to_u64() {
@@ -26,6 +25,11 @@ priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http
         }
         builder.add(row.method, row.path, index.to_u32(), policy)?
     }
+}
+
+priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http.RouteConflict } {
+    let builder = http.RouterBuilder.new()
+    register_contract(contract, mut builder)?
     builder.compile()?
 }
 
