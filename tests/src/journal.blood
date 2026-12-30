@@ -1,0 +1,121 @@
+namespace integration.journal
+
+priv const ORIGIN: str = "https://journal.invalid"
+priv const WATER: str = "/tags/water/"
+
+priv fn document(path: str, title: str, body: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$title · Alder &amp; Reed</title>
+        <link rel="canonical" href="$ORIGIN$path">
+        <link rel="stylesheet" href="/journal.css">
+      </head>
+      <body>
+        <header><a href="/">Alder &amp; Reed</a><a href="/tags/water/">Water notes</a></header>
+        <main>$body</main>
+        <footer><a href="/feed.xml">RSS feed</a></footer>
+      </body>
+    </html>
+    """
+}
+
+priv fn listing(items: [redweft.publication.Item], path: str, title: str) -> http.Response {
+    let rows: Vec<html.Html> = []
+    for item in items {
+        if path == WATER && !item.tags.contains("water") { continue }
+        rows.push(html"""
+        <li>
+          <time datetime="${item.published}">${item.published[0..10]}</time>
+          <div><h2><a href="${item.path}">${item.title}</a></h2><p>${item.description}</p></div>
+        </li>
+        """)
+    }
+    let page = document(path, title, html"<h1>$title</h1><ol>$rows</ol>")
+    http.Response.html(200, move page)
+}
+
+priv fn read_posts() -> Vec<redweft.publication.Item> needs { std.sys.Fs }
+    fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
+    let posts: Vec<redweft.publication.Item> = []
+    for route in redweft.discover_pages("posts")? {
+        let source = std.sys.Fs.read_text("posts/${route.source}")?
+        let post = redweft.content.frontmatter(route.source, source)?
+        if post.optional_bool("draft")? ?? false { continue }
+        posts.push(redweft.publication.Item {
+            path: "/posts${route.path}", title: post.text("title")?,
+            description: post.text("summary")?, published: post.text("published")?,
+            tags: post.strings("tags")?, html: redweft.markdown.render(post.body)?.html,
+        })
+    }
+    // The journal uses UTC timestamps and breaks ties by public path.
+    posts.sort_by(|a: redweft.publication.Item, b: redweft.publication.Item| -> Ordering {
+        match std.text.cmp(b.published, a.published) {
+            .Equal => std.text.cmp(a.path, b.path),
+            order => order,
+        }
+    })
+    posts
+}
+
+priv fn publish(items: [redweft.publication.Item]) -> redweft.StaticSite
+    fails { redweft.Diagnostic, redweft.search.Error, std.Malformed } {
+    // RSS parses every timestamp before the templates take the YYYY-MM-DD prefix.
+    let feed = redweft.publication.rss(ORIGIN, "Alder & Reed", "Field journal", items)?
+    let site = redweft.StaticSite.new()
+    let pages: Vec<redweft.search.Page> = []
+    let entries: Vec<redweft.publication.Entry> = []
+    for (path, title) in [("/", "Field journal"), (WATER, "Water notes")] {
+        site.page(path, listing(items, path, title))?
+        entries.push(redweft.publication.Entry { path: path.clone() })
+    }
+    for item in items {
+        // Only the renderer's output from the trusted journal fixture is markup.
+        let body = html.Html.raw_trusted(item.html.clone())
+        let article = html"""
+        <article>
+          <time datetime="${item.published}">${item.published[0..10]}</time>
+          <h1>${item.title}</h1>$body
+        </article>
+        """
+        let page = document(item.path, item.title, article)
+        pages.push(redweft.search.Page {
+            path: item.path.clone(), title: item.title.clone(), rendered: page.as_str().to_owned(),
+        })
+        entries.push(redweft.publication.Entry { path: item.path.clone() })
+        site.page(item.path, http.Response.html(200, move page))?
+    }
+    site.asset("/feed.xml", std.bytes.of_str(feed))?
+    site.asset("/search.json", std.bytes.of_str(redweft.search.index_json(pages)?))?
+    site.asset("/sitemap-0.xml", std.bytes.of_str(redweft.publication.sitemap(ORIGIN, entries)?))?
+    let maps = [redweft.publication.Entry { path: "/sitemap-0.xml" }]
+    site.asset("/sitemap-index.xml", std.bytes.of_str(redweft.publication.sitemap_index(ORIGIN, maps)?))?
+    site
+}
+
+pub fn main() fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic,
+    redweft.Diagnostic, redweft.search.Error, std.Malformed } {
+    provide { std.sys.Host } {
+        let site = publish(read_posts()?)?
+        site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
+        site.write("native")?
+    }
+}
+
+test "the journal removes an unpublished path from every discovery surface" {
+    let posts = [redweft.publication.Item {
+        path: "/posts/marsh/reeds/", title: "Young reeds", description: "Marsh",
+        published: "2026-02-01T12:00:00Z", tags: ["water"], html: "<p>First shoots</p>",
+    }]
+    let before = publish(posts)?
+    let after = publish([])?
+    let path = posts[0].path
+    assert before.lookup(path).is_some() && after.lookup(path).is_none()
+    for url in ["/", WATER, "/feed.xml", "/search.json", "/sitemap-0.xml"] {
+        assert std.text.from_utf8_slice(before.lookup(url) ?? { assert false; return })?.contains(path)
+        assert !std.text.from_utf8_slice(after.lookup(url) ?? { assert false; return })?.contains(path)
+    }
+}

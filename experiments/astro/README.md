@@ -1,0 +1,64 @@
+# Astro comparison
+
+[Tracker #266](https://github.com/danjdewhurst/redweft/issues/266) · [First journal case #298](https://github.com/danjdewhurst/redweft/issues/298)
+
+Alder & Reed publishes three field notes and keeps a fourth in draft. The [Astro project](journal/src) and [Blood generator](../../tests/src/journal.blood) read the same [Markdown](journal/posts) and [CSS](journal/public/journal.css). Each selects and renders the posts independently. All content is synthetic.
+
+## Reproduce the journal
+
+Run from the repository root on Linux x86-64. Install Blood 0.0.25, Node 26.15.1 with npm 11.21.3, Git and Chrome. The recorded run used Ubuntu 26.04 and headless Chrome 159.0.8154.112 with its sandbox enabled. The native packages came from Redweft [27a6a43](https://github.com/danjdewhurst/redweft/commit/27a6a4345a47bb229ac752017264e969217326d7) plus this test fixture. Use the fixture checkout to run the commands. The default runner prints its Git revision.
+
+Fetch dependencies once. The [baseline lock](baseline/package-lock.json) pins Astro 7.3.3 and the [upgrade lock](upgrade/package-lock.json) pins 7.5.5. Both use `@astrojs/rss` 4.0.20, `@astrojs/sitemap` 3.7.8 and Playwright 1.66.1. These tools stay outside the Blood runtime.
+
+```sh
+blood pkg fetch --frozen
+npm ci --prefix experiments/astro/baseline --ignore-scripts --no-audit --no-fund
+npm ci --prefix experiments/astro/upgrade --ignore-scripts --no-audit --no-fund
+```
+
+Run both comparisons offline with one command. Append `baseline` or `upgrade` to run one pin. The [runner](compare.mjs) builds the Blood fixture with `--dev --frozen` and Astro with its static production build. It keeps the Astro project across edits, gives each native export a fresh destination and removes the temporary directory on exit. Chrome reads the output through intercepted requests to `https://journal.invalid`. No listener or live site is needed.
+
+```sh
+node experiments/astro/compare.mjs
+```
+
+For a separate network-isolated runner, build `blood build integration.journal.main --dev --frozen -o ./build/journal` on the build host. Copy that executable and this directory with the installed dependencies into the runner. Set `JOURNAL_BINARY` to the executable path. Set `CAPTURE_DIR` to an existing directory for the two native screenshots. The recorded comparison used this split with all external networking disabled.
+
+## Journal evidence
+
+The [checks](inspect.mjs) specify the expected pages independently of both outputs. Each run parses HTML, RSS and sitemap XML, compares the complete file inventory and searches every file for stale paths and draft markers. It checks post titles, body terms and result URLs in the two search indexes. Counts include the home page and the water tag page.
+
+| Workflow | Expected | Astro 7.3.3 vs Blood | Astro 7.5.5 vs Blood |
+| --- | --- | --- | --- |
+| Clean export | 5 pages, 3 published posts, no hidden nest | Matched | Matched |
+| Move `marsh/rushes.md` to `marsh/bend.md` | 5 pages, only the new URL remains | Matched | Matched |
+| Change `ferry.md` to a draft | 4 pages, 2 posts, no ferry entry | Matched | Matched |
+| Delete `wood.md` | 3 pages, 1 post, no woodland entry | Matched | Matched |
+| Disable scripts at 320 and 1024 px | Scroll, Tab to the first post, press Enter, follow its tag link | Matched | Matched |
+
+Verify the two negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. Both failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
+
+```sh
+node experiments/astro/compare.mjs baseline --stale
+node experiments/astro/compare.mjs baseline --draft
+```
+
+## Capability matrix
+
+| Capability | Status and boundary | Evidence |
+| --- | --- | --- |
+| Native publication | Verified in this checkout. Discovery, typed HTML and static output exist in beta.3. The Markdown, feed, sitemap and search packages used here are checkout additions. | [Generator and removal test](../../tests/src/journal.blood), [Press export checks](../../tests/src/cli/press.blood) |
+| Content selection | Verified for this journal. Each application chooses draft policy, tag filtering, order and URLs. Astro uses a [content collection](https://docs.astro.build/en/guides/content-collections/). | [Schema](journal/src/content.config.js), [published selection](journal/src/posts.js) |
+| Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
+| Search visibility | Verified for body keywords and published paths. The Astro endpoint exports Markdown. Redweft indexes rendered articles. Ranking, stemming and the browser search interface are untested. | [Astro application code](journal/src/pages/search.json.js), [index checks](inspect.mjs) |
+| Development and source | Offline builds verified. Each renderer has its own templates. Unchanged Astro source, editor diagnostics and live refresh are untested here. | [Build and edits](compare.mjs) |
+
+### Remaining coverage
+
+The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
+
+- Collections and loaders, MDX, props and slots, CSS and scripts, responsive images and local updates (#267–#272).
+- Client and server islands, renderer integrations, adapters, build hooks and transitions (#273–#278).
+- Middleware, sessions, actions and caching (#300–#303).
+- Endpoints and environment settings (#304–#305), routing and locales (#284–#285), fonts (#289), prefetch (#282), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
+- Pagination, redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
