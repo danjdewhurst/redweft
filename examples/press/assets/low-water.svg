@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 720" width="960" height="720">
+  <title>Low Water</title>
+  <defs>
+    <filter id="ink" x="-2%" y="-2%" width="104%" height="104%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".24" numOctaves="3" seed="15" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="paper" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".62" numOctaves="3" seed="5"/>
+      <feColorMatrix values="0 0 0 0 1 0 0 0 0 .96 0 0 0 0 .79 3.5 0 0 0 -1.93"/>
+    </filter>
+    <path id="wing" d="M0 0Q23-6 47 8Q66-12 89-15Q62 0 49 16Q31 4 0 0"/>
+    <path id="reed" d="M0 0Q11-132-32-217Q18-169 13 0Q7-150 55-182Q19-100 18 0M8 0Q-12-97-71-116Q-8-85 0 0"/>
+  </defs>
+  <path fill="#f8e9c0" d="M0 0H960V720H0z"/>
+  <g filter="url(#ink)">
+    <circle cx="702" cy="171" r="117" fill="#f25429"/>
+    <g fill="#173c54">
+      <use href="#wing" transform="translate(190 102) rotate(7) scale(.8)"/>
+      <use href="#wing" transform="translate(296 81) rotate(-6) scale(.54)"/>
+      <use href="#wing" transform="translate(172 148) rotate(2) scale(.43)"/>
+    </g>
+    <path fill="#e7aa33" d="M-8 269Q138 216 211 253T422 282Q557 266 658 290Q763 307 970 250V741H-8z"/>
+    <path fill="#205573" d="M-8 290Q88 269 196 284L305 280L377 297L526 313L718 298L840 265L886 266L974 235V302L652 325L357 331L-8 318z"/>
+    <path fill="#102f46" d="M740 300L751 287L771 288L776 272L804 272L816 281L843 278L851 262L873 261L880 274L927 257L970 253V303zM846 274L847 233L850 233L852 273M793 274V260H799V274"/>
+    <path fill="#f8e9c0" d="M781 278H805V287H781zM857 267H869V275H857zM-9 315Q422 337 962 299L968 330L448 344Q896 345 885 380T496 445Q166 518 725 562L778 737H54L95 552Q203 429 692 387Q789 358 386 353L-9 353z"/>
+    <path fill="#327592" d="M-6 323Q208 339 618 329L307 343Q642 336 851 314L971 309V325L579 342Q898 351 860 373Q841 390 712 400Q248 452 408 529Q478 563 813 585L902 734L30 743Q-20 570 324 470Q394 436 676 399Q957 352 338 349L-4 355z"/>
+    <path fill="#f8e9c0" d="M9 372L176 365L359 380L148 377zM476 358L735 366L551 368zM599 412L780 392L653 410L508 428L497 423zM602 416L634 416L442 456L379 467zM384 475Q285 551 671 571Q257 565 384 475M328 488Q191 572 610 591Q191 607 285 514zM110 630L460 622L571 633L254 634zM464 609L794 602L968 612L776 614zM406 680L668 671L885 680L488 683z"/>
+    <path fill="#e7aa33" d="M687 340L749 339L716 348L634 348zM688 364H812L693 373L649 369zM582 439L678 419L744 418L652 435zM610 458L836 449L934 392L972 466L830 477z"/>
+    <path fill="#16415b" d="M963 334Q914 392 712 418L585 452L748 438L602 459L555 474L653 465Q757 455 963 406zM965 455L733 492L795 493L630 525L759 518L615 545L763 556L968 533z"/>
+    <path fill="#102f46" d="M971 433Q944 518 658 529L813 537L736 547L923 547L773 575L973 564zM-12 389L212 410L140 417L268 420L92 463L191 456L74 493L164 480L-17 552z"/>
+    <!-- A curlew on the mudflat -->
+    <g fill="#102e41">
+      <path d="M329 386L353 425L344 482L349 546L311 559L356 554L385 556L354 545L352 481L368 415L367 359zM261 377L287 442L279 476L246 532L207 539L251 538L273 543L255 531L289 480L309 440L305 399z"/>
+      <path d="M90 374L143 352Q204 271 298 282Q356 292 381 262Q420 217 451 199Q488 180 518 209L546 231L520 244Q508 253 477 250Q452 255 435 296Q429 351 393 389Q370 412 320 421Q221 430 138 384L100 389L128 376z"/>
+      <path d="M512 218Q706 257 703 414Q685 280 511 240z"/>
+    </g>
+    <path fill="#f8e9c0" d="M151 379Q238 424 338 384Q310 393 280 391Q384 377 408 294Q428 254 457 242L483 246Q441 256 431 323Q416 400 326 417Q241 431 151 379M416 242Q468 180 507 214Q471 203 416 242M447 237L480 228L508 236L474 235z"/>
+    <path fill="#e7aa33" d="M523 231Q647 267 682 335Q657 286 523 238zM174 340Q255 258 351 312Q293 298 275 316Q258 300 174 340M146 366Q236 313 312 324Q260 324 146 366"/>
+    <circle cx="483" cy="219" r="7.5" fill="#f8e9c0"/><circle cx="485" cy="219" r="4.3" fill="#102e41"/>
+    <path fill="#f8e9c0" d="M160 369L258 337L213 357zM187 371L284 345L243 365zM228 374L313 350L287 368zM276 374L343 348L318 366zM318 318L361 325L315 335L344 326zM298 343L327 339L338 342zM341 341L376 321L355 342zM229 304L258 296L292 298L254 302zM355 304L395 273L378 303zM387 310L407 267L408 278zM424 251L449 229L441 242z"/>
+    <path fill="#102e41" d="M134 542L304 535L255 544zM282 555L438 549L397 558zM257 574L367 561L457 566L357 568zM140 577L205 568L280 570zM176 593L387 582L318 594L202 609zM274 622L410 599L463 605L326 618zM142 631L338 616L398 629L250 635zM215 655L360 641L444 645L391 654z"/>
+    <g fill="#102e41">
+      <path d="M-6 570L181 704L413 700L632 689L882 643L974 600V728H-6z"/>
+      <use href="#reed" transform="translate(11 710) rotate(-9) scale(1.34)"/>
+      <use href="#reed" transform="translate(78 737) rotate(9) scale(1.09)"/>
+      <use href="#reed" transform="translate(122 720) rotate(29) scale(.9)"/>
+      <use href="#reed" transform="translate(197 738) rotate(54) scale(.63)"/>
+      <use href="#reed" transform="translate(940 715) rotate(-17) scale(1.54)"/>
+      <use href="#reed" transform="translate(889 709) rotate(-35) scale(1.17)"/>
+      <use href="#reed" transform="translate(812 719) rotate(-20) scale(.8)"/>
+      <use href="#reed" transform="translate(766 717) rotate(-61) scale(.98)"/>
+      <use href="#reed" transform="translate(695 732) rotate(-24) scale(.82)"/>
+      <use href="#reed" transform="translate(564 746) rotate(-54) scale(.6)"/>
+    </g>
+  </g>
+  <path d="M0 0H960V720H0z" filter="url(#paper)" opacity=".56"/>
+</svg>

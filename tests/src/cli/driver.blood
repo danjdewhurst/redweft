@@ -133,7 +133,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             if !args.is_empty() && args[0] == "map" && std.sys.Fs.exists("compiler-mode")? {
                 return fake_compiler(args)?
             }
-            integration.require(args.len() == 1, "Expected tracker, tracker-commands, tracker-edits, mounts, notes, desk, postcards or lending")?
+            integration.require(args.len() == 1, "Expected tracker, tracker-commands, tracker-edits, mounts, notes, desk, postcards, lending or press")?
             let dir = std.r#test.TempDir.new()?
             defer std.r#test.TempDir.close(move dir)?
             let root = dir.path()
@@ -151,6 +151,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
                 "notes" => { integration.build(root, "desk.notes.main", "app")?; notes(root)? },
                 "postcards" => { integration.build(root, "postcards.main", "app")?; postcards(root)? },
                 "lending" => { integration.build(root, "lending.main", "app")?; lending(root)? },
+                "press" => { integration.build(root, "press.main", "app")?; check_press(root)? },
                 _ => fail integration.Failure { message: "Unknown CLI suite" },
             }
             check_no_database(root)?

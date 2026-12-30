@@ -1,0 +1,64 @@
+namespace press
+
+priv fn sample() -> Publication {
+    Publication {
+        home: "index.md", catalogue: "editions.md", studio: "studio.md",
+        editions: [Edition {
+            id: "day", source: "prints/day.md", title: "Ink & paper", run: 7, inks: "Red",
+            alt: "A boat named \"Willow\"",
+        }],
+    }
+}
+
+priv fn routes() -> Vec<redweft.PageRoute> {
+    [
+        redweft.PageRoute { source: "index.md", path: "/" },
+        redweft.PageRoute { source: "studio.md", path: "/studio/" },
+        redweft.PageRoute { source: "editions.md", path: "/editions/" },
+        redweft.PageRoute { source: "prints/day.md", path: "/prints/day/" },
+        redweft.PageRoute { source: "proof.md", path: "/proof/" },
+    ]
+}
+
+test "the cover uses discovered links and escapes the selected print fields" {
+    let book = select(routes(), sample())?
+    let body = cover(book, html.Html.empty()).body
+    let text = std.bytes.to_str(body.as_bytes())?
+    assert text.contains("href=\"/prints/day/\"")
+    assert text.contains("Ink &amp; paper")
+    assert text.contains("alt=\"A boat named &quot;Willow&quot;\"")
+    assert !text.contains("/proof/")
+}
+
+test "each selection must match one distinct page" {
+    let list = sample()
+    list.editions[0].source = list.studio.clone()
+    let .Err(duplicate) = try select(routes(), list) else { assert false; return }
+    assert duplicate.code == "repeated_source"
+    list.editions[0].source = "removed.md"
+    let .Err(missing) = try select(routes(), list) else { assert false; return }
+    assert missing.code == "missing_source" && missing.source == "removed.md"
+}
+
+test "a print has a visible route back to its catalogue and descriptive artwork" {
+    let book = select(routes(), sample())?
+    let body = detail(book, book.prints[0], html.Html.empty()).body
+    let page = std.bytes.to_str(body.as_bytes())?
+    assert page.contains("alt=\"A boat named &quot;Willow&quot;\"")
+    assert page.contains("href=\"/editions/\"><span aria-hidden=\"true\">←</span> All editions</a>")
+}
+
+test "only distinct edition names can select artwork" {
+    let list = sample()
+    for id in ["", "draft/cover", "../proof", "logo.svg", "two words", "estuary"] {
+        list.editions[0].id = id.clone()
+        let .Err(problem) = try select(routes(), list) else { assert false; return }
+        assert problem.code == "edition_id"
+    }
+    let double = sample()
+    let second = double.editions[0].clone()
+    second.source = "proof.md"
+    double.editions.push(move second)
+    let .Err(problem) = try select(routes(), double) else { assert false; return }
+    assert problem.code == "edition_id"
+}

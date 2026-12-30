@@ -163,7 +163,7 @@ For a shorter check, choose the part you changed.
 | --- | --- |
 | `make unit` | The full workspace check, lint and unit tests. |
 | `make -j2 cli-tracker` | [Test the tracker CLI](../tests/src/cli/tracker.blood) in two temporary projects. Use `make cli-tracker-edits` for broken board links or `make cli-tracker-commands` for route renames and duplicate routes. |
-| `make -j2 examples` | Mounts, notes, desk, postcards and lending. Run just one with `make cli-mounts` or `make cli-lending`. |
+| `make -j2 examples` | Mounts, notes, desk, postcards, lending and [Tidemark Press](../examples/press/README.md). Run the print catalogue checks alone with `make cli-press`. |
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 

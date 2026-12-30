@@ -1,0 +1,106 @@
+namespace press
+
+priv const ROOT: str = "examples/press"
+
+@derive(std.Json)
+priv struct Edition { id: str, source: str, title: str, alt: str, run: u64, inks: str }
+
+@derive(std.Json)
+priv struct Publication { home: str, catalogue: str, studio: str, editions: Vec<Edition> }
+
+// Every published URL comes from discovery. The manifest selects sources only.
+priv struct Print { info: Edition, path: str }
+
+priv struct Book {
+    home: str,
+    catalogue: str,
+    studio: str,
+    prints: Vec<Print>,
+}
+
+priv fn select_page(routes: Map<str, str>, source: str, mut sources: Set<str>) -> str
+    fails { redweft.PageDiagnostic } {
+    if sources.contains(source) {
+        fail redweft.PageDiagnostic { code: "repeated_source", source: source.clone(), message: "Select $source only once in public.json." }
+    }
+    let path = routes.get_cloned(source) ?? fail redweft.PageDiagnostic {
+        code: "missing_source", source: source.clone(), message: "Check $source in public.json against the pages command.",
+    }
+    if !source.ends_with(".md") {
+        fail redweft.PageDiagnostic {
+            code: "unsupported_page", source: source.clone(),
+            message: "Select a .md file in public.json. Tidemark Press renders Markdown only.",
+        }
+    }
+    sources.insert(source.clone())
+    path
+}
+
+priv fn edition_id(id: str) -> bool {
+    if id.is_empty() { return false }
+    for c in id.chars() {
+        if c != '-' && (c < 'a' || c > 'z') { return false }
+    }
+    true
+}
+
+priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book fails { redweft.PageDiagnostic } {
+    let routes = Map.new<str, str>()
+    for page in pages { routes.insert(page.source.clone(), page.path.clone()) }
+    let sources = Set.new<str>()
+    let prints: Vec<Print> = []
+    let home = select_page(routes, list.home, mut sources)?
+    let catalogue = select_page(routes, list.catalogue, mut sources)?
+    let studio = select_page(routes, list.studio, mut sources)?
+    let names = Set.new<str>()
+    names.insert("estuary") // The frontispiece has its own asset.
+    for edition in list.editions {
+        let id = edition.id
+        if !edition_id(id) || names.contains(id) {
+            fail redweft.PageDiagnostic {
+                code: "edition_id", source: edition.source.clone(),
+                message: "Check ${edition.source} in public.json. Use a unique ID with lowercase letters and hyphens. The frontispiece reserves estuary.",
+            }
+        }
+        names.insert(id.clone())
+        let path = select_page(routes, edition.source, mut sources)?
+        prints.push(Print { info: edition.clone(), path })
+    }
+    Book { home, catalogue, studio, prints }
+}
+
+priv fn markdown(source: str) -> html.Html needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
+    let text = std.sys.Fs.read_text("$ROOT/pages/$source") ?? fail redweft.PageDiagnostic {
+        code: "page_text", source: source.clone(), message: "Save $source as a readable UTF-8 file.",
+    }
+    // Only the Markdown renderer supplies HTML. Raw tags in the source stay escaped.
+    html.Html.raw_trusted(md.to_html_with(text, md.Options.gfm()))
+}
+
+priv fn asset(mut site: redweft.StaticSite, file: str)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let path = "$ROOT/assets/$file"
+    if std.sys.Fs.stat(path)?.kind != .File {
+        fail redweft.Diagnostic { code: "asset_file", message: "Choose a regular file for $path." }
+    }
+    site.asset("/$file", std.sys.Fs.read(path)?)?
+}
+
+priv fn export_pages(pages: Vec<redweft.PageRoute>, dest: str)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, std.sys.IoError } {
+    let list = std.json.decode_bytes<Publication>(std.sys.Fs.read("$ROOT/public.json")?) ?? fail redweft.Diagnostic {
+        code: "invalid_publication", message: "Check home, catalogue, studio and editions in public.json.",
+    }
+    let book = select(pages, list)?
+    let site = redweft.StaticSite.new()
+    asset(mut site, "press.css")?
+    asset(mut site, "estuary.svg")?
+    site.page(book.home, home(book, markdown(list.home)?))?
+    site.page(book.catalogue, cover(book, markdown(list.catalogue)?))?
+    site.page(book.studio, studio(book, markdown(list.studio)?))?
+    for print in book.prints {
+        asset(mut site, "${print.info.id}.svg")?
+        site.page(print.path, detail(book, print, markdown(print.info.source)?))?
+    }
+    site.write(dest)?
+}
