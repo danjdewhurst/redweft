@@ -25,7 +25,7 @@ pub fn navigation_script() -> str {
   let rendered = page(location);
   let intent;
   let active;
-  let interrupted = false;
+  let interrupted;
   let traversedFrom;
 
   // A traversal changes the URL before the body. Relative links and forms
@@ -52,7 +52,7 @@ pub fn navigation_script() -> str {
   }, true);
 
   function cancelVisit() {
-    if (active?.streaming) interrupted = true;
+    if (active?.streaming?.some(slot => slot?.isConnected)) interrupted = active.streaming;
     active?.controller.abort();
     active = null;
   }
@@ -253,6 +253,10 @@ pub fn navigation_script() -> str {
     if (targets?.size === sources.size && [...targets.keys()].every(name => sources.has(name))) return targets;
   }
 
+  // A cancelled region cannot finish in a retained outlet. Use the incoming
+  // default on a push, or restore the saved source on a traversal.
+  const incomplete = outlet => interrupted?.some(slot => slot && outlet.contains(slot));
+
   // A traversal can return to a composition whose active slots no longer
   // exist in the live document. Fetch each missing source once per visit.
   async function restoreSlots(next, saved, controller, previous) {
@@ -266,7 +270,7 @@ pub fn navigation_script() -> str {
       const fallback = sources.get(name);
       if (!fallback?.hasAttribute('data-redweft-default')) return;
       restored.set(name, url);
-      if (live && (retained.get(name) ?? previous) === url) return;
+      if (live && (retained.get(name) ?? previous) === url && !incomplete(live.get(name))) return;
       if (!requests.has(url)) requests.set(url, load(url, controller, null, true).then(parsePage));
       const source = (await requests.get(url)).body;
       const outlet = outlets(source)?.get(name);
@@ -288,6 +292,10 @@ pub fn navigation_script() -> str {
       for (const attr of next.attributes) body.setAttribute(attr.name, attr.value);
       for (const [name, target] of targets) {
         const source = sources.get(name);
+        if (incomplete(target)) {
+          target.replaceWith(source);
+          continue;
+        }
         const current = retained.get(name) ?? previous;
         if (!traversal && source.hasAttribute('data-redweft-default') &&
             !target.hasAttribute('data-redweft-default')) activeSlots.set(name, current);
@@ -416,8 +424,8 @@ pub fn navigation_script() -> str {
         swapBody(next.body, restored, background, traversal);
         syncInteraction();
         if (controller.signal.aborted) return;
-        interrupted = false;
-        if (parts) active.streaming = true;
+        interrupted = null;
+        if (parts) active.streaming = targets;
         document.dispatchEvent(new Event('redweft:after-swap'));
         if (!controller.signal.aborted && !editing?.isConnected) retryPosition = restore(url, position, !!parts);
       }

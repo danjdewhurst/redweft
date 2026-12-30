@@ -288,6 +288,44 @@ async function exercise(browser, origin) {
   assert.ok(await page.getByRole('dialog').isHidden());
   assert.equal(await notes.inputValue(), 'Still writing');
 
+  // A default outlet normally keeps a selection. A cancelled selection
+  // cannot complete, so use the default until Back fetches it again.
+  const selection = await open('/selection');
+  selection.reply.write(shell('Selected', 1));
+  await heading('Selected');
+  const list = documentHtml('Choose a print').replace('<main ', '<main data-redweft-default ');
+  const fallbackPage = await open('/list', 200, 'text/html');
+  fallbackPage.reply.end(list);
+  await page.waitForFunction(() => document.title === 'Choose a print');
+  assert.equal(await bounded(selection.closed, 'Selection remained open'), false);
+  assert.equal(await page.getByRole('status').count(), 0);
+  await heading('Choose a print');
+  const choose = hold('/selection');
+  await page.goBack();
+  (await choose()).reply.end(shell('Selected', 1) + ready(0, 'Complete'));
+  await page.getByText('Complete').waitFor();
+  assert.equal(await notes.inputValue(), 'Still writing');
+  const keep = await open('/list', 200, 'text/html');
+  keep.reply.end(list);
+  await page.waitForFunction(() => document.title === 'Choose a print');
+  assert.ok(await page.getByText('Complete').isVisible());
+  // Revisiting that same source does not make its unfinished shell suitable
+  // for a history entry that previously held a completed selection.
+  const picking = await open('/selection');
+  picking.reply.write(shell('Picking', 1));
+  await heading('Picking');
+  const previous = hold('/list', 200, 'text/html');
+  const saved = hold('/selection', 200, 'text/html');
+  await page.goBack();
+  (await previous()).reply.end(list);
+  const recovered = await saved();
+  assert.equal(recovered.request.headers['redweft-stream'], undefined);
+  recovered.reply.end(documentHtml('Reopened'));
+  await heading('Reopened');
+  assert.equal(await bounded(picking.closed, 'Back kept incomplete selection'), false);
+  assert.equal(await page.title(), 'Choose a print');
+  assert.equal(await notes.inputValue(), 'Still writing');
+
   // An invalid or incompatible first record uses the normal document path.
   for (const [path, status, first] of [
     ['/missing', 404, shell('Not a page')], ['/error', 500, shell('Not a page')],
