@@ -1,0 +1,36 @@
+namespace integration.widgets
+
+// Both static examples serve the entry and the runtime in the same directory.
+// Only append trusted application code. No data from the document picks a path.
+pub fn entry(source: Vec<u8>) -> Vec<u8> {
+    let module = std.bytes.of_str(r#"const widget = path => attempt => import(attempt ? path + '?retry=' + attempt : path);
+
+function startIslands(registry) {
+  const events = ['redweft:after-swap', 'redweft:modal-open'];
+  const runtime = widget('./islands.js');
+  let pending = false;
+  let failures = 0;
+
+  async function enter() {
+    if (pending || !document.querySelector('[data-redweft-island]')) return;
+    pending = true;
+    let module;
+    try {
+      module = await runtime(failures);
+    } catch {
+      pending = false;
+      failures++;
+      document.dispatchEvent(new Event('studio:runtime-error'));
+      return;
+    }
+    for (const event of events) document.removeEventListener(event, enter);
+    module.watchIslands(registry);
+  }
+  for (const event of events) document.addEventListener(event, enter);
+  enter();
+}
+
+"#)
+    for byte in source { module.push(byte) }
+    move module
+}

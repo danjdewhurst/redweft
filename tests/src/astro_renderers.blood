@@ -1,0 +1,101 @@
+namespace integration.workshop
+
+// The completed renderer build and its HTML are trusted application code.
+// Only this props type is serialised to the browser.
+@derive(std.Json)
+priv struct Props { code: str, title: str, detail: str }
+
+@derive(std.Json)
+priv struct Card { renderer: str, only: bool, props: Props, html: str }
+
+@derive(std.Json)
+priv struct Plan { views: Vec<Card>, assets: Vec<str> }
+
+priv fn cards(plan: Plan, only: bool) -> html.Html fails { redweft.Diagnostic } {
+    let content = html.Html.empty()
+    for card in plan.views {
+        if card.only != only { continue }
+        if card.only != card.html.is_empty() ||
+            (card.renderer != "react" && card.renderer != "vue" && card.renderer != "svelte") {
+            fail redweft.Diagnostic { code: "workshop_widget", message: "Rebuild the workshop with a supported renderer and its server HTML." }
+        }
+        let when = if only { redweft.IslandWhen.Only } else { redweft.IslandWhen.Load }
+        let fallback = if only {
+            html"<a href=\"/paper/\">${card.props.title}</a>"
+        } else {
+            // Preserve the renderer's own comments and hydration markers.
+            html.Html.raw_trusted(card.html.clone())
+        }
+        let widget = redweft.island(card.renderer, when, card.props, fallback)
+        content = html"$content$widget"
+    }
+    content
+}
+
+priv fn page(title: str, content: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="workshop">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Sunday club</title>
+      <link rel="stylesheet" href="/studio.css">
+      <script defer src="/navigation.js"></script>
+      <script type="module" src="/workshop.js"></script>
+    </head>
+    <body><main>
+      <header><span>SUNDAY CLUB</span><a href="/paper/" data-redweft-reload="">Paper guide</a></header>
+      $content
+    </main></body>
+    </html>
+    """
+}
+
+pub fn main() fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
+    provide { std.sys.Host } {
+        let plan = std.json.decode_bytes<Plan>(std.sys.Fs.read(".server/plan.json")?)?
+        let site = redweft.StaticSite.from_export(".client", plan.assets)?
+        let morning = cards(plan, false)?
+        let afternoon = cards(plan, true)?
+        let workshop = html"""
+        <h1>Print workshop</h1>
+        <p>Plan a print run, save a seat and write your label.</p>
+        <h2>Morning</h2>
+        <section aria-label="Morning">$morning</section>
+        <h2>Afternoon</h2>
+        <section aria-label="Afternoon">$afternoon</section>
+        <footer><a href="/hours/">Workshop hours</a></footer>
+        """
+        let hours = html"""
+        <h1>Workshop hours</h1>
+        <p>Sunday from 10 am to noon and from 2 pm to 4 pm.</p>
+        <a href="/">Return to workshop</a>
+        """
+        let paper = html"""
+        <!doctype html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Paper guide</title>
+          <link rel="stylesheet" href="/studio.css">
+        </head>
+        <body><main>
+          <h1>Paper guide</h1>
+          <p>Bring smooth paper for line work and textured paper for larger blocks of colour.</p>
+          <p>At the door, give the steward your session, print title, quantity and label.</p>
+          <a href="/">Return to workshop</a>
+        </main></body>
+        </html>
+        """
+        site.page("/", http.Response.html(200, page("Print workshop", workshop)))?
+        site.page("/hours/", http.Response.html(200, page("Workshop hours", hours)))?
+        site.page("/paper/", http.Response.html(200, move paper))?
+        site.asset("/workshop.js", integration.widgets.entry(std.sys.Fs.read("entries/workshop.js")?))?
+        site.asset("/studio.css", std.sys.Fs.read("public/studio.css")?)?
+        site.asset("/islands.js", std.bytes.of_str(redweft.island_script()))?
+        site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+        site.write("native")?
+    }
+}

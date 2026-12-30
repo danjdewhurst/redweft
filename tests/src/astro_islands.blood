@@ -93,7 +93,8 @@ pub fn main() fails { std.sys.IoError, redweft.Diagnostic } {
         site.asset("/room.css", std.sys.Fs.read("public/room.css")?)?
         site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
         site.asset("/islands.js", std.bytes.of_str(redweft.island_script()))?
-        for file in ["room", "ink", "idle", "media", "proof", "visible"] {
+        site.asset("/room.js", integration.widgets.entry(std.sys.Fs.read("widgets/room.js")?))?
+        for file in ["ink", "idle", "media", "proof", "visible"] {
             site.asset("/${file}.js", std.sys.Fs.read("widgets/${file}.js")?)?
         }
         site.write("native")?
