@@ -21,7 +21,7 @@ priv fn refused<T: std.Json + std.Clone>(json: bool, exit: u8, error: T, message
 }
 
 priv fn run(args: Vec<str>, json: bool) -> redweft.Output needs { std.sys.Fs }
-    fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError } {
+    fails { redweft.PageDiagnostic, redweft.content.Diagnostic, redweft.Diagnostic, std.sys.IoError } {
     let list = args == ["pages"]
     let lookup = args.len() == 2 && args[0] == "page" && args[1].starts_with("/")
     let export = args.len() == 2 && args[0] == "export" && operand(args[1])
@@ -56,6 +56,10 @@ priv fn command(args: Vec<str>) -> redweft.Output needs { std.sys.Fs } {
     try { run(words, json)? } catch {
         redweft.PageDiagnostic { code, message, source, path, other_source } => {
             let error = redweft.PageDiagnostic { code, message, source, path, other_source }
+            refused(json, 1, error, error.message)
+        },
+        redweft.content.Diagnostic { code, source, field, message } => {
+            let error = redweft.content.Diagnostic { code, source, field, message }
             refused(json, 1, error, error.message)
         },
         redweft.Diagnostic { code, message } => {

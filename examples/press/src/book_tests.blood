@@ -3,10 +3,7 @@ namespace press
 priv fn sample() -> Publication {
     Publication {
         home: "index.md", catalogue: "editions.md", studio: "studio.md",
-        editions: [Edition {
-            id: "day", source: "prints/day.md", title: "Ink & paper", run: 7, inks: "Red",
-            alt: "A boat named \"Willow\"",
-        }],
+        editions: ["prints/day.md"],
     }
 }
 
@@ -20,8 +17,21 @@ priv fn routes() -> Vec<redweft.PageRoute> {
     ]
 }
 
+priv const DAY: str = "---\nid: day\ntitle: Ink & paper\nalt: A boat named \"Willow\"\nrun: 7\ninks: Red\n---\nMorning."
+
+priv fn sample_book(list: Publication, text: str = DAY) -> Book
+    fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic } {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("$ROOT/pages/prints")?
+        std.sys.write_text("$ROOT/pages/prints/day.md", text)?
+        std.sys.write_text("$ROOT/pages/proof.md", DAY)?
+        select(routes(), list)?
+    }
+}
+
 test "the home page and cover share a card with a discovered link and escaped fields" {
-    let book = select(routes(), sample())?
+    let book = sample_book(sample())?
+    assert book.prints[0].body == "Morning."
     for response in [home(book, html.Html.empty()), cover(book, html.Html.empty())] {
         let text = std.bytes.to_str(response.body.as_bytes())?
         assert text.contains("class=\"work\" href=\"/prints/day/\"")
@@ -34,7 +44,7 @@ test "the home page and cover share a card with a discovered link and escaped fi
 test "an empty selection has no featured edition" {
     let list = sample()
     list.editions = []
-    let book = select(routes(), list)?
+    let book = sample_book(list)?
     let body = home(book, html.Html.empty()).body
     let text = std.bytes.to_str(body.as_bytes())?
     assert !text.contains("Featured edition") && !text.contains("day.svg")
@@ -42,17 +52,21 @@ test "an empty selection has no featured edition" {
 }
 
 test "each selection must match one distinct page" {
-    let list = sample()
-    list.editions[0].source = list.studio.clone()
-    let .Err(duplicate) = try select(routes(), list) else { assert false; return }
-    assert duplicate.code == "repeated_source"
-    list.editions[0].source = "removed.md"
-    let .Err(missing) = try select(routes(), list) else { assert false; return }
-    assert missing.code == "missing_source" && missing.source == "removed.md"
+    for (file, expected) in [("studio.md", "repeated_source"), ("prints/day.md", "repeated_source"), ("removed.md", "missing_source")] {
+        let list = sample()
+        list.editions.push(file.clone())
+        try {
+            let _ = sample_book(list, "---\ndraft: true\n---")?
+            assert false
+        } catch {
+            redweft.PageDiagnostic { code, source, .. } => assert code == expected && source == file,
+            _ => ?,
+        }
+    }
 }
 
 test "a print has a visible route back to its catalogue and descriptive artwork" {
-    let book = select(routes(), sample())?
+    let book = sample_book(sample())?
     let body = detail(book, book.prints[0], html.Html.empty()).body
     let page = std.bytes.to_str(body.as_bytes())?
     assert page.contains("alt=\"A boat named &quot;Willow&quot;\"")
@@ -61,15 +75,50 @@ test "a print has a visible route back to its catalogue and descriptive artwork"
 
 test "only distinct edition names can select artwork" {
     let list = sample()
-    for id in ["", "draft/cover", "../proof", "logo.svg", "two words", "estuary"] {
-        list.editions[0].id = id.clone()
-        let .Err(problem) = try select(routes(), list) else { assert false; return }
-        assert problem.code == "edition_id"
+    list.editions.push("proof.md")
+    for id in ["", "draft/cover", "../proof", "logo.svg", "two words", "estuary", "--json", "day"] {
+        try {
+            let _ = sample_book(list, DAY.replace("id: day", "id: '$id'"))?
+            assert false
+        } catch {
+            redweft.content.Diagnostic { code, source, field, message } => {
+                assert code == "edition_id" && field == "id"
+                assert message.contains("prints/day.md")
+                if id == "day" { assert source == "proof.md" }
+            },
+            _ => ?,
+        }
     }
-    let double = sample()
-    let second = double.editions[0].clone()
-    second.source = "proof.md"
-    double.editions.push(move second)
-    let .Err(problem) = try select(routes(), double) else { assert false; return }
-    assert problem.code == "edition_id"
+}
+
+test "edition constraints name the source and field without printing the body" {
+    let cases: Vec<(str, str)> = [
+        ("title", DAY.replace("Ink & paper", "'   '")),
+        ("inks", DAY.replace("Red", "false")),
+        ("alt", DAY.replace("A boat named \"Willow\"", "\"Ink\\nPaper\"")),
+        ("run", DAY.replace("run: 7\n", "")),
+    ]
+    for bad in ["0", "-2", "1.5", "'7'", "true", "9223372036854775808"] {
+        cases.push(("run", DAY.replace("run: 7", "run: $bad")))
+    }
+    for (field, text) in cases {
+        let doc = redweft.content.frontmatter("print.md", text)?
+        let .Err(error) = try details(doc) else { assert false; return }
+        assert error.field == field && error.source == "print.md"
+        assert error.message.contains("print.md") && error.message.contains(field)
+        assert !error.message.contains("Morning.")
+    }
+}
+
+test "a draft cannot occupy a published ID or supply the copy for a preview" {
+    let list = sample()
+    list.editions.push("proof.md")
+    let book = sample_book(list, "---\ndraft: true\nid: day\n---\nPrivate")?
+    assert book.prints.len() == 1 && book.prints[0].id == "day"
+    provide { std.sys.MemFs } {
+        std.sys.write_text("ink.json", r#"{"title":"New proof","alt":"A boat","run":1,"inks":"Red"}"#)?
+        preview_edition(mut book, Preview { id: "day", file: "ink.json" })?
+    }
+    assert book.preview && book.prints[0].info.title == "New proof"
+    assert book.prints[0].path == "/proof/" && book.prints[0].body == "Morning."
 }

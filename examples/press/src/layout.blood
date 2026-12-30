@@ -41,7 +41,7 @@ priv fn edition_card(print: Print, featured: bool = false) -> html.Html {
     let inks = if featured { html"<p class=\"inks\"><strong>Inks</strong> ${info.inks}</p>" } else { html.Html.empty() }
     html"""
       <a class="work" href="${print.path}">
-        <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
+        <img src="/${print.id}.svg" alt="${info.alt}" width="960" height="720">
         <div>
           $label
           <h2><span class="title">${info.title}</span><span class="arrow" aria-hidden="true">↗</span></h2>
@@ -94,7 +94,7 @@ priv fn detail(book: Book, print: Print, text: html.Html) -> http.Response {
     }
     page(book, info.title, print.path, html"""
       <article class="detail">
-        <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
+        <img src="/${print.id}.svg" alt="${info.alt}" width="960" height="720">
         <div>
           <h1>${info.title}</h1>
           $text

@@ -3,13 +3,15 @@ namespace press
 priv const ROOT: str = "examples/press"
 
 @derive(std.Json)
-priv struct Edition { id: str, source: str, title: str, alt: str, run: u64, inks: str }
+priv struct Publication { home: str, catalogue: str, studio: str, editions: Vec<str> }
 
+// Proofs can change the copy, never the selected pages, artwork or links.
 @derive(std.Json)
-priv struct Publication { home: str, catalogue: str, studio: str, editions: Vec<Edition> }
+@std.Json(deny_unknown_fields)
+priv struct Details { title: str, alt: str, run: u64, inks: str }
 
 // Every published URL comes from discovery. The manifest selects sources only.
-priv struct Print { info: Edition, path: str }
+priv struct Print { id: str, info: Details, path: str, body: str }
 
 priv struct Book {
     home: str,
@@ -45,7 +47,32 @@ priv fn edition_id(id: str) -> bool {
     true
 }
 
-priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book fails { redweft.PageDiagnostic } {
+priv fn read_page(source: str) -> str needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
+    std.sys.Fs.read_text("$ROOT/pages/$source") ?? fail redweft.PageDiagnostic {
+        code: "page_text", source: source.clone(), message: "Save $source as a readable UTF-8 file.",
+    }
+}
+
+priv fn edition_error(source: str, field: str, hint: str) -> redweft.content.Diagnostic {
+    redweft.content.Diagnostic {
+        code: "edition_$field", source: source.clone(), field: field.clone(), message: "$source  $hint",
+    }
+}
+
+priv fn details(page: redweft.content.Document) -> Details fails { redweft.content.Diagnostic } {
+    let run = page.optional_integer("run")? ?? 0
+    let info = Details {
+        title: page.text("title")?, alt: page.text("alt")?, inks: page.text("inks")?,
+        run: if run > 0 { run.to_u64() } else { 0 },
+    }
+    if (try validate(info)) is .Err(problem) {
+        fail edition_error(page.source, problem.field, problem.message)
+    }
+    info
+}
+
+priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book
+    needs { std.sys.Fs } fails { redweft.PageDiagnostic, redweft.content.Diagnostic } {
     let routes = Map.new<str, str>()
     for page in pages { routes.insert(page.source.clone(), page.path.clone()) }
     let sources = Set.new<str>()
@@ -53,29 +80,39 @@ priv fn select(pages: Vec<redweft.PageRoute>, list: Publication) -> Book fails {
     let home = select_page(routes, list.home, mut sources)?
     let catalogue = select_page(routes, list.catalogue, mut sources)?
     let studio = select_page(routes, list.studio, mut sources)?
-    let names = Set.new<str>()
-    names.insert("estuary") // The frontispiece has its own asset.
-    for edition in list.editions {
-        let id = edition.id
-        if !edition_id(id) || names.contains(id) {
-            fail redweft.PageDiagnostic {
-                code: "edition_id", source: edition.source.clone(),
-                message: "Check ${edition.source} in public.json. Use a unique ID with lowercase letters and hyphens. The frontispiece reserves estuary.",
-            }
+    let names = Map.new<str, str>()
+    for source in list.editions {
+        let path = select_page(routes, source, mut sources)?
+        let page = redweft.content.frontmatter(source, read_page(source)?)?
+        if page.optional_bool("draft")? ?? false { continue }
+        let id = page.text("id")?
+        if !edition_id(id) || id == "estuary" || id == "--json" {
+            fail edition_error(source, "id", "Use lowercase letters and hyphens for id. The names estuary and --json are reserved.")
         }
-        names.insert(id.clone())
-        let path = select_page(routes, edition.source, mut sources)?
-        prints.push(Print { info: edition.clone(), path })
+        if names.get_view(id) is .Some(first) {
+            fail edition_error(source, "id", "Choose a unique id. $first already uses '$id'.")
+        }
+        names.insert(id.clone(), source.clone())
+        prints.push(Print { id, info: details(page)?, path, body: page.body })
     }
     Book { home, catalogue, studio, prints }
 }
 
-priv fn markdown(source: str) -> html.Html needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
-    let text = std.sys.Fs.read_text("$ROOT/pages/$source") ?? fail redweft.PageDiagnostic {
-        code: "page_text", source: source.clone(), message: "Save $source as a readable UTF-8 file.",
-    }
+priv fn markdown(text: str) -> html.Html {
     // Only the Markdown renderer supplies HTML. Raw tags in the source stay escaped.
     html.Html.raw_trusted(md.to_html_with(text, md.Options.gfm()))
+}
+
+// A draft named as a section must never be rendered as plain Markdown.
+priv fn section(source: str) -> html.Html needs { std.sys.Fs } fails { redweft.PageDiagnostic } {
+    let text = read_page(source)?
+    if (try redweft.content.frontmatter(source, text)) is .Err(problem) {
+        if problem.code == "frontmatter_missing" { return markdown(text) }
+    }
+    fail redweft.PageDiagnostic {
+        code: "section_header", source: source.clone(),
+        message: "Choose plain Markdown for $source. Reserve a leading --- for edition headers. Use *** for a horizontal rule.",
+    }
 }
 
 priv fn asset(mut site: redweft.StaticSite, file: str)
@@ -89,14 +126,11 @@ priv fn asset(mut site: redweft.StaticSite, file: str)
 
 priv struct Preview { id: str, file: str }
 
-// A proof can change the copy, never the selected pages, artwork or links.
-@derive(std.Json)
-@std.Json(deny_unknown_fields)
-priv struct Sample { title: str, alt: str, run: u64, inks: str }
+priv struct Constraint { field: str, message: str }
 
-priv fn preview_line(name: str, text: str) fails { redweft.Diagnostic } {
-    let problem = redweft.Diagnostic {
-        code: "preview_$name", message: "Give $name a nonempty line without ASCII control characters.",
+priv fn validate_line(name: str, text: str) fails { Constraint } {
+    let problem = Constraint {
+        field: name.clone(), message: "Give $name a nonempty line without ASCII control characters.",
     }
     if text.trim().is_empty() { fail problem }
     for i in 0..text.len() {
@@ -104,52 +138,51 @@ priv fn preview_line(name: str, text: str) fails { redweft.Diagnostic } {
     }
 }
 
-priv fn validate(sample: Sample) fails { redweft.Diagnostic } {
-    preview_line("title", sample.title)?
-    preview_line("alt", sample.alt)?
-    preview_line("inks", sample.inks)?
+priv fn validate(sample: Details) fails { Constraint } {
+    validate_line("title", sample.title)?
+    validate_line("alt", sample.alt)?
+    validate_line("inks", sample.inks)?
     if sample.run == 0 {
-        fail redweft.Diagnostic { code: "preview_run", message: "Set run to a positive integer." }
+        fail Constraint { field: "run", message: "Set run to a positive integer." }
     }
 }
 
 priv fn preview_edition(mut book: Book, preview: Preview)
     needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
     for i in 0..book.prints.len() {
-        if book.prints[i].info.id != preview.id { continue }
+        if book.prints[i].id != preview.id { continue }
         if std.sys.Fs.stat(preview.file)?.kind != .File {
             fail redweft.Diagnostic { code: "preview_file", message: "Use a regular JSON file for the preview." }
         }
-        let sample = std.json.decode_bytes<Sample>(std.sys.Fs.read(preview.file)?) ?? fail redweft.Diagnostic {
+        let sample = std.json.decode_bytes<Details>(std.sys.Fs.read(preview.file)?) ?? fail redweft.Diagnostic {
             code: "preview_input", message: "Supply only title, alt, inks (strings) and run (a positive integer) in a JSON object.",
         }
-        validate(sample)?
-        book.prints[i].info.title = sample.title
-        book.prints[i].info.alt = sample.alt
-        book.prints[i].info.run = sample.run
-        book.prints[i].info.inks = sample.inks
+        if (try validate(sample)) is .Err(problem) {
+            fail redweft.Diagnostic { code: "preview_${problem.field}", message: problem.message }
+        }
+        book.prints[i].info = sample
         book.preview = true
         return
     }
-    fail redweft.Diagnostic { code: "unknown_edition", message: "Choose an edition ID from public.json." }
+    fail redweft.Diagnostic { code: "unknown_edition", message: "Choose the id of a selected, published edition." }
 }
 
 priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Preview> = .None)
-    needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, std.sys.IoError } {
+    needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.sys.IoError } {
     let list = std.json.decode_bytes<Publication>(std.sys.Fs.read("$ROOT/public.json")?) ?? fail redweft.Diagnostic {
-        code: "invalid_publication", message: "Check home, catalogue, studio and editions in public.json.",
+        code: "invalid_publication", message: "Check home, catalogue and studio in public.json. List editions as Markdown source paths.",
     }
     let book = select(pages, list)?
     if preview is .Some(proof) { preview_edition(mut book, proof)? }
     let site = redweft.StaticSite.new()
     asset(mut site, "press.css")?
     asset(mut site, "estuary.svg")?
-    site.page(book.home, home(book, markdown(list.home)?))?
-    site.page(book.catalogue, cover(book, markdown(list.catalogue)?))?
-    site.page(book.studio, studio(book, markdown(list.studio)?))?
+    site.page(book.home, home(book, section(list.home)?))?
+    site.page(book.catalogue, cover(book, section(list.catalogue)?))?
+    site.page(book.studio, studio(book, section(list.studio)?))?
     for print in book.prints {
-        asset(mut site, "${print.info.id}.svg")?
-        site.page(print.path, detail(book, print, markdown(print.info.source)?))?
+        asset(mut site, "${print.id}.svg")?
+        site.page(print.path, detail(book, print, markdown(print.body)))?
     }
     site.write(dest)?
 }

@@ -13,7 +13,7 @@ priv fn press_preview(root: str, files: Vec<str>)
         r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."}}"#)?
     check(root, "app", ["preview", "low-water", ".", "local"], 1, "Use a regular JSON file for the preview.\n")?
     check(root, "app", ["preview", "winter", "proof.json", "local", "--json"], 1,
-        r#"{"version":1,"error":{"code":"unknown_edition","message":"Choose an edition ID from public.json."}}"#)?
+        r#"{"version":1,"error":{"code":"unknown_edition","message":"Choose the id of a selected, published edition."}}"#)?
     check(root, "app", args, 1,
         r#"{"version":1,"error":{"code":"site_io","message":"Check the file or directory proof.json and its permissions."}}"#)?
     for bad in [
@@ -71,6 +71,72 @@ priv fn press_preview(root: str, files: Vec<str>)
     }
 }
 
+priv fn press_collection(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
+    let base = "examples/press"
+    let file = "$base/pages/editions/night-ferry.md"
+    let manifest = "$base/public.json"
+    let winter = "$base/pages/editions/winter.md"
+    restore(root, winter)?
+    std.sys.write_text("$root/$manifest",
+        r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":["editions/winter.md","editions/night-ferry.md","editions/low-water.md"]}"#)?
+    integration.replace(root, file, "title: Night Ferry", "draft: false\ntitle: 'Moon & <Sky>'")?
+    integration.replace(root, file, "The last boat", "<boat> The last boat")?
+    check(root, "app", ["export", "reordered"], 0, "Wrote reordered\n")?
+    let feature = std.sys.Fs.read_text("$root/reordered/index.html")?
+    let cover = std.sys.Fs.read_text("$root/reordered/editions/index.html")?
+    let first = std.sys.Fs.read_text("$root/reordered/editions/night-ferry/index.html")?
+    let second = std.sys.Fs.read_text("$root/reordered/editions/low-water/index.html")?
+    let link = "href=\"/editions/night-ferry/\""
+    integration.require(feature.contains(link) && !feature.contains("low-water"), "Check the first published print")?
+    integration.require(cover.split_once(link)?.after.contains("href=\"/editions/low-water/\""), "Check edition order")?
+    integration.require(first.contains("&lt;boat&gt; The last boat") && !first.contains("draft:"), "Render only the escaped body")?
+    for text in [feature, cover, first, second] {
+        integration.require(text.contains("Moon &amp; &lt;Sky&gt;") && !text.contains("winter"), "Check the edited title and draft links")?
+    }
+    integration.require(!std.sys.Fs.exists("$root/reordered/editions/winter")?, "Published a selected draft")?
+
+    // A listed draft needs neither complete print details nor artwork.
+    std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
+    integration.replace(root, file, "draft: false", "draft: true")?
+    check(root, "app", ["export", "one"], 0, "Wrote one\n")?
+    integration.require(std.sys.Fs.read_text("$root/one/index.html")?.contains("low-water") &&
+        !std.sys.Fs.read_text("$root/one/editions/low-water/index.html")?.contains("night-ferry") &&
+        !std.sys.Fs.exists("$root/one/editions/night-ferry")? && !std.sys.Fs.exists("$root/one/night-ferry.svg")?,
+        "A draft retained its feature, cross-link, page or artwork")?
+    check(root, "app", ["preview", "night-ferry", "proof.json", "broken"], 1,
+        "Choose the id of a selected, published edition.\n")?
+    restore(root, "$base/assets/night-ferry.svg")?
+    restore(root, file)?
+    restore(root, manifest)?
+
+    integration.replace(root, file, "run: 24", "run: -1")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"edition_run","source":"editions/night-ferry.md","field":"run","message":"editions/night-ferry.md  Set run to a positive integer."}}"#)?
+    std.sys.write_text("$root/$file", "---\ndraft: 'false'\n---\nPrivate")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"frontmatter_type","source":"editions/night-ferry.md","field":"draft","message":"editions/night-ferry.md  Use true or false for 'draft'."}}"#)?
+    std.sys.write_text("$root/$file", "---\nid: night-ferry\n---\nPrivate")?
+    check(root, "app", ["export", "broken"], 1, "editions/night-ferry.md  Add the required field 'title'.\n")?
+    std.sys.write_text("$root/$file", "---\ndraft: true\n")?
+    check(root, "app", ["export", "broken"], 1, "editions/night-ferry.md  End the YAML header with --- on its own line.\n")?
+    restore(root, file)?
+    integration.replace(root, manifest, "\"index.md\"", "\"editions/winter.md\"")?
+    check(root, "app", ["export", "broken"], 1,
+        "Choose plain Markdown for editions/winter.md. Reserve a leading --- for edition headers. Use *** for a horizontal rule.\n")?
+    restore(root, manifest)?
+    std.sys.write_text("$root/$base/pages/studio.md", "---\n\nStudio notes\n")?
+    check(root, "app", ["export", "broken"], 1,
+        "Choose plain Markdown for studio.md. Reserve a leading --- for edition headers. Use *** for a horizontal rule.\n")?
+    std.sys.write_text("$root/$base/pages/studio.md", "***\n\nStudio notes\n")?
+    check(root, "app", ["export", "rule"], 0, "Wrote rule\n")?
+    integration.require(std.sys.Fs.read_text("$root/rule/studio/index.html")?.contains("<hr />\n<p>Studio notes</p>"),
+        "The replacement horizontal rule should render before the text")?
+    restore(root, "$base/pages/studio.md")?
+    integration.require(!std.sys.Fs.exists("$root/broken")?, "Invalid collection created output")?
+}
+
 priv fn check_press(root: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
@@ -116,13 +182,14 @@ priv fn check_press(root: str)
         r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. public already exists."}}"#)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
     press_preview(root, files)?
+    press_collection(root)?
+    integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Earlier export changed")?
 
-    integration.replace(root, "$base/public.json", "\"low-water\"", "\"estuary\"")?
-    check(root, "app", ["export", "broken"], 1,
-        "Check editions/low-water.md in public.json. Use a unique ID with lowercase letters and hyphens. The frontispiece reserves estuary.\n")?
-    std.sys.write_text("$root/$base/public.json", "{")?
+    // A beta.2 manifest still carries metadata objects instead of source paths.
+    std.sys.write_text("$root/$base/public.json",
+        r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[{"source":"editions/low-water.md","id":"low-water","title":"Low Water","alt":"Bird","run":1,"inks":"Red"}]}"#)?
     check(root, "app", ["export", "broken", "--json"], 1,
-        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue, studio and editions in public.json."}}"#)?
+        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue and studio in public.json. List editions as Markdown source paths."}}"#)?
     restore(root, "$base/public.json")?
     std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
     check(root, "app", ["export", "broken", "--json"], 1,

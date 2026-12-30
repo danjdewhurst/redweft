@@ -3,21 +3,7 @@
   "catalogue": "editions/index.md",
   "studio": "studio.md",
   "editions": [
-    {
-      "id": "low-water",
-      "source": "editions/low-water.md",
-      "title": "Low Water",
-      "alt": "A curlew beside a blue channel under an orange sun",
-      "run": 35,
-      "inks": "Yellow ochre, vermilion and indigo"
-    },
-    {
-      "id": "night-ferry",
-      "source": "editions/night-ferry.md",
-      "title": "Night Ferry",
-      "alt": "A small red ferry under the moon, with light on the water",
-      "run": 24,
-      "inks": "Vermilion, ultramarine and midnight blue"
-    }
+    "editions/low-water.md",
+    "editions/night-ferry.md"
   ]
 }
