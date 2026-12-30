@@ -36,6 +36,8 @@ Expect `result.source` to be `editions/winter.md` in the lookup. Compare `exampl
 
 Trace a page's render call to functions returning `html.Html`. Use `blood show` with the qualified symbol and `--callers` to find other consumers. Interpolate text in typed templates. Keep child markup typed and avoid passing content through `raw_trusted`. Validate link destinations separately.
 
+For Tidemark, run `blood map --frozen --json press.edition_card` and `blood show --frozen --callers press.edition_card`. Check the feature in `press.home` and the list in `press.cover`. To try a long title, follow **Preview an edition** in `examples/press/README.md` from the framework checkout. Use the preview command only with sample data and a fresh private directory. Verify the links, image descriptions and focus in both places. Repeat the export to prove it kept the original content.
+
 ### Print generator
 
 This synthetic generator uses the Blood `html`, `http` and `redweft` dependencies. It shares a heading and layout across two pages. The titles are fixture data. In a disposable Redweft checkout with packages installed, save the block in a new file at `site/src/skill_sample.blood`. The `sitegen` package already has the dependencies.

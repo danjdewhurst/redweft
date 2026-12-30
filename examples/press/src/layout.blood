@@ -3,6 +3,7 @@ namespace press
 priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Response {
     let on_studio = if path == book.studio { "page" } else { "false" }
     let on_cover = if path == book.catalogue { "page" } else if path == book.home || path == book.studio { "false" } else { "location" }
+    let notice = if book.preview { html"<aside>Local preview · Sample data</aside>" } else { html.Html.empty() }
     let markup = html"""
     <!doctype html>
     <html lang="en">
@@ -14,6 +15,7 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
     </head>
     <body>
       <a class="skip" href="#main">Skip to content</a>
+      $notice
       <header id="top">
         <a class="brand" href="${book.home}">
           <svg viewBox="0 0 46 46" width="44" height="44" aria-hidden="true">
@@ -33,7 +35,27 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
     http.Response.html(200, move markup)
 }
 
+priv fn edition_card(print: Print, featured: bool = false) -> html.Html {
+    let info = print.info
+    let label = if featured { html"<em>Featured edition</em>" } else { html.Html.empty() }
+    let inks = if featured { html"<p class=\"inks\"><strong>Inks</strong> ${info.inks}</p>" } else { html.Html.empty() }
+    html"""
+      <a class="work" href="${print.path}">
+        <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
+        <div>
+          $label
+          <h2><span class="title">${info.title}</span><span class="arrow" aria-hidden="true">↗</span></h2>
+          <p>Linocut · Edition of ${info.run}</p>
+          $inks
+        </div>
+      </a>
+    """
+}
+
 priv fn home(book: Book, intro: html.Html) -> http.Response {
+    let feature = if book.prints.is_empty() { html.Html.empty() } else {
+        html"<section class=\"feature\">${edition_card(book.prints[0], true)}</section>"
+    }
     page(book, "Between tides", book.home, html"""
       <div class="intro welcome">
         <h1>Between <em>tides</em></h1>
@@ -43,20 +65,14 @@ priv fn home(book: Book, intro: html.Html) -> http.Response {
         <img src="/estuary.svg" alt="A blue river winding between golden reed beds and a row of white cottages" width="1600" height="660">
         <figcaption><em>Looking west</em><a href="${book.studio}">Inside the studio <span aria-hidden="true">↗</span></a></figcaption>
       </figure>
+      $feature
     """)
 }
 
 priv fn cover(book: Book, intro: html.Html) -> http.Response {
     let entries: Vec<html.Html> = []
     for print in book.prints {
-        let info = print.info
-        entries.push(html"""
-        <li><a class="work" href="${print.path}">
-          <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
-          <h2>${info.title}<span class="arrow" aria-hidden="true">↗</span></h2>
-          <p>Linocut · Edition of ${info.run}</p>
-        </a></li>
-        """)
+        entries.push(html"<li>${edition_card(print)}</li>")
     }
     let selection = if entries.is_empty() { html"<p>There are no editions on display.</p>" }
         else { html"<ul class=\"prints\">$entries</ul>" }
@@ -68,6 +84,7 @@ priv fn cover(book: Book, intro: html.Html) -> http.Response {
 
 priv fn detail(book: Book, print: Print, text: html.Html) -> http.Response {
     let info = print.info
+    let copies = if info.run == 1 { "1 signed print" } else { "${info.run} signed prints" }
     let links: Vec<html.Html> = []
     for other in book.prints {
         if other.path == print.path { continue }
@@ -81,7 +98,7 @@ priv fn detail(book: Book, print: Print, text: html.Html) -> http.Response {
         <div>
           <h1>${info.title}</h1>
           $text
-          <dl><dt>Edition</dt><dd>${info.run} signed prints</dd>
+          <dl><dt>Edition</dt><dd>$copies</dd>
               <dt>Sheet</dt><dd>40 × 30 cm, cotton rag</dd>
               <dt>Inks</dt><dd>${info.inks}</dd></dl>
           <nav class="edition-links" aria-label="Prints">

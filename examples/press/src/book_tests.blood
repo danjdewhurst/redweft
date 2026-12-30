@@ -20,14 +20,25 @@ priv fn routes() -> Vec<redweft.PageRoute> {
     ]
 }
 
-test "the cover uses discovered links and escapes the selected print fields" {
+test "the home page and cover share a card with a discovered link and escaped fields" {
     let book = select(routes(), sample())?
-    let body = cover(book, html.Html.empty()).body
+    for response in [home(book, html.Html.empty()), cover(book, html.Html.empty())] {
+        let text = std.bytes.to_str(response.body.as_bytes())?
+        assert text.contains("class=\"work\" href=\"/prints/day/\"")
+        assert text.contains("Ink &amp; paper")
+        assert text.contains("alt=\"A boat named &quot;Willow&quot;\"")
+        assert !text.contains("/proof/")
+    }
+}
+
+test "an empty selection has no featured edition" {
+    let list = sample()
+    list.editions = []
+    let book = select(routes(), list)?
+    let body = home(book, html.Html.empty()).body
     let text = std.bytes.to_str(body.as_bytes())?
-    assert text.contains("href=\"/prints/day/\"")
-    assert text.contains("Ink &amp; paper")
-    assert text.contains("alt=\"A boat named &quot;Willow&quot;\"")
-    assert !text.contains("/proof/")
+    assert !text.contains("Featured edition") && !text.contains("day.svg")
+    assert text.contains("href=\"/editions/\"")
 }
 
 test "each selection must match one distinct page" {
