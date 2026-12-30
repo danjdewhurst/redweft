@@ -32,6 +32,7 @@ async function view({ browser, dir }, options = {}) {
     for (const name of ['mount', 'dispose']) {
       document.addEventListener('ink:' + name, event => inks[name].push(event.detail));
     }
+    document.addEventListener('studio:runtime-error', () => inks.failure.push('islands'));
     document.addEventListener('redweft:island-error', event => inks.failure.push(event.detail.name));
     // Let the test deliver the browser's idle tick after checking the initial requests.
     const idle = new Map();
@@ -264,6 +265,11 @@ async function sharedRetry(app) {
     await page.evaluate(() => releaseIdle());
     await page.waitForFunction(() => inks.failure.length === 3);
     assert.deepEqual(await page.evaluate(() => inks.failure.sort()), ['idle', 'ink', 'ink']);
+    // Clicking the footer also scrolls Copper into view. Complete its first
+    // attempt before leaving so navigation cannot race its failed import.
+    await page.locator('footer').scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => inks.failure.includes('visible'));
+    assert.deepEqual(await page.evaluate(() => inks.failure.sort()), ['idle', 'ink', 'ink', 'visible']);
     await page.locator('footer a').click();
     await page.getByText('Back to inks').click();
     await wait(page, 'blue');
@@ -273,7 +279,7 @@ async function sharedRetry(app) {
     await wait(page, 'moss');
     await page.locator('footer').scrollIntoViewIfNeeded();
     await wait(page, 'copper');
-    assert.equal(await page.evaluate(() => inks.failure.length), 3);
+    assert.equal(await page.evaluate(() => inks.failure.length), 4);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -335,10 +341,10 @@ async function pendingImport(app) {
   } finally { await page.close(); }
 }
 
-async function transient(app) {
+async function transient(app, name) {
   let tries = 0;
   const { page, errors } = await view(app, { script: async (route, path) => {
-    if (!entry(path, 'proof') || ++tries !== 1) return false;
+    if (!entry(path, name) || ++tries !== 1) return false;
     await route.abort('failed');
     return true;
   } });
@@ -350,7 +356,7 @@ async function transient(app) {
     await page.getByText('Back to inks').click();
     await wait(page, 'proof');
     assert.equal(tries, 2);
-    assert.deepEqual(await page.evaluate(() => inks.failure), ['proof']);
+    assert.deepEqual(await page.evaluate(() => inks.failure), [name]);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -426,7 +432,8 @@ await compare({
       await failMount(app);
       await delayedImport(app);
       await enterFromNotes(app);
-      await transient(app);
+      await transient(app, 'proof');
+      await transient(app, 'islands');
       await fallbackState(app, false);
       await fallbackState(app, true);
       await visibleChildren(app);

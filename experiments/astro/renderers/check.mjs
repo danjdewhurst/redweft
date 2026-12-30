@@ -45,7 +45,8 @@ async function visit(app, options, check) {
     return route.fulfill({ path });
   });
   await page.addInitScript(() => {
-    window.studio = { mount: [], dispose: [], errors: [] };
+    window.studio = { mount: [], dispose: [], errors: [], runtimeErrors: 0 };
+    document.addEventListener('studio:runtime-error', () => studio.runtimeErrors++);
     for (const name of ['mount', 'dispose']) {
       document.addEventListener('studio:' + name, event => studio[name].push(event.detail));
     }
@@ -58,7 +59,10 @@ async function visit(app, options, check) {
   try {
     await page.goto(origin + (options.path ?? '/'), { waitUntil: options.delay ? 'commit' : 'load' });
     await check(page, scripts, gate.resolve, blocked);
-    if (!options.broken) assert.deepEqual(await page.evaluate(() => studio.errors), []);
+    if (!options.broken) {
+      assert.deepEqual(await page.evaluate(() => studio.errors), []);
+      assert.equal(await page.evaluate(() => studio.runtimeErrors), 0);
+    }
     assert.deepEqual(errors, []);
   } catch (error) {
     const state = await page.evaluate(() => window.studio).catch(() => undefined);
@@ -175,6 +179,21 @@ async function exercise(app) {
     assert.deepEqual(await page.evaluate(() => studio.errors), []);
   });
 
+  if (app.name === 'native') {
+    await visit(app, { path: '/hours/', broken: /^\/islands\.js$/ }, async (page, scripts, release, blocked) => {
+      await page.getByText('Return to workshop').click();
+      await page.waitForFunction(() => studio.runtimeErrors === 1);
+      assert.deepEqual([...blocked], [origin + '/islands.js']);
+      await initial(page);
+      assert.equal(await page.evaluate(() => studio.mount.length), 0);
+      await page.locator('footer a').click();
+      await page.getByText('Return to workshop').click();
+      await page.waitForFunction(() => studio.mount.length === 6);
+      assert.deepEqual(await page.evaluate(() => studio.mount.slice().sort()), ids);
+      assert.deepEqual(await page.evaluate(() => studio.errors), []);
+      assert.deepEqual(await widgets(page), expected(cards));
+    });
+  }
   // Lose the Vue entry while React and Svelte load normally.
   await visit(app, { broken: /\/(?:vue|Seat\.[^.]+)\.js$/ }, async (page, scripts, release, blocked) => {
     await page.waitForFunction(() => studio.mount.length === 4 && studio.errors.length === 2);

@@ -32,7 +32,7 @@ Rendering is optional application code. No widget package is linked into Blood. 
 
 The checks used Astro 7.3.3 and 7.5.5, Blood 0.0.25, npm 11.21.3, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112. Both Astro builds and the Redweft port passed the same checks for props, children, keyboard input, state isolation, direct links, scrolling, navigation and cleanup. Each mount and disposal raised one event per instance. A return visit recreated the six initial states. Blocking the Vue module left its server title and fallback link intact. React and Svelte still handled input. The checks waited for both Astro failure events after the retry. On the next native visit, the trusted loader requested a fresh URL and both Vue widgets recovered. The normal runs reported no hydration warnings.
 
-When the focused Open sea fallback was replaced, Chrome moved focus to the document body on both Astro pins. The React adapter uses a synchronous first commit for a focused client-only alternative. The island can then focus the new button. Compare the [previous behaviour](../../../tests/astro/workshop-before.png) with the [focused control](../../../tests/astro/workshop-after.png). A direct visit to the opening hours loads the navigation and entry scripts. It waits until the workshop visit to import the island runtime and renderers.
+When the focused Open sea fallback was replaced, Chrome moved focus to the document body on both Astro pins. The React adapter uses a synchronous first commit for a focused client-only alternative. The island can then focus the new button. Compare the [previous behaviour](../../../tests/astro/workshop-before.png) with the [focused control](../../../tests/astro/workshop-after.png). A direct visit to the opening hours loads the navigation and entry scripts. The [shared loader](../../../tests/src/widget_entry.blood) waits until the workshop visit to import the island runtime and renderers. We blocked the first runtime request on a visit from the hours page. The original controls and links stayed usable. The next visit loaded all six widgets once through a fresh module URL.
 
 The [narrow](../../../tests/astro/workshop-narrow.png) and [wide](../../../tests/astro/workshop.png) views show the edited state. The tests also checked a 768 px viewport and keyboard navigation with JavaScript disabled.
 
@@ -41,6 +41,6 @@ The [narrow](../../../tests/astro/workshop-narrow.png) and [wide](../../../tests
 | Paper guide, all builds | 0 | 0 | 0 | 0 |
 | Workshop, Astro 7.3.3 | 11 | 353135 | 4640 | 357775 |
 | Workshop, Astro 7.5.5 | 11 | 354555 | 5187 | 359742 |
-| Workshop, Redweft on both locks | 7 | 348023 | 0 | 348023 |
+| Workshop, Redweft on both locks | 7 | 349324 | 0 | 349324 |
 
 These are uncompressed bytes from distinct JavaScript URLs requested in a fresh browser context plus the UTF-8 text of executable inline scripts. The totals include navigation and hydration. They exclude HTML, data attributes, CSS, network overhead and compression. The figures describe these builds only.

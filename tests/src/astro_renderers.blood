@@ -92,7 +92,7 @@ pub fn main() fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
         site.page("/", http.Response.html(200, page("Print workshop", workshop)))?
         site.page("/hours/", http.Response.html(200, page("Workshop hours", hours)))?
         site.page("/paper/", http.Response.html(200, move paper))?
-        site.asset("/workshop.js", std.sys.Fs.read("entries/workshop.js")?)?
+        site.asset("/workshop.js", integration.widgets.entry(std.sys.Fs.read("entries/workshop.js")?))?
         site.asset("/studio.css", std.sys.Fs.read("public/studio.css")?)?
         site.asset("/islands.js", std.bytes.of_str(redweft.island_script()))?
         site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
