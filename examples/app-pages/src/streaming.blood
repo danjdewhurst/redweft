@@ -1,0 +1,109 @@
+namespace apppages.streaming
+
+// A local, read-only example. The timer stands in for independent data sources.
+// Poll without blocking the reactor. No background task survives a disconnect.
+priv layer Prints: redweft.AppBoundary needs { std.sys.Clock } {
+    fn render(meta: http.RequestMeta) -> redweft.AppChunk {
+        if meta.route_id == 5 {
+            if std.sys.Clock.now() < meta.start_ns + 100_000_000 { return .Pending }
+            // JSON escaping makes this record larger than the live HTTP queue.
+            let proof = std.text.repeat("\\", 140_000)
+            return .Ready(html"<details><summary>Raw proof · 140,000 characters</summary><pre>$proof</pre></details>")
+        }
+        if std.sys.Clock.now() < meta.start_ns + 1_800_000_000 { return .Pending }
+        .Ready(html"<p>Ebb tide · Étude</p>")
+    }
+
+    fn render_region(meta: http.RequestMeta, index: u64) -> redweft.AppChunk {
+        if index == 1 {
+            if std.sys.Clock.now() < meta.start_ns + 1_200_000_000 { return .Pending }
+            return .Failed(html"<p>Stock unavailable</p>")
+        }
+        if std.sys.Clock.now() < meta.start_ns + 600_000_000 { return .Pending }
+        .Ready(html"<p>Flood tide · Étude</p>")
+    }
+}
+
+priv const OPEN: str = r#"<!doctype html>
+<html lang="en" data-redweft-navigation="studies">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tidal studies · Tidemark Press</title>
+  <link rel="icon" href="data:,">
+  <script async src="/stream.js"></script>
+  <script defer src="/navigation.js"></script>
+  <style>
+    body { margin: auto; padding: 0 6vw 2rem; max-width: 46rem; background: #faf7ee; color: #183f48; font: 1.125rem/1.55 Georgia, serif }
+    header, nav { display: flex; justify-content: space-between; align-items: baseline; gap: 1em; flex-wrap: wrap; padding: 1.4rem 0; border-bottom: 1px solid #92aaa4 }
+    header strong { font-size: 1.45rem }
+    label, nav { font: bold .8rem/1.5 system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase }
+    input { margin-left: .4rem; width: 11rem; padding: .45rem; border: 1px solid #688781; border-radius: .25rem; font: 1rem Georgia, serif; background: #fffdf8; color: inherit }
+    h1 { font-size: clamp(2.5rem, 7vw, 4rem); font-weight: normal; line-height: 1.12; margin: 1.4rem 0 .6rem }
+    a { color: inherit; text-underline-offset: .3em }
+    :focus-visible { outline: 3px solid #ad411f; outline-offset: 4px }
+    [role=alert] { color: #a53718 }
+    [data-redweft-loading]:has(+ [data-redweft-ready], + [data-redweft-error]) { display: none }
+    pre { max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
+    [data-redweft-stream]:has(> [data-redweft-end]) > [data-redweft-slot] { display: none }
+  </style>
+</head>
+<body data-redweft-layout="press">
+  <header><strong>Tidemark Press</strong><label>Notes <input autocomplete="off"></label></header>
+  <main data-redweft-outlet="page" aria-label="Tidal studies">"#
+priv const CLOSE: str = "</main></body></html>"
+
+priv layer Catalogue(authority: str): http.Exchange needs { redweft.AppBoundary } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
+        routes.add(.Get, "/", 1)?
+        routes.add(.Get, "/series/", 2)?
+        routes.add(.Get, "/navigation.js", 3)?
+        routes.add(.Get, "/stream.js", 4)?
+        routes.add(.Get, "/large/", 5)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if req.header("Host") != .Some(authority.clone()) { return .Reply(http.Response.status(403)) }
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        if meta.route_id == 1 {
+            let page = html.Html.raw_trusted("$OPEN<h1>Print catalogue</h1><nav><a href=\"/series/\">Open series</a></nav>$CLOSE")
+            return .Reply(http.Response.html(200, move page).with_header("Cache-Control", "no-store"))
+        }
+        if meta.route_id == 5 {
+            let stream = redweft.AppStream.new(html.Html.raw_trusted("$OPEN<h1>Print proof</h1>"), html"<p>Loading proof…</p>", html.Html.raw_trusted(CLOSE.clone()))
+            return streams.respond(meta, req, move stream)
+        }
+        if meta.route_id != 2 {
+            let script = if meta.route_id == 3 { redweft.navigation_script() } else { redweft.stream_script() }
+            return .Reply(http.Response.ok(move script).with_content_type("text/javascript; charset=utf-8"))
+        }
+        let shell = html.Html.raw_trusted("$OPEN<h1>Tidal studies</h1><nav><a href=\"/\">Catalogue</a></nav>")
+        let stream = redweft.AppStream.new(move shell, html"<p>Loading ebb…</p>", html.Html.raw_trusted(CLOSE.clone()))
+        let _ = stream.add_region(html"<p>Checking stock…</p>") ?? return .Reply(http.Response.status(500))
+        let _ = stream.add_region(html"<p>Loading flood…</p>") ?? return .Reply(http.Response.status(500))
+        streams.respond(meta, req, move stream)
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        streams.pull(meta, flight, mut out)
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        streams.on_close(meta)
+    }
+}
+
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        std.sys.Stdio.write_out("http://$authority/\n")?
+        provide { Prints, Catalogue(authority), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+            http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(10) })?
+        }
+    }
+}

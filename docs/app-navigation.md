@@ -6,6 +6,9 @@ value on the HTML element for pages that share styles and startup scripts.
 Each URL must still render a complete HTML page. Only enable prefetch on
 public pages where a speculative GET is safe.
 
+For a slow region inside an outlet, [stream a soft visit](streaming.md#stream-a-soft-visit).
+The shell swaps once and each result replaces its own loading message.
+
 ## Replace several regions together
 
 Use the same non-empty `data-redweft-layout` on each compatible body.
@@ -60,6 +63,10 @@ selected print and typed notes stay mounted. A direct visit or reload shows
 selection on every visit. The marker works by presence, so omit it entirely
 when the slot matches.
 
+An outlet with a cancelled loading region cannot finish. A new visit uses
+the incoming default for that outlet. Back fetches the original page again.
+Completed outlets still keep their live inputs.
+
 Back and Forward track which URL supplied each retained outlet. If another
 selection replaced it, the router fetches its source again, once per distinct
 URL per traversal. It keeps no detached markup or response bodies in history.
@@ -85,7 +92,8 @@ in that page, under the same HTML navigation marker.
 
 Activating the marked link pushes the detail URL, updates the title and
 opens the native dialog with the template contents. The underlying document
-and its other metadata stay in place. Listen for `redweft:modal-open` and
+and its other metadata stay in place. Pending regions in the background
+continue to receive results without replacing completed controls. Listen for `redweft:modal-open` and
 `redweft:modal-close` on `document` for this lifecycle. Back, Escape and
 Close return to the collection with its scroll position and focus. Forward
 can reopen the dialog while the original page and link remain mounted.

@@ -4,6 +4,7 @@ Use Blood's `http.Exchange` for an HTTP/1.1 page with one or more deferred regio
 The [tested exchange](../redweft/src/app_stream_tests.blood) serves a loading
 paragraph followed by either the finished page or a public error message.
 The ordinary `http.App` handler and static exports still buffer a complete page.
+For a running example, [open the print series](../examples/app-pages/README.md#stream-the-print-series-over-http).
 
 ## Prepare the shell
 
@@ -43,11 +44,13 @@ to select its data.
 
 A pull skips pending regions and emits the first available result. The stream
 waits if all remaining regions are pending. A failed region gets its own
-alert. Other regions keep loading. Only the last completion closes the shell.
+alert. Other regions keep loading. For a document request, only the last
+completion closes the shell.
 The [three-region test](../redweft/src/app_stream_tests.blood) completes
 the third region, fails the second, then completes the first.
 
-Serve `redweft.stream_script()` as JavaScript and load it in the shell head,
+For a document with multiple regions, serve `redweft.stream_script()` as
+JavaScript and load it in the shell head,
 for example with `<script async src="/stream.js"></script>`. Each result
 ends with a `redweft-swap` marker. The script moves the completed element
 into its original position within the group and removes the marker.
@@ -70,7 +73,9 @@ region arrives in browsers with `:has()` support.
    with `defer AppStreams.close(move streams)`. Request IDs belong to one
    session. Never share this layer across independent sessions.
 2. In `handle`, arrange the data fetch for this request and return
-   `streams.start(meta, move stream)`. Keep request-specific state in the
+   `streams.start(meta, move stream)` for HTML only or
+   `streams.respond(meta, req, move stream)` for [soft visits](#stream-a-soft-visit)
+   as well. Keep request-specific state in the
    application, keyed by `meta.request_id`. The response asks intermediaries
    to disable buffering and caching. Some proxies and browsers still buffer.
 3. In `pull`, return `streams.pull(meta, flight, mut out)`. The first pull
@@ -81,11 +86,51 @@ region arrives in browsers with `:has()` support.
    `http.ServerHandle.wake()`, or supply a ticker. Bound the wait in your
    application. A result available immediately can share the first write.
 4. Return `.Ready(markup)` on success or `.Failed(publicFallback)` on failure.
-   Redweft emits this region and closes the layouts in the final chunk.
+   Redweft emits each result once.
    Keep private errors out of the fallback.
 5. In `on_close`, call `streams.on_close(meta)` and cancel or release any
    application work for that request. This includes disconnects and HEAD
    requests. A cancelled pull aborts without appending bytes.
+
+## Stream a soft visit
+
+Publish `redweft.navigation_script()` as a deferred script on both pages.
+Follow [the shared layout rules](app-navigation.md). Keep controls such as
+Notes outside the named outlets. Put the loading regions inside the outlet
+that the visit replaces. Enable navigation only where a speculative GET is safe.
+
+After the same routing and permission checks as a document load, call
+`streams.respond(meta, req, move stream)`. See the
+[live exchange](../examples/app-pages/src/streaming.blood). A direct visit,
+an old client or a browser without the stream decoder still gets HTML.
+An intercepted preview or a request to recover a retained outlet uses the
+complete HTML representation. No extra dependency is required.
+
+For a soft visit, the client sends `Redweft-Stream: 1`. The exchange returns
+`application/x-redweft-stream-v1` with `Vary: Redweft-Stream` and
+`Cache-Control: private, no-store`. The first newline-delimited JSON value
+is a complete HTML string with the loading slots and the layout suffix.
+Each later line contains an `index` and the region's `html`. HTTP chunk
+boundaries have no meaning to this format. A UTF-8 character can span reads.
+Blood prepares one record at a time and emits at most 65,536 bytes per pull.
+The application must still bound the size of each record in memory.
+
+The [client](../redweft/src/navigation.blood) validates the shell and runs
+the usual swap events once. It adds one history entry on a push. Each result
+replaces only its original placeholder. The client keeps input and selection
+in mounted controls. It retries a missing fragment or a saved scroll offset
+as content arrives, unless the reader has moved focus or scrolled.
+
+Before the shell arrives, a failed request or incompatible page uses a full
+document load. After the swap, a broken connection, invalid record or short
+response turns outstanding placeholders into **Content unavailable** alerts.
+Completed regions stay in place. The existing ten-second fetch timeout also
+applies to streamed visits. A new visit cancels an uncommitted fetch. A
+mounted shell keeps receiving results until a replacement page commits,
+a traversal leaves it or the browser hides the document. A download, a
+204 response or a dialog leaves that shell mounted. Returning to an
+interrupted shell after a traversal fetches it again. Use `on_close` to stop
+application work as well.
 
 ## Verify offline
 
@@ -102,3 +147,13 @@ requires the separate pull tests. These checks do not measure live network
 latency or browser paint times.
 
 [Run the browser fixtures](../examples/app-pages/README.md#check-navigation-and-streaming-in-chrome) to replay the actual response chunks in Chrome. The test enters notes after the first chunk, checks each completion and verifies the final reading order.
+
+The [adversarial browser test](../tests/stream_navigation.cjs) uses a loopback
+HTTP peer. It splits a four-byte character over two writes and feeds the
+decoder one byte at a time. It also combines records, drops the connection,
+finishes a cancelled fetch late and reverses a traversal while Back is
+waiting. It checks malformed input, prefetch, modal dismissal, fragment
+focus and scroll restoration.
+
+See the [comparison with the pinned App Router](../experiments/next/streaming.md)
+for the measured order, the JavaScript-disabled result and reproduction commands.

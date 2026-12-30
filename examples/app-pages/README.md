@@ -34,3 +34,22 @@ node tests/navigation.cjs ./build/tides-fixtures/navigation.js
 ```
 
 The [stream test](../../tests/app_stream.cjs) checks that two prints load around a failed stock lookup. Notes typed during loading survive. It covers early, late and missing placement scripts. The [navigation test](../../tests/app_navigation.cjs) checks independent outlets, modal previews and history.
+
+The [interruption test](../../tests/stream_navigation.cjs) uses the same exported script. It starts a temporary IPv4 loopback listener and closes it on exit. With Node 26.15.1 and Playwright available, run the following command.
+
+```sh
+node tests/stream_navigation.cjs ./build/tides-fixtures/navigation.js
+```
+
+## Stream the print series over HTTP
+
+Build the [read-only example](src/streaming.blood) from the workspace root with the locked Blood dependencies installed.
+
+```sh
+BLOOD_OFFLINE=1 blood build apppages.streaming.main --dev --frozen -o ./build/tides-stream
+./build/tides-stream
+```
+
+Open the printed loopback URL. Type in **Notes**. Press Tab and Enter to open the series. The three loading messages give way to Flood tide, a stock alert and Ebb tide. Return to **Catalogue** during loading to cancel the visit. Stop the process with Ctrl+C.
+
+See [Stream a page while data loads](../../docs/streaming.md) for the HTTP callbacks and full-page fallback.
