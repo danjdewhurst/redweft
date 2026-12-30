@@ -212,3 +212,11 @@ test "the bakery guide belongs only to tags that include the example" {
     assert current.len() == 3 && current[1].title == "Saturday bakery"
     assert route("v1", current[1].file) == "/docs/v1/examples/bakery/"
 }
+
+test "only tags with the print studio get its guide" {
+    let press = "examples/press/README.md"
+    assert !(pages(["README.md", "docs/start.md"]).any { page => page.file == press })
+    let current = pages(["README.md", press, "docs/cli.md"])
+    assert current.len() == 3 && current[1].title == "Tidemark Press"
+    assert route("v2", current[1].file) == "/docs/v2/examples/press/"
+}

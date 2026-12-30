@@ -4,9 +4,11 @@ Use `redweft.StaticSite` to build a directory that a static host can serve.
 Only the build machine needs Blood. Choose each public page and asset explicitly.
 The writer does not crawl links, enumerate routes or start a listener.
 
-For a complete example, [export a greeting card](../starter/README.md#export-a-card).
-The starter uses the same handlers for its text, JSON and logo files as it
-does for live requests. You can open the result from disk.
+In [Tidemark Press](../examples/press/README.md), look up a print by URL,
+move its Markdown file and export a catalogue. The winter proof stays out
+of the public directory. For a smaller example you can open from disk,
+[export a greeting card](../starter/README.md#export-a-card). The starter
+uses the same handlers for its live requests and static files.
 
 ## Find pages by filename
 

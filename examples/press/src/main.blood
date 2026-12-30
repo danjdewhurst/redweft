@@ -1,0 +1,71 @@
+namespace press
+
+priv const USAGE: str = "Use pages, page /path/ or export DIRECTORY. Add --json for structured output."
+
+@derive(Copy, std.Json)
+priv struct Result<T> { version: u64 = 1, result: T }
+
+@derive(Copy, std.Json)
+priv struct Failure<T> { version: u64 = 1, error: T }
+
+priv fn ok<T: std.Json + std.Clone>(json: bool, value: T, description: str) -> redweft.Output {
+    let body = if json { std.json.encode(Result { result: value.clone() }) } else { description.clone() }
+    redweft.Output { exit: 0, stdout: "$body\n" }
+}
+
+priv fn refused<T: std.Json + std.Clone>(json: bool, exit: u8, error: T, message: str) -> redweft.Output {
+    if !json { return redweft.Output { exit, stdout: "", stderr: message.clone() } }
+    redweft.Output { exit, stdout: "${std.json.encode(Failure { error: error.clone() })}\n" }
+}
+
+priv fn run(args: Vec<str>, json: bool) -> redweft.Output needs { std.sys.Fs }
+    fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError } {
+    let list = args == ["pages"]
+    let lookup = args.len() == 2 && args[0] == "page" && args[1].starts_with("/")
+    let export = args.len() == 2 && args[0] == "export" && !args[1].is_empty() && !args[1].starts_with("-")
+    if !(list || lookup || export) {
+        return refused(json, 2, redweft.Diagnostic { code: "usage", message: USAGE }, USAGE)
+    }
+    let pages = redweft.discover_pages("$ROOT/pages")?
+    if list {
+        let rows = ["${p.path}  ${p.source}" for p in pages]
+        return ok(json, pages, std.text.join(rows, "\n"))
+    }
+    if lookup {
+        for page in pages {
+            if page.path == args[1] { return ok(json, page, "${page.path}  ${page.source}") }
+        }
+        fail redweft.Diagnostic { code: "unknown_page", message: "Run pages and use a listed URL, including its final slash." }
+    }
+    export_pages(pages, args[1])?
+    ok(json, args[1], "Wrote ${args[1]}")
+}
+
+priv fn command(args: Vec<str>) -> redweft.Output needs { std.sys.Fs } {
+    let json = args.contains("--json")
+    let words = args.clone()
+    if json && !words.is_empty() && words[words.len() - 1] == "--json" { let _ = words.pop() ?? "" }
+    try { run(words, json)? } catch {
+        redweft.PageDiagnostic { code, message, source, path, other_source } => {
+            let error = redweft.PageDiagnostic { code, message, source, path, other_source }
+            refused(json, 1, error, error.message)
+        },
+        redweft.Diagnostic { code, message } => {
+            let error = redweft.Diagnostic { code, message }
+            refused(json, 1, error, error.message)
+        },
+        std.sys.IoError { path, .. } => {
+            let error = redweft.Diagnostic { code: "site_io", message: "Check the file or directory $path and its permissions." }
+            refused(json, 1, error, error.message)
+        },
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let output = command(std.os.args())
+        if !output.stderr.is_empty() { std.sys.Stdio.eprintln(output.stderr) }
+        std.sys.Stdio.write_out(output.stdout)?
+        output.exit
+    }
+}

@@ -1,0 +1,112 @@
+namespace integration.cli
+
+// Check the entire output tree, including unexpected files in nested directories.
+priv fn press_files(root: str, dir: str, mut files: Vec<str>)
+    needs { std.sys.Fs } fails { std.sys.IoError, integration.Failure } {
+    for item in std.sys.Fs.list("$root/$dir")? {
+        let file = "$dir${item.name}"
+        if item.kind == .Dir { press_files(root, "$file/", mut files)? }
+        else {
+            integration.require(item.kind == .File, "Expected a regular file at $file")?
+            files.push(file.clone())
+        }
+    }
+}
+
+priv fn check_press(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let base = "examples/press"
+    let pages = "$root/$base/pages"
+    for part in ["pages", "assets"] { integration.copy_tree("$base/$part", "$root/$base/$part")? }
+    restore(root, "$base/public.json")?
+    std.sys.write_text("$root/$base/assets/unused.svg", "<svg/>")?
+    std.sys.Fs.write("$pages/editions/winter.md", [255u8])?
+    check(root, "app", ["pages"], 0,
+        "/  index.md\n/editions/  editions/index.md\n/editions/low-water/  editions/low-water.md\n/editions/night-ferry/  editions/night-ferry.md\n/editions/winter/  editions/winter.md\n/studio/  studio.md\n")?
+    check(root, "app", ["pages", "--json"], 0,
+        r#"{"version":1,"result":[{"source":"index.md","path":"/"},{"source":"editions/index.md","path":"/editions/"},{"source":"editions/low-water.md","path":"/editions/low-water/"},{"source":"editions/night-ferry.md","path":"/editions/night-ferry/"},{"source":"editions/winter.md","path":"/editions/winter/"},{"source":"studio.md","path":"/studio/"}]}"#)?
+    check(root, "app", ["page", "/editions/low-water/", "--json"], 0,
+        r#"{"version":1,"result":{"source":"editions/low-water.md","path":"/editions/low-water/"}}"#)?
+    check(root, "app", ["page", "/editions/winter/"], 0, "/editions/winter/  editions/winter.md\n")?
+    check(root, "app", ["page", "/missing/"], 1, "Run pages and use a listed URL, including its final slash.\n")?
+    check(root, "app", ["page", "--json"], 2,
+        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/ or export DIRECTORY. Add --json for structured output."}}"#)?
+    check(root, "app", ["export", "public", "--json"], 0, r#"{"version":1,"result":"public"}"#)?
+    let files: Vec<str> = []
+    press_files("$root/public", "", mut files)?
+    integration.require(files == [
+        "editions/index.html", "editions/low-water/index.html", "editions/night-ferry/index.html",
+        "estuary.svg", "index.html", "low-water.svg", "night-ferry.svg", "press.css", "studio/index.html",
+    ], "Unexpected public files")?
+    let html = std.sys.Fs.read_text("$root/public/editions/index.html")?
+    integration.require(html.contains("href=\"/editions/low-water/\"") && !html.contains("winter"), "Check the public selection")?
+    integration.require(!std.sys.Fs.exists("$root/public/editions/winter")?, "Draft escaped into the export")?
+    check(root, "app", ["export", "public", "--json"], 1,
+        r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. public already exists."}}"#)?
+    integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
+
+    integration.replace(root, "$base/public.json", "\"low-water\"", "\"estuary\"")?
+    check(root, "app", ["export", "broken"], 1,
+        "Check editions/low-water.md in public.json. Use a unique ID with lowercase letters and hyphens. The frontispiece reserves estuary.\n")?
+    std.sys.write_text("$root/$base/public.json", "{")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue, studio and editions in public.json."}}"#)?
+    restore(root, "$base/public.json")?
+    std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"site_io","message":"Check the file or directory examples/press/assets/night-ferry.svg and its permissions."}}"#)?
+    restore(root, "$base/assets/night-ferry.svg")?
+    integration.require(!std.sys.Fs.exists("$root/broken")?, "Invalid selection wrote output")?
+
+    std.sys.Fs.write("$pages/studio.md", [255u8])?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"page_text","message":"Save studio.md as a readable UTF-8 file.","source":"studio.md"}}"#)?
+    integration.require(!std.sys.Fs.exists("$root/broken")?, "Invalid Markdown wrote output")?
+    restore(root, "$base/pages/studio.md")?
+    std.sys.Fs.rename("$pages/editions/low-water.md", "$pages/ebb.md")?
+    check(root, "app", ["page", "/editions/low-water/", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unknown_page","message":"Run pages and use a listed URL, including its final slash."}}"#)?
+    check(root, "app", ["page", "/ebb/", "--json"], 0, r#"{"version":1,"result":{"source":"ebb.md","path":"/ebb/"}}"#)?
+    check(root, "app", ["export", "next", "--json"], 1,
+        r#"{"version":1,"error":{"code":"missing_source","message":"Check editions/low-water.md in public.json against the pages command.","source":"editions/low-water.md"}}"#)?
+    integration.require(!std.sys.Fs.exists("$root/next")?, "Failed preparation wrote output")?
+    integration.replace(root, "$base/public.json", "editions/low-water.md", "ebb.md")?
+    check(root, "app", ["export", "next"], 0, "Wrote next\n")?
+    let next = std.sys.Fs.read_text("$root/next/editions/index.html")?
+    integration.require(next.contains("href=\"/ebb/\"") && !next.contains("/editions/low-water/"), "Stale cover link")?
+    integration.require(!std.sys.Fs.exists("$root/next/editions/low-water")?, "Stale exported page")?
+    integration.require(std.sys.Fs.read_text("$root/next/ebb/index.html")?.contains("A curlew"), "Moved page missing")?
+    std.sys.Fs.make_dir_all("$pages/ebb")?
+    std.sys.write_text("$pages/ebb/index.md", "Second page")?
+    check(root, "app", ["pages", "--json"], 1,
+        r#"{"version":1,"error":{"code":"duplicate_page","message":"Both ebb.md and ebb/index.md define /ebb/. Rename or remove one page.","source":"ebb.md","path":"/ebb/","other_source":"ebb/index.md"}}"#)?
+    std.sys.Fs.remove("$pages/ebb/index.md")?
+    std.sys.Fs.remove("$pages/ebb.md")?
+    check(root, "app", ["page", "/ebb/", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unknown_page","message":"Run pages and use a listed URL, including its final slash."}}"#)?
+    check(root, "app", ["export", "removed", "--json"], 1,
+        r#"{"version":1,"error":{"code":"missing_source","message":"Check ebb.md in public.json against the pages command.","source":"ebb.md"}}"#)?
+    integration.require(!std.sys.Fs.exists("$root/removed")?, "Removal published a stale selection")?
+
+    // Discovery accepts MDX. This example only knows how to render Markdown.
+    std.sys.write_text("$pages/ebb.mdx", "<Print />")?
+    check(root, "app", ["page", "/ebb/", "--json"], 0, r#"{"version":1,"result":{"source":"ebb.mdx","path":"/ebb/"}}"#)?
+    integration.replace(root, "$base/public.json", "ebb.md", "ebb.mdx")?
+    check(root, "app", ["export", "unsupported", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unsupported_page","message":"Select a .md file in public.json. Tidemark Press renders Markdown only.","source":"ebb.mdx"}}"#)?
+    integration.require(!std.sys.Fs.exists("$root/unsupported")?, "Unsupported input reached the export")?
+
+    // Removing all editions should remove their links and artwork as well.
+    std.sys.write_text("$root/$base/public.json",
+        r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[]}"#)?
+    check(root, "app", ["export", "empty"], 0, "Wrote empty\n")?
+    let remaining: Vec<str> = []
+    press_files("$root/empty", "", mut remaining)?
+    integration.require(remaining == ["editions/index.html", "estuary.svg", "index.html", "press.css", "studio/index.html"],
+        "Retired prints or unselected artwork escaped into the export")?
+    let empty = std.sys.Fs.read_text("$root/empty/editions/index.html")?
+    integration.require(!empty.contains("/ebb/") && !empty.contains("night-ferry"), "Stale links after removal")?
+    integration.require(empty.contains("There are no editions on display.") && !empty.contains("Two views"), "Stale count after removal")?
+    integration.require(std.sys.Fs.read_text("$root/next/editions/index.html")? == next, "Old catalogue changed")?
+}

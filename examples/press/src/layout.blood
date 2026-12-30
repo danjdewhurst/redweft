@@ -1,0 +1,103 @@
+namespace press
+
+priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Response {
+    let on_studio = if path == book.studio { "page" } else { "false" }
+    let on_cover = if path == book.catalogue { "page" } else if path == book.home || path == book.studio { "false" } else { "location" }
+    let markup = html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Tidemark Press</title>
+      <link rel="stylesheet" href="/press.css">
+    </head>
+    <body>
+      <a class="skip" href="#main">Skip to content</a>
+      <header id="top">
+        <a class="brand" href="${book.home}">
+          <svg viewBox="0 0 46 46" width="44" height="44" aria-hidden="true">
+            <circle cx="23" cy="23" r="22"/>
+            <path d="M0 23Q8 14 22 22T46 22M2 30Q8 21 22 29T44 29M5 37Q8 28 22 36T41 36"/>
+          </svg>
+          Tidemark Press
+        </a>
+        <nav aria-label="Site"><a href="${book.catalogue}" aria-current="$on_cover">Editions</a>
+        <a href="${book.studio}" aria-current="$on_studio">Studio</a></nav>
+      </header>
+      <main id="main">$content</main>
+      <footer><span>Tidemark Press · 2026</span><a href="#top">Back to top <span aria-hidden="true">↑</span></a></footer>
+    </body>
+    </html>
+    """
+    http.Response.html(200, move markup)
+}
+
+priv fn home(book: Book, intro: html.Html) -> http.Response {
+    page(book, "Between tides", book.home, html"""
+      <div class="intro welcome">
+        <h1>Between <em>tides</em></h1>
+        <div>$intro<a class="more" href="${book.catalogue}">Explore editions <span aria-hidden="true">→</span></a></div>
+      </div>
+      <figure>
+        <img src="/estuary.svg" alt="A blue river winding between golden reed beds and a row of white cottages" width="1600" height="660">
+        <figcaption><em>Looking west</em><a href="${book.studio}">Inside the studio <span aria-hidden="true">↗</span></a></figcaption>
+      </figure>
+    """)
+}
+
+priv fn cover(book: Book, intro: html.Html) -> http.Response {
+    let entries: Vec<html.Html> = []
+    for print in book.prints {
+        let info = print.info
+        entries.push(html"""
+        <li><a class="work" href="${print.path}">
+          <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
+          <h2>${info.title}<span class="arrow" aria-hidden="true">↗</span></h2>
+          <p>Linocut · Edition of ${info.run}</p>
+        </a></li>
+        """)
+    }
+    let selection = if entries.is_empty() { html"<p>There are no editions on display.</p>" }
+        else { html"<ul class=\"prints\">$entries</ul>" }
+    page(book, "Estuary studies", book.catalogue, html"""
+      <div class="intro"><h1>Estuary <em>studies</em></h1>$intro</div>
+      $selection
+    """)
+}
+
+priv fn detail(book: Book, print: Print, text: html.Html) -> http.Response {
+    let info = print.info
+    let links: Vec<html.Html> = []
+    for other in book.prints {
+        if other.path == print.path { continue }
+        links.push(html"""
+        <a class="more" href="${other.path}">View ${other.info.title} <span aria-hidden="true">→</span></a>
+        """)
+    }
+    page(book, info.title, print.path, html"""
+      <article class="detail">
+        <img src="/${info.id}.svg" alt="${info.alt}" width="960" height="720">
+        <div>
+          <h1>${info.title}</h1>
+          $text
+          <dl><dt>Edition</dt><dd>${info.run} signed prints</dd>
+              <dt>Sheet</dt><dd>40 × 30 cm, cotton rag</dd>
+              <dt>Inks</dt><dd>${info.inks}</dd></dl>
+          <nav class="edition-links" aria-label="Prints">
+            <a href="${book.catalogue}"><span aria-hidden="true">←</span> All editions</a>
+            $links
+          </nav>
+        </div>
+      </article>
+    """)
+}
+
+priv fn studio(book: Book, text: html.Html) -> http.Response {
+    page(book, "The studio", book.studio, html"""
+      <article class="studio">
+        <div class="story"><h1>The <em>studio</em></h1><img src="/estuary.svg" alt="The creek outside the studio" width="1600" height="660"></div>
+        <div>$text<a class="more" href="${book.catalogue}">View editions <span aria-hidden="true">→</span></a></div>
+      </article>
+    """)
+}
