@@ -50,9 +50,9 @@ jobs:
           blood pkg fetch
           git diff --exit-code -- package.lock
           BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
-      - name: Fetch the original tracker
+      - name: Fetch the beta.1 tracker
         if: matrix.target == 'upgrade'
-        run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-alpha.42
+        run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.1
       - name: Test ${{ matrix.suite }}
         env:
           TARGET: ${{ matrix.target }}

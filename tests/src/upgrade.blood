@@ -1,24 +1,36 @@
 namespace integration.tracker
 
-priv const ALPHA: str = "440bd12277098618de594778c9bb470fcc7fd37e"
+priv const BASE_COMMIT: str = "2e0ee93b9892b2484d0a23c3c70a101f7f06ca90"
+priv const BASE_VERSION: str = "0.1.0-beta.1"
 priv const REPO: str = "https://github.com/danjdewhurst/redweft.git"
+
+priv fn check_install(p: integration.guide.Project, name: str, path: str, url: str, commit: str, version: str)
+    needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.json.Bad, integration.Failure, NotFound } {
+    let info = p.info(name)?
+    let source = info.get("source")?
+    integration.require(info.get("name")?.as_str() == .Some(name.clone())
+        && info.get("version")?.as_str() == .Some(version.clone())
+        && source.get("kind")?.as_str() == .Some("git")
+        && source.get("url")?.as_str() == .Some(url.clone())
+        && source.get("path")?.as_str() == .Some(path.clone())
+        && source.get("commit")?.as_str() == .Some(commit.clone()), "Unexpected $name version or source")?
+    if url == REPO {
+        integration.require(source.get("tag")?.as_str() == .Some("v$version"), "Unexpected $name tag")?
+    }
+    if name == "redweft.content" {
+        integration.require(info.get("deps")?.encode() == r#"["yaml"]"# && info.get("caps")?.len() == 0
+            && info.get("allow_ffi")?.encode() == "false", "Content must only need YAML and no capabilities or FFI")?
+    }
+}
 
 priv fn binaries(p: integration.guide.Project, dir: std.r#test.TempDir, url: str, commit: str, version: str)
     -> Fixture needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
     let lock = std.sys.Fs.read_text("${p.path}/package.lock")?
+    integration.require(!lock.contains("name: \"redweft.content\"") && !lock.contains("name: \"yaml\""),
+        "Installing the tracker pulled in optional content dependencies")?
     for (name, path) in [("redweft", "redweft"), ("redweft.mcp", "redweft-mcp")] {
-        let info = p.info(name)?
-        let source = info.get("source")?
-        integration.require(info.get("name")?.as_str() == .Some(name.clone())
-            && info.get("version")?.as_str() == .Some(version.clone())
-            && source.get("kind")?.as_str() == .Some("git")
-            && source.get("url")?.as_str() == .Some(url.clone())
-            && source.get("path")?.as_str() == .Some(path.clone())
-            && source.get("commit")?.as_str() == .Some(commit.clone()), "Unexpected $name version or source")?
-        if url == REPO {
-            integration.require(source.get("tag")?.as_str() == .Some("v$version"), "Unexpected $name tag")?
-        }
+        check_install(p, name, path, url, commit, version)?
     }
     let _ = p.run(["blood", "test", "--frozen"])?
     p.build("tracker.main")?
@@ -61,17 +73,22 @@ pub fn upgrade(published: bool)
     let head = integration.run(".", "git", ["rev-parse", "HEAD"], 0)?.stdout.trim().clone()
     let workspace = integration.guide.Project { path: ".", offline: true }
     let version = workspace.info("redweft")?.get("version")?.as_str() ?? fail std.NotFound {}
+    integration.require(!published || version != BASE_VERSION,
+        "Run --published at a release newer than v$BASE_VERSION. Use make upgrade for local HEAD.")?
     // Freeze the source at the published release even if the in-tree example evolves.
+    let kind = workspace.run(["git", "cat-file", "--batch-check=%(objecttype)"], 0, "$BASE_COMMIT\n")?
+    integration.require(kind.trim() == "commit",
+        "Missing tracker source. Run git fetch --depth=1 --no-tags origin refs/tags/v$BASE_VERSION")?
     std.sys.Fs.make_dir_all(app)?
     let tar = dir.join("tracker.tar")?
-    let _ = integration.run(".", "git", ["archive", "--output=$tar", "$ALPHA:examples/tracker", "src"], 0)?
+    let _ = integration.run(".", "git", ["archive", "--output=$tar", "$BASE_COMMIT:examples/tracker", "src"], 0)?
     let _ = integration.run(app, "tar", ["-xf", tar], 0)?
     std.sys.write_text("$app/package.blood", manifest)?
     std.sys.write_text("$app/package.lock", lock)?
     let _ = p.run(["blood", "pkg", "fetch"])?
     integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Initial fetch changed lock")?
     p.offline = true
-    let old = binaries(p, dir, REPO, ALPHA, "0.1.0-alpha.42")?
+    let old = binaries(p, dir, REPO, BASE_COMMIT, BASE_VERSION)?
     seed(old)?
     {
         let s = serve(old)?
@@ -81,7 +98,7 @@ pub fn upgrade(published: bool)
     exercise_upgrade(old)?
     // No live database users. Save the issue and its create receipt together.
     let backup = std.sys.Fs.read(old.db)?
-    std.sys.Stdio.eprintln("Verified alpha.42 and saved the database")
+    std.sys.Stdio.eprintln("Verified v$BASE_VERSION and saved the database")
 
     // A checkout path may contain spaces that Blood rejects in a file URL.
     // Fetch only the commit under test into a private temporary repository.
@@ -94,7 +111,7 @@ pub fn upgrade(published: bool)
         url = "file://$repo"
     }
     let pin = if published { "tag: \"v$version\"" } else { "rev: \"$head\"" }
-    let upgraded = manifest.replace("url: \"$REPO\", tag: \"v0.1.0-alpha.42\"", "url: ${std.json.encode(url)}, $pin")
+    let upgraded = manifest.replace("url: \"$REPO\", tag: \"v$BASE_VERSION\"", "url: ${std.json.encode(url)}, $pin")
     std.sys.write_text("$app/package.blood", upgraded)?
     p.local_git = !published
     let stale = p.output(["blood", "check", "--frozen"], 1)?
@@ -116,7 +133,10 @@ pub fn upgrade(published: bool)
     std.sys.write_text("$app/package.lock", lock)?
     std.sys.Fs.write(old.db, backup)?
     p.local_git = false
-    let restored = binaries(p, dir, REPO, ALPHA, "0.1.0-alpha.42")?
+    let restored = binaries(p, dir, REPO, BASE_COMMIT, BASE_VERSION)?
     exercise_upgrade(restored)?
-    std.sys.Stdio.eprintln("Verified offline rollback to alpha.42")
+    std.sys.Stdio.eprintln("Verified offline rollback to v$BASE_VERSION")
+
+    content_install(dir, url, pin, head)?
+    std.sys.Stdio.eprintln("Verified redweft.content alone and with redweft")
 }
