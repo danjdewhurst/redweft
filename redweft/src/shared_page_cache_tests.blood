@@ -1,0 +1,378 @@
+namespace redweft
+
+priv layer PageClock(ms: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms * 1000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+priv layer NoPageRandom: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8> fails { std.os.Errno } { fail std.os.Errno { code: 5 } }
+}
+
+test "shared page cache requires an explicit deployment and never activates on read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let .Err(config) = try SharedPageCache.new(dir.path(), "") else { assert false; return }
+        assert config.code == "page_cache_config"
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        let policy = PagePolicy { fresh_ms: 10 }
+        let .Err(limits) = try cache.activate(0, 100) else { assert false; return }
+        assert limits.code == "page_cache_limits"
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+        provide { NoPageRandom } {
+            let .Err(random) = try cache.activate(1, 100) else { assert false; return }
+            assert random.code == "page_cache_random"
+        }
+        let .Err(inactive) = try cache.begin("/", policy, .Public) else { assert false; return }
+        assert inactive.code == "page_cache_store"
+        assert !std.sys.Fs.exists(dir.join("pages.json")?)?
+        cache.activate(1, 100)?
+        let before = std.sys.Fs.read(dir.join("pages.json")?)?
+        provide { PageClock(-1) } {
+            let .Err(clock) = try cache.begin("/", policy, .Public) else { assert false; return }
+            assert clock.code == "page_cache_clock"
+        }
+        let .Err(path) = try cache.begin("/prints", policy, .Public) else { assert false; return }
+        assert path.code == "page_cache_path"
+        assert std.sys.Fs.read(dir.join("pages.json")?)? == before
+    }
+}
+
+test "shared page cache persists its body, queue, lease and hard expiry across openers" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let first = SharedPageCache.new(dir.path(), "studio")?
+        let second = SharedPageCache.new(dir.path(), "studio")?
+        let policy = PagePolicy { fresh_ms: 10, stale_ms: 5, tags: ["prints"] }
+        first.activate(1, 100)?
+        provide { PageClock(1) } {
+            let owner = first.read_through("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+            assert second.read_through("/", policy, .Public)?.refresh is .None
+            assert first.commit(owner, html"<p>Ebb &amp; flood</p>", .Public)?
+            assert !first.commit(owner, html"Duplicate", .Public)?
+        }
+        second.activate(1, 100)?
+        provide { PageClock(11) } {
+            let read = second.read_through("/", policy, .Public)?
+            assert read.body == .Some(html"<p>Ebb &amp; flood</p>") && read.refresh is .None
+        }
+        let token = provide { PageClock(12) } {
+            let job = first.next_refresh()? ?? fail std.Malformed { at: 1 }
+            assert job.path == "/" && second.next_refresh()? is .None
+            job.refresh
+        }
+        provide { PageClock(16) } {
+            let read = second.begin("/", policy, .Public)?
+            assert read.body is .None && read.refresh is .None
+        }
+        provide { PageClock(15) } {
+            let .Err(error) = try first.begin("/", policy, .Public) else { assert false; return }
+            assert error.code == "page_cache_clock"
+        }
+        provide { PageClock(30011) } {
+            let retry = second.begin("/", policy, .Public)?
+            assert retry.body is .None
+            let next = retry.refresh ?? fail std.Malformed { at: 2 }
+            assert !first.commit(token, html"Late", .Public)?
+            assert second.commit(next, html"New", .Public)?
+            assert first.begin("/", policy, .Public)?.body == .Some(html"New")
+        }
+    }
+}
+
+test "shared page cache bypasses non-public requests and releases a render that becomes private" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        let policy = PagePolicy { fresh_ms: 10 }
+        for visibility in [PageVisibility.Private, PageVisibility.Draft] {
+            let bypass = cache.read_through("/", policy, visibility)?
+            assert bypass.body is .None && bypass.refresh is .None
+        }
+        assert std.sys.Fs.list(dir.path())?.is_empty()
+        cache.activate(1, 100)?
+        for visibility in [PageVisibility.Private, PageVisibility.Draft] {
+            let token = cache.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+            assert !cache.commit(token, html"Preview", visibility)?
+            assert !cache.commit(token, html"Late", .Public)?
+        }
+        assert !std.sys.Fs.exists(dir.join("page-0.html")?)?
+        assert !std.sys.Fs.read_text(dir.join("pages.json")?)?.contains("Preview")
+    }
+}
+
+test "shared page cache rejects foreign tokens and revoked templates even on rollback" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let other = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move other)?
+        let a = SharedPageCache.new(dir.path(), "first")?
+        let b = SharedPageCache.new(other.path(), "first")?
+        let next = SharedPageCache.new(dir.path(), "second")?
+        let policy = PagePolicy { fresh_ms: 10 }
+        provide { std.sys.Random.Fixed } {
+            a.activate(1, 100)?
+            b.activate(1, 100)?
+        }
+        let old = a.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+        let foreign = b.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+        assert !a.cancel(foreign)?
+        assert !b.commit(old, html"Other site", .Public)?
+        assert b.commit(foreign, html"Original", .Public)?
+        let .Err(limits) = try a.activate(2, 100) else { assert false; return }
+        assert limits.code == "page_cache_limits"
+        next.activate(2, 100)?
+        let .Err(wrong) = try a.next_refresh() else { assert false; return }
+        assert wrong.code == "page_cache_deployment"
+        a.activate(1, 100)?
+        let retry = a.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 2 }
+        assert !a.commit(old, html"Old", .Public)?
+        assert a.commit(retry, html"Rolled back", .Public)?
+    }
+}
+
+test "shared page cache preserves tag fan-out, policy changes and bounded eviction" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "first")?
+        cache.activate(3, 5)?
+        let policy = PagePolicy { fresh_ms: 100, tags: ["prints"] }
+        provide { PageClock(10) } {
+            for path in ["/a/", "/b/", "/c/"] {
+                let token = cache.begin(path, policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+                assert cache.commit(token, html"Saved", .Public)?
+            }
+            assert cache.begin("/a/", policy, .Public)?.body == .Some(html"Saved")
+            let new_policy = PagePolicy { fresh_ms: 100, tags: ["news"] }
+            let news = cache.begin("/news/", new_policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+            assert cache.invalidate_path("/b/")? == 0
+            assert !cache.commit(news, html"Oversize", .Public)?
+            let retry = cache.begin("/news/", new_policy, .Public)?.refresh ?? fail std.Malformed { at: 2 }
+            assert cache.commit(retry, html"News", .Public)?
+            assert cache.invalidate_tag("print")? == 0
+            assert cache.invalidate_tag("prints")? == 2
+            assert cache.begin("/news/", new_policy, .Public)?.body == .Some(html"News")
+            let change = cache.begin("/news/", policy, .Public)?
+            assert change.body is .None && change.refresh is .Some(_)
+            assert cache.invalidate_tag("prints")? == 1
+        }
+    }
+}
+
+test "shared page cache fails closed on corrupt files and permits retry after a failed body write" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        cache.activate(1, 100)?
+        let policy = PagePolicy { fresh_ms: 0, stale_ms: 1000 }
+        let index = dir.join("pages.json")?
+        let second = dir.join("page-1.html")?
+        provide { PageClock(10) } {
+            let first = cache.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+            assert cache.commit(first, html"First", .Public)?
+            let next = cache.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+            let before = std.sys.Fs.read(index)?
+            std.sys.Fs.create_dir(second)?
+            let .Err(write) = try cache.commit(next, html"Second", .Public) else { assert false; return }
+            assert write.code == "page_cache_store"
+            assert std.sys.Fs.read(index)? == before
+            assert cache.begin("/", policy, .Public)?.body == .Some(html"First")
+            std.sys.Fs.remove_tree(second)?
+            assert cache.commit(next, html"Second", .Public)?
+            std.sys.write_text(second, "Damaged")?
+            let .Err(body) = try cache.begin("/", policy, .Public) else { assert false; return }
+            assert body.code == "page_cache_corrupt"
+            let corrupt = load_page_index(cache)?
+            corrupt.table.pages[0].written = 11
+            std.sys.write_text(index, std.json.encode(corrupt))?
+            let .Err(metadata) = try cache.begin("/", policy, .Public) else { assert false; return }
+            assert metadata.code == "page_cache_corrupt"
+            std.sys.write_text(index, "{")?
+            let .Err(invalid) = try cache.activate(1, 100) else { assert false; return }
+            assert invalid.code == "page_cache_corrupt"
+            assert std.sys.Fs.read_text(index)? == "{"
+        }
+    }
+}
+
+// Interrupt every simulated filesystem step, including the interval between
+// publishing the replacement body and replacing the index that refers to it.
+priv layer PageCacheCrash: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        provide { std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+            let bad = std.sys.io(.Invalid, "setup")
+            let cache = SharedPageCache.new("/", "studio") ?? fail bad
+            cache.activate(1, 100) ?? fail bad
+            let policy = PagePolicy { fresh_ms: 0, stale_ms: 10 }
+            let read = cache.begin("/", policy, .Public) ?? fail bad
+            if !(cache.commit(read.refresh ?? fail bad, html"First", .Public) ?? false) { fail bad }
+            let _ = cache.read_through("/", policy, .Public) ?? fail bad
+        }
+    }
+
+    fn run() fails { std.sys.IoError } {
+        provide { std.sys.Clock.Fixed } {
+            let bad = std.sys.io(.Invalid, "refresh")
+            let cache = SharedPageCache.new("/", "studio") ?? fail bad
+            let job = (cache.next_refresh() ?? fail bad) ?? fail bad
+            if !(cache.commit(job.refresh, html"Second", .Public) ?? false) { fail bad }
+        }
+    }
+
+    fn verify() -> bool {
+        let cache = SharedPageCache.new("/", "studio") ?? return false
+        let policy = PagePolicy { fresh_ms: 0, stale_ms: 10 }
+        provide { std.sys.Clock.Fixed } {
+            let read = cache.begin("/", policy, .Public) ?? return false
+            if read.body != .Some(html"First") && read.body != .Some(html"Second") { return false }
+        }
+        provide { PageClock(30000) } {
+            let retry = cache.begin("/", policy, .Public) ?? return false
+            retry.body is .None && (cache.commit(retry.refresh ?? return false, html"Recovered", .Public) ?? false)
+        }
+    }
+}
+
+test "shared page cache survives simulated power loss during refresh" {
+    let sweep = provide { std.sim.SimDisk, std.sys.SimFs, PageCacheCrash } {
+        std.sim.sim_fs_cut_sweep()?
+    }
+    assert sweep.baseline()
+    assert sweep.edges() > 1
+    assert sweep.passed()
+}
+
+test "shared page cache makes a deployment durable when retrying a failed directory flush" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed } {
+        let old = SharedPageCache.new("/", "old")?
+        let new = SharedPageCache.new("/", "new")?
+        old.activate(1, 100)?
+        let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+        new.activate(1, 100)?
+        // Find the last mutating edge (sync_dir) without depending on the
+        // number of writes in the stdlib's lock and filesystem providers.
+        let .Cut { edges, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        assert edges > 1
+        for seed in 0u64..16u64 {
+            let _ = std.sim.Disk.run(.Reset)?
+            old.activate(1, 100)?
+            let _ = std.sim.Disk.run(.Cut { at: edges, before: true })?
+            let .Err(err) = try new.activate(1, 100) else { assert false; return }
+            assert err.code == "page_cache_store"
+            assert load_page_index(new)?.deployment == "new"
+            let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+            new.activate(1, 100)?
+            let _ = std.sim.Disk.run(.CutCrash { seed })?
+            assert load_page_index(new)?.deployment == "new"
+        }
+    }
+}
+
+test "shared page cache preserves an acknowledged refresh through power loss" {
+    provide { std.sim.SimDisk, std.sys.SimFs, PageCacheCrash, std.sys.Clock.Fixed } {
+        let cache = SharedPageCache.new("/", "studio")?
+        for seed in 0u64..16u64 {
+            let _ = std.sim.Disk.run(.Reset)?
+            std.sim.CutSweepTarget.setup()?
+            std.sim.CutSweepTarget.run()?
+            let _ = std.sim.Disk.run(.CutCrash { seed })?
+            let read = cache.begin("/", PagePolicy { fresh_ms: 0, stale_ms: 10 }, .Public)?
+            assert read.body == .Some(html"Second")
+        }
+    }
+}
+
+test "shared page cache reclaims an interrupted writer and releases oversize renders" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        let pending = dir.join(".pages.pending")?
+        let other = dir.join(".other.pending")?
+        cache.activate(1, 4)?
+        std.sys.write_text(other, "keep")?
+        for _ in 0..12 {
+            std.sys.write_text(pending, "torn")?
+            let read = cache.begin("/", PagePolicy { fresh_ms: 10 }, .Public)?
+            let token = read.refresh ?? fail std.Malformed { at: 0 }
+            assert !cache.commit(token, html"oversized", .Public)?
+            assert !std.sys.Fs.exists(pending)?
+            assert std.sys.Fs.list(dir.path())?.len() == 3
+        }
+        assert std.sys.Fs.read_text(other)? == "keep"
+    }
+}
+
+test "shared page cache checks the clock before rejecting an oversized render" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = SharedPageCache.new(dir.path(), "studio")?
+        cache.activate(1, 4)?
+        let token = provide { PageClock(11) } {
+            cache.begin("/", PagePolicy { fresh_ms: 10 }, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+        }
+        provide { PageClock(10) } {
+            let .Err(error) = try cache.commit(token, html"oversized", .Public) else { assert false; return }
+            assert error.code == "page_cache_clock"
+        }
+        provide { PageClock(11) } {
+            assert cache.commit(token, html"Blue", .Public)?
+        }
+    }
+}
+
+// Supply an outstanding lease for B, then fail the last sync while freeing
+// A's slot. B's worker now sees an index whose rename may still be volatile.
+priv fn prepare_reuse(cache: SharedPageCache, policy: PagePolicy)
+    -> PageRefresh needs { std.sys.Clock, std.sys.Random, std.sys.Fs, std.sim.Disk }
+    fails { std.sys.IoError, Diagnostic, std.Malformed } {
+    let _ = std.sim.Disk.run(.Reset)?
+    cache.activate(2, 100)?
+    let first = cache.begin("/a/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(first, html"First", .Public)?
+    let next = cache.begin("/b/", policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+    let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+    next
+}
+
+test "shared page cache fences slot reuse after a failed invalidation flush" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Random.Fixed, std.sys.Clock.Fixed } {
+        let cache = SharedPageCache.new("/", "studio")?
+        let policy = PagePolicy { fresh_ms: 100 }
+        let next = prepare_reuse(cache, policy)?
+        assert cache.invalidate_path("/a/")? == 1
+        let .Cut { edges: invalidate, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        let _ = std.sim.Disk.run(.Cut { at: 0, before: false })?
+        assert cache.commit(next, html"Second", .Public)?
+        let .Cut { edges, .. } = std.sim.Disk.run(.CutState)? else { assert false; return }
+        assert invalidate > 1 && edges > invalidate
+        for edge in 1u64..edges + 1 {
+            for seed in 0u64..16u64 {
+                let token = prepare_reuse(cache, policy)?
+                let _ = std.sim.Disk.run(.Cut { at: invalidate, before: true })?
+                let .Err(failed) = try cache.invalidate_path("/a/") else { assert false; return }
+                assert failed.code == "page_cache_store"
+                assert free_page_slot(load_page_index(cache)?.table) == 0
+                let _ = std.sim.Disk.run(.Cut { at: edge, before: true })?
+                let .Err(error) = try cache.commit(token, html"Second", .Public) else { assert false; return }
+                assert error.code == "page_cache_store"
+                let _ = std.sim.Disk.run(.CutCrash { seed })?
+                // A torn index/body pair also fails these reads via the checksum.
+                let a = cache.begin("/a/", policy, .Public)?.body
+                let b = cache.begin("/b/", policy, .Public)?.body
+                assert a is .None || a == .Some(html"First")
+                assert b is .None || b == .Some(html"Second")
+                assert a is .None || b is .None
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES) cli-skill
-OFFLINE := unit smoke tracker-http tracker-agent bakery cli-driver press-bundle press-recovery $(CLI)
+OFFLINE := unit smoke tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery $(CLI)
 
 .PHONY: test test-all workspace ci-workspace cli-tracker examples $(OFFLINE)
 .PHONY: standalone guide starter upgrade
@@ -12,7 +12,7 @@ test: cli-tracker examples workspace
 
 test-all: upgrade standalone press-recovery test
 
-workspace: unit tracker-agent bakery
+workspace: unit tracker-agent bakery regeneration
 
 BAKERY_FLAGS :=
 ci-workspace: BAKERY_FLAGS := --json
@@ -69,6 +69,10 @@ bakery:
 	$(COMPILER) build bakery.main --dev --frozen -o ./build/bakery
 	./build/bakery verify --all $(BAKERY_FLAGS)
 	$(COMPILER) run integration.bakery.main --dev --frozen -- ./build/bakery
+
+regeneration:
+	$(COMPILER) build apppages.regeneration.main --release --frozen -o ./build/page-worker
+	$(COMPILER) run integration.regeneration.main --release --frozen -- ./build/page-worker
 
 cli-driver:
 	$(COMPILER) build integration.cli.main --dev --frozen -o ./build/cli-tests

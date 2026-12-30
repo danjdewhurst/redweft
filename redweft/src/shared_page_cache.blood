@@ -1,0 +1,246 @@
+namespace redweft
+
+/// Decide before lookup and again before publishing the completed render.
+@derive(Copy, Eq)
+pub enum PageVisibility { Public, Private, Draft }
+
+/// Public renders shared by workers on one host. Use a dedicated, trusted
+/// directory outside the site's public tree. Construction performs no I/O.
+pub struct SharedPageCache {
+    priv directory: str,
+    priv deployment: str,
+}
+
+pub fn SharedPageCache.new(directory: str, deployment: str) -> SharedPageCache fails { Diagnostic } {
+    if directory.is_empty() || deployment.is_empty() || deployment.len() > 256 {
+        fail Diagnostic { code: "page_cache_config", message: "Choose a private cache directory and a deployment ID of 1 through 256 bytes." }
+    }
+    SharedPageCache { directory: directory.clone(), deployment: deployment.clone() }
+}
+
+@derive(std.Json, Copy)
+priv struct PageFile { slot: u64, checksum: u32 }
+
+@derive(std.Json)
+priv struct PageIndex {
+    version: u64,
+    deployment: str,
+    table: PageTable<PageFile>,
+}
+
+priv const PAGE_INDEX_BYTES: u64 = 16777216
+
+priv fn page_store_error() -> Diagnostic {
+    Diagnostic { code: "page_cache_store", message: "Check the cache directory, locks, permissions and free space. Retry the operation." }
+}
+
+priv fn corrupt_page_store() -> Diagnostic {
+    Diagnostic { code: "page_cache_corrupt", message: "Check the page cache format and files. Activate a clean directory before restarting workers." }
+}
+
+// A stable lock name protects both reads and replacements of the index.
+// A worker can exit anywhere without leaving a lock file that blocks recovery.
+priv fn lock_pages(store: SharedPageCache) -> std.os.Fd from {} needs { std.sys.Fs } fails { Diagnostic } {
+    let fd = std.sys.Fs.open("${store.directory}/pages.lock", .ReadWriteCreateNoFollow) ?? fail page_store_error()
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd) ?? fail page_store_error()
+    if !(info.kind is .File) { fail page_store_error() }
+    std.sys.Fs.lock(fd, .Exclusive) ?? fail page_store_error()
+    fd
+}
+
+priv fn load_page_index(store: SharedPageCache) -> PageIndex needs { std.sys.Fs } fails { Diagnostic } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow("${store.directory}/pages.json", PAGE_INDEX_BYTES) ?? fail page_store_error()
+    let index = std.json.decode_bytes<PageIndex>(data.view_of()) ?? fail corrupt_page_store()
+    let table = index.table
+    if index.version != 1 || index.deployment.is_empty() || index.deployment.len() > 256 ||
+        table.scope is .None || table.capacity == 0 || table.max_page_bytes == 0 ||
+        table.pages.len() > table.capacity || table.sequence == std.u64.MAX {
+        fail corrupt_page_store()
+    }
+    let paths = Set.new<str>()
+    let owners = Set.new<u64>()
+    let files = Set.new<u64>()
+    for page in table.pages {
+        validate_page_policy(page.path, page.policy) ?? fail corrupt_page_store()
+        if !paths.insert(page.path.clone()) || page.accessed > table.sequence ||
+            page.started > table.clock || page.written > table.clock ||
+            (page.queued && (page.owner is .None || page.body is .None)) { fail corrupt_page_store() }
+        if page.owner is .Some(owner) {
+            if owner == 0 || owner > table.sequence || !owners.insert(owner) { fail corrupt_page_store() }
+        }
+        if page.body is .Some(file) {
+            if file.slot > table.capacity || !files.insert(file.slot) { fail corrupt_page_store() }
+        }
+    }
+    index
+}
+
+// While holding pages.lock the index and all body slots can share one
+// exclusive staging name. Even a process killed before rename leaves at
+// most one partial file. Never open a previous writer's file for writing.
+priv fn replace_page_file(store: SharedPageCache, name: str, bytes: [u8])
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pending = "${store.directory}/.pages.pending"
+    if std.sys.Fs.exists(pending)? { std.sys.Fs.remove(pending)? }
+    {
+        let fd = std.sys.Fs.open(pending, .CreateNew)?
+        defer std.sys.Fs.close(move fd)?
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.rename(pending, "${store.directory}/$name")?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory))?
+}
+
+priv fn save_page_index(store: SharedPageCache, index: PageIndex) needs { std.sys.Fs } fails { Diagnostic } {
+    let text = std.json.encode(index)
+    if text.len() > PAGE_INDEX_BYTES {
+        fail Diagnostic { code: "page_cache_limits", message: "Keep path and tag metadata within the 16 MiB index limit." }
+    }
+    replace_page_file(store, "pages.json", text) ?? fail page_store_error()
+}
+
+/// Deploy once before starting workers. Repeating a deployment preserves the
+/// cache. Changing its ID discards old pages, pending jobs and render leases.
+pub fn SharedPageCache.activate(store: SharedPageCache, capacity: u64, max_page_bytes: u64)
+    needs { std.sys.Fs, std.sys.Random } fails { Diagnostic } {
+    validate_page_limits(capacity, max_page_bytes)?
+    let lock = lock_pages(store)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let sequence = 0u64
+    if std.sys.Fs.exists("${store.directory}/pages.json") ?? fail page_store_error() {
+        let old = load_page_index(store)?
+        if old.deployment == store.deployment {
+            if old.table.capacity != capacity || old.table.max_page_bytes != max_page_bytes {
+                fail Diagnostic { code: "page_cache_limits", message: "Change the deployment ID to change cache limits." }
+            }
+            // A previous activation may have renamed the index and failed
+            // its final directory sync. Finish that step before success.
+            std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory)) ?? fail page_store_error()
+            return
+        }
+        sequence = old.table.sequence
+    }
+    // A fresh scope also fences a token from a deleted and recreated store.
+    let bytes = std.sys.Random.bytes(8) ?? fail Diagnostic {
+        code: "page_cache_random", message: "Check the random byte provider and retry deployment.",
+    }
+    let scope = std.hash.xxh64(store.directory, std.bytes.load_u64_le(bytes, 0))
+    save_page_index(store, PageIndex { version: 1, deployment: store.deployment.clone(),
+        table: PageTable { capacity, max_page_bytes, sequence, scope: .Some(scope) } })?
+}
+
+@inline
+priv fn update_pages<T>(store: SharedPageCache, update: (mut PageTable<PageFile>) -> T from { update } fails E)
+    -> T needs { std.sys.Fs } fails { Diagnostic, E } {
+    let lock = lock_pages(store)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let index = load_page_index(store)?
+    if index.deployment != store.deployment {
+        fail Diagnostic { code: "page_cache_deployment", message: "Run a worker for the active template deployment." }
+    }
+    let result = update(mut index.table)?
+    save_page_index(store, index)?
+    result
+}
+
+// Sample under the lock, after loading the high-water mark. Wall time is
+// comparable across processes and reboots. Never revive an expired entry.
+priv fn page_time(table: PageTable<PageFile>) -> u64 needs { std.sys.Clock } fails { Diagnostic } {
+    let ns = std.time.wall_ns()
+    if ns < 0 || ns.to_u64() / 1000000 < table.clock {
+        fail Diagnostic { code: "page_cache_clock", message: "Check the host clock. Retry when it catches up with the page cache." }
+    }
+    ns.to_u64() / 1000000
+}
+
+priv fn read_shared_page(store: SharedPageCache, path: str, policy: PagePolicy, visibility: PageVisibility, queue: bool)
+    -> PageRead needs { std.sys.Fs, std.sys.Clock } fails { Diagnostic } {
+    if visibility != .Public { return PageRead {} }
+    update_pages(store, { mut table =>
+        let now = page_time(table)?
+        let read = lookup_page(mut table, path, policy, now, queue)?
+        let result = PageRead { refresh: read.refresh }
+        if read.body is .Some(file) {
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow("${store.directory}/page-${file.slot}.html", table.max_page_bytes) ?? fail page_store_error()
+            if std.hash.crc32c(bytes.view_of()) != file.checksum { fail corrupt_page_store() }
+            // Only typed public HTML is admitted to this application-owned directory.
+            result.body = .Some(html.Html.raw_trusted(bytes.to_str() ?? fail corrupt_page_store()))
+        }
+        result
+    })?
+}
+
+/// A private or draft lookup returns an empty read without accessing storage.
+pub fn SharedPageCache.begin(store: SharedPageCache, path: str, policy: PagePolicy, visibility: PageVisibility)
+    -> PageRead needs { std.sys.Fs, std.sys.Clock } fails { Diagnostic } {
+    read_shared_page(store, path, policy, visibility, false)?
+}
+
+/// Enqueue stale public pages. A cold miss gives its caller the lease.
+pub fn SharedPageCache.read_through(store: SharedPageCache, path: str, policy: PagePolicy, visibility: PageVisibility)
+    -> PageRead needs { std.sys.Fs, std.sys.Clock } fails { Diagnostic } {
+    read_shared_page(store, path, policy, visibility, true)?
+}
+
+/// Claim the oldest pending render. Render after this call releases the lock.
+pub fn SharedPageCache.next_refresh(store: SharedPageCache) -> Option<PageJob>
+    needs { std.sys.Fs, std.sys.Clock } fails { Diagnostic } {
+    update_pages(store, { mut table =>
+        let now = page_time(table)?
+        take_refresh(mut table, now)?
+    })?
+}
+
+// There are at most capacity live bodies. One extra slot lets a writer
+// persist new HTML before replacing the index, without touching live HTML.
+priv fn free_page_slot(table: PageTable<PageFile>) -> u64 {
+    let used = Set.new<u64>()
+    for page in table.pages {
+        if page.body is .Some(file) { used.insert(file.slot) }
+    }
+    let slot = 0u64
+    while used.contains(slot) { slot += 1 }
+    slot
+}
+
+/// Publish successful public HTML only. A non-public result releases the
+/// original lease without storing the response. Check false and I/O failures.
+pub fn SharedPageCache.commit(store: SharedPageCache, move token: PageRefresh, move body: html.Html, visibility: PageVisibility)
+    -> bool needs { std.sys.Fs, std.sys.Clock } fails { Diagnostic } {
+    if visibility != .Public {
+        let _ = store.cancel(token)?
+        return false
+    }
+    update_pages(store, { mut table =>
+        let now = page_time(table)?
+        let size = body.as_str().len()
+        if size > table.max_page_bytes {
+            let _ = cancel_refresh(mut table, token)
+            return false
+        }
+        let file = PageFile { slot: free_page_slot(table), checksum: std.hash.crc32c(body.as_str()) }
+        if !publish_page(mut table, token, file, size, now) { return false }
+        // A peer might have freed this slot but failed its last directory
+        // sync. Make the current index durable before reusing the slot.
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(store.directory)) ?? fail page_store_error()
+        replace_page_file(store, "page-${file.slot}.html", body.as_str()) ?? fail page_store_error()
+        true
+    })?
+}
+
+pub fn SharedPageCache.cancel(store: SharedPageCache, move token: PageRefresh)
+    -> bool needs { std.sys.Fs } fails { Diagnostic } {
+    update_pages(store, { mut table => cancel_refresh(mut table, token) })?
+}
+
+pub fn SharedPageCache.invalidate_path(store: SharedPageCache, path: str)
+    -> u64 needs { std.sys.Fs } fails { Diagnostic } {
+    update_pages(store, { mut table => invalidate_page_path(mut table, path) })?
+}
+
+pub fn SharedPageCache.invalidate_tag(store: SharedPageCache, tag: str)
+    -> u64 needs { std.sys.Fs } fails { Diagnostic } {
+    update_pages(store, { mut table => invalidate_page_tag(mut table, tag) })?
+}

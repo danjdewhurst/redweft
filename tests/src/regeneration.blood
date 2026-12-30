@@ -1,0 +1,189 @@
+namespace integration.regeneration
+
+priv struct Fixture { binary: str, root: str, store: str }
+
+priv fn start(f: Fixture, edition: str = "first") -> std.sys.IoChild
+    needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = integration.server.command(f.binary, [f.store.clone(), edition.clone()], f.root)
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+}
+
+priv fn stop(move child: std.sys.IoChild, crash: bool = false)
+    needs { std.sys.Process } fails { std.sys.IoError, integration.Failure } {
+    if crash {
+        if (try std.sys.Process.kill(child.pid().to_u64(), 9)).is_err() {
+            child.abort()
+            fail integration.Failure { message: "Could not interrupt page worker" }
+        }
+    } else { child.close_stdin() }
+    if (child.wait_within(5000000000) ?? .None).is_none() {
+        child.abort()
+        fail integration.Failure { message: "Page worker did not stop" }
+    }
+    let output = child.close()?
+    let expected: std.sys.Exit = if crash { .Signal { number: 9 } } else { .Code { code: 0 } }
+    integration.require(output.status == expected && output.stdout.is_empty() && output.stderr.is_empty(),
+        "Unexpected page worker exit or output")?
+}
+
+priv fn receive(mut child: std.sys.IoChild, command: str) -> str
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < 512 {
+        if child.read_stdout_within(mut bytes, 5000000000)? == 0 { break }
+        let reply = bytes.to_str()?
+        if reply.ends_with("\n") { return reply.trim() }
+    }
+    fail integration.Failure { message: "Missing worker response to $command" }
+}
+
+priv fn expect(mut child: std.sys.IoChild, command: str, expected: str)
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    child.write_all("$command\n")?
+    let reply = receive(mut child, command)?
+    integration.require(reply == expected, "$command expected $expected, got $reply")?
+}
+
+// Both processes acknowledge the same request while the store is locked.
+// No scheduling delays, process-local mocks or assumed order of acquisition.
+priv fn race(f: Fixture, mut a: std.sys.IoChild, mut b: std.sys.IoChild, command: str) -> (str, str)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    {
+        let lock = std.sys.Fs.open("${f.store}/pages.lock", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        expect(mut a, "race-$command", "ready")?
+        expect(mut b, "race-$command", "ready")?
+    }
+    (receive(mut a, command)?, receive(mut b, command)?)
+}
+
+priv fn page(caption: str) -> str { "<h1>Ebb tide</h1><p>$caption</p>" }
+
+priv fn concurrent(f: Fixture) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let a = start(f)?
+    defer stop(move a)?
+    let b = start(f)?
+    defer stop(move b)?
+    integration.require(a.pid() != b.pid(), "Expected two independent page workers")?
+    expect(mut a, "activate 0", "active")?
+    expect(mut a, "read 0 Sunrise", "rendered")?
+    expect(mut b, "read 0", "busy")?
+    expect(mut a, "publish 0", "published")?
+    let reads = race(f, mut a, mut b, "read 10")?
+    integration.require(reads == (page("Sunrise"), page("Sunrise")), "Both workers must see stale Sunrise")?
+    let claims = race(f, mut a, mut b, "claim 10 Sunset")?
+    integration.require(claims == ("rendered", "idle") || claims == ("idle", "rendered"), "Expected one render for two stale reads")?
+    if claims.0 == "rendered" { expect(mut a, "publish 11", "published")? }
+    else { expect(mut b, "publish 11", "published")? }
+    expect(mut a, "read 11", page("Sunset"))?
+    expect(mut b, "read 11", page("Sunset"))?
+}
+
+priv fn invalidate(f: Fixture) needs { std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let a = start(f)?
+    defer stop(move a)?
+    let b = start(f)?
+    defer stop(move b)?
+    expect(mut a, "read 12", page("Sunset"))?
+    expect(mut b, "read 12", page("Sunset"))?
+    expect(mut a, "read 21", page("Sunset"))?
+    expect(mut a, "claim 21 Delayed", "rendered")?
+    expect(mut b, "path 22", "1 removed")?
+    expect(mut b, "read 22 Tide", "rendered")?
+    expect(mut a, "publish 22", "rejected")?
+    expect(mut b, "publish 22", "published")?
+    expect(mut a, "read 22", page("Tide"))?
+    expect(mut b, "read 22", page("Tide"))?
+    expect(mut a, "read 32", page("Tide"))?
+    expect(mut a, "claim 32 Delayed", "rendered")?
+    expect(mut b, "tag 33", "1 removed")?
+    expect(mut b, "read 33 Swell", "rendered")?
+    expect(mut b, "publish 33", "published")?
+    expect(mut a, "publish 33", "rejected")?
+    expect(mut a, "read 33", page("Swell"))?
+    expect(mut b, "read 33", page("Swell"))?
+    expect(mut a, "read 43", page("Swell"))?
+    expect(mut b, "claim 43 Failure", "rendered")?
+    expect(mut b, "fail 44", "cancelled")?
+    // Leave the new job unclaimed across a restart.
+    expect(mut a, "read 47", page("Swell"))?
+}
+
+priv fn recover(f: Fixture) needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let b = start(f)?
+    defer stop(move b)?
+    {
+        let a = start(f)?
+        defer stop(move a, true)?
+        expect(mut a, "claim 47 Interrupted", "rendered")?
+    }
+    expect(mut b, "read 48", "busy")?
+    expect(mut b, "read 30046", "busy")?
+    expect(mut b, "read 30047 Recovered", "rendered")?
+    expect(mut b, "publish 30047", "published")?
+    let a = start(f)?
+    defer stop(move a)?
+    expect(mut a, "read 30048", page("Recovered"))?
+    expect(mut b, "private 30048 Personal", page("Personal"))?
+    expect(mut b, "draft 30048 Proof", page("Proof"))?
+    expect(mut a, "read 30048", page("Recovered"))?
+    for file in std.sys.Fs.list(f.store)? {
+        let data = std.sys.Fs.read_text("${f.store}/${file.name}")?
+        integration.require(!data.contains("Personal") && !data.contains("Proof"), "Non-public response persisted")?
+    }
+    expect(mut a, "read 30057", page("Recovered"))?
+    expect(mut a, "claim 30057 Offline", "rendered")?
+    std.sys.Fs.rename(f.store, "${f.root}/offline")?
+    expect(mut b, "read 30057", "page_cache_store")?
+    expect(mut a, "publish 30057", "page_cache_store")?
+    expect(mut b, "private 30057 Personal", page("Personal"))?
+    expect(mut b, "draft 30057 Proof", page("Proof"))?
+    std.sys.Fs.rename("${f.root}/offline", f.store)?
+    expect(mut a, "read 30058", page("Recovered"))?
+    expect(mut a, "read 30062", "busy")?
+}
+
+priv fn deploy(f: Fixture) needs { std.sys.Process }
+    fails { std.sys.IoError, std.Malformed, integration.Failure } {
+    let old = start(f)?
+    defer stop(move old)?
+    let next = start(f, "second")?
+    defer stop(move next)?
+    expect(mut old, "read 60057 Previous", "rendered")?
+    expect(mut old, "publish 60057", "published")?
+    expect(mut old, "read 60067", page("Previous"))?
+    expect(mut old, "claim 60067 Obsolete", "rendered")?
+    expect(mut next, "activate 60067", "active")?
+    expect(mut next, "read 60067 Revised", "rendered")?
+    expect(mut old, "publish 60067", "page_cache_deployment")?
+    expect(mut next, "publish 60067", "published")?
+    expect(mut old, "read 60068", "page_cache_deployment")?
+    expect(mut next, "read 60068", "<h1>Ebb tide, second edition</h1><p>Revised</p>")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            if args.len() != 1 { return 2 }
+            let dir = std.r#test.TempDir.new()?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let f = Fixture { binary: std.sys.Fs.resolve(args[0])?, root: dir.path(), store: dir.join("cache")? }
+            std.sys.Fs.create_dir(f.store)?
+            concurrent(f)?
+            invalidate(f)?
+            recover(f)?
+            deploy(f)?
+            std.sys.Stdio.write_out("Passed shared page regeneration across workers and restarts\n")?
+            0
+        } catch {
+            integration.Failure { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("Page worker I/O failed ($kind)"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Invalid page worker output"); 1 },
+        }
+    }
+}
