@@ -1,0 +1,17 @@
+---
+import { ClientRouter } from 'astro:transitions';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{Astro.props.title} · Bay Ferry</title>
+  <link rel="stylesheet" href="/bay.css" />
+  <ClientRouter />
+</head>
+<body><main>
+  <header><strong>BAY FERRY</strong><a href="/desk/">Help desk</a></header>
+  <slot />
+</main></body>
+</html>

@@ -41,7 +41,7 @@ async function project(sourceDir, scratch, pin, binary, check) {
   try {
     console.log(`${pin} · Astro ${version} · Node ${process.versions.node} · Chrome ${browser.version()}`);
     await check({
-      pin, work, browser,
+      pin, work, browser, binary,
       astro: () => run(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build', '--silent'], work),
       native: (...args) => run(binary, args, work),
       capture: pin === 'baseline' ? process.env.CAPTURE_DIR : undefined,

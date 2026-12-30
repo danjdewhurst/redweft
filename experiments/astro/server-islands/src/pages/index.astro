@@ -1,0 +1,20 @@
+---
+import Dock from '../Dock.astro';
+import Pass from '../Pass.astro';
+import Locker from '../Locker.astro';
+---
+<Dock title="Your crossing">
+  <p class="sailing">SAILING 08 &nbsp; / &nbsp; EASTBOUND</p>
+  <h1>Your crossing</h1>
+  <div class="itinerary"><span>Old quay</span><span aria-hidden="true">→</span><span>East bay</span></div>
+  <p class="time">10:20 departure · Boarding at pier 2</p>
+  <div class="cards">
+    <section id="pass"><h2>Boarding pass</h2>
+      <Pass server:defer sailing={8}><a slot="fallback" href="/desk/#pass">Collect pass at desk</a></Pass>
+    </section>
+    <section id="locker"><h2>Bag storage</h2>
+      <Locker server:defer sailing={8}><a slot="fallback" href="/desk/#locker">Ask for a locker</a></Locker>
+    </section>
+  </div>
+  <footer><a href="/desk/">Find the desk</a></footer>
+</Dock>

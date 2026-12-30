@@ -1,0 +1,152 @@
+namespace integration.ferry
+
+// Standalone comparison app. Build once, then start with the static files
+// and a separate pair of typed handlers. No identity is needed to build.
+priv fn dock(title: str, content: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="ferry">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Bay Ferry</title>
+      <link rel="stylesheet" href="/bay.css">
+      <script defer src="/navigation.js"></script>
+      <script type="module" src="/fragments.js"></script>
+    </head>
+    <body><main>
+      <header><strong>BAY FERRY</strong><a href="/desk/">Help desk</a></header>
+      $content
+    </main></body>
+    </html>
+    """)
+}
+
+priv fn build() needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    let sailing: u64 = 8
+    let url = Boarding.Http.Url {}
+    let pass = redweft.server_island(url.pass(sailing), html"<a href=\"/desk/#pass\">Collect pass at desk</a>")?
+    let locker = redweft.server_island(url.locker(sailing), html"<a href=\"/desk/#locker\">Ask for a locker</a>")?
+    let crossing = html"""
+    <p class="sailing">SAILING 08 &nbsp; / &nbsp; EASTBOUND</p>
+    <h1>Your crossing</h1>
+    <div class="itinerary"><span>Old quay</span><span aria-hidden="true">→</span><span>East bay</span></div>
+    <p class="time">10:20 departure · Boarding at pier 2</p>
+    <div class="cards">
+      <section id="pass"><h2>Boarding pass</h2>$pass</section>
+      <section id="locker"><h2>Bag storage</h2>$locker</section>
+    </div>
+    <footer><a href="/desk/">Find the desk</a></footer>
+    """
+    let desk = html"""
+    <h1>Help desk</h1>
+    <p>Find the ferry desk by the clock at pier 2.</p>
+    <h2 id="pass">Boarding pass</h2>
+    <p>Bring your booking reference to collect a printed pass.</p>
+    <h2 id="locker">Bag storage</h2>
+    <p>Show your pass for a locker key.</p>
+    <a href="/">Return to crossing</a>
+    """
+    site.page("/", dock("Your crossing", crossing))?
+    site.page("/desk/", dock("Help desk", desk))?
+    site.asset("/bay.css", std.sys.Fs.read("public/bay.css")?)?
+    site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+    site.asset("/fragments.js", std.bytes.of_str(redweft.server_island_script()))?
+    site.write("native")?
+}
+
+@derive(http.Api)
+priv service Boarding {
+    @http.get(path: "/sailings/{sailing}/pass")
+    @http.request(req)
+    fn pass(sailing: u64, req: http.Request) -> http.Response
+
+    @http.get(path: "/sailings/{sailing}/locker")
+    @http.request(req)
+    fn locker(sailing: u64, req: http.Request) -> http.Response
+}
+
+// Synthetic identities for this local test only. Resolve a real session
+// here in an application. A successful pass does not grant a locker.
+priv fn allowed(sailing: u64, req: http.Request, part: str) -> http.Response {
+    if sailing != 8 { return redweft.fragment_response(400, html.Html.empty()) }
+    let traveller = req.header("X-Test-Traveller") ?? ""
+    if traveller != "iris" && traveller != "jay" && (part != "pass" || traveller != "guest") {
+        return redweft.fragment_response(403, html.Html.empty())
+    }
+    if req.header("X-Test-Outage") == .Some(part.clone()) {
+        return redweft.fragment_response(503, html.Html.empty())
+    }
+    let value = if part == "pass" {
+        match traveller { "iris" => "Iris & Flo", "jay" => "Jay", _ => "Day guest" }
+    } else if traveller == "iris" { "Locker 27" } else { "Locker 14" }
+    redweft.fragment_response(200, html"<p data-value=\"$part\">$value</p>")
+}
+
+priv layer Tickets: Boarding {
+    fn pass(sailing: u64, req: http.Request) -> http.Response { allowed(sailing, req, "pass") }
+    fn locker(sailing: u64, req: http.Request) -> http.Response { allowed(sailing, req, "locker") }
+}
+
+priv fn public_file(text: str, kind: str) -> http.Response {
+    http.Response.text(200, text.clone()).with_header("Content-Type", kind).with_header("Cache-Control", "public, max-age=60")
+}
+
+// Serve only the named files from the completed build. The normal local
+// development helper suppresses caching on every response.
+priv layer Ferry(authority: str, page: str, desk: str, css: str, nav: str, fragments: str): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.header("Host") != .Some(authority.clone()) { return http.Response.status(403) }
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        match path {
+            "/" => public_file(page, "text/html; charset=utf-8"),
+            "/desk/" => public_file(desk, "text/html; charset=utf-8"),
+            "/bay.css" => public_file(css, "text/css"),
+            "/navigation.js" => public_file(nav, "text/javascript"),
+            "/fragments.js" => public_file(fragments, "text/javascript"),
+            _ => http.App.handle(mut req).with_header("Cache-Control", "private, no-store"),
+        }
+    }
+}
+
+priv fn serve() needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio
+} fails { std.sys.IoError, http.RouteConflict, std.Malformed } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+    let page = std.sys.Fs.read("native/index.html")?.to_str()?
+    let desk = std.sys.Fs.read("native/desk/index.html")?.to_str()?
+    let css = std.sys.Fs.read("native/bay.css")?.to_str()?
+    let nav = std.sys.Fs.read("native/navigation.js")?.to_str()?
+    let fragments = std.sys.Fs.read("native/fragments.js")?.to_str()?
+    provide { Tickets, Boarding.Http.App, Ferry(authority, page, desk, css, nav, fragments) } {
+        std.sys.Stdio.write_out("http://$authority/\n")?
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+    }
+}
+
+pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, std.Malformed } {
+    provide { std.sys.Host } {
+        if std.os.args() == ["serve"] { serve()? } else { build()? }
+    }
+}
+
+test "typing and authorisation also run on direct requests" {
+    provide { Tickets, Boarding.Http.App } {
+        let pass = http.call(.Get, "/sailings/8/pass", "X-Test-Traveller: guest")
+        assert pass.status == 200 && std.text.from_utf8_slice(pass.body.as_bytes())?.contains("Day guest")
+        for path in ["/sailings/8/pass", "/sailings/8/locker"] {
+            assert http.call(.Get, path, "").status == 403
+        }
+        let refused = http.call(.Get, "/sailings/8/locker", "X-Test-Traveller: guest")
+        assert refused.status == 403 && refused.body.as_bytes().len() == 0
+        assert http.call(.Get, "/sailings/x/pass", "X-Test-Traveller: iris").status == 404
+        assert http.call(.Get, "/sailings/9/pass", "X-Test-Traveller: iris").status == 400
+    }
+}
