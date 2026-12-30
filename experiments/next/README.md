@@ -64,7 +64,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Listing, two detail pages and links | All three | Verified | [Page results](#page-results). The [Blood adapter](native/comparison.blood) adds a listing to Tidal studies. Next uses a [listing](catalogue/app/%28public%29/prints/page.tsx) and [static parameters](catalogue/app/%28public%29/prints/%5Bslug%5D/page.tsx). |
 | Keep Notes through a soft visit, Back, Forward and a sibling link | All three | Verified | [Browser checks](pages.mjs). The [native layout](native/layout.html) keeps the input outside the replaced outlet. Next uses a shared layout and Link. |
 | Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
-| Navigation transport | All three | Partial | [Response results](#response-results). HTML and Flight differ. See [#295](https://github.com/danjdewhurst/redweft/issues/295). |
+| Navigation transport | All three | Partial | [Response results](#response-results). Native HTML and Flight differ. The [optional Node.js adapter](adapter/flight.md) exercises Flight independently. |
 | Missing print | All three | Partial | [Response results](#response-results). The status agrees. The live media types differ. See [#306](https://github.com/danjdewhurst/redweft/issues/306). |
 | Cache-Control on successful page requests | Export and dev | Verified | [Response results](#response-results). The static host supplies no cache policy. Both development servers use `no-store`. |
 | Cache-Control on successful page requests | Production | Partial | [Response results](#response-results). A local listener and a self-hosted static render use different cache policies. See [#276](https://github.com/danjdewhurst/redweft/issues/276). |
@@ -90,7 +90,8 @@ Verified applies only to the stated check. Partial means that the results differ
 | Router | Result | Evidence and next check |
 | --- | --- | --- |
 | App Router build [#294](https://github.com/danjdewhurst/redweft/issues/294) | Verified for one fixture | The [unchanged application](app-router/app) compiled with Next.js 16.5.3. Redweft checked the build manifests and staged the production client assets. See [commands, evidence and limits](adapter/README.md). |
-| App Router runtime [#263](https://github.com/danjdewhurst/redweft/issues/263) | Untested | The build preserves Next.js server entries. [Flight](https://github.com/danjdewhurst/redweft/issues/295), [hydration and navigation](https://github.com/danjdewhurst/redweft/issues/296) and [Server Actions](https://github.com/danjdewhurst/redweft/issues/297) still need separate Redweft runtime checks. |
+| Server rendering and Flight [#295](https://github.com/danjdewhurst/redweft/issues/295) | Verified for the production fixture | [Estuary log](adapter/flight.md) uses the pinned Next.js renderer, Turbopack client and Blood dispatch. Two independent builds checked nested Suspense, client references, cancellation, errors and stale versions. The adapter depends on private Next.js APIs. |
+| App Router runtime [#263](https://github.com/danjdewhurst/redweft/issues/263) | Partial | [Hydration and navigation](https://github.com/danjdewhurst/redweft/issues/296) and [Server Actions](https://github.com/danjdewhurst/redweft/issues/297) still need separate checks. |
 | Pages Router | Untested | No Pages Router fixture or coexistence test ran. See [#293](https://github.com/danjdewhurst/redweft/issues/293). |
 
 ## Page results

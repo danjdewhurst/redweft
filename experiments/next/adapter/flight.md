@@ -64,7 +64,7 @@ All 22 [Node test entries](flight.test.mjs) passed, including the parent tests. 
 | Version skew | Default Next.js returned its current build in the decoded payload's `b` field even with an old request ID. Redweft rejected missing or stale Flight IDs with 409 before rendering. Supplying the other real build's ID on a browser navigation forced a fresh document. The old build's asset URL returned 404. All 15 current assets matched their digests with the compiler's static tree removed. |
 | Browser | At 320 × 320 and 1280 × 800 both displayed each fallback, the completed reading, the error boundary and the recovered station. Keyboard recovery and narrow scrolling worked without horizontal overflow. |
 
-Nine of ten screenshot pairs matched byte for byte. The 1280-pixel opening view differed by one colour level on three pixels at the title input border. Two plain Next.js runs also showed this variation.
+In the first recorded run, nine of ten screenshot pairs matched byte for byte. See the 320 px error view [before](../../../tests/next/flight-before-error-320.png) and [after](../../../tests/next/flight-after-error-320.png), and the 1280 px complete view [before](../../../tests/next/flight-before-resolved-1280.png) and [after](../../../tests/next/flight-after-resolved-1280.png). The 1280-pixel opening view differed by one colour level on three pixels at the title input border. Two plain Next.js runs also showed this variation.
 
 ## Limits
 
