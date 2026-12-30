@@ -53,7 +53,7 @@ The checks include [following **View JSON** from the closed board](cli.md#check-
 
 `blood run` leaves `./build/redweft` unchanged. Repeat the `blood build` command above before using that executable again.
 
-To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both keep the [beta.1 pin](https://github.com/danjdewhurst/redweft/releases/tag/v0.1.0-beta.1) in the beta.2 source tree so you can [practise upgrading](versions.md#upgrade-a-standalone-application). For [Tidemark Press](../examples/press/README.md), use the beta.2 workspace.
+To start your own project, [copy the browser starter](../starter/README.md) or [build a greeting service step by step](start.md). Both use [beta.2](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2) in this checkout. To [practise upgrading](versions.md#upgrade-a-standalone-application), use the [starter in the beta.2 source tag](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/starter). It pins beta.1. For [Tidemark Press](../examples/press/README.md), use the beta.2 workspace.
 
 The starter serves the same greeting as a card, plain text and [JSON](../starter/README.md#inspect-a-json-greeting). The same routes work from the terminal. Next, [add an issue filter](../starter/inbox.md) and [check a retry in memory](../starter/retry.md). The optional [SQLite exercise](../starter/sqlite.md) repeats the request after a server restart.
 
