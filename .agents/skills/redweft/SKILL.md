@@ -1,9 +1,31 @@
 ---
 name: redweft
-description: Trace a URL to a handler and its fixture checks in a Redweft Blood app. Use for Redweft route edits, filename-based pages, typed HTML components and layouts, static site migrations, export checks and related diagnostics.
+description: Trace a URL to a handler and its fixture checks in a Redweft Blood app. Search offline recipes for Redweft route edits, filename-based pages, typed HTML components and layouts, static site migrations, export checks and related diagnostics.
 ---
 
 # Redweft
+
+## Find a recipe offline
+
+For a page move, check that the old URL disappears and compare both export trees. Open [Move a page](references/pages.md#move-a-page) directly or search the bundled guides. Run these commands in the skill’s [catalogue directory](catalogue/) with Blood 0.0.25. The catalogue uses only the standard library.
+
+```sh
+export BLOOD_OFFLINE=1
+blood run catalogue.main \
+  --dev --frozen -- \
+  search "move page" --json
+blood run catalogue.main \
+  --dev --frozen -- \
+  show pages.move --json
+```
+
+Omit `--json` for text. Use `search` alone to list all IDs. Quote multiple words. Each word must occur in the ID, title, terms or qualified symbols. Search ignores ASCII case and returns matches in ID order. Use `show` with an exact, case-sensitive ID.
+
+JSON version 1 has a `result` array for search (empty for no matches) or one guide for show. Resolve `example` and `recipe` from the skill root. Check `availability` before using a symbol. Bad arguments (`usage`) and unknown IDs (`unknown_id`) exit 2 with `error.code` and `error.message`. JSON goes to stdout with stderr empty.
+
+The catalogue reads no application data and runs no examples. Return to the application to resolve `symbols` with `blood map` and run the relevant checks. The Desk and Tidemark commands need a framework checkout. They are examples for adapting to another app.
+
+## Trace the application
 
 Work in the application's Blood package or workspace. Read its local instructions, build targets and tests first. Reuse its entry points, fixture providers, content root and output conventions. The CLI belongs to the application. A static generator may have no HTTP CLI at all.
 

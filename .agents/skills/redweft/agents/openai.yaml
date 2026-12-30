@@ -1,4 +1,4 @@
 interface:
   display_name: "Redweft"
-  short_description: "Trace Blood routes and verify Redweft static exports"
+  short_description: "Find offline Redweft recipes for routes and static sites"
   default_prompt: "Use $redweft to find the handler for this URL and run its registered checks."

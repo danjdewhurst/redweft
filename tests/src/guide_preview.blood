@@ -1,6 +1,6 @@
 namespace integration.guide
 
-priv fn blocks(markdown: str, language: str) -> Vec<str> fails { NotFound } {
+pub fn blocks(markdown: str, language: str) -> Vec<str> fails { NotFound } {
     let sections = "\n$markdown".split("\n```$language\n")
     let result: Vec<str> = []
     for i in 1..sections.len() {

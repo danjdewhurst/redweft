@@ -96,6 +96,29 @@ This checkout already includes the skill. In another application, run the follow
 
 Review the files and commit the directory with your app to pin that copy. To update, run the installer in an empty directory and compare the two copies before replacing yours. Installing the skill leaves the Blood lock file unchanged.
 
+### Search the installed guides
+
+With Blood 0.0.25, search by task or API symbol. These two commands use only the standard library. They work offline before you fetch any application packages.
+
+```sh
+(
+  cd .agents/skills/redweft/catalogue || exit 1
+  export BLOOD_OFFLINE=1
+  blood run catalogue.main \
+    --dev --frozen -- \
+    search "move page"
+  blood run catalogue.main \
+    --dev --frozen -- \
+    show pages.move --json
+)
+```
+
+`search` lists matching IDs. Leave out the query to list all six recipes. `show` returns the [example](../.agents/skills/redweft/references/pages.md#print-generator), the [move instructions](../.agents/skills/redweft/references/pages.md#move-a-page) and a check for the old URL. Resolve paths from `.agents/skills/redweft`. The catalogue never runs examples.
+
+Check the returned API symbols in your own app with `blood map --frozen --json redweft.discover_pages`. A matching name and source location confirm that the API is present. Page discovery was added after beta.1. A beta.1 app can still inspect its explicit `StaticSite.page` calls.
+
+### Use the skill in an application
+
 Start a new Codex session in the application. If your agent needs a path, point it to `.agents/skills/redweft/SKILL.md`. For example, try this in the [starter](../starter/README.md) after setup.
 
 > Use $redweft to find the code for GET /hello?name=Ada and run the registered checks offline.
@@ -164,6 +187,7 @@ For a shorter check, choose the part you changed.
 | `make unit` | The full workspace check, lint and unit tests. |
 | `make -j2 cli-tracker` | [Test the tracker CLI](../tests/src/cli/tracker.blood) in two temporary projects. Use `make cli-tracker-edits` for broken board links or `make cli-tracker-commands` for route renames and duplicate routes. |
 | `make -j2 examples` | Mounts, notes, desk, postcards, lending and [Tidemark Press](../examples/press/README.md). Run the print catalogue checks alone with `make cli-press`. |
+| `make cli-skill` | [Search the installed guides](#search-the-installed-guides), resolve their symbols, run the print generator and check a page move. Also included in `make examples`. |
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 

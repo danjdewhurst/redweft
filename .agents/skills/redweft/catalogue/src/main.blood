@@ -1,0 +1,64 @@
+namespace catalogue
+
+@derive(Copy, std.Json)
+priv struct ResultDoc<T> { version: u64 = 1, result: T }
+
+@derive(std.Json)
+priv struct Problem { code: str, message: str }
+
+@derive(std.Json)
+priv struct ErrorDoc { version: u64 = 1, error: Problem }
+
+priv struct Output { exit: u8 = 0, text: str }
+
+priv fn error(json: bool, code: str, message: str) -> Output {
+    let problem = Problem { code: code.clone(), message: message.clone() }
+    let text = if json { std.json.encode(ErrorDoc { error: problem }) } else { "$code  $message" }
+    Output { exit: 2, text }
+}
+
+priv fn usage(json: bool) -> Output {
+    error(json, "usage", "Use search [QUERY] [--json] or show ID [--json]. Quote multi-word queries.")
+}
+
+priv fn describe(guide: Guide) -> str {
+    let symbols = std.text.join(guide.symbols, ", ")
+    "${guide.id}  ${guide.title}\n  ${guide.availability}\n  Symbols  $symbols\n  Example  ${guide.example}\n  Recipe   ${guide.recipe}\n  Check    ${guide.check}"
+}
+
+priv fn execute(args: Vec<str>) -> Output {
+    let json = args.contains("--json")
+    let end = if json { args.len() - 1 } else { args.len() }
+    if end == 0 || end > 2 || (json && args[end] != "--json") { return usage(json) }
+    let value = if end == 2 { args[1].clone() } else { "" }
+    if value.starts_with("-") { return usage(json) }
+    if args[0] == "show" && !value.trim().is_empty() {
+        for guide in guides() {
+            if guide.id == value {
+                if json { return Output { text: std.json.encode(ResultDoc { result: guide.clone() }) } }
+                return Output { text: describe(guide) }
+            }
+        }
+        return error(json, "unknown_id", "Unknown guide ID. Run search without a query to list exact IDs.")
+    }
+    if args[0] != "search" { return usage(json) }
+    let found = search(value)
+    if json { return Output { text: std.json.encode(ResultDoc { result: found }) } }
+    if found.is_empty() { return Output { text: "No matches. Run search without a query to list all guides." } }
+    let lines = Vec.new<str>()
+    for guide in found { lines.push("${guide.id}  ${guide.title}") }
+    Output { text: std.text.join(lines, "\n") }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let output = execute(args)
+        if output.exit != 0 && !args.contains("--json") {
+            std.sys.Stdio.eprintln(output.text)
+        } else {
+            std.sys.Stdio.write_out("${output.text}\n")?
+        }
+        output.exit
+    }
+}
