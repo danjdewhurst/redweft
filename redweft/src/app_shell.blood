@@ -1,0 +1,61 @@
+namespace redweft
+
+@derive(std.Json)
+priv struct PublicOpening {
+    opening: str,
+    suffix: str,
+    regions: u64,
+}
+
+@derive(std.Json)
+priv struct ShellFile {
+    version: u64,
+    body: PublicOpening,
+    sha256: str,
+}
+
+/// Public markup only. Never include a viewer, cookie, token or request data.
+/// The artifact has no handlers or request-local rendering state.
+pub struct AppShell { priv body: PublicOpening }
+
+/// Render the application layout and numbered fallbacks once at build time.
+/// Even a single region uses grouped markup so a shell can serve soft visits.
+pub fn AppStream.prerender(stream: AppStream) -> AppShell fails { Diagnostic } {
+    if stream.prerendered || !(stream.stage is .Shell) {
+        fail Diagnostic { code: "shell_started", message: "Prerender a new stream before the first request." }
+    }
+    let out = std.bytes.Bytes.new()
+    stream_opening(stream, mut out, true)
+    let opening = out.to_str() ?? fail Diagnostic { code: "shell_markup", message: "Use UTF-8 HTML for the public shell." }
+    AppShell { body: PublicOpening { opening, suffix: "${stream.suffix.as_str()}", regions: stream.loading.len() } }
+}
+
+priv fn opening_digest(body: PublicOpening) -> str {
+    std.enc.hex_str(std.crypto.sha256(std.json.encode(body)))
+}
+
+/// Versioned, inspectable build output. Protect it like any other compiled HTML.
+pub fn AppShell.artifact(shell: AppShell) -> str {
+    std.json.encode(ShellFile { version: 1, body: shell.body.clone(), sha256: opening_digest(shell.body) })
+}
+
+/// Use only artifacts produced by a trusted build. The checksum detects
+/// accidental changes. It does not validate the origin of the markup.
+pub fn AppShell.from_trusted_artifact(text: str) -> AppShell fails { Diagnostic } {
+    let invalid = Diagnostic { code: "invalid_shell", message: "Rebuild the public shell with this version of Redweft." }
+    let file = std.json.decode<ShellFile>(text) ?? fail invalid
+    if file.version != 1 || file.body.regions == 0 || file.body.regions > file.body.opening.len() ||
+        opening_digest(file.body) != file.sha256 { fail invalid }
+    AppShell { body: move file.body }
+}
+
+/// Start with fresh pending regions for every request. Resolve the viewer and
+/// check access separately, including on direct visits.
+pub fn AppShell.stream(shell: AppShell) -> AppStream {
+    let pending: Vec<u64> = []
+    for index in 0..shell.body.regions { pending.push(index) }
+    AppStream {
+        prefix: html.Html.raw_trusted(shell.body.opening.clone()), loading: [], pending,
+        suffix: html.Html.raw_trusted(shell.body.suffix.clone()), stage: .Shell, prerendered: true,
+    }
+}
