@@ -1,0 +1,71 @@
+namespace apppages
+
+test "typed actions and page requests share one catalogue and revalidate only changed prints" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/(public)/prints/[slug]")?
+        std.sys.Fs.write("$root/$SOURCE", [])?
+        let app = redweft.discover_app(root)?
+        let captions = Map.new<str,str>()
+        captions.insert("ebb", "Sunrise")
+        captions.insert("flood", "Sunset")
+        let state = std.sync.Shared.new_mutex<Studio>(Studio { captions, cache: redweft.PageCache.new(4, 8192)? })
+        defer std.sync.Shared.release_mutex(move state)
+        let checks = edits_api().body_checks()?
+        let action = Edits.Http.Url {}.save("ebb")
+        let path = print_page(app, "ebb")?.path
+        let other = print_page(app, "flood")?.path
+        let origin = "https://studio.test"
+        let form = "Host: studio.test\r\nContent-Type: application/x-www-form-urlencoded"
+        let headers = "$form\r\nOrigin: $origin"
+        let body = "expected=Sunrise&copy=Ink+%26+sun"
+        provide { Catalogue(app, state, 10), Editor(app, state, false), Edits.Http.App,
+            redweft.FormActions(origin, checks), redweft.WithPages(app) } {
+            assert http.call(.Post, action, headers, body).status == 403
+        }
+        provide { Catalogue(app, state, 20), Editor(app, state, true), Edits.Http.App,
+            redweft.FormActions(origin, checks), redweft.WithPages(app) } {
+            assert http.call(.Get, action).status == 405
+            assert http.call(.Get, path).status == 200
+            assert http.call(.Get, other).status == 200
+            assert http.call(.Get, "/prints/draft/").status == 404
+            assert http.call(.Post, action, form, body).status == 403
+            assert http.call(.Post, action, "$form\r\nOrigin: https://other.test", body).status == 403
+            assert http.call(.Post, action, "$headers\r\nOrigin: $origin", body).status == 403
+            assert http.call(.Post, action, headers, "$body&copy=oops").status == 400
+            assert http.call(.Post, action, headers, "copy=Sunset").status == 400
+            assert http.call(.Post, action, headers, "$body&extra=x").status == 400
+            assert http.call(.Post, action, headers, "expected=Sunrise&copy=%ZZ").status == 400
+            assert http.call(.Post, action, headers.replace("application/x-www-form-urlencoded", "text/plain"), body).status == 415
+            let large = body.clone()
+            while large.len() < 1025 { large.push("too-long") }
+            assert http.call(.Post, action, headers, large).status == 413
+            assert http.call(.Post, action, headers, "expected=Sunrise&copy=+").status == 422
+            assert std.sync.Shared.with_mutex(state, { studio => studio.writes }) == 0
+            for _ in 0..2 {
+                let reply = http.call(.Post, action, headers, body)
+                assert redweft.see_other_target(reply) == .Some(path.clone())
+                let fresh = http.call(.Get, path)
+                assert std.text.from_utf8_slice(fresh.body.as_bytes())?.contains("Ink &amp; sun")
+                assert http.call(.Get, other).status == 200
+            }
+            assert http.call(.Post, action, headers, "expected=Sunrise&copy=Rain").status == 409
+            assert std.sync.Shared.with_mutex(state, { studio => studio.writes }) == 1
+            assert std.sync.Shared.with_mutex(state, { studio => studio.renders }) == 3
+        }
+        // Simulate a change in the upstream catalogue without an action.
+        std.sync.Shared.with_mutex(state, { mut studio => let _ = studio.captions.put("ebb", "New edition") })
+        provide { Catalogue(app, state, 60020), redweft.AppPages(app) } {
+            let stale = http.call(.Get, path)
+            assert std.text.from_utf8_slice(stale.body.as_bytes())?.contains("Ink &amp; sun")
+        }
+        assert refresh_print(app, state, 60021)
+        assert !refresh_print(app, state, 60022)
+        provide { Catalogue(app, state, 60023), redweft.AppPages(app) } {
+            let updated = http.call(.Get, path)
+            assert std.text.from_utf8_slice(updated.body.as_bytes())?.contains("New edition")
+        }
+    }
+}

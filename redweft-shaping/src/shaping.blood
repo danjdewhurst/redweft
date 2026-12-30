@@ -3,7 +3,8 @@ namespace redweft.shaping
 pub extern service HarfBuzz {
     priv fn breaks(text: [u8], language: i32, mut output: [u8]) -> i32 = "rw_breaks";
     priv fn layout(font: [u8], text: [u8], language: [u8], metadata: [i32], direction: i32,
-        outlines: i32, time_ms: i32, palette: i32, colors: [u8], mut output: [u8]) -> i32 = "rw_shape";
+        outlines: i32, time_ms: i32, palette: i32,
+        viewport_width: i32, viewport_height: i32, media: i32, colors: [u8], events: [u8], mut output: [u8]) -> i32 = "rw_shape";
 }
 
 @derive(Copy)
@@ -178,6 +179,7 @@ pub fn shape(font: Face, text: str, language: str = "und", direction: Direction 
     style: SvgStyle = SvgStyle {})
     -> Line needs { HarfBuzz } fails { std.Malformed, Unavailable } {
     let colors = svg_colors(style)?
+    let events = event_log(style.events)?
     let dir = match direction { .Auto => 0i32, .Left => 1i32, .Right => 2i32, .Vertical => 3i32, .Mixed => 4i32 }
     if text.is_empty() { return Line { vertical: dir >= 3, glyphs: [], units: 1, advance: 0 } }
     if text.len() > 16384 || text.contains("\n") || text.contains("\r") || language.len() > 64 {
@@ -188,7 +190,8 @@ pub fn shape(font: Face, text: str, language: str = "und", direction: Direction 
         let buf = std.bytes.Bytes.zeroed(size)
         let n = HarfBuzz.layout(font.bytes, std.bytes.of_str(text), std.bytes.of_str(language),
             font.metadata, dir, if outlines { 1 } else { 0 }, style.time_ms.to_i32(),style.palette_index.to_i32(),
-            std.bytes.of_str(colors),mut buf.slice_mut(0,size))
+            style.media.width.to_i32(),style.media.height.to_i32(),media_flags(style.media),
+            std.bytes.of_str(colors),std.bytes.of_str(events),mut buf.slice_mut(0,size))
         if n == -1 { fail Unavailable {} }
         if n == -3 { size *= 4; continue }
         if n <= 0 || n.to_u64() > size { fail std.Malformed { at: 0 } }

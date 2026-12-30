@@ -1,14 +1,17 @@
 // Resolve the OpenType var(--colorN, fallback) convention before passing
 // presentation attributes or style declarations to librsvg.
 #include <zlib.h>
-#include "smil.h"
+#include <stdio.h>
 
 typedef struct {
     int time_ms, palette;
     const char *colors; // six foreground digits, then fixed-width RGBA entries
     size_t length;
+    const char *events;
+    size_t event_len;
     void *face;
     unsigned (*lookup)(void *,unsigned,unsigned,unsigned *,uint32_t *);
+    unsigned width, height, media;
 } SvgOptions;
 
 enum { MAX_DOCUMENT = 16777216 };
@@ -78,6 +81,8 @@ static void resolve_palette(char *xml, const SvgOptions *opts) {
     *dst = 0;
 }
 
+#include "smil.h"
+
 static int prepare_svg(const char *src, unsigned len, const SvgOptions *opts,
                        char **out, unsigned *size) {
     int gzip = len >= 2 && (unsigned char)src[0] == 31 && (unsigned char)src[1] == 139;
@@ -98,9 +103,12 @@ static int prepare_svg(const char *src, unsigned len, const SvgOptions *opts,
     } else memcpy(xml,src,len);
     if (memchr(xml,0,len)) { free(xml); return -2; }
     xml[len] = 0;
-    resolve_palette(xml,opts);
-    if (strstr(xml,"<animate") || strstr(xml,"<set") || strstr(xml,":animate") || strstr(xml,":set")) {
-        int status = rw_sample_svg(xml,strlen(xml),opts->time_ms,out,size);
+    // Plain OpenType palette values keep the lightweight non-XML path.
+    int cascade = css_has_math(xml) || strstr(xml,"<style") || strstr(xml,":style") || strstr(xml,"@keyframes") ||
+                  (strstr(xml,"--") && strstr(xml,"style="));
+    if (!cascade && strstr(xml,"var(")) resolve_palette(xml,opts);
+    if (cascade || strstr(xml,"<animate") || strstr(xml,"<set") || strstr(xml,":animate") || strstr(xml,":set")) {
+        int status = rw_sample_svg(xml,strlen(xml),opts,cascade,out,size);
         free(xml);
         return status;
     }

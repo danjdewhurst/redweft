@@ -38,6 +38,7 @@ static void close_path(DRAW, void *user) { START('Z'); }
 
 #include "colour.h"
 #include "raster.h"
+#include "svg_source.h"
 
 typedef void (*Destroy)(void *);
 #define HB(type, name, args) type (*name) args = dlsym(hb, "hb_" #name); if (!name) goto done
@@ -45,16 +46,27 @@ typedef void (*Destroy)(void *);
 
 int rw_shape(const char *font_data, size_t font_len, const char *text, size_t length,
              const char *lang, size_t lang_len, const int *metadata, size_t remaining,
-             int direction, int outlines, int time_ms, int palette, const char *colors,
-             size_t color_len, unsigned char *bytes, size_t capacity) {
+             int direction, int outlines, int time_ms, int palette, int viewport_width, int viewport_height,
+             int media, const char *colors,
+             size_t color_len, const char *events, size_t event_len, unsigned char *bytes, size_t capacity) {
+    if (event_len > 4672) return -2;
     if (color_len < 6 || color_len > 2054 || (color_len-6)%8) return -2;
     if (!length || length > 16384 || remaining > 594 || lang_len > 64 || font_len > 134217728) return -2;
+    // Keep baked playback until a runtime override or event takes effect.
+    int live = viewport_width || viewport_height || media || palette || memcmp(colors,"000000",6);
+    for (size_t i=6; i<color_len; i+=8) live |= colors[i] != '-';
+    if (event_len) {
+        EventLog log = {0};
+        if (!read_events(&log,events,event_len)) return -2;
+        for (unsigned i=0; i<log.count; i++) live |= (int)log.items[i].ms <= time_ms;
+    }
     void *hb = dlopen("libharfbuzz.so.0", RTLD_LOCAL | RTLD_NOW);
     if (!hb) return -1;
     int status = -1;
     HB(void *, blob_create, (const char *, unsigned, int, void *, Destroy));
     HB(void, blob_destroy, (void *));
     HB(void *, face_create, (void *, unsigned));
+    HB(void *, face_reference_table, (void *, unsigned));
     HB(void, face_destroy, (void *));
     HB(unsigned, face_get_upem, (void *));
     HB(unsigned, face_get_glyph_count, (void *));
@@ -104,6 +116,7 @@ int rw_shape(const char *font_data, size_t font_len, const char *text, size_t le
     void *fonts[9] = {0}, *faces[9];
     int png[9], layers[9], svg[9], graph[9], color[9];
     RasterFont raster[9] = {0};
+    SvgSource sources[9] = {0};
     unsigned nf = 0, units = 0;
     void *draw = draw_funcs_create();
     void *buffer = buffer_create();
@@ -143,6 +156,13 @@ int rw_shape(const char *font_data, size_t font_len, const char *text, size_t le
         font_len -= size;
     }
     if (!nf || font_len) goto release;
+    if (outlines && live) for (unsigned i=0; i<nf; i++) {
+        if (!svg[i]) continue;
+        sources[i].blob = face_reference_table(faces[i],RW_SVG_SOURCE);
+        unsigned len = 0;
+        const char *data = blob_get_data(sources[i].blob,&len);
+        if (len && !svg_source_index(&sources[i],data,len)) goto release;
+    }
     draw_funcs_set_move_to_func(draw,move_to,NULL,NULL);
     draw_funcs_set_line_to_func(draw,line_to,NULL,NULL);
     draw_funcs_set_quadratic_to_func(draw,quadratic_to,NULL,NULL);
@@ -241,18 +261,24 @@ int rw_shape(const char *font_data, size_t font_len, const char *text, size_t le
                 if (outlines && graph[index] && ot_color_glyph_has_paint(faces[index],gid)) {
                     painted = raster_glyph(&w,&raster[index],gid,units*64,NULL,0,NULL);
                 } else if (outlines && svg[index]) {
-                    void *doc = ot_color_glyph_reference_svg(faces[index],gid);
+                    void *doc = NULL;
                     unsigned len = 0;
-                    const char *data = blob_get_data(doc,&len);
+                    const char *data = svg_source_document(&sources[index],gid,&len);
+                    if (!data) {
+                        doc = ot_color_glyph_reference_svg(faces[index],gid);
+                        data = blob_get_data(doc,&len);
+                    }
                     if (len) {
-                        SvgOptions opts = {time_ms,palette,colors,color_len,faces[index],ot_color_palette_get_colors};
+                        SvgOptions opts = {time_ms,palette,colors,color_len,events,event_len,faces[index],ot_color_palette_get_colors,
+                            viewport_width ? (unsigned)viewport_width : raster[index].upem,
+                            viewport_height ? (unsigned)viewport_height : raster[index].upem, (unsigned)media};
                         char *xml = NULL;
                         unsigned size = 0;
                         painted = prepare_svg(data,len,&opts,&xml,&size);
                         if (painted == 1) painted = raster_glyph(&w,&raster[index],gid,units*64,xml,size,colors);
                         free(xml);
                     }
-                    blob_destroy(doc);
+                    if (doc) blob_destroy(doc);
                 }
                 if (painted < 0) { status = w.error ? w.error : painted; goto release; }
                 if (outlines && !painted && !paint(&painter,&w,draw,font,faces[index],info[j].id,
@@ -266,6 +292,7 @@ int rw_shape(const char *font_data, size_t font_len, const char *text, size_t le
 release:
     buffer_destroy(buffer); draw_funcs_destroy(draw);
     for (unsigned i=0; i<nf; i++) {
+        if (sources[i].blob) blob_destroy(sources[i].blob);
         if (raster[i].cached) raster[i].destroy(raster[i].cached);
         font_destroy(fonts[i]);
     }

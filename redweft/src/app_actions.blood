@@ -1,0 +1,32 @@
+namespace redweft
+
+priv fn single_header(req: http.Request, name: str, expected: str) -> bool {
+    if req.header(name) != .Some(expected.clone()) { return false }
+    let lines = req.head.headers
+    let bytes = req.rx.view_of()
+    let first = http.header_in(bytes, lines, name) ?? return false
+    let end = first.off + first.len
+    let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
+    (try http.header_in(bytes, rest, name)) is .Err(_)
+}
+
+/// Install directly around a typed POST form service. Use the configured
+/// external origin, never one derived from this request. The operation must
+/// still authorise the caller. Put WithPages outside this layer.
+pub layer FormActions(origin: str, checks: BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(reply) { return move reply }
+        if req.method() != .Post { return http.Response.wrong_method("POST") }
+        let parts = origin.split_once("://") ?? return http.Response.status(500)
+        if (parts.before != "https" && parts.before != "http") || parts.after.is_empty() ||
+            parts.after.contains("/") || parts.after.contains(",") { return http.Response.status(500) }
+        if !single_header(req, "Host", parts.after) || !single_header(req, "Origin", origin) {
+            return http.Response.status(403)
+        }
+        let body = checks.select(req) ?? return http.Response.status(403)
+        if body.kind != .Form || body.max_bytes is .None { return http.Response.status(403) }
+        if (try body.check(req)) is .Err(problem) { return body_problem_response(problem) }
+        http.App.handle(mut req).with_header("Cache-Control", "no-store")
+    }
+}

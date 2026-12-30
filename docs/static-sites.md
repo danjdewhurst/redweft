@@ -86,6 +86,36 @@ example, keep either `prints.md` or `prints/index.mdx`. Check `source` on
 that the directory exists and meets the root requirements. For
 `page_directory`, check read access and UTF-8 filenames under `source`.
 
+## Generate pages from route parameters
+
+In this checkout, use [Tidal studies](../examples/app-pages/README.md) when one source represents several pages. The [app router](../redweft/src/app_pages.blood) is opt-in. Existing `discover_pages` sites keep their filename conventions.
+
+| File under the app root | Example URL | Parameters |
+| --- | --- | --- |
+| `page.md` | `/` | None |
+| `(public)/prints/new/page.md` | `/prints/new/` | None |
+| `(public)/prints/[slug]/page.md` | `/prints/ebb/` | `slug = ebb` |
+| `archive/[...parts]/page.mdx` | `/archive/2026/july/` | `parts = 2026/july` |
+| `help/[[...topic]]/page.md` | `/help/` | Omitted |
+| `help/[[...topic]]/page.md` | `/help/inks/paper/` | `topic = inks/paper` |
+
+Call `redweft.discover_app(root)` once on a trusted, stable tree. It records `page.md`, `page.mdx`, ancestor `layout.html` files and optional [boundaries and named slots](app-pages.md). It skips private and hidden entries and symlinks. Route groups in parentheses contribute layouts but no URL segments. Inspect `app.pages` for the relative source, URL pattern and outermost-first layouts. Discovery reads no page text.
+
+The [exporter](../examples/app-pages/src/main.blood) selects the public slugs. Its generation step is equivalent to the following fragment inside a function with filesystem access that propagates `redweft.PageDiagnostic`.
+
+```blood
+let app = redweft.discover_app("examples/app-pages/app")?
+let params = Map.new<str,str>()
+params.insert("slug","ebb")
+let hit = app.generate("(public)/prints/[slug]/page.md",params)?
+```
+
+Use `app.resolve("/prints/ebb/")` to find the same source and parameters without filesystem access. Supply canonical ASCII paths with leading and trailing slashes and no query or fragment. Literal segments take precedence over single parameters, then catch-alls. A match alone does not establish that a record exists or can be published. Check those decisions before rendering.
+
+Parameter names start with an ASCII letter or underscore and continue with letters, digits or underscores. A catch-all must be last in the URL. Supply its value as slash-separated segments. Omit the optional parameter for an empty tail. Missing, extra, repeated and unsafe values fail. A generated URL reserved by a more specific page fails with `shadowed_page` and both source names. Equivalent patterns fail with `duplicate_page` even across groups.
+
+Render the selected source using the application's own content rules. Call `hit.wrap(root, move body)` with typed HTML and the same root. Each [trusted layout](../redweft/src/app_layout.blood) must contain one literal `<!--children-->` marker in HTML content. Layouts are raw markup. Keep untrusted text in escaped Blood HTML expressions. Pass the result to `StaticSite.page` at `hit.path`. No browser runtime is required.
+
 ## Check page metadata
 
 Use the optional [redweft.content package](../redweft-content/package.blood)
@@ -169,6 +199,65 @@ Only a missing field returns `.None`. For example, `draft: "false"` fails
 with `frontmatter_type` on `draft`. Use the boolean `draft: false` instead.
 Each error includes the relative source name. A missing required field
 returns `frontmatter_required`.
+
+## Render and publish a collection
+
+These additions require the current workspace. The beta.3 release predates them.
+Add only the packages you use to your application's dependencies. Each accepts
+`caps: []` and works on data supplied by the application.
+
+| Workspace package | Input | Output |
+| --- | --- | --- |
+| [redweft.markdown](../redweft-markdown/README.md) | Trusted Markdown body after front matter removal | HTML and a heading outline |
+| [redweft.search](../redweft-search/README.md) | Public page paths, titles and rendered HTML | Filterable, sortable JSON or gzip index and optional browser controls |
+| [redweft.images](../redweft-images/README.md) | Trusted SVG, static or variable TrueType fonts and RGBA images | Social cards, PNG icons and ICO favicons |
+| [redweft.woff2](../redweft-woff2/README.md) | WOFF2 with FreeType and `allow_ffi: true` | Font data for redweft.images or redweft.shaping |
+| [redweft.shaping](../redweft-shaping/README.md) | TrueType or CFF2, HarfBuzz, FriBidi, zlib, optional ICU, Cairo, librsvg and libxml2, and `allow_ffi: true` | Font fallback, colour emoji, horizontal or vertical text, locale-aware wrapping, compound hyphenation and event-triggered SVG animation |
+| [redweft.publication](../redweft-publication/README.md) | Ordered feed items or public URLs | RSS, a sitemap or a sitemap index |
+
+Select published records before building any of these outputs. Use the same
+path for the page, search entry, feed item and sitemap. The
+[guide move test](../tests/src/static_content.blood) checks that the previous
+URL disappears and links inside the feed still resolve.
+
+### Check shared HTML fragments
+
+For trusted HTML kept alongside your content, pass the file name, source text
+and a `redweft.content.FragmentRules` value to `redweft.content.check_fragment`.
+The element callback chooses the permitted names and whether each requires
+a self-closing tag. The attribute callback receives the element name, key,
+literal value and a flag for an explicit value. It decides which attributes,
+links and boolean flags the application accepts.
+
+The [fragment test](../redweft-content/src/fragment_tests.blood) shows a small
+vocabulary. The checker requires balanced elements and rejects duplicate
+attributes, unquoted values, braces, comments and text outside the roots.
+A failure reports `fragment_invalid`, the file and a byte offset.
+Use this to catch editing errors in reviewed files. It does not decode
+entities or sanitise untrusted HTML.
+
+### Publish browser assets
+
+To give a stylesheet a new URL when its bytes change, register it before
+rendering the page. Use the returned path in the stylesheet link.
+
+```blood
+let site = redweft.StaticSite.new()
+let css = redweft.read_text_assets(["styles/base.css", "styles/print.css"])?
+let path = site.fingerprinted_asset("/assets/site", "css", move css)?
+```
+
+Read files with an explicit filesystem provider. The reader joins UTF-8
+files in the supplied order with a newline. A single file keeps its exact
+bytes. Empty lists and blank files fail with `empty_asset_list` and
+`empty_asset`. Supply ready-to-serve CSS with paths valid at the output URL.
+Use one self-contained module for JavaScript. The reader does not resolve
+imports or rewrite paths.
+
+Supply a root-relative stem and an alphanumeric extension without the dot.
+The filename includes the first 16 hexadecimal digits of the SHA-256 digest.
+The usual asset collision checks apply. This method takes finished bytes.
+The application chooses how to compile or bundle assets.
 
 ## Build a page
 

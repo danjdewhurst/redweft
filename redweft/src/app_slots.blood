@@ -1,0 +1,47 @@
+namespace redweft
+
+/// The path belongs to a primary page. Resolve a sibling outlet in the
+/// closest enclosing scope. A slot never creates an addressable URL.
+pub struct AppSlot {
+    pub name: str,
+    pub hit: AppMatch,
+    pub fallback: bool,
+}
+
+pub fn AppRouter.resolve_slot(app: AppRouter, hit: AppMatch, name: str) -> Option<AppSlot> {
+    if !static_path("/$name") || name.contains("/") { return .None }
+    let prefix = ""
+    let owner = ""
+    for part in hit.source.split("/") {
+        let key = "${prefix}@$name/"
+        if app.slots.any({ page => page.slot == key }) { owner = key }
+        prefix.push("$part/")
+    }
+    if owner.is_empty() { return .None }
+    let parts = Vec.new<str>()
+    for part in hit.path.split("/") {
+        if !part.is_empty() { parts.push(part.clone()) }
+    }
+    let fallback: Option<AppSlot> = .None
+    for page in app.slots {
+        if page.slot != owner { continue }
+        if page.fallback {
+            fallback = .Some(AppSlot { name: name.clone(), fallback: true, hit: AppMatch {
+                path: hit.path.clone(), source: page.source.clone(), layouts: page.layouts.clone(), params: hit.params.clone(),
+            } })
+        } else if match_app(page, hit.path, parts) is .Some(matched) {
+            return .Some(AppSlot { name: name.clone(), hit: move matched, fallback: false })
+        }
+    }
+    fallback
+}
+
+/// Wrap authorised content in the slot's own layouts and navigation marker.
+pub fn AppSlot.outlet(slot: AppSlot, root: str, move body: html.Html) -> html.Html
+    needs { std.sys.Fs } fails { PageDiagnostic } {
+    let content = slot.hit.wrap(root, move body)?
+    if slot.fallback {
+        return html"<div data-redweft-outlet=\"${slot.name}\" data-redweft-default=\"\">$content</div>"
+    }
+    html"<div data-redweft-outlet=\"${slot.name}\">$content</div>"
+}

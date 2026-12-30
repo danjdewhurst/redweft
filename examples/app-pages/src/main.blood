@@ -1,0 +1,69 @@
+namespace apppages
+
+priv const ROOT: str = "examples/app-pages/app"
+priv const SOURCE: str = "(public)/prints/[slug]/page.md"
+
+priv fn print_page(app: redweft.AppRouter, slug: str) -> redweft.AppMatch fails { redweft.PageDiagnostic } {
+    let params = Map.new<str, str>()
+    params.insert("slug", slug.clone())
+    app.generate(SOURCE, params)?
+}
+
+priv fn print_body(hit: redweft.AppMatch, copy: str, next: str) -> html.Html {
+    let low = hit.params.get_cloned("slug") == .Some("ebb")
+    let title = if low { "Ebb tide" } else { "Flood tide" }
+    let link = if low { "Flood tide" } else { "Ebb tide" }
+    let sky = if low { "#edcb91" } else { "#98c8cb" }
+    let sun = if low { "450" } else { "174" }
+    let body = html"""
+    <article>
+      <svg viewBox="0 0 640 280" aria-hidden="true">
+        <rect width="640" height="280" fill="$sky"/>
+        <circle cx="$sun" cy="106" r="61" fill="#cd512b"/>
+        <path fill="#327b7e" d="M0 111 Q130 139 235 108 T462 118 L640 85 V280 H0Z"/>
+        <path fill="#183f48" d="M0 60 L134 122 92 137 322 177 188 206 0 195Z M640 137 L442 171 515 189 391 206 640 216Z M0 230 L352 247 640 225 V280 H0Z"/>
+        <path fill="none" stroke="#faf7ee" stroke-width="4" d="M271 136h115m-73 12h112m-64 16h61m-142 43h78m-112 11h79"/>
+      </svg>
+      <h1>$title</h1>
+      <p>$copy</p>
+    </article>
+    <nav aria-label="Prints"><span>Tidal studies</span><a href="$next">$link →</a></nav>
+    """
+    body
+}
+
+priv fn export_prints(destination: str) needs { std.sys.Fs }
+    fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError } {
+    let app = redweft.discover_app(ROOT)?
+    let site = redweft.StaticSite.new()
+    let prints = [print_page(app, "ebb")?, print_page(app, "flood")?]
+    let bytes = std.sys.Fs.read("$ROOT/$SOURCE")?
+    let copy = std.text.from_utf8_slice(bytes) ?? fail redweft.PageDiagnostic {
+        code: "page_text", source: SOURCE, message: "Save $SOURCE as UTF-8 text.",
+    }
+    for hit in prints {
+        let low = hit.params.get_cloned("slug") == .Some("ebb")
+        let body = print_body(hit, copy, prints[if low { 1u64 } else { 0u64 }].path)
+        let document = hit.wrap(ROOT, move body)?
+        site.page(hit.path, http.Response.html(200, move document))?
+    }
+    site.write(destination)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage  Choose one new output directory.")
+            return 2
+        }
+        try {
+            export_prints(args[0])?
+            0
+        } catch {
+            redweft.PageDiagnostic { code, message, .. } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("site_io  Check permissions for $path."); 1 },
+        }
+    }
+}

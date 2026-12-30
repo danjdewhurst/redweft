@@ -1,0 +1,96 @@
+namespace redweft
+
+test "app routes prefer literal pages and generate only unambiguous URLs" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["(shop)/prints/[slug]", "prints/new", "prints/[...rest]", "_drafts", ".hidden"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md",[255u8])?
+        }
+        std.sys.Fs.write("$root/page.mdx",[])?
+        std.sys.Fs.write("$root/notes.md",[])?
+        std.sys.Fs.symlink(root,"$root/cycle")?
+        let app = discover_app(root)?
+        assert app.pages.len() == 4
+        let home = app.resolve("/") ?? fail std.Malformed { at: 0 }
+        assert home.source == "page.mdx"
+        let source = "(shop)/prints/[slug]/page.md"
+        let params = Map.new<str,str>()
+        let .Err(missing) = try app.generate(source,params) else { assert false; return }
+        assert missing.code == "missing_param"
+        params.insert("slug","ebb")
+        let hit = app.generate(source,params)?
+        assert hit.path == "/prints/ebb/" && hit.params.get_cloned("slug") == .Some("ebb")
+        params.insert("slug","new")
+        let .Err(shadow) = try app.generate(source,params) else { assert false; return }
+        assert shadow.code == "shadowed_page" && shadow.other_source == .Some("prints/new/page.md")
+        for bad in ["", "..", "a/b", "%2F", "a?b", "."] {
+            params.insert("slug",bad.clone())
+            let .Err(problem) = try app.generate(source,params) else { assert false; return }
+            assert problem.code == "invalid_param"
+        }
+        let tail = app.resolve("/prints/2025/ebb/") ?? fail std.Malformed { at: 0 }
+        assert tail.params.get_cloned("rest") == .Some("2025/ebb")
+        assert app.generate(tail.source,tail.params)?.path == tail.path
+        for bad in ["/prints/", "prints/ebb/", "/prints/ebb", "/prints/../", "/prints//", "/prints/%2e/"] {
+            assert app.resolve(bad).is_none()
+        }
+    }
+}
+
+test "optional catch-all follows moves and rejects extra parameters and duplicate roots" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/help/[[...topic]]")?
+        std.sys.Fs.write("$root/help/[[...topic]]/page.md",[])?
+        let app = discover_app(root)?
+        let args = Map.new<str,str>()
+        let source = "help/[[...topic]]/page.md"
+        assert app.generate(source,args)?.path == "/help/"
+        args.insert("topic","how/to")
+        assert app.generate(source,args)?.path == "/help/how/to/"
+        args.insert("typo","unused")
+        let .Err(extra) = try app.generate(source,args) else { assert false; return }
+        assert extra.code == "extra_param"
+        std.sys.Fs.rename("$root/help","$root/docs")?
+        let next = discover_app(root)?
+        assert next.resolve("/help/how/to/").is_none()
+        assert next.resolve("/docs/how/to/").is_some()
+        std.sys.Fs.write("$root/docs/page.md",[])?
+        let .Err(problem) = try discover_app(root) else { assert false; return }
+        assert problem.code == "duplicate_page" && problem.other_source == .Some("docs/page.md")
+        std.sys.Fs.remove("$root/docs/page.md")?
+        std.sys.Fs.make_dir_all("$root/docs/[...required]")?
+        std.sys.Fs.write("$root/docs/[...required]/page.md",[])?
+        let .Err(tails) = try discover_app(root) else { assert false; return }
+        assert tails.code == "duplicate_page"
+    }
+}
+
+test "route groups and parameter spelling cannot hide duplicate declarations" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["(a)/[id]", "(b)/[slug]"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md",[])?
+        }
+        let .Err(problem) = try discover_app(root) else { assert false; return }
+        assert problem.code == "duplicate_page" && problem.source == "(a)/[id]/page.md"
+        assert problem.other_source == .Some("(b)/[slug]/page.md")
+        std.sys.Fs.remove("$root/(a)/[id]/page.md")?
+        std.sys.Fs.remove("$root/(b)/[slug]/page.md")?
+        for folder in ["[id]/[id]", "[...tail]/more", "[[]]", "[]", "(bad name)"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md",[])?
+            let .Err(bad) = try discover_app(root) else { assert false; return }
+            assert bad.code == (if folder == "[id]/[id]" { "repeated_param" } else { "invalid_app_segment" })
+            std.sys.Fs.remove("$root/$folder/page.md")?
+        }
+    }
+}

@@ -1,0 +1,12 @@
+namespace integration.search_browser
+
+// Supply both packaged browser entry points to the offline Chrome exercise.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let script = redweft.search.pagefind_ui_script()
+        script.push("\n// --- module ---\n")
+        script.push(redweft.search.pagefind_module())
+        std.sys.Stdio.write_out(script) ?? return 1
+        0
+    }
+}

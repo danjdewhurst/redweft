@@ -1,0 +1,41 @@
+namespace redweft
+
+/// Wrap an already-rendered page in the trusted layout files from discover_app.
+/// Keep the tree stable and put the marker in HTML content, outside attributes,
+/// scripts and styles. Neither the layouts nor the child are sanitised here.
+pub fn AppMatch.wrap(hit: AppMatch, root: str, move body: html.Html) -> html.Html
+    needs { std.sys.Fs } fails { PageDiagnostic } {
+    if hit.layouts.is_empty() { return body }
+    let (prefix, suffix) = hit.layout_parts(root)?
+    html.Html.raw_trusted("$prefix${body.as_str()}$suffix")
+}
+
+/// Build both sides before sending any bytes, including for streamed pages.
+pub fn AppMatch.layout_parts(hit: AppMatch, root: str) -> (str, str)
+    needs { std.sys.Fs } fails { PageDiagnostic } {
+    let out = std.text.Builder.new()
+    let tails = Vec.new<str>()
+    for source in hit.layouts {
+        let unreadable = PageDiagnostic {
+            code: "layout_text", source: source.clone(), path: .Some(hit.path.clone()),
+            message: "Save $source as a readable UTF-8 layout for ${hit.path}.",
+        }
+        let bytes = std.sys.Fs.read("$root/$source") ?? fail unreadable
+        let text = std.text.from_utf8_slice(bytes) ?? fail unreadable
+        let invalid = PageDiagnostic {
+            code: "layout_slot", source: source.clone(), path: .Some(hit.path.clone()),
+            message: "Put exactly one <!--children--> marker in $source for ${hit.path}.",
+        }
+        let parts = text.split_once("<!--children-->") ?? fail invalid
+        if parts.after.contains("<!--children-->") { fail invalid }
+        out.push_str(parts.before)
+        tails.push(parts.after.clone())
+    }
+    // Only split the original files. A child can itself contain the marker.
+    let suffix = std.text.Builder.new()
+    loop {
+        let tail = tails.pop() ?? break
+        suffix.push_str(tail)
+    }
+    (out.finish(), suffix.finish())
+}

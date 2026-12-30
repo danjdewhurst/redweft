@@ -1,0 +1,43 @@
+namespace redweft
+
+test "nested app layouts wrap trusted children once and preserve escaping" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/(shop)/prints")?
+        std.sys.Fs.write("$root/(shop)/prints/page.md", [])?
+        let plain = discover_app(root)?.resolve("/prints/") ?? fail std.Malformed { at: 0 }
+        assert plain.wrap(root, html"<p>Ink</p>")?.as_str() == "<p>Ink</p>"
+        std.sys.write_text("$root/layout.html", "<main><!--children--></main>")?
+        std.sys.write_text("$root/(shop)/layout.html", "<section><!--children--></section>")?
+        std.sys.write_text("$root/(shop)/prints/layout.html", "<article><!--children--></article>")?
+        let hit = discover_app(root)?.resolve("/prints/") ?? fail std.Malformed { at: 0 }
+        let title = "Ebb & Tide"
+        let child = html"<p>$title</p>"
+        let marked = html.Html.raw_trusted("${child.as_str()}<!--children-->")
+        let result = hit.wrap(root, move marked)?
+        assert result.as_str() == "<main><section><article><p>Ebb &amp; Tide</p><!--children--></article></section></main>"
+    }
+}
+
+test "app layout failures identify the invalid file and requested URL" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/shop")?
+        std.sys.Fs.write("$root/shop/page.md", [])?
+        let layout = "$root/shop/layout.html"
+        std.sys.Fs.write(layout, [255u8])?
+        let hit = discover_app(root)?.resolve("/shop/") ?? fail std.Malformed { at: 0 }
+        let .Err(unreadable) = try hit.wrap(root, html.Html.empty()) else { assert false; return }
+        assert unreadable.code == "layout_text" && unreadable.source == "shop/layout.html"
+        for bad in ["<main></main>", "<!--children--><!--children-->"] {
+            std.sys.write_text(layout, bad)?
+            let .Err(problem) = try hit.wrap(root, html.Html.empty()) else { assert false; return }
+            assert problem.code == "layout_slot" && problem.source == "shop/layout.html"
+            assert problem.path == .Some("/shop/")
+        }
+    }
+}

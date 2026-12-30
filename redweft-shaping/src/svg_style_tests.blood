@@ -38,3 +38,193 @@ test "animated SVG has a static first frame and rejects invalid settings" {
         }
     }
 }
+
+test "CSS animation, referenced motion path and event playback share a clock" {
+    provide { HarfBuzz } {
+        let font = face(flight_sample())?
+        let still = shape(font,"A")?
+        let later = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 1000 })?
+        let active = shape(font,"A","und",.Auto,true,SvgStyle {
+            time_ms: 1000, events: [SvgEvent { name: "launch.click", time_ms: 0 }],
+        })?
+        let a = still.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let b = later.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let c = active.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert std.bytes.cmp(a.data,b.data) != .Equal
+        assert std.bytes.cmp(b.data,c.data) != .Equal
+        let doc = ""
+        append_animated_svg(mut doc,font,"A",0,80,100,"223344",2000,3,SvgStyle {},"und",.Auto,"launch.click")?
+        assert doc.contains("begin=\"launch.click\"") && doc.contains("id=\"launch\"")
+        assert doc.contains("keyTimes=\"0;0.5;1\"")
+        let pair = ""
+        append_animated_svg(mut pair,font,"A",0,80,100,"223344",1000,2,SvgStyle {},"und",.Auto,"launch.click")?
+        assert pair.contains("keyTimes=\"0;1\"")
+        assert !doc.contains("<script") && !doc.contains("repeatCount=")
+        let bad: Option<Line> = try shape(font,"A","und",.Auto,true,SvgStyle {
+            events: [SvgEvent { name: "x.click;bad", time_ms: 0 }],
+        })
+        assert bad.is_none()
+    }
+}
+
+test "event offsets, end, restart and freeze are deterministic" {
+    provide { HarfBuzz } {
+        let font = face(flight_sample())?
+        for time in [250u64,800,1350,1750] {
+            let style = SvgStyle { time_ms: time, events: [
+                SvgEvent { name: "click", time_ms: 1200 },
+                SvgEvent { name: "click", time_ms: 200 },
+                SvgEvent { name: "stop", time_ms: 700 },
+            ] }
+            let frame = shape(font,"V","und",.Auto,true,style)?
+            let strike = frame.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            let left = strike.left/64
+            let expected = if time == 250 { 27i64 } else if time == 800 { 207i64 }
+                else if time == 1350 { 49i64 } else { 229i64 }
+            assert left >= expected-6 && left <= expected+6
+        }
+    }
+}
+
+test "CSS-only alternate transforms and paced relative arcs" {
+    provide { HarfBuzz } {
+        let font = face(flight_sample())?
+        for time in [500u64,1500] {
+            let slide = shape(font,"ب","und",.Auto,true,SvgStyle { time_ms: time })?
+            let dot = slide.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            assert dot.left/64 >= 224 && dot.left/64 <= 235
+        }
+        let arc = shape(font,"f","und",.Auto,true,SvgStyle { time_ms: 2500 })?
+        let dot = arc.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert dot.left/64 >= 254 && dot.left/64 <= 265 && dot.top/64 >= 535
+    }
+}
+
+test "CSS custom easing, per-keyframe linear stops and additive composition" {
+    provide { HarfBuzz } {
+        let font = face(cascade_sample())?
+        let half = SvgStyle { time_ms: 500 }
+        let grown = shape(font,"fi","und",.Auto,true,half)?
+        let added = grown.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert added.left/64 >= 334 && added.left/64 <= 341
+        for label in ["V","i"] {
+            let eased = shape(font,label,"und",.Auto,true,half)?
+            let curve = eased.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            assert curve.left/64 >= 160 && curve.left/64 <= 167
+        }
+        for time in [249u64,250,499,500,1000] {
+            let stepped = shape(font,"ب","und",.Auto,true,SvgStyle { time_ms: time })?
+            let dot = stepped.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            let expected = 40 + time.to_i64()/250*100
+            assert dot.left/64 >= expected-6 && dot.left/64 <= expected+1
+        }
+    }
+}
+
+test "SMIL sums the base and completed repeats before freezing" {
+    provide { HarfBuzz } {
+        let font = face(cascade_sample())?
+        for time in [0u64,500,1000,1500,2000,3000] {
+            let frame = shape(font,"f","und",.Auto,true,SvgStyle { time_ms: time })?
+            let dot = frame.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            let expected = if time > 2000 { 440i64 } else { 40 + time.to_i64()/5 }
+            assert dot.left/64 >= expected-6 && dot.left/64 <= expected+1
+        }
+    }
+}
+
+test "layered selectors, two additive animations and click state share the native clock" {
+    provide { HarfBuzz } {
+        let font = face(cascade_sample())?
+        let start = shape(font,"A")?
+        let half = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 500 })?
+        let tint = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 500, palette: ["ff926c"] })?
+        let a = start.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let b = half.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let c = tint.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert std.bytes.cmp(a.data,b.data) != .Equal
+        assert std.bytes.cmp(b.data,c.data) != .Equal
+        for click in [100u64,101,500,501] {
+            let active = shape(font,"A","und",.Auto,true,SvgStyle {
+                time_ms: 500, palette: ["ff926c"], events: [SvgEvent { name: "launch.click", time_ms: click }],
+            })?
+            let d = active.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            assert (std.bytes.cmp(c.data,d.data) != .Equal) == (click > 100 && click <= 500)
+        }
+    }
+}
+
+test "compiled fonts switch to retained source on effective inputs and respect important layers" {
+    provide { HarfBuzz } {
+        let font = face(runtime_sample())?
+        for click in [100u64,200,501] {
+            let frame = shape(font,"A","und",.Auto,true,SvgStyle {
+                time_ms: 500, events: [SvgEvent { name: "go.click", time_ms: click }],
+            })?
+            let dot = frame.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+            let expected = if click == 501 { 40i64 } else if click == 100 { 140i64 } else { 380i64 }
+            assert dot.left/64 >= expected-6 && dot.left/64 <= expected+1
+        }
+        let tinted = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 500, palette: ["ff773388"] })?
+        let dot = tinted.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert dot.left/64 >= 134 && dot.left/64 <= 141
+        assert dot.top/64 >= 440 && dot.top/64 <= 446
+        let other = shape(font,"A","und",.Auto,true,SvgStyle { time_ms: 500, foreground: "007766" })?
+        let recolored = other.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert dot.left == recolored.left && std.bytes.cmp(dot.data,recolored.data) != .Equal
+    }
+}
+
+priv fn media_dot(font: Face, media: SvgMedia, move events: Vec<SvgEvent>, expected: i64)
+    needs { HarfBuzz } fails { std.Malformed, Unavailable } {
+    let line = shape(font,"V","und",.Auto,true,SvgStyle { media, time_ms: 500, events: move events })?
+    let dot = line.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+    assert dot.left/64 >= expected-6 && dot.left/64 <= expected+1
+}
+
+test "media queries resolve nested ranges, viewport units and explicit preferences" {
+    provide { HarfBuzz } {
+        let font = face(media_sample())?
+        media_dot(font,SvgMedia {},[],40)?
+        media_dot(font,SvgMedia { width: 600, height: 300 },[],40)?
+        media_dot(font,SvgMedia { width: 1200, height: 630 },[],100)?
+        media_dot(font,SvgMedia { width: 1201, height: 630 },[],40)?
+        media_dot(font,SvgMedia { width: 755 },[],170)?
+        media_dot(font,SvgMedia { dark: true },[],160)?
+        media_dot(font,SvgMedia { reduced_motion: true },[],210)?
+        media_dot(font,SvgMedia { print: true },[],260)?
+        media_dot(font,SvgMedia { coarse: true },[],310)?
+        let bad: Option<Line> = try shape(font,"V","und",.Auto,true,SvgStyle {
+            media: SvgMedia { width: 1000001 },
+        })
+        assert bad.is_none()
+    }
+}
+
+test "filtered child positions and dynamic states follow event times" {
+    provide { HarfBuzz } {
+        let font = face(media_sample())?
+        media_dot(font,SvgMedia {},[SvgEvent { name: "probe.focusin", time_ms: 500 }],360)?
+        media_dot(font,SvgMedia {},[SvgEvent { name: "probe.focusout", time_ms: 450 },
+            SvgEvent { name: "probe.focusin", time_ms: 400 }],40)?
+        media_dot(font,SvgMedia {},[SvgEvent { name: "probe.pointerdown", time_ms: 400 },
+            SvgEvent { name: "probe.pointerup", time_ms: 501 }],410)?
+        media_dot(font,SvgMedia {},[SvgEvent { name: "probe.mouseover", time_ms: 250 },
+            SvgEvent { name: "probe.mouseout", time_ms: 150 },
+            SvgEvent { name: "probe.mouseover", time_ms: 100 }],90)?
+        media_dot(font,SvgMedia {},[SvgEvent { name: "probe.target", time_ms: 0 }],460)?
+        let still = shape(font,"A")?
+        let hover = shape(font,"A","und",.Auto,true,SvgStyle {
+            events: [SvgEvent { name: "meter.mouseover", time_ms: 0 }],
+        })?
+        let pressed = shape(font,"A","und",.Auto,true,SvgStyle {
+            events: [SvgEvent { name: "meter.mouseover", time_ms: 0 },
+                     SvgEvent { name: "meter.mousedown", time_ms: 0 }],
+        })?
+        let a = still.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let b = hover.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        let c = pressed.glyphs[0].strike ?? fail std.Malformed { at: 0 }
+        assert std.bytes.cmp(a.data,b.data) != .Equal
+        assert std.bytes.cmp(b.data,c.data) != .Equal
+    }
+}

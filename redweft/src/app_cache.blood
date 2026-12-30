@@ -1,0 +1,218 @@
+namespace redweft
+
+/// Use only for public HTML identical for every request at this path.
+@derive(Eq)
+pub struct PagePolicy {
+    pub fresh_ms: u64,
+    pub stale_ms: u64 = 0,
+    pub tags: Vec<str> = [],
+}
+
+/// The caller that receives a refresh owns the next render for up to 30 seconds.
+@derive(Copy)
+pub struct PageRefresh { priv id: u64 }
+pub struct PageRead {
+    pub body: Option<html.Html> = .None,
+    pub refresh: Option<PageRefresh> = .None,
+}
+
+priv struct CachedPage {
+    path: str,
+    policy: PagePolicy,
+    body: Option<html.Html> = .None,
+    written: u64 = 0,
+    owner: Option<u64> = .None,
+    started: u64 = 0,
+    queued: bool = false,
+    accessed: u64,
+}
+
+pub struct PageCache {
+    priv capacity: u64,
+    priv max_page_bytes: u64,
+    priv pages: Vec<CachedPage> = [],
+    priv clock: u64 = 0,
+    priv sequence: u64 = 0,
+}
+
+pub fn PageCache.new(capacity: u64, max_page_bytes: u64) -> PageCache fails { Diagnostic } {
+    if capacity == 0 || max_page_bytes == 0 {
+        fail Diagnostic { code: "page_cache_limits", message: "Set capacity and max_page_bytes to positive values." }
+    }
+    PageCache { capacity, max_page_bytes }
+}
+
+// Every caller has just visited i. Swap with the last slot to keep purges linear.
+priv fn PageCache.remove_page(mut cache: PageCache, i: u64) {
+    let last = cache.pages.len() - 1
+    cache.pages.swap(i, last)
+    cache.pages.truncate(last)
+}
+
+priv fn refreshing(page: CachedPage, now: u64) -> bool {
+    page.owner is .Some(_) && now - page.started < 30000
+}
+
+/// Supply monotonic milliseconds under the cache lock. Render outside the lock.
+/// No body and no refresh means retry later or bypass this cache.
+pub fn PageCache.begin(mut cache: PageCache, path: str, policy: PagePolicy, now_ms: u64)
+    -> PageRead fails { Diagnostic } {
+    cache.lookup_page(path, policy, now_ms, false)?
+}
+
+priv fn PageCache.lookup_page(mut cache: PageCache, path: str, policy: PagePolicy, now_ms: u64, queue: bool)
+    -> PageRead fails { Diagnostic } {
+    if path.len() > 2048 || !path.ends_with("/") || !static_path("${path}index.html") {
+        fail Diagnostic { code: "page_cache_path", message: "Use a canonical app path up to 2048 bytes with a trailing slash and no query." }
+    }
+    if policy.tags.len() > 128 {
+        fail Diagnostic { code: "page_cache_tags", message: "Use at most 128 tags per page." }
+    }
+    for tag in policy.tags {
+        if tag.is_empty() || tag.len() > 256 {
+            fail Diagnostic { code: "page_cache_tag", message: "Use tags of 1 through 256 bytes." }
+        }
+    }
+    if now_ms < cache.clock {
+        fail Diagnostic { code: "page_cache_clock", message: "Use nondecreasing monotonic milliseconds for each cache." }
+    }
+    cache.clock = now_ms
+    cache.sequence += 1
+    let victim: Option<u64> = .None
+    let oldest = std.u64.MAX
+    for i in 0..cache.pages.len() {
+        let busy = refreshing(cache.pages[i], now_ms)
+        if cache.pages[i].path != path {
+            if !busy && cache.pages[i].accessed <= oldest {
+                oldest = cache.pages[i].accessed
+                victim = .Some(i)
+            }
+            continue
+        }
+        if cache.pages[i].policy != policy {
+            cache.remove_page(i)
+            break
+        }
+        cache.pages[i].accessed = cache.sequence
+        let read = PageRead {}
+        if cache.pages[i].body is .Some(body) {
+            let age = now_ms - cache.pages[i].written
+            if age < policy.fresh_ms { return PageRead { body: .Some(body.clone()) } }
+            if age - policy.fresh_ms < policy.stale_ms {
+                read.body = .Some(body.clone())
+            }
+        }
+        if !busy {
+            let id = std.sync.next_unique_id()
+            cache.pages[i].owner = .Some(id)
+            cache.pages[i].queued = queue && read.body is .Some(_)
+            cache.pages[i].started = now_ms
+            if !cache.pages[i].queued { read.refresh = .Some(PageRefresh { id }) }
+        }
+        return read
+    }
+    if cache.pages.len() == cache.capacity {
+        let .Some(i) = victim else { return PageRead {} }
+        cache.remove_page(i)
+    }
+    let id = std.sync.next_unique_id()
+    cache.pages.push(CachedPage { path: path.clone(), policy: policy.clone(),
+        owner: .Some(id), started: now_ms, accessed: cache.sequence })
+    PageRead { refresh: .Some(PageRefresh { id }) }
+}
+
+/// A public render claimed by a worker. The cache owns no request data.
+pub struct PageJob {
+    pub path: str,
+    pub refresh: PageRefresh,
+}
+
+/// Serve a stale page immediately and leave one refresh in its cache entry.
+/// Cold misses still give the calling request the refresh token.
+pub fn PageCache.read_through(mut cache: PageCache, path: str, policy: PagePolicy, now_ms: u64)
+    -> PageRead fails { Diagnostic } {
+    cache.lookup_page(path, policy, now_ms, true)?
+}
+
+/// Take the oldest pending render. Invalidation removes its entry and job
+/// together. A worker has the remaining lease to commit or cancel.
+pub fn PageCache.next_refresh(mut cache: PageCache, now_ms: u64) -> Option<PageJob> fails { Diagnostic } {
+    if now_ms < cache.clock {
+        fail Diagnostic { code: "page_cache_clock", message: "Use nondecreasing monotonic milliseconds for each cache." }
+    }
+    cache.clock = now_ms
+    let first: Option<u64> = .None
+    let started = std.u64.MAX
+    for i in 0..cache.pages.len() {
+        if !cache.pages[i].queued { continue }
+        if !refreshing(cache.pages[i], now_ms) {
+            cache.pages[i].queued = false
+            cache.pages[i].owner = .None
+            continue
+        }
+        if first is .None || cache.pages[i].started < started {
+            first = .Some(i)
+            started = cache.pages[i].started
+        }
+    }
+    let i = first ?? return .None
+    cache.pages[i].queued = false
+    let id = cache.pages[i].owner ?? return .None
+    .Some(PageJob { path: cache.pages[i].path.clone(), refresh: PageRefresh { id } })
+}
+
+/// Publish only a successful public render. A false result leaves it uncached.
+pub fn PageCache.commit(mut cache: PageCache, move token: PageRefresh, move body: html.Html, now_ms: u64) -> bool {
+    if now_ms < cache.clock || body.as_str().len() > cache.max_page_bytes {
+        let _ = cache.cancel(move token)
+        return false
+    }
+    for i in 0..cache.pages.len() {
+        if cache.pages[i].owner == .Some(token.id) {
+            cache.clock = now_ms
+            if !refreshing(cache.pages[i], now_ms) {
+                cache.pages[i].owner = .None
+                return false
+            }
+            cache.pages[i].body = .Some(move body)
+            cache.pages[i].owner = .None
+            cache.pages[i].written = now_ms
+            cache.sequence += 1
+            cache.pages[i].accessed = cache.sequence
+            return true
+        }
+    }
+    false
+}
+
+/// Release a failed render without extending the previous body's lifetime.
+pub fn PageCache.cancel(mut cache: PageCache, move token: PageRefresh) -> bool {
+    for i in 0..cache.pages.len() {
+        if cache.pages[i].owner == .Some(token.id) {
+            cache.pages[i].owner = .None
+            return true
+        }
+    }
+    false
+}
+
+pub fn PageCache.invalidate_path(mut cache: PageCache, path: str) -> u64 {
+    for i in 0..cache.pages.len() {
+        if cache.pages[i].path == path {
+            cache.remove_page(i)
+            return 1
+        }
+    }
+    0
+}
+
+pub fn PageCache.invalidate_tag(mut cache: PageCache, tag: str) -> u64 {
+    let count = cache.pages.len()
+    for index in 0..count {
+        let i = count - index - 1
+        if cache.pages[i].policy.tags.contains(tag) {
+            cache.remove_page(i)
+        }
+    }
+    count - cache.pages.len()
+}
