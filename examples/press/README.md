@@ -2,7 +2,7 @@
 
 Build a small print catalogue in Blood. The home page leads to an exhibition, two print details and a studio journal. All five pages work without JavaScript. A sixth page, a winter proof, stays local.
 
-Use the [workspace prerequisites](../../README.md#quick-start) and a Redweft checkout at beta.2 or later. Run these commands at the repository root. The first package fetch needs a network connection.
+Use the [workspace prerequisites](../../README.md#quick-start) and this Redweft checkout. Run these commands at the repository root. The first package fetch needs a network connection. The [beta.2 example](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/examples/press) uses an older publication list.
 
 ```sh
 blood pkg fetch
@@ -25,15 +25,42 @@ Use the exact URL, including its last slash. Source paths start in `examples/pre
 
 [Discovery](../../docs/static-sites.md#find-pages-by-filename) lists Markdown and MDX filenames without reading page bodies. It needs no listener, database or Git checkout. Run `./build/press page /editions/winter/` to find the proof. Then check that `build/prints/editions/winter/` is absent.
 
-[The publication list](public.json) names each source to render. It also supplies the print details and selects the matching SVG by edition ID. The [static export](../../docs/static-sites.md) contains the selected pages, their artwork, the frontispiece and one stylesheet. This example renders only `.md` files. Selecting an MDX file reports `unsupported_page` before the writer creates a directory.
+[The publication list](public.json) names the home page, catalogue and studio journal. Give these three pages plain Markdown. Reserve a first line of `---` for edition headers. The `editions` array lists Markdown paths in display order. The first published print appears on the home page. The [static export](../../docs/static-sites.md) contains the selected pages, their artwork, the frontispiece and one stylesheet. Selecting an MDX file reports `unsupported_page` before the writer creates a directory.
 
 Use a trusted, stable source tree. The [builder](src/book.blood) renders selected Markdown with raw HTML escaped. It copies the chosen artwork as supplied. Review SVG files and links before including them. The [layout](src/layout.blood) gets URLs from the discovered pages. It never needs the filesystem.
 
 The output uses root-relative links. Use the directory as a static site root with directory indexes. Opening a single HTML file directly from disk will not resolve those links. The command refuses an existing output directory. Choose a fresh name for each build.
 
+## Edit the collection
+
+Open [Low Water](pages/editions/low-water.md). The [frontmatter reader](../../docs/static-sites.md#check-page-metadata) reads the YAML between the two `---` lines. Only the essay below them goes to the Markdown renderer.
+
+```yaml
+---
+id: low-water
+title: Low Water
+alt: A curlew beside a blue channel under an orange sun
+run: 35
+inks: Yellow ochre, vermilion and indigo
+---
+```
+
+| Field | What to enter |
+| --- | --- |
+| `id` | A name unique among published prints. Use lowercase ASCII letters and hyphens. It selects `assets/<id>.svg`. The frontispiece reserves `estuary` and the CLI reserves `--json`. |
+| `title`, `alt`, `inks` | A nonempty line of text for each field. Omit ASCII control characters. Describe the artwork in `alt`. |
+| `run` | A positive integer that fits in a signed 64-bit value. |
+| `draft` | Optional. Set it to `true` to omit the print, its links and its artwork, even when listed. Use unquoted `false` or omit the field to publish a listed print. |
+
+In a disposable copy, put `"editions/winter.md"` first and `"editions/night-ferry.md"` second in `editions`. Keep `"editions/low-water.md"` last. Export to a fresh directory. [Winter](pages/editions/winter.md) is a draft, so Night Ferry now leads both the home page and the catalogue. A draft needs no other fields or SVG.
+
+Now change `run: 24` to `run: -1` in [Night Ferry](pages/editions/night-ferry.md). Run `./build/press export ./build/check --json`. Expect exit 1, no new directory and an `edition_run` error with `source`, `field` and a suggested fix. Restore the original files before the preview.
+
+**Moving from beta.2.** Move the five print fields from each edition object into the corresponding Markdown header. Replace the object with its `source` string. Keep the same order, filenames and IDs to preserve the links and artwork. If you used `--json` as an ID, rename it and its SVG. If the home page, catalogue or journal starts with a `---` horizontal rule, change that line to `***`. Rebuild the example. An old list of objects gives `invalid_publication`.
+
 ## Preview an edition
 
-The home page features the first selected print. The catalogue uses the same [Blood component](src/layout.blood) for every print. With no prints selected, the home page keeps the frontispiece and drops the feature.
+The home page and catalogue use the same [Blood component](src/layout.blood). With no published prints, the home page keeps the frontispiece and drops the feature.
 
 Use Blood to find the component and its callers. The same lookup finds an HTTP handler in [Desk](../desk/src/projects.blood).
 
@@ -59,7 +86,7 @@ preview="$sample/first"
 grep -F 'The Curlew &amp; the Creek' "$preview/index.html"
 ```
 
-Edit the title in `ink.json`. All three strings must be nonempty single lines without ASCII control characters. Use a positive integer for `run`. The four fields are required. Extra fields fail with `preview_input`. The ID selects an existing edition. Its source, link and artwork stay fixed.
+Edit the title in `ink.json`. All three strings must be nonempty single lines without ASCII control characters. Use a positive integer for `run`. The four fields are required. Extra fields fail with `preview_input`. The ID selects a published print. Its source, link and artwork stay fixed. Preview ignores drafts. If no published print has that ID, it reports `unknown_edition`.
 
 Write the edited preview to a fresh directory. Every preview page says **Local preview**. Keep the directory private. Check that a fresh public export matches the first one, even with the edited JSON beside it.
 
