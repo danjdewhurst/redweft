@@ -76,6 +76,16 @@ async function run(browser, baseURL, src, server) {
   fs.appendFileSync(path.join(src, 'assets/press.css'), '\n.detail h1 { color: rgb(17, 83, 129); }\n');
   await detail.waitForFunction(() =>
     getComputedStyle(document.querySelector('.detail h1')).color === 'rgb(17, 83, 129)');
+
+  await home.goto('/editions/');
+  assert.equal(await home.locator('.ink-comparison').count(), 0);
+  save(manifest, JSON.stringify({ ...JSON.parse(list), compare_inks: true }));
+  await home.getByRole('button', { name: 'Compare inks' }).click();
+  await visible(home, '.prints .inks', 'Yellow ochre');
+  save(essay, '---\ndraft: true\n---\nUnpublished');
+  await home.waitForFunction(() => document.querySelectorAll('.prints a').length === 1);
+  assert.equal(await home.locator('.ink-comparison').count(), 0);
+  assert.equal(await home.locator('.prints .title').innerText(), 'Night Ferry');
 }
 
 (async () => {

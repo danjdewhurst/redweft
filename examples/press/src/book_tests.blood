@@ -52,6 +52,23 @@ test "an empty selection has no featured edition" {
     assert text.contains("href=\"/editions/\"")
 }
 
+test "ink comparison follows the selected catalogue and escapes ink names" {
+    let list = sample()
+    list.compare_inks = true
+    list.editions.push("proof.md")
+    let book = sample_book(list, DAY.replace("id: day", "id: dusk").replace("Red", "Blue & <red>"))?
+    assert book.compare_inks
+    let page = cover(book, html.Html.empty()).body
+    let text = std.bytes.to_str(page.as_bytes())?
+    assert text.contains("Blue &amp; &lt;red&gt;") && text.contains("2 editions")
+    assert text.contains("Compare inks") && text.contains("/compare-inks.js")
+    for response in [home(book, html.Html.empty()), detail(book, book.prints[0], html.Html.empty())] {
+        assert !std.bytes.to_str(response.body.as_bytes())?.contains("compare-inks")
+    }
+    let one = sample_book(list, "---\ndraft: true\n---\nPrivate")?
+    assert !one.compare_inks && one.prints.len() == 1
+}
+
 test "each selection must match one distinct page" {
     for (file, expected) in [("studio.md", "repeated_source"), ("prints/day.md", "repeated_source"), ("removed.md", "missing_source")] {
         let list = sample()

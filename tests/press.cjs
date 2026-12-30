@@ -4,10 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
 
-const root = process.argv[2];
-assert(root, 'usage: node tests/press.cjs EXPORT_DIRECTORY [LOW_WATER_SAMPLE.json]');
-const title = process.argv[3] ? JSON.parse(fs.readFileSync(process.argv[3], 'utf8')).title : 'Low Water';
+const [root, sample, ...extra] = process.argv.slice(2);
+assert(root && !extra.length, 'usage: node tests/press.cjs EXPORT_DIRECTORY [LOW_WATER_SAMPLE.json | --compare]');
+const compare = sample === '--compare';
+const title = sample && !compare ? JSON.parse(fs.readFileSync(sample, 'utf8')).title : 'Low Water';
 const origin = 'https://press.invalid';
+const catalogue = '/editions/';
+const script = '/compare-inks.js';
+const style = '/compare-inks.css';
+const pages = ['/', catalogue, '/editions/low-water/', '/editions/night-ferry/', '/studio/'];
 
 // Runs in Chrome. Measure rendered boxes, never the uncropped SVG dimensions.
 function layout({ css, title }) {
@@ -44,7 +49,7 @@ function layout({ css, title }) {
       (style.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) ||
       (style.overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1)
     )) report(`clipped text ${name(el)}`);
-    if (!el.matches('a[href]') || box.bottom < 0) continue;
+    if (!el.matches('a[href], button') || box.bottom < 0) continue;
     for (const other of links) {
       const b = other.getBoundingClientRect();
       if (box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top)
@@ -96,19 +101,27 @@ async function follow(page, selector, destination, label) {
   await page.waitForURL(origin + destination);
 }
 
-async function offlinePage(browser, width, scale = 1, fallback = false) {
+async function offlinePage(browser, width, { scale = 1, fallback = false, scripts = false, block } = {}) {
   const page = await browser.newPage({
-    viewport: { width, height: 480 }, javaScriptEnabled: false, deviceScaleFactor: scale,
+    viewport: { width, height: 480 }, javaScriptEnabled: scripts, deviceScaleFactor: scale,
   });
   page.setDefaultTimeout(4000);
   const missing = [];
   const images = [];
+  const assets = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     const file = path.join(root, url.pathname, url.pathname.endsWith('/') ? 'index.html' : '');
     if (url.origin !== origin || !fs.existsSync(file)) {
       missing.push(url.href);
       return route.fulfill({ status: 404 });
+    }
+    if (route.request().resourceType() === 'script' || url.pathname === style) assets.push(url.pathname);
+    if (url.pathname === block) return route.abort();
+    if (url.pathname === style && block === 'partial') {
+      // Stop after the button styles, before the view switch takes effect.
+      const body = fs.readFileSync(file, 'utf8').split('.ink-comparison button:hover')[0];
+      return route.fulfill({ contentType: 'text/css', body });
     }
     if (route.request().resourceType() === 'image') images.push(url.pathname);
     // Disabling JavaScript leaves srcset active. Remove it before the parser can preload anything.
@@ -118,12 +131,12 @@ async function offlinePage(browser, width, scale = 1, fallback = false) {
     }
     return route.fulfill({ path: file });
   });
-  return { page, missing, images };
+  return { page, missing, images, assets };
 }
 
 async function studioImage(browser, width, scale, pixels, fallback = false) {
   const label = `/studio/ ${width}px at ${scale}x${fallback ? ' fallback' : ''}`;
-  const { page, missing, images } = await offlinePage(browser, width, scale, fallback);
+  const { page, missing, images } = await offlinePage(browser, width, { scale, fallback });
   await page.goto(origin + '/studio/');
   const expected = `/bench-${pixels}.jpg`;
   const art = page.locator('.story img');
@@ -188,11 +201,95 @@ async function run(browser, width) {
   await page.close();
 }
 
+async function checkInks(page) {
+  const labels = page.locator('.prints .inks:visible');
+  assert.equal(await labels.count(), 2);
+  assert.match(await labels.first().innerText(), /Yellow ochre, vermilion and indigo/);
+  assert.match(await labels.last().innerText(), /Vermilion, ultramarine and midnight blue/);
+}
+
+async function checkLinks(browser) {
+  const { page, missing, assets } = await offlinePage(browser, 390);
+  for (const url of pages) {
+    await page.goto(origin + url);
+    assert.equal(await page.getByRole('button').count(), 0, url);
+    if (compare && url === catalogue) await checkInks(page);
+    if (url.startsWith(catalogue) && url !== catalogue) {
+      assert.equal(await page.locator('.detail p:visible').count(), 2, url);
+      assert.equal(await page.locator('.detail dd:visible').count(), 3, url);
+    }
+    const links = page.locator('a[href]');
+    const destinations = await links.evaluateAll(nodes => nodes.map(node => node.href));
+    for (const [index, href] of destinations.entries()) {
+      if (index) await page.goto(origin + url);
+      await links.nth(index).press('Enter');
+      await page.waitForURL(href);
+      const target = new URL(href);
+      assert(pages.includes(target.pathname), href);
+      if (target.hash) assert.equal(await page.locator(target.hash).count(), 1, href);
+    }
+  }
+  assert.deepEqual(assets.filter(asset => asset !== style), []);
+  assert.deepEqual(missing, []);
+  await page.close();
+}
+
+async function compareInks(browser, width, block) {
+  const { page, missing, assets } = await offlinePage(browser, width, { scripts: true, block });
+  await page.goto(origin + catalogue);
+  const toggle = page.getByRole('button', { name: 'Compare inks', exact: true });
+  if (block) {
+    assert.equal(await toggle.count(), 0, block);
+    await checkInks(page);
+  } else {
+    const links = page.locator('.prints a');
+    const destinations = await links.evaluateAll(nodes => nodes.map(node => node.href));
+    for (let i = 0; i < 6 && !await toggle.evaluate(el => el.matches(':focus')); i++)
+      await page.keyboard.press('Tab');
+    assert(await toggle.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+    for (const [action, pressed] of [['initial', false], ['Enter', true], ['Space', false], ['click', true]]) {
+      if (action === 'click') await toggle.click();
+      else if (action !== 'initial') await page.keyboard.press(action);
+      assert.equal(await page.getByRole('button', { name: 'Compare inks', pressed }).count(), 1);
+      assert(await toggle.evaluate(el => el === document.activeElement));
+      assert.deepEqual(await page.evaluate(layout, { title }), []);
+      assert.deepEqual(await links.evaluateAll(nodes => nodes.map(node => node.href)), destinations);
+      if (pressed) {
+        await checkInks(page);
+        assert(await page.locator('.prints img').first().evaluate(img => img.width < innerWidth / 3));
+      } else assert.equal(await page.locator('.prints .inks:visible').count(), 0);
+    }
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(origin + '/editions/low-water/');
+  }
+  assert.deepEqual(missing, []);
+  assert.deepEqual(assets.sort(), [style, script]);
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
   try {
+    await checkLinks(browser);
+    for (const url of pages) {
+      const { page, missing, assets } = await offlinePage(browser, 768, { scripts: true });
+      await page.goto(origin + url);
+      assert.deepEqual(assets.sort(), compare && url === catalogue ? [style, script] : [], url);
+      assert.deepEqual(missing, [], url);
+      await page.close();
+    }
+    if (compare) {
+      for (const blocked of [script, style, 'partial']) await compareInks(browser, 390, blocked);
+      const { page } = await offlinePage(browser, 390, { block: 'partial' });
+      await page.goto(origin + catalogue);
+      assert(!await page.locator('.ink-comparison button').isVisible());
+      await checkInks(page);
+      await page.close();
+    }
     for (const width of [320, 768, 1440]) {
       await run(browser, width);
+      if (compare) await compareInks(browser, width);
       await studioImage(browser, width, 1, width === 320 ? 384 : 640);
       await studioImage(browser, width, 2, width === 320 ? 640 : 1280);
     }

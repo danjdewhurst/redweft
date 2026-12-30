@@ -1,6 +1,7 @@
 namespace integration.cli
 
 priv const PRESS_USAGE: str = r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output. Use dev alone for a local server."}}"#
+priv const INVALID_PUBLICATION: str = r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers. Use true or false for compare_inks."}}"#
 
 priv fn press_preview(root: str, files: Vec<str>)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
@@ -76,6 +77,50 @@ priv fn press_preview(root: str, files: Vec<str>)
     }
 }
 
+priv fn press_comparison(root: str, files: Vec<str>)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let base = "examples/press"
+    let manifest = "$base/public.json"
+    let script = "$base/assets/compare-inks.js"
+    integration.replace(root, manifest, "{", r#"{"compare_inks": "true","#)?
+    check(root, "app", ["export", "broken", "--json"], 1, INVALID_PUBLICATION)?
+    integration.replace(root, manifest, "\"true\"", "true")?
+    check(root, "app", ["export", "compare"], 0, "Wrote compare\n")?
+    let found: Vec<str> = []
+    export_files("$root/compare", "", mut found)?
+    integration.require(found.len() == files.len() + 2, "Only two comparison assets should be added")?
+    for file in ["compare-inks.css", "compare-inks.js"] {
+        integration.require(std.sys.Fs.read("$root/compare/$file")? == std.sys.Fs.read("$root/$base/assets/$file")?,
+            "Missing or stale comparison asset $file")?
+    }
+    let index = "editions/index.html"
+    for file in files {
+        if file == index { continue }
+        integration.require(std.sys.Fs.read("$root/compare/$file")? == std.sys.Fs.read("$root/public/$file")?,
+            "Comparison changed $file outside the catalogue")?
+    }
+    let cover = std.sys.Fs.read_text("$root/compare/$index")?
+    integration.require(cover.contains("<script src=\"/compare-inks.js\" defer></script>") &&
+        cover.contains("/compare-inks.css") && cover.contains("Yellow ochre") && cover.contains("midnight blue"),
+        "Missing comparison script, style or fallback text")?
+    check(root, "app", ["preview", "low-water", "proof.json", "proof-inks"], 0, "Wrote local preview to proof-inks\n")?
+    let proof = std.sys.Fs.read_text("$root/proof-inks/$index")?
+    integration.require(proof.contains("Red &amp; blue") && !proof.contains("Yellow ochre") &&
+        proof.contains("Compare inks") && !proof.contains("/__redweft/"), "Check the comparison preview")?
+
+    std.sys.Fs.remove("$root/$script")?
+    check(root, "app", ["export", "broken", "--json"], 1,
+        r#"{"version":1,"error":{"code":"site_io","message":"Check the file or directory examples/press/assets/compare-inks.js and its permissions."}}"#)?
+    integration.require(!std.sys.Fs.exists("$root/broken")? && std.sys.Fs.read_text("$root/compare/$index")? == cover,
+        "A missing script changed output")?
+    restore(root, manifest)?
+    check(root, "app", ["export", "without"], 0, "Wrote without\n")?
+    integration.require(std.sys.Fs.read("$root/without/$index")? == std.sys.Fs.read("$root/public/$index")?,
+        "The default catalogue should work without the script source")?
+    restore(root, script)?
+}
+
 priv fn press_collection(root: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
@@ -110,7 +155,11 @@ priv fn press_collection(root: str)
     // A listed draft needs neither complete print details nor artwork.
     std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
     integration.replace(root, file, "draft: false", "draft: true")?
+    integration.replace(root, manifest, "{", r#"{"compare_inks":true,"#)?
     check(root, "app", ["export", "one"], 0, "Wrote one\n")?
+    integration.require(!std.sys.Fs.exists("$root/one/compare-inks.js")? && !std.sys.Fs.exists("$root/one/compare-inks.css")? &&
+        !std.sys.Fs.read_text("$root/one/editions/index.html")?.contains("compare-inks"),
+        "A draft enabled the comparison")?
     integration.require(std.sys.Fs.read_text("$root/one/index.html")?.contains("low-water") &&
         !std.sys.Fs.read_text("$root/one/editions/low-water/index.html")?.contains("night-ferry") &&
         !std.sys.Fs.exists("$root/one/editions/night-ferry")? && !std.sys.Fs.exists("$root/one/night-ferry.svg")?,
@@ -232,6 +281,7 @@ priv fn check_press(root: str)
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
     press_dev(root)?
     press_preview(root, files)?
+    press_comparison(root, files)?
     press_artwork(root)?
     press_collection(root)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Earlier export changed")?
@@ -239,8 +289,7 @@ priv fn check_press(root: str)
     // A beta.2 manifest still carries metadata objects instead of source paths.
     std.sys.write_text("$root/$base/public.json",
         r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[{"source":"editions/low-water.md","id":"low-water","title":"Low Water","alt":"Bird","run":1,"inks":"Red"}]}"#)?
-    check(root, "app", ["export", "broken", "--json"], 1,
-        r#"{"version":1,"error":{"code":"invalid_publication","message":"Check home, catalogue and studio in public.json. List editions as Markdown source paths and studio_widths as positive integers."}}"#)?
+    check(root, "app", ["export", "broken", "--json"], 1, INVALID_PUBLICATION)?
     restore(root, "$base/public.json")?
     std.sys.Fs.remove("$root/$base/assets/night-ferry.svg")?
     check(root, "app", ["export", "broken", "--json"], 1,
@@ -290,7 +339,7 @@ priv fn check_press(root: str)
 
     // Removing all editions should remove their links and artwork as well.
     std.sys.write_text("$root/$base/public.json",
-        r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[]}"#)?
+        r#"{"home":"index.md","catalogue":"editions/index.md","studio":"studio.md","editions":[],"compare_inks":true}"#)?
     check(root, "app", ["export", "empty"], 0, "Wrote empty\n")?
     let remaining: Vec<str> = []
     export_files("$root/empty", "", mut remaining)?

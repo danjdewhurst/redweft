@@ -1,9 +1,10 @@
 namespace press
 
-priv fn session_files() needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+priv fn session_files(compare_inks: bool = false) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
     std.sys.Fs.make_dir_all("$ROOT/pages/prints")?
     std.sys.Fs.make_dir_all("$ROOT/assets")?
     let list = sample()
+    list.compare_inks = compare_inks
     list.studio_widths = .Some([1])
     list.editions.push("proof.md")
     std.sys.write_text("$ROOT/public.json", std.json.encode(list))?
@@ -38,6 +39,35 @@ test "dev watches only the files consumed by the selected build" {
         assert s.revision == 2
         assert serve_page(s, "/press.css").body.as_bytes().eq(b"red")
         assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "dev keeps the last complete comparison and stops watching retired assets" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        session_files(true)?
+        let s = Session {}
+        refresh(mut s)
+        assert s.revision == 1 && s.problem.is_empty()
+        let other = "$ROOT/pages/proof.md"
+        let script = "$ROOT/assets/compare-inks.js"
+        std.sys.write_text(other, DAY.replace("id: day", "id: dusk"))?
+        std.sys.write_text("$ROOT/assets/dusk.svg", "boat")?
+        std.sys.write_text("$ROOT/assets/compare-inks.css", "style")?
+        std.sys.write_text(script, "old")?
+        refresh(mut s)
+        assert s.revision == 2 && serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"old")
+        std.sys.Fs.remove(script)?
+        refresh(mut s)
+        assert s.revision == 2 && s.problem.contains("compare-inks.js")
+        assert serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"old")
+        std.sys.write_text(script, "new")?
+        refresh(mut s)
+        assert s.revision == 3 && serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"new")
+        std.sys.write_text(other, "---\ndraft: true\n---\nPrivate")?
+        refresh(mut s)
+        assert s.revision == 4 && s.problem.is_empty()
+        std.sys.Fs.remove(script)?
+        assert !inputs_changed(s.inputs)
     }
 }
 
