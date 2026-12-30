@@ -53,6 +53,24 @@ function checkPage(response, fixture, flight) {
   if (flight) assert.equal(headers.get('x-nextjs-deployment-id'), adapted ? fixture.buildId : null);
 }
 
+async function checkRouting(origin, fixture) {
+  for (const path of ['/stations/%5Bslug%5D?slug=ridge', '/stations/marsh%2Ersc']) {
+    const response = await get(origin + path);
+    assert.equal(response.status, 404, path);
+    assert.match(await response.text(), /This page could not be found/);
+  }
+  const malformed = await get(origin + '/stations/%FF');
+  assert.equal(malformed.status, fixture.name === 'next' ? 500 : 400);
+  if (fixture.name === 'next') await malformed.body.cancel();
+  else assert.equal(await malformed.text(), 'invalid_target\n');
+  for (const path of [detail, '/stations/%6darsh?slug=ridge']) {
+    const response = await get(origin + path, { headers: { 'x-nextjs-data': '1' } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-nextjs-matched-path'), null);
+    assert.match(await response.text(), /<h1>Marsh lantern<\/h1>/);
+  }
+}
+
 async function initial(origin, fixture) {
   const api = await get(origin + '/api/stations');
   assert.equal(api.status, 200);
@@ -230,6 +248,17 @@ function startupFailures(fixture, other) {
     fail('runtime_assets');
   } finally { renameSync(join(project, 'held.js'), asset); }
   const page = manifest.routes.find(route => route.path === '/stations/[slug]');
+  const refs = join(project, manifest.distDir, page.clientManifest);
+  const originalRefs = readFileSync(refs);
+  const [first, second] = page.clients.map(ref => ref.id);
+  assert.equal(digest(originalRefs), page.clientManifestSha256);
+  try {
+    // Both modules and their chunks still exist. Only the binding changes.
+    const table = '\n;var map = globalThis.__RSC_MANIFEST["/stations/[slug]/page"].ssrModuleMapping;\n';
+    const swap = '[map[' + first + '],map[' + second + ']] = [map[' + second + '],map[' + first + ']];\n';
+    writeFileSync(refs, originalRefs + table + swap);
+    fail('runtime_build');
+  } finally { writeFileSync(refs, originalRefs); }
   const entry = join(project, manifest.distDir, page.entry);
   renameSync(entry, join(project, 'held.js'));
   try { fail('runtime_build'); } finally { renameSync(join(project, 'held.js'), entry); }
@@ -260,6 +289,8 @@ test('Estuary log production App Router and Flight', async t => {
         }
 
         await t.test('server-rendered props and successive HTML fallbacks', () => initial(origin, fixture));
+        await t.test('route parameters come from the path and internal headers stay private',
+          () => checkRouting(origin, fixture));
         await t.test('Flight resolves client modules, action references and nested Suspense in stages', async () => {
           const response = await flight(slow);
           const copy = response.clone();

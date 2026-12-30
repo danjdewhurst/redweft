@@ -6,6 +6,10 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { setCacheBustingSearchParam } from 'next/dist/client/components/router-reducer/set-cache-busting-search-param.js';
+import { filterInternalHeaders } from 'next/dist/server/lib/server-ipc/utils.js';
+import { getRouteMatcher } from 'next/dist/shared/lib/router/utils/route-matcher.js';
+import { getRouteRegex } from 'next/dist/shared/lib/router/utils/route-regex.js';
+import { DecodeError } from 'next/dist/shared/lib/utils.js';
 import { normalizeNextQueryParam } from 'next/dist/server/web/utils.js';
 import { digest, files } from './isolation.mjs';
 import { inspect } from './manifest.mjs';
@@ -70,7 +74,8 @@ function loadBuild() {
       definition.page === sourcePage && definition.kind === type && routeModule.relativeProjectDir === '' &&
       (type !== 'APP_PAGE' || routeModule instanceof runtime.AppPageRouteModule), 'runtime_handler');
     const actions = manifest.actions.filter(action => action.workers.includes('app' + sourcePage));
-    handlers.set(path, { handler, actions });
+    const match = path.includes('[') ? getRouteMatcher(getRouteRegex(path)) : null;
+    handlers.set(path, { handler, actions, match });
     catalogue.push({ path, kind: type, post: actions.length > 0 });
   }
   routerServerGlobal[RouterServerContextSymbol] = {
@@ -118,6 +123,7 @@ async function handle(build, req, res, id) {
   if (req.headers.host !== authority || (req.method === 'POST' && req.headers.origin !== 'http://' + authority)) {
     return reject(res, 403, 'forbidden');
   }
+  filterInternalHeaders(req.headers);
   const { status, code, path } = await select(build, req);
   if (res.destroyed) return;
   if (status !== 200) return reject(res, status, code);
@@ -138,7 +144,17 @@ async function handle(build, req, res, id) {
       'Cache-Control': 'public, max-age=31536000, immutable' });
     return res.end(bytes);
   }
-  const { handler, actions } = build.handlers.get(path);
+  const { handler, actions, match } = build.handlers.get(path);
+  // Blood selects the only eligible route. The same pinned matcher as
+  // next start decodes its parameters, independently of the search string.
+  let params;
+  if (match) {
+    try { params = match(url.pathname); } catch (error) {
+      if (error instanceof DecodeError) return reject(res, 400, 'invalid_target');
+      throw error;
+    }
+    if (!params) return reject(res, 400, 'invalid_target');
+  }
   const action = req.headers['next-action'];
   if (action !== undefined && (code !== 'action' || !actions.some(item => item.id === action))) {
     return reject(res, 409, 'stale_action');
@@ -148,7 +164,7 @@ async function handle(build, req, res, id) {
   delete req.headers['x-forwarded-host'];
   delete req.headers['x-forwarded-proto'];
   res.setHeader('X-Redweft-Request', id);
-  const requestMeta = { initURL: 'http://' + authority + req.url, initProtocol: 'http', hostname: '127.0.0.1' };
+  const requestMeta = { params, initURL: 'http://' + authority + req.url, initProtocol: 'http', hostname: '127.0.0.1' };
   try {
     await handler(req, res, { requestMeta });
   } finally {
