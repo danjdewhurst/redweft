@@ -1,6 +1,8 @@
 namespace press
 
-priv const USAGE: str = "Use pages, page /path/ or export DIRECTORY. Add --json for structured output."
+priv const USAGE: str = "Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."
+
+priv fn operand(word: str) -> bool { !word.is_empty() && !word.starts_with("-") }
 
 @derive(Copy, std.Json)
 priv struct Result<T> { version: u64 = 1, result: T }
@@ -22,8 +24,10 @@ priv fn run(args: Vec<str>, json: bool) -> redweft.Output needs { std.sys.Fs }
     fails { redweft.PageDiagnostic, redweft.Diagnostic, std.sys.IoError } {
     let list = args == ["pages"]
     let lookup = args.len() == 2 && args[0] == "page" && args[1].starts_with("/")
-    let export = args.len() == 2 && args[0] == "export" && !args[1].is_empty() && !args[1].starts_with("-")
-    if !(list || lookup || export) {
+    let export = args.len() == 2 && args[0] == "export" && operand(args[1])
+    let preview = args.len() == 4 && args[0] == "preview" && !args[1].is_empty() &&
+        args[1] != "--json" && operand(args[2]) && operand(args[3])
+    if !(list || lookup || export || preview) {
         return refused(json, 2, redweft.Diagnostic { code: "usage", message: USAGE }, USAGE)
     }
     let pages = redweft.discover_pages("$ROOT/pages")?
@@ -37,7 +41,11 @@ priv fn run(args: Vec<str>, json: bool) -> redweft.Output needs { std.sys.Fs }
         }
         fail redweft.Diagnostic { code: "unknown_page", message: "Run pages and use a listed URL, including its final slash." }
     }
-    export_pages(pages, args[1])?
+    if preview {
+        write_pages(pages, args[3], .Some(Preview { id: args[1].clone(), file: args[2].clone() }))?
+        return ok(json, args[3], "Wrote local preview to ${args[3]}")
+    }
+    write_pages(pages, args[1])?
     ok(json, args[1], "Wrote ${args[1]}")
 }
 

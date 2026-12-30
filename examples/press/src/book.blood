@@ -16,6 +16,7 @@ priv struct Book {
     catalogue: str,
     studio: str,
     prints: Vec<Print>,
+    preview: bool = false,
 }
 
 priv fn select_page(routes: Map<str, str>, source: str, mut sources: Set<str>) -> str
@@ -86,12 +87,60 @@ priv fn asset(mut site: redweft.StaticSite, file: str)
     site.asset("/$file", std.sys.Fs.read(path)?)?
 }
 
-priv fn export_pages(pages: Vec<redweft.PageRoute>, dest: str)
+priv struct Preview { id: str, file: str }
+
+// A proof can change the copy, never the selected pages, artwork or links.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Sample { title: str, alt: str, run: u64, inks: str }
+
+priv fn preview_line(name: str, text: str) fails { redweft.Diagnostic } {
+    let problem = redweft.Diagnostic {
+        code: "preview_$name", message: "Give $name a nonempty line without ASCII control characters.",
+    }
+    if text.trim().is_empty() { fail problem }
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 { fail problem }
+    }
+}
+
+priv fn validate(sample: Sample) fails { redweft.Diagnostic } {
+    preview_line("title", sample.title)?
+    preview_line("alt", sample.alt)?
+    preview_line("inks", sample.inks)?
+    if sample.run == 0 {
+        fail redweft.Diagnostic { code: "preview_run", message: "Set run to a positive integer." }
+    }
+}
+
+priv fn preview_edition(mut book: Book, preview: Preview)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    for i in 0..book.prints.len() {
+        if book.prints[i].info.id != preview.id { continue }
+        if std.sys.Fs.stat(preview.file)?.kind != .File {
+            fail redweft.Diagnostic { code: "preview_file", message: "Use a regular JSON file for the preview." }
+        }
+        let sample = std.json.decode_bytes<Sample>(std.sys.Fs.read(preview.file)?) ?? fail redweft.Diagnostic {
+            code: "preview_input", message: "Supply only title, alt, inks (strings) and run (a positive integer) in a JSON object.",
+        }
+        validate(sample)?
+        book.prints[i].info.title = sample.title
+        book.prints[i].info.alt = sample.alt
+        book.prints[i].info.run = sample.run
+        book.prints[i].info.inks = sample.inks
+        book.preview = true
+        return
+    }
+    fail redweft.Diagnostic { code: "unknown_edition", message: "Choose an edition ID from public.json." }
+}
+
+priv fn write_pages(pages: Vec<redweft.PageRoute>, dest: str, preview: Option<Preview> = .None)
     needs { std.sys.Fs } fails { redweft.Diagnostic, redweft.PageDiagnostic, std.sys.IoError } {
     let list = std.json.decode_bytes<Publication>(std.sys.Fs.read("$ROOT/public.json")?) ?? fail redweft.Diagnostic {
         code: "invalid_publication", message: "Check home, catalogue, studio and editions in public.json.",
     }
     let book = select(pages, list)?
+    if preview is .Some(proof) { preview_edition(mut book, proof)? }
     let site = redweft.StaticSite.new()
     asset(mut site, "press.css")?
     asset(mut site, "estuary.svg")?

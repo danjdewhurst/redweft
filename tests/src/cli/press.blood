@@ -1,10 +1,93 @@
 namespace integration.cli
 
-priv fn check_press(root: str)
+priv fn press_preview(root: str, files: Vec<str>)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad } {
+    let manifest = "$root/examples/press/public.json"
+    let original = std.sys.Fs.read(manifest)?
+    let before = [std.sys.Fs.read("$root/public/$file")? for file in files]
+    let sample = r#"{"title":"Night & <Day>","alt":"A bird named \"Pip\"","run":1,"inks":"Red & blue"}"#
+    let input = "$root/proof.json"
+    let args: Vec<str> = ["preview", "low-water", "proof.json", "local", "--json"]
+    check(root, "app", ["preview", "low-water", "proof.json", "--json"], 2,
+        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."}}"#)?
+    check(root, "app", ["preview", "low-water", ".", "local"], 1, "Use a regular JSON file for the preview.\n")?
+    check(root, "app", ["preview", "winter", "proof.json", "local", "--json"], 1,
+        r#"{"version":1,"error":{"code":"unknown_edition","message":"Choose an edition ID from public.json."}}"#)?
+    check(root, "app", args, 1,
+        r#"{"version":1,"error":{"code":"site_io","message":"Check the file or directory proof.json and its permissions."}}"#)?
+    for bad in [
+        "{", "{}", sample.replace("1", "-1"), sample.replace("1", "1.0"), sample.replace("1", "18446744073709551616"),
+        sample.replace("{", "{\"source\":\"editions/winter.md\","), sample.replace("{", "{\"id\":\"winter\","),
+        sample.replace("{", "{\"title\":\"Duplicate\","), "$sample[]",
+    ] {
+        std.sys.write_text(input, bad)?
+        check(root, "app", args, 1,
+            r#"{"version":1,"error":{"code":"preview_input","message":"Supply only title, alt, inks (strings) and run (a positive integer) in a JSON object."}}"#)?
+    }
+    std.sys.write_text(input, sample.replace("1", "0"))?
+    check(root, "app", args, 1,
+        r#"{"version":1,"error":{"code":"preview_run","message":"Set run to a positive integer."}}"#)?
+    for (field, bad) in [("title", sample.replace("Night & <Day>", "  ")), ("alt", sample.replace("bird", "line\\nbreak")),
+        ("inks", sample.replace("blue", "\\u0000"))] {
+        std.sys.write_text(input, bad)?
+        check(root, "app", ["preview", "low-water", "proof.json", "local"], 1,
+            "Give $field a nonempty line without ASCII control characters.\n")?
+    }
+    integration.require(!std.sys.Fs.exists("$root/local")?, "Invalid preview wrote output")?
+
+    std.sys.write_text(input, sample)?
+    check(root, "app", args, 0, r#"{"version":1,"result":"local"}"#)?
+    for page in ["index.html", "editions/index.html", "editions/low-water/index.html"] {
+        let text = std.sys.Fs.read_text("$root/local/$page")?
+        integration.require(text.contains("Night &amp; &lt;Day&gt;") && text.contains("A bird named &quot;Pip&quot;"),
+            "Check preview escaping in $page")?
+        integration.require(text.contains("src=\"/low-water.svg\"") && !text.contains("Low Water"), "Stale preview in $page")?
+    }
+    let detail = std.sys.Fs.read_text("$root/local/editions/low-water/index.html")?
+    integration.require(detail.contains("1 signed print</dd>") && detail.contains("Red &amp; blue"), "Wrong proof details")?
+    std.sys.write_text(input, sample.replace("Night & <Day>", "Dawn"))?
+    check(root, "app", ["preview", "low-water", "proof.json", "second"], 0, "Wrote local preview to second\n")?
+    integration.require(std.sys.Fs.read_text("$root/second/index.html")?.contains("Dawn"), "Preview did not reread its input")?
+    check(root, "app", args, 1,
+        r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. local already exists."}}"#)?
+    integration.require(std.sys.Fs.read_text("$root/local/editions/low-water/index.html")? == detail, "Preview overwritten")?
+
+    check(root, "app", ["export", "again"], 0, "Wrote again\n")?
+    integration.require(std.sys.Fs.read(manifest)? == original, "Preview changed the publication list")?
+    for dir in ["public", "local", "again"] {
+        let found: Vec<str> = []
+        export_files("$root/$dir", "", mut found)?
+        integration.require(found == files, "Unexpected files in $dir")?
+    }
+    for i in 0..files.len() {
+        let file = files[i]
+        integration.require(before[i] == std.sys.Fs.read("$root/public/$file")? &&
+            before[i] == std.sys.Fs.read("$root/again/$file")?, "Preview changed public $file")?
+        if file.ends_with(".html") {
+            integration.require(std.sys.Fs.read_text("$root/local/$file")?.contains("Local preview") &&
+                !std.bytes.to_str(before[i])?.contains("Local preview"), "Check the preview label in $file")?
+        }
+    }
+}
+
+priv fn check_press(root: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, integration.Failure, std.json.Bad, std.NotFound } {
     let base = "examples/press"
     let pages = "$root/$base/pages"
+    let lookup = integration.run(root, "blood", ["map", "--frozen", "--json", "press.edition_card", "desk.ProjectsLive"], 0)?
+    let mapped = std.json.Value.parse(lookup.stdout)?
+    let symbols: Vec<str> = []
+    for i in 0..mapped.len() {
+        let symbol = mapped.at(i)?
+        let name = symbol.get("name")?.as_str() ?? ""
+        let file = symbol.get("file")?.as_str() ?? ""
+        symbols.push("$name $file")
+    }
+    integration.require(symbols.contains("press.edition_card examples/press/src/layout.blood") &&
+        symbols.contains("desk.ProjectsLive examples/desk/src/projects.blood"), "Check component and handler locations")?
+    compiler(root, ["show", "--frozen", "--callers", "press.edition_card"], 0, ["press.home", "press.cover"])?
     for part in ["pages", "assets"] { integration.copy_tree("$base/$part", "$root/$base/$part")? }
     restore(root, "$base/public.json")?
     std.sys.write_text("$root/$base/assets/unused.svg", "<svg/>")?
@@ -18,7 +101,7 @@ priv fn check_press(root: str)
     check(root, "app", ["page", "/editions/winter/"], 0, "/editions/winter/  editions/winter.md\n")?
     check(root, "app", ["page", "/missing/"], 1, "Run pages and use a listed URL, including its final slash.\n")?
     check(root, "app", ["page", "--json"], 2,
-        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/ or export DIRECTORY. Add --json for structured output."}}"#)?
+        r#"{"version":1,"error":{"code":"usage","message":"Use pages, page /path/, export DIRECTORY or preview ID INPUT.json DIRECTORY. Add --json for structured output."}}"#)?
     check(root, "app", ["export", "public", "--json"], 0, r#"{"version":1,"result":"public"}"#)?
     let files: Vec<str> = []
     export_files("$root/public", "", mut files)?
@@ -32,6 +115,7 @@ priv fn check_press(root: str)
     check(root, "app", ["export", "public", "--json"], 1,
         r#"{"version":1,"error":{"code":"static_output_exists","message":"Choose a new output directory. public already exists."}}"#)?
     integration.require(std.sys.Fs.read_text("$root/public/editions/index.html")? == html, "Existing output changed")?
+    press_preview(root, files)?
 
     integration.replace(root, "$base/public.json", "\"low-water\"", "\"estuary\"")?
     check(root, "app", ["export", "broken"], 1,
@@ -62,6 +146,8 @@ priv fn check_press(root: str)
     check(root, "app", ["export", "next"], 0, "Wrote next\n")?
     let next = std.sys.Fs.read_text("$root/next/editions/index.html")?
     integration.require(next.contains("href=\"/ebb/\"") && !next.contains("/editions/low-water/"), "Stale cover link")?
+    let home = std.sys.Fs.read_text("$root/next/index.html")?
+    integration.require(home.contains("href=\"/ebb/\"") && !home.contains("/editions/low-water/"), "Stale featured link")?
     integration.require(!std.sys.Fs.exists("$root/next/editions/low-water")?, "Stale exported page")?
     integration.require(std.sys.Fs.read_text("$root/next/ebb/index.html")?.contains("A curlew"), "Moved page missing")?
     std.sys.Fs.make_dir_all("$pages/ebb")?
@@ -93,6 +179,7 @@ priv fn check_press(root: str)
     integration.require(remaining == ["editions/index.html", "estuary.svg", "index.html", "press.css", "studio/index.html"],
         "Retired prints or unselected artwork escaped into the export")?
     let empty = std.sys.Fs.read_text("$root/empty/editions/index.html")?
+    integration.require(!std.sys.Fs.read_text("$root/empty/index.html")?.contains("class=\"work\""), "Retired print on the home page")?
     integration.require(!empty.contains("/ebb/") && !empty.contains("night-ferry"), "Stale links after removal")?
     integration.require(empty.contains("There are no editions on display.") && !empty.contains("Two views"), "Stale count after removal")?
     integration.require(std.sys.Fs.read_text("$root/next/editions/index.html")? == next, "Old catalogue changed")?

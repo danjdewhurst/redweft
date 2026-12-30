@@ -61,7 +61,7 @@ priv fn guides() -> Vec<Guide> {
         Guide {
             id: "pages.layout",
             title: "Share a typed HTML layout across static pages",
-            terms: "component template render heading escape print generator export asset",
+            terms: "component template render heading escape print generator export asset preview edition card Tidemark Press",
             symbols: ["redweft.StaticSite.page", "redweft.StaticSite.asset"],
             example: PRINT,
             recipe: "references/pages.md#component-layout-and-export",
