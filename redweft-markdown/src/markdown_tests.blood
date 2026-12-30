@@ -246,6 +246,19 @@ test "reject missing image bindings and keep URL checks ahead of image callbacks
     assert count == 1
 }
 
+test "a rejected table image stops callbacks in later cells and rows" {
+    let body = "Watch\n\n| Name | View |\n| --- | --- |\n| ![x](unknown.png) | ![y](missing.png) |\n| Next | ![z](other.png) |"
+    let count = 0u64
+    let result = try render_images(body, false, Options {}) { ref =>
+        count += 1
+        if ref.src == "unknown.png" { return .None }
+        .Some(html"<span>unexpected</span>")
+    }
+    let .Err(error) = result else { assert false; return }
+    assert error.at == 7
+    assert count == 1
+}
+
 test "responsive images share the normal headings, table and literal rules" {
     let body = "## Sky ![day](day.png)\n\n| View |\n| --- |\n| ![dusk](dusk.png) |\n\n```md\n![night](night.png)\n```"
     let page = render_images(body, false, Options {}) { ref =>
