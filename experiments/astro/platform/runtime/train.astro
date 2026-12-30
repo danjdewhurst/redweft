@@ -1,0 +1,9 @@
+---
+import Frame from '../../Frame.astro';
+if (Astro.params.number !== '8') return new Response(null, { status: 404 });
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const seat = Astro.cookies.get('seat')?.value === 'elm' ? 'Window 16' : 'Open seating';
+---
+<Frame title="Train 08">
+  <p class="destination">{seat}</p><p>10:20 · Platform 2</p>
+</Frame>
