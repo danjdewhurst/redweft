@@ -24,18 +24,22 @@ priv fn check_origin(origin: str) fails { std.Malformed } {
     }
 }
 
+priv fn check_path(path: str) fails { std.Malformed } {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("#") || path.contains("\\") {
+        fail std.Malformed { at: 0 }
+    }
+    for c in path.chars() {
+        if c <= 32 || c >= 127 { fail std.Malformed { at: 0 } }
+    }
+}
+
 priv fn write_entries(mut xml: str, origin: str, entries: [Entry], element: str) fails { std.Malformed } {
     check_origin(origin)?
     let seen = Set.new<str>()
     for item in entries {
         let path = item.path
-        if !path.starts_with("/") || path.starts_with("//") || path.contains("#") ||
-            path.contains("\\") || !seen.insert(path.clone()) {
-            fail std.Malformed { at: 0 }
-        }
-        for c in path.chars() {
-            if c <= 32 || c >= 127 { fail std.Malformed { at: 0 } }
-        }
+        check_path(path)?
+        if !seen.insert(path.clone()) { fail std.Malformed { at: 0 } }
         xml.push("<$element><loc>$origin${xml_text(path)}</loc>")
         if !item.date.is_empty() {
             let _ = std.time.parse_rfc3339(item.date)?

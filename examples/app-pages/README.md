@@ -57,3 +57,11 @@ See [Stream a page while data loads](../../docs/streaming.md) for the HTTP callb
 ## Build the public part once
 
 The [Salt marsh catalogue](../../experiments/next/prerender/README.md) builds a reusable shell with two placeholders. The [example](src/prerender.blood) sends cached stock and a private basket on each request. It also shows how to invalidate stock and release a cancelled visit.
+
+## Publish a preview with each print
+
+[Light Index](../../experiments/next/metadata/README.md) resolves nested title templates, canonical links and Open Graph fields. Its [Blood renderer](src/metadata.blood) generates a PNG from each record's ink colour and selected artwork. Follow the example to check a rename in two fresh publications.
+
+## Serve a translated guide
+
+[Island Journal](../../experiments/next/locales/README.md#run-the-blood-example) builds English and French guides. Its [Blood application](src/locales.blood) uses the same locale paths for public files, language links and a request-time ferry timetable. Only the two entry paths without a locale consider a preference cookie or `Accept-Language`.
