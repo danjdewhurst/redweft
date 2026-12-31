@@ -636,7 +636,8 @@ test "request hooks retain downstream permissions, method, body and effective li
         let posted = http.call(.Post, source, "$headers\r\nX-Role: editor", "expected")
         assert rule_text(posted) == "POST ink /echo/ink/?tag=x&tag=y&tool=pen"
         assert http.call(.Post, "/press/gate/limit/", headers, "1234").status == 200
-        assert http.call(.Post, "/press/gate/limit/", headers, "12345").status == 413
+        let too_large = http.call(.Post, "/press/gate/limit/", headers, "12345")
+        assert too_large.status == 413 && too_large.header("Set-Cookie").is_none()
         let failure = http.call(.Get, "/press/gate/bad/", headers)
         assert failure.status == 500 && failure.header("Cache-Control") == .Some("private, no-store")
         assert failure.header("Set-Cookie").is_none()
@@ -751,6 +752,29 @@ test "request hooks account for earlier cookie decisions on the source path" {
     }
 }
 
+test "request hooks predict loops independently of the order of unrelated conditions" {
+    let cookie = RouteCondition { field: .Cookie("visit") }
+    let query = RouteCondition { field: .Query("pass") }
+    for first in [true, false] {
+        let conditions: Vec<RouteCondition> = if first { [cookie.clone(), query.clone()] } else { [query.clone(), cookie.clone()] }
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/self/", action: .Hook(change_office), conditions: conditions.clone() },
+            RouteRule { source: "/gate/self/", action: .Hook(room_hook) },
+            RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+            RouteRule { source: "/card/", action: .Temporary("/other/"), conditions },
+            RouteRule { source: "/card/", action: .Temporary("/gate/go/") },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            for path in ["/gate/self/", "/gate/go/"] {
+                for fields in ["X-Visit: test", "X-Visit: test\r\nCookie: visit=yes"] {
+                    let rejected = http.call(.Get, path, fields)
+                    assert rejected.status == 508 && rejected.header("Set-Cookie").is_none()
+                }
+            }
+        }
+    }
+}
+
 priv fn office_request(config: http.Config, fields: str) -> u16 fails { Diagnostic, http.RouteConflict } {
     let rules = RouteRules.compile([
         RouteRule { source: "/card/", action: .Hook(change_office) },
@@ -777,6 +801,48 @@ test "request hooks count the whole request head against the listener byte limit
 
 priv fn shorten_path(_req: http.Request, _path: str) -> HookResult {
     HookResult { action: .Rewrite("/card/"), request_headers: [("X-Office", "morning")] }
+}
+
+priv fn office_cookie(_req: http.Request, _path: str) -> HookResult {
+    HookResult {
+        request_headers: [("X-Office", "morning")],
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly"), ("X-Office", "selected")],
+    }
+}
+
+test "request hooks drop response changes when rejecting an oversized head" {
+    let size = "GET /card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n".len()
+    let config = http.Config { max_head: size - 1 }
+    let rules = RouteRules.compile([RouteRule { source: "/card/", action: .Hook(office_cookie) }], "", .Preserve, config)?
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        let refused = http.call_raw("GET /card/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+        assert refused.status == 431 && std.sync.Shared.with_mutex(calls, { count => count }) == 0
+        assert refused.header("Set-Cookie").is_none()
+        assert refused.header("X-Office").is_none()
+        assert refused.header("Cache-Control") == .Some("private, no-store")
+    }
+}
+
+test "request hooks distinguish a target that reaches the cap from an oversized field block" {
+    let config = http.Config { max_head: 64 }
+    for prefix in ["", "http://site.test"] {
+        for n in [59u64, 60, 64] {
+            let path = "/${std.text.repeat("a", n - 1 - prefix.len())}"
+            let rules = RouteRules.compile([
+                RouteRule { source: "/", action: .Hook(office_cookie) },
+                RouteRule { source: "/", action: .BeforeFiles(path.clone()) },
+            ], "", .Preserve, config)?
+            provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+                let direct = http.call_raw("GET $prefix$path HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                let rewritten = http.call_raw("GET $prefix/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                assert direct.status == (if n < 60 { 431 } else { 414 })
+                assert rewritten.status == direct.status
+                assert rewritten.header("Set-Cookie").is_none()
+            }
+        }
+    }
 }
 
 priv fn resized_head(path: str, prefix: str, cap: u64) -> u16 fails { Diagnostic, http.RouteConflict } {

@@ -67,7 +67,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
 priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
     mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
     for (matcher, run) in rules.hooks {
-        if rule_value(matcher, mut target, req)?.is_none() { continue }
+        if rule_value(matcher, mut target, req, .Track)?.is_none() { continue }
         target.varies = true
         let result = run(req, target.path).clone()
         // Validate before allowing a write. Never turn a successful write
@@ -93,7 +93,9 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
                 target.query = ""
                 target.pairs = []
                 change_target(mut target, text)?
-                redirect_response(rules, mut target, req, 307, original, changing)?
+                let redirect = redirect_response(rules, mut target, req, 307, original, changing)?
+                if redirect.status != 307 { return move redirect }
+                move redirect
             },
             .Continue | .Rewrite(_) => {
                 if result.action is .Rewrite(text) { change_target(mut target, text)? }
