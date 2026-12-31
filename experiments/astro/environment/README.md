@@ -48,7 +48,9 @@ The command returned version 1, operation `proof.stock`, method `GET` and path `
 3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
 4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. Astro returned an empty 500 on the stock request. The Next.js application returned an empty 503. Both still served the static page. Blood exited 1 before listening with `missing_setting` or `invalid_setting` on stderr and empty stdout.
 
-The [output checks](inspect.mjs) search file names and bytes, decoded source maps, HTTP headers and bodies, browser responses, rendered HTML, console messages and command output for the random part of each private marker. The client probes reference the **name** `PRESS_FEED` and fail if its value is defined. The scans found no marker. A deliberately unreferenced script, an escaped source map and a child diagnostic each triggered the guard after the previews stopped.
+The [output checks](inspect.mjs) search file names and bytes, decoded source maps, HTTP headers and bodies, browser responses, rendered HTML, console messages and command output for the random part of each private marker. The client probes reference the **name** `PRESS_FEED` and fail if its value is defined. The browser check reads all response headers, including cookies, and waits for requests from the final stock update to finish. A 200 during a configuration failure must still contain the built title and stock controls.
+
+The scans found no marker. An unreferenced script, an escaped source map and a child diagnostic each triggered the guard after the previews stopped. A separate check rejects inline source maps, including Base64 maps added to a public module or server bundle.
 
 | Main build | Files checked for changes across restarts | Browser maps | Flight files |
 | --- | ---: | ---: | ---: |
@@ -62,6 +64,8 @@ The file counts include the map and Flight columns. Next.js includes public file
 At 320 and 1080 px, Tab and Enter reached the button and read the stock. The narrow page scrolled to the control without horizontal overflow. With scripts disabled at 320 px, the **Stock data** link opened the same JSON. The After captures at [320 px](../../../tests/astro/After-quay-320.png) and [1080 px](../../../tests/astro/After-quay-1080.png) matched across all four runs.
 
 ## Versions and limits
+
+Follow the remaining differences in [numeric conversion](https://github.com/danjdewhurst/redweft/issues/359), [startup and request errors](https://github.com/danjdewhurst/redweft/issues/360) and [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
 
 Tested on Linux x86-64 with Redweft `d0d7b129c458f83fe3eafa25688d91a16f0ca6ba` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 

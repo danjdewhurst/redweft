@@ -163,6 +163,12 @@ async function exercise(app) {
   prepare(app);
   const good = { PRESS_FEED: 'press-' + markers[1] };
   const original = await builds(app, build, count, good);
+  async function checkPage(origin) {
+    const page = await response(origin, '/', 200, app.clean);
+    assert.ok(page.includes('<h1>Ebb</h1>'), 'Missing the built edition');
+    assert.ok(page.includes('href="/api/stock"') && page.includes('Stock data'), 'Missing the stock link');
+    assert.ok(page.includes('>Check stock</button>'), 'Missing the stock button');
+  }
   const changed = {
     PRESS_FEED: 'press-' + markers[2], PRESS_STOCK: 'true',
     PRESS_EDITION: 'Flood', [paper]: 'Slate', [count]: '7',
@@ -180,7 +186,7 @@ async function exercise(app) {
       assert.match(stderr, diagnostic);
     } else {
       const log = await preview(app, settings, async origin => {
-        await response(origin, '/', 200, app.clean);
+        await checkPage(origin);
         const body = await response(origin, '/api/stock', engine === 'next' ? 503 : 500, app.clean);
         assert.equal(body, '');
       });
@@ -190,8 +196,7 @@ async function exercise(app) {
   }
   for (const [settings, available] of [[good, false], [changed, true]]) {
     await preview(app, settings, async origin => {
-      const page = await response(origin, '/', 200, app.clean);
-      assert.ok(page.includes('<h1>Ebb</h1>'));
+      await checkPage(origin);
       const body = await response(origin, '/api/stock', 200, app.clean);
       assert.deepEqual(JSON.parse(body), { available });
       const capture = available && process.env.CAPTURE_DIR;
@@ -210,6 +215,14 @@ async function exercise(app) {
     const map = JSON.stringify({ version: 3, sourcesContent: [markers[0]] });
     writeFileSync(path, file.endsWith('.map') ? map.replaceAll('-', '\\u002d') : markers[0]);
     assert.throws(() => inventory(app), /Private setting in .*extra\.js/);
+    rmSync(path);
+  }
+  const inline = Buffer.from(JSON.stringify({ version: 3, sourcesContent: [markers[0]] })).toString('base64');
+  const bundles = [join(root, 'extra.mjs')];
+  if (engine !== 'native') bundles.push(join(work, engine === 'next' ? '.next' : 'dist', 'server', 'extra.cjs'));
+  for (const path of bundles) {
+    writeFileSync(path, '//# sourceMappingURL=data:application/json;base64,' + inline);
+    assert.throws(() => inventory(app), /Unexpected inline map/);
     rmSync(path);
   }
   assert.throws(() => run({ ...app, command: process.execPath },

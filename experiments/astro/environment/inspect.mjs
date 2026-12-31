@@ -19,7 +19,7 @@ function inspectFile(clean, name, bytes) {
     assert.equal(map.version, 3);
     // Decode JSON escapes in paths and sourcesContent, including indexed maps.
     clean(JSON.stringify(map), name);
-  } else if (/\.(?:js|css|html)$/.test(name)) {
+  } else if (/\.(?:[cm]?js|css|html)$/i.test(name)) {
     assert.ok(!/[/#@*]\s*sourceMappingURL\s*=\s*data:/i.test(bytes), 'Unexpected inline map in ' + name);
   }
 }
@@ -41,7 +41,8 @@ export function inventory({ engine, work, clean }, complete = true) {
       const name = relative(work, path);
       const published = engine === 'native' || /^(public|dist\/client|\.next\/static)\//.test(name);
       const response = /^\.next\/server\/(app|pages)\/.*\.(html|rsc|meta|body)$/.test(name);
-      if (!published && !response && !name.endsWith('.map') && !name.startsWith('.next/diagnostics/')) continue;
+      const bundle = /^(?:dist|\.next)\/server\/.*\.[cm]?js$/i.test(name);
+      if (!published && !response && !bundle && !name.endsWith('.map') && !name.startsWith('.next/diagnostics/')) continue;
       assert.ok(entry.isFile(), 'Expected a regular file');
       const bytes = readFileSync(path);
       inspectFile(clean, name, bytes);
@@ -85,10 +86,11 @@ export async function visit({ browser, clean, target }, origin, {
   page.on('console', event => messages.push(event.text()));
   page.on('pageerror', error => errors.push(error.message));
   async function scanResponses() {
-    for (const item of responses.splice(0)) {
+    while (responses.length) {
+      const item = responses.shift();
       clean(item.url(), 'request URL');
       assert.equal(new URL(item.url()).origin, origin);
-      clean(JSON.stringify(item.headers()), 'browser response headers');
+      clean(JSON.stringify(await item.allHeaders()), 'browser response headers');
       clean(await item.body(), 'browser response');
     }
   }
@@ -116,7 +118,6 @@ export async function visit({ browser, clean, target }, origin, {
     await scanResponses();
     const [stock] = await Promise.all([page.waitForResponse(origin + '/api/stock'), page.keyboard.press('Enter')]);
     assert.equal(stock.status(), 200);
-    await scanResponses();
     assert.deepEqual(await stock.json(), { available });
     if (scripts) {
       await page.getByText(available ? 'In stock' : 'Sold out', { exact: true }).waitFor();
@@ -126,6 +127,10 @@ export async function visit({ browser, clean, target }, origin, {
       await page.waitForURL(origin + '/api/stock');
     }
     if (capture) await page.screenshot({ fullPage: true, path: join(capture, 'After-' + target + '-' + width + '.png') });
+    // Include requests initiated while showing the result. Drain this
+    // finite fixture's network activity before Chrome discards the page.
+    await page.waitForLoadState('networkidle');
+    await scanResponses();
   } finally {
     await page.close();
     clean([...messages, ...errors].join('\n'), 'browser diagnostics');
