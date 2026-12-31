@@ -37,12 +37,14 @@ priv fn session_time() -> i64 needs { std.sys.Clock } fails { SessionError } {
     ns / 1000000
 }
 
-priv fn session_key(req: http.Request) -> Option<str> {
+// Login and draft markers use separate host cookies. Both must have a
+// single unambiguous value before a session can use their digest.
+priv fn session_key(req: http.Request, name: str = SESSION_COOKIE) -> Option<str> {
     let header = req.header("Cookie") ?? return .None
     if !single_header(req, "Cookie", header) { return .None }
     let found: Option<str> = .None
     for part in header.split(";") {
-        let id = http.Cookie.get(part, SESSION_COOKIE) ?? continue
+        let id = http.Cookie.get(part, name) ?? continue
         if found is .Some(_) { return .None }
         found = .Some(id)
     }

@@ -29,6 +29,7 @@ pub struct ResponsiveImage {
     priv width: u32, priv height: u32, priv sizes: str, priv priority: bool
     priv src: str, priv candidates: html.Srcset
     priv preferred: Option<Format>, priv sources: html.Srcset
+    priv style: html.Style = html.Style.new()
 }
 
 priv fn extension(format: Format) -> str {
@@ -37,7 +38,7 @@ priv fn extension(format: Format) -> str {
 
 /// Alt is required. Use an empty string only for decoration.
 pub fn ResponsiveImage.render(art: ResponsiveImage, alt: str, title: Option<str> = .None) -> html.Html {
-    let extras = html.Attrs.new().set_if_some("title", title)
+    let extras = html.Attrs.new().set_if_some("title", title).style(art.style)
     if art.priority { extras = extras.set("fetchpriority", "high") }
     let loading = if art.priority { "eager" } else { "lazy" }
     let decoding = if art.priority { "sync" } else { "async" }
@@ -91,10 +92,14 @@ priv fn check_png(bytes: [u8], caps: image.Caps) fails { image.Error } {
     }
 }
 
-priv fn master(bytes: [u8], options: ResponsiveOptions) -> image.Image fails { ImageDiagnostic } {
+priv fn check_length(bytes: [u8]) fails { ImageDiagnostic } {
     if bytes.len() > MAX_SOURCE_BYTES {
         fail ImageDiagnostic { code: "image_file", message: "Use a source of at most 8 MiB." }
     }
+}
+
+priv fn master(bytes: [u8], options: ResponsiveOptions) -> image.Image fails { ImageDiagnostic } {
+    check_length(bytes)?
     let caps = image.Caps { max_pixels: SOURCE_PIXELS, max_chunks: 256 }
     let size = ImageDiagnostic { code: "image_size", message: "Use at most 4194304 pixels and at most 4096 on each side." }
     let invalid = ImageDiagnostic { code: "image_data", message: "Check the image data and the 256 chunk limit." }
@@ -122,15 +127,15 @@ priv fn scaled_height(crop: Rect, width: u32) -> u32 {
     std.num.max(1u32, (crop.h * width + crop.w/2) / crop.w)
 }
 
-priv fn validate(options: ResponsiveOptions, crop: Rect) fails { ImageDiagnostic } {
+priv fn validate(options: ResponsiveOptions, maximum: u32) fails { ImageDiagnostic } {
     let error = ImageDiagnostic {
         code: "image_widths",
-        message: "List one to eight increasing widths in 1..${crop.w}, including the fallback width.",
+        message: "List one to eight increasing widths in 1..$maximum, including the fallback width.",
     }
     if options.widths.len() > 8 || !options.widths.contains(options.width) { fail error }
     let last = 0u32
     for width in options.widths {
-        if width <= last || width > crop.w { fail error }
+        if width <= last || width > maximum { fail error }
         last = width
     }
     if options.preferred == .Some(options.format) {
@@ -138,18 +143,15 @@ priv fn validate(options: ResponsiveOptions, crop: Rect) fails { ImageDiagnostic
     }
 }
 
-priv fn encode(source: image.Image, format: Format) -> Vec<u8> fails { image.Error } {
+priv fn encode(source: image.Image, format: Format, quality: u32 = 82) -> Vec<u8> fails { image.Error } {
     match format {
         .Webp => image.webp_encode(source)?,
-        .Jpeg => image.jpeg_encode_420(source, 82)?,
+        .Jpeg => image.jpeg_encode_420(source, quality)?,
         .Png => image.png_encode(source)?,
     }
 }
 
-/// Generate only the requested files. Supply a trusted private cache lookup
-/// keyed by Variant.path, or use { _ => .None } to run without a cache.
-pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option<Vec<u8>>)
-    -> ResponsiveImage fails { ImageDiagnostic } {
+priv fn prepare(bytes: [u8], options: ResponsiveOptions) -> (image.Image, Rect) fails { ImageDiagnostic } {
     let source = master(bytes, options)?
     let crop = options.crop ?? Rect { x: 0, y: 0, w: source.w, h: source.h }
     if options.crop.is_some() {
@@ -157,13 +159,29 @@ pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option
             code: "image_crop", message: "Choose a nonempty crop inside ${source.w} × ${source.h}.",
         }
     }
-    validate(options, crop)?
+    validate(options, crop.w)?
+    (move source, crop)
+}
+
+priv fn markup(options: ResponsiveOptions, crop: Rect) -> ResponsiveImage {
     let width = options.width
     let sizes = if options.sizes.is_empty() { "(min-width: ${width}px) ${width}px, 100vw" } else { options.sizes.clone() }
-    let art = ResponsiveImage {
+    ResponsiveImage {
         files: [], width, height: scaled_height(crop, width), sizes, priority: options.priority,
         src: "", candidates: html.Srcset.new(), preferred: options.preferred, sources: html.Srcset.new(),
     }
+}
+
+priv fn scale(source: image.Image, crop: Rect, width: u32) -> image.Image fails { image.Error } {
+    image.resize_with_cap(source, width, scaled_height(crop, width), SOURCE_PIXELS)?
+}
+
+/// Generate only the requested files. Supply a trusted private cache lookup
+/// keyed by Variant.path, or use { _ => .None } to run without a cache.
+pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option<Vec<u8>>)
+    -> ResponsiveImage fails { ImageDiagnostic } {
+    let (source, crop) = prepare(bytes, options)?
+    let art = markup(options, crop)
     // Bump the recipe version for any change to the resampler or codec settings.
     let recipe = "v1/${std.enc.hex_str(std.crypto.sha256(bytes))}/${crop.x}/${crop.y}/${crop.w}/${crop.h}"
     let key = std.enc.hex_str(std.crypto.sha256(recipe))
@@ -175,7 +193,7 @@ pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option
             let path = "/images/$key-$w.${extension(format)}"
             let url = html.Url.parse_local(path) ?? fail ImageDiagnostic { code: "image_path", message: "Check the image URL." }
             if format == options.format {
-                if w == width { art.src = path.clone() }
+                if w == options.width { art.src = path.clone() }
                 art.candidates = art.candidates.width(url, w)
             } else { art.sources = art.sources.width(url, w) }
             if lookup(path) is .Some(record) && restore(path, record) is .Some(data) {
@@ -184,7 +202,7 @@ pub fn responsive(bytes: [u8], options: ResponsiveOptions, lookup: str -> Option
             }
             let problem = ImageDiagnostic { code: "image_encode", message: "Could not encode $path. Check the crop and format." }
             if w != source.w && resized.is_none() {
-                resized = .Some(image.resize_with_cap(source, w, scaled_height(crop, w), SOURCE_PIXELS) ?? fail problem)
+                resized = .Some(scale(source, crop, w) ?? fail problem)
             }
             let data = if resized is .Some(scaled) { encode(scaled, format) ?? fail problem }
                 else { encode(source, format) ?? fail problem }

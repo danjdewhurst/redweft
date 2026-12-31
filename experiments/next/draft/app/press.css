@@ -1,0 +1,25 @@
+header { align-items: center }
+header span, .edition, button { font: 700 .8rem/1.5 system-ui, sans-serif; letter-spacing: .06em }
+header span, .edition { text-transform: uppercase }
+.edition { margin: 1.5rem 0 0; color: #8c3d1d }
+h1 { margin-top: .5rem }
+.plate {
+  aspect-ratio: 3;
+  background:
+    linear-gradient(170deg, transparent 76%, #173f45 76.3%),
+    linear-gradient(14deg, #28696b 29%, transparent 29.3%),
+    linear-gradient(175deg, transparent 66%, #67a89d 66.3%),
+    linear-gradient(5deg, transparent 48%, #327579 48.3% 53%, transparent 53.3%),
+    linear-gradient(180deg, transparent 49%, #9acaaf 49.3%),
+    radial-gradient(circle at 72% 44%, #ce5428 11%, transparent 11.3%), #f3d49f;
+}
+article { margin-block: 1.6rem }
+nav { justify-content: flex-start; align-items: center; gap: 1.2rem; padding: 1.3rem 0 }
+nav a { margin-right: auto }
+button { background: #183f48; color: #faf7ee; padding: .6rem .85rem; border: 0; border-radius: .25rem; cursor: pointer }
+@media (max-width: 30rem) {
+  .plate { aspect-ratio: 2 }
+  header { gap: .3rem }
+  nav { gap: .9rem }
+  nav a { width: 100% }
+}

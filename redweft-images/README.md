@@ -28,6 +28,34 @@ The callback receives a root-relative output path. Return `.None` for a miss. On
 
 The key includes the source bytes, crop, width, format and a recipe version. Changing alternative text, title, priority or sizes leaves the files reusable. Adding a new width leaves existing widths reusable. The application controls cache lifetime and should register each public file once.
 
+## Serve variants on demand
+
+Use [`ImagePolicy`](src/demand.blood) for a request-time application. This fragment uses the opaque source and `options` above. The application binds the public name `/coast.png` to that source on the server. The loader returns one URL per width. It does no I/O.
+
+```blood
+let policy = redweft.images.ImagePolicy {
+    options, qualities: [50, 82], placeholder: true,
+}
+let picture = policy.render(bytes, "Two sails off Cape Finch", 82) { width, quality =>
+    let url = html.Url.parse_local("/image") ?? return .None
+    .Some(url.with_query([("url", "/coast.png"), ("w", "$width"), ("q", "$quality")]))
+}?
+```
+
+The renderer checks and decodes the source to calculate the dimensions. It writes one `img` with width descriptors, sizes and the same loading options as `responsive`. The optional background is a PNG up to 8 × 8 pixels. It stays behind the image without JavaScript. Transparent images omit it. No full-size candidates are generated here.
+
+Create one `ImageCache.new()` per application and call `ImageCache.close(move cache)` on shutdown. In a handler, authorise the source first. Resolve only registered names. This fragment uses a bounded provider that returns a `Vec<u8>`.
+
+```blood
+let result = cache.variant(policy, width, quality, accept) { read(plate)? }?
+```
+
+Use the same policy as the page. Only configured widths and qualities pass. Choose qualities from 1 through 100. The default list contains 82. The server selects the preferred format for an explicit match on equal weight. An empty `Accept` or a wildcard tie selects the fallback. The [negotiation tests](src/demand_tests.blood) cover media ranges, quality weights and exclusions. An unacceptable request fails with `image_accept` before reading the source.
+
+Send `result.bytes` with `result.media_type`, `result.etag` and `Vary: Accept`. The [Cape Finch handler](../tests/src/image_server.blood) checks HTTP preconditions, sets a revalidation policy and keeps errors out of caches. See the [offline example and comparison](../experiments/next/images/README.md) for setup, static export and a custom loader.
+
+Each accepted request reads and hashes the current source. The key includes its digest, crop, width, format and JPEG quality. PNG and WebP are lossless. A hit skips decoding, resizing and encoding. A failed read or transform never serves an older version. The process-local cache holds up to 32 entries and 32 MiB of encoded data by default. Set `max_bytes` and `capacity` on `ImageCache.new` to change those limits. Oversized results bypass storage. The oldest entries leave first. A mutex serializes lookups and transforms, including different keys. Providers run outside the lock.
+
 ## Render artwork
 
 For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.

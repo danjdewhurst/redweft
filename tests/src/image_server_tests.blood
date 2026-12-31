@@ -1,0 +1,94 @@
+namespace integration.plates
+
+priv fn specimen() -> Vec<u8> fails { svg.Error, image.Error, std.Malformed } {
+    redweft.images.icon(r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>"#, 640)?.into_vec()
+}
+
+test "on demand image route binds only registered fixtures and revalidates every representation" {
+    provide { std.sys.MemFs } {
+        let plates = collection()
+        let url = "/image?url=https%3A%2F%2Fplates.invalid%2Fterns.png&w=320&q=82"
+        let webp = "Accept: image/webp"
+        let folder = "fixtures"
+        let file = "fixtures/terns.png"
+        std.sys.Fs.make_dir_all(folder)?
+        let bytes = specimen()?
+        std.sys.Fs.write(file, bytes)?
+        provide { Watch("localhost", plates, html.Html.empty(), "") } {
+            assert http.call(.Get, url, "Host: other").status == 403
+            assert http.call(.Post, url, "Origin: http://localhost").status == 405
+            assert http.call(.Get, "/image-old").status == 404
+            for query in [
+                "url=/coast.png&w=320", "url=/coast.png&w=320&w=320&q=82", "url=/coast.png&w=320&q=50&q=82",
+                "url=/coast.png&w=320&other=82", "url=/coast.png&w=320&q=82&h=20",
+                "url=/coast.png&w=0&q=82", "url=/coast.png&w=0320&q=82", "url=/coast.png&w=4294967296&q=82",
+                "url=/coast.png&w=320&q=81", "url=/coast.png&w=320&q=0", "url=/coast.png&w=320&q=1.9",
+                "url=../fixtures/terns.png&w=320&q=82", "url=https://unknown.invalid/terns.png&w=320&q=82",
+            ] {
+                let reply = http.call(.Get, "/image?$query", webp)
+                assert reply.status == 400 && reply.header("Cache-Control") == .Some("no-store")
+                assert !std.text.from_utf8_slice(reply.body.as_bytes())?.contains("fixtures/")
+            }
+            let first = http.call(.Get, url, webp)
+            assert first.status == 200 && first.content_type == "image/webp"
+            assert first.header("X-Image-Cache") == .Some("MISS") && first.header("Vary") == .Some("Accept")
+            let etag = first.header("ETag") ?? { assert false; return }
+            let again = http.call(.Get, url, "$webp\r\nIf-None-Match: W/$etag")
+            assert again.status == 304 && again.body.as_bytes().is_empty()
+            assert again.header("ETag") == .Some(etag.clone()) && again.header("Vary") == .Some("Accept")
+            let other = http.call(.Get, url, "Accept: image/png\r\nIf-None-Match: $etag")
+            assert other.status == 200 && other.content_type == "image/png" && other.header("ETag") != .Some(etag)
+            let split = http.call(.Get, url, "Accept: image/*\r\nAccept: image/png;q=0")
+            assert split.content_type == "image/webp"
+            assert http.call(.Get, url, "Accept: image/avif").status == 406
+            assert http.call(.Get, url, "If-Match: \"other\"").status == 412
+            std.sys.Fs.write(file, [0u8])?
+            let broken = http.call(.Get, url, webp)
+            assert broken.status == 422 && broken.header("Cache-Control") == .Some("no-store")
+            std.sys.Fs.write(file, bytes)?
+            let restored = http.call(.Get, url, webp)
+            assert restored.header("X-Image-Cache") == .Some("HIT")
+            assert std.bytes.eq(restored.body.as_bytes(), first.body.as_bytes())
+        }
+        let _ = plates.remove(TERNS)
+        provide { Watch("localhost", plates, html.Html.empty(), "") } {
+            assert http.call(.Get, url, webp).status == 400
+        }
+    }
+}
+
+test "on demand simultaneous providers share one successful fill" {
+    provide { std.tasks.PoolTasks } {
+        let cache = redweft.images.ImageCache.new()
+        defer redweft.images.ImageCache.close(move cache)
+        let bytes = specimen()?
+        let policy = redweft.images.ImagePolicy {
+            options: redweft.images.ResponsiveOptions { width: 320, widths: [320] },
+        }
+        // Bring both readers to the cold cache together when the pool can
+        // run in parallel. Bound the wait even if the implementation regresses.
+        let start = std.sync.Latch.new(if std.tasks.Tasks.width() > 1 { 2u64 } else { 0u64 })
+        scope {
+            let first = fork {
+                try cache.variant(policy, 320, 82, "image/webp") {
+                    start.count_down()
+                    assert start.wait_timeout(std.time.seconds(5))
+                    bytes.clone()
+                }
+            }
+            let second = fork {
+                try cache.variant(policy, 320, 82, "image/webp") {
+                    start.count_down()
+                    assert start.wait_timeout(std.time.seconds(5))
+                    bytes.clone()
+                }
+            }
+            let first_result = std.tasks.Task.join_ok(move first)
+            let second_result = std.tasks.Task.join_ok(move second)
+            let left = first_result?
+            let right = second_result?
+            assert left.reused != right.reused
+            assert left.bytes == right.bytes && left.etag == right.etag
+        }
+    }
+}
