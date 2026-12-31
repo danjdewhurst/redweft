@@ -145,15 +145,19 @@ The Cookie Store API cannot observe HttpOnly cookies.
 All three ignored a late Ebb response after Flood won. Aborting a Tray fetch
 caused one full document request and recovered the page. The Blood test
 also held an earlier account's actual Tray response across a switch and
-sign-out. It released the response first while the POST was pending and
-then, in a separate visit, after the refreshed desk appeared. Both sequences
-used one Tray GET, one POST and one desk GET for each change. Neither put
-the old controls back. The test paused the desk GET to check that Notes
-stayed disabled and empty until a fresh response arrived.
+sign-out. The late response arrived after the refreshed desk in one run.
+That took a Tray GET, a POST and a desk GET per change. In the other run,
+the old response arrived while the POST was pending. Back and Forward sent
+no requests during the write. Repeating Back and Forward during the desk
+refresh added two GETs. The switch also included one failed Revise POST.
+Its late failure could not resume navigation. Notes stayed disabled and
+empty until a new desk arrived. Neither sequence put the old controls back.
 
 The [stream check](../../../tests/stream_navigation.cjs) changes a visible
 cookie after the shell arrives. The old response closes before its private
-region completes. The replacement request carries the new cookie.
+region completes. The replacement request carries the new cookie. When a
+simultaneous link activation ends in a download or 204, the unfinished
+region shows **Content unavailable**.
 
 ## Limits
 

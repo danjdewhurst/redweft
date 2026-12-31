@@ -96,11 +96,13 @@ activation can require a second GET.
 ### Refresh after a write
 
 Before changing accounts or signing out, dispatch
-`document.dispatchEvent(new Event('redweft:invalidate'))`. It clears saved
+`document.dispatchEvent(new Event('redweft:suspend'))`. It clears saved
 visits and cancels in-flight requests and streams without fetching a page.
+It pauses the router until a refresh. Back and Forward can still change
+the address. The router reads the current URL when it resumes.
 Clear sensitive controls and prevent edits while the operation is pending.
 The [example form handler](../experiments/next/router-cache/actions.js)
-also cancels swaps from Back and Forward until the POST completes.
+reloads the current document if the write fails or times out.
 
 After a successful write, dispatch this event in the current document.
 
@@ -116,7 +118,9 @@ slot composition uses a document reload. Otherwise the swap event reports
 The router also drops entries on `pagehide` and on cookie changes reported
 by the Cookie Store API. A cookie change during a pending visit retries it
 as a document. If a streamed page is still loading regions, the router
-stops delivery and reads the current page again. Scripts cannot observe HttpOnly cookie changes through this
+stops delivery and reads the current page again. When a pending link takes
+priority, unfinished regions show **Content unavailable** in case a download
+or 204 leaves the old page on screen. Scripts cannot observe HttpOnly cookie changes through this
 API. Signal session changes explicitly, clear any sensitive mounted controls
 and refresh other open tabs if the application shares a session. Each private
 visit still needs a fresh permission check. See [request counts and limits](../experiments/next/router-cache/README.md).

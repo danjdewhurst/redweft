@@ -309,9 +309,11 @@ async function interrupted({ page, native, counts }) {
 // the server. Inspect the gap both before and after the POST commits.
 async function changingAccount({ page, counts }) {
   await start(page, true);
+  await push(page, '/tray/');
+  await rendered(page, '/tray/');
   await push(page, '/desk/');
   await rendered(page, '/desk/');
-  counts('setup', 2);
+  counts('setup', 3);
   async function intercept(path) {
     const held = Promise.withResolvers();
     await page.route(new URL(path, page.url()).href, route => held.resolve(route), { times: 1 });
@@ -330,6 +332,12 @@ async function changingAccount({ page, counts }) {
   for (const [action, prior, account] of changes) {
     await notes(page).fill(prior + ' notes');
     await caption(page).fill(prior + ' caption');
+    let older;
+    if (prior === 'Iris') {
+      const edit = await intercept('/revise');
+      await main(page).getByRole('button', { name: 'Revise Ebb' }).press('Enter');
+      older = await edit();
+    }
     const post = await intercept(action === 'Switch account' ? '/switch' : '/leave');
     const fresh = await intercept('/desk/');
     let write;
@@ -338,16 +346,39 @@ async function changingAccount({ page, counts }) {
       await main(page).getByRole('button', { name: action }).press('Enter');
       write = await post();
     });
+    if (older) await older.abort();
     await protectedControls();
+    // A traversal during a write must not fetch under the old cookie.
+    // In particular, a failed soft visit could otherwise retry a document.
+    const unexpected = [];
+    const fail = route => {
+      unexpected.push(route.request().resourceType());
+      return route.request().isNavigationRequest() ? route.continue() : route.abort();
+    };
+    await page.route('**/tray/', fail);
+    await page.goBack();
+    await frames(page);
+    assert.deepEqual(unexpected, [], 'traversed before the switch committed');
+    await protectedControls();
+    await page.goForward();
+    await protectedControls();
+    await page.unroute('**/tray/', fail);
     await write.continue();
     const refresh = await fresh();
     await protectedControls();
-    await refresh.continue();
+    // Interrupt that refresh with Back, then race Forward to the cleared
+    // desk. Both older responses are now obsolete.
+    const back = await intercept('/tray/');
+    await page.goBack();
+    const tray = await back();
+    await protectedControls();
+    await page.goForward();
+    await Promise.all([refresh.abort(), tray.abort()]);
     await main(page).getByText(account + ' · First edition', { exact: true }).waitFor();
     assert.ok(await notes(page).isEnabled());
     assert.equal(await notes(page).inputValue(), '');
     assert.equal(await caption(page).inputValue(), '');
-    counts(action, 3);
+    counts(action, older ? 6 : 5);
   }
 }
 

@@ -41,6 +41,7 @@ pub fn navigation_script() -> str {
   let delivery;
   let interrupted;
   let traversedFrom;
+  let refreshState;
 
   // A traversal changes the URL before the body. Relative links and forms
   // must stay inactive even if the fetch falls back to a slow native reload.
@@ -158,23 +159,31 @@ pub fn navigation_script() -> str {
   }
   addEventListener('pagehide', invalidate);
   addEventListener('pageshow', event => {
-    if (event.persisted && interrupted && !modal) visit(new URL(location.href), 'traverse');
+    if (event.persisted && interrupted && !modal && !refreshState) visit(new URL(location.href), 'traverse');
   });
   // HttpOnly changes are invisible here. Dispatch redweft:refresh after
   // committing an action or changing sessions, including sign-out.
   window.cookieStore?.addEventListener('change', () => {
-    if (!caching()) return;
+    if (!caching() || refreshState === 'paused') return;
     const pending = active;
     const streaming = delivery;
     invalidate();
     // Do not lose an activated link or start a second recovery attempt.
-    if (pending) retryDocument(pending.url, pending.traversal);
+    if (pending) {
+      // A download or 204 may leave this shell mounted after the retry.
+      if (streaming && interrupted) unavailable(interrupted);
+      retryDocument(pending.url, pending.traversal);
+    }
     else if (streaming && interrupted) refresh();
   });
   // Stop old requests before a change of identity. Wait for a separate
   // refresh after commit so no request races the session update.
-  document.addEventListener('redweft:invalidate', invalidate);
+  document.addEventListener('redweft:suspend', () => {
+    refreshState = 'paused';
+    invalidate();
+  });
   document.addEventListener('redweft:refresh', () => {
+    if (refreshState) refreshState = 'reading';
     invalidate();
     refresh();
   });
@@ -229,7 +238,10 @@ pub fn navigation_script() -> str {
         if (!remaining) return;
       }
     } catch { /* A broken connection can leave some regions pending. */ }
-    if (signal.aborted) return;
+    if (!signal.aborted) unavailable(targets);
+  }
+
+  function unavailable(targets) {
     for (const target of targets) {
       if (!target || !document.contains(target)) continue;
       target.removeAttribute('data-redweft-slot');
@@ -287,7 +299,7 @@ pub fn navigation_script() -> str {
 
   // Keep only the latest intent. Parse only on activation, never on hover.
   function prefetch(event) {
-    if (rendered !== page(location)) return;
+    if (refreshState || rendered !== page(location)) return;
     if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
     const url = eligible(event);
     if (!url || navigator.connection?.saveData) return;
@@ -596,6 +608,7 @@ pub fn navigation_script() -> str {
           segments.set(key, { copy, until: result.until });
         }
         interrupted = null;
+        refreshState = undefined;
         if (parts) {
           active = null;
           delivery = { controller, targets };
@@ -627,6 +640,10 @@ pub fn navigation_script() -> str {
   }
 
   document.addEventListener('click', event => {
+    if (refreshState && event.target.closest?.('a[href]')) {
+      event.preventDefault();
+      return;
+    }
     if (modal?.dialog.contains(event.target.closest?.('[data-redweft-close]'))) {
       event.preventDefault();
       modal.dialog.close();
@@ -644,6 +661,11 @@ pub fn navigation_script() -> str {
   addEventListener('popstate', () => {
     cancelVisit();
     syncInteraction();
+    // Back/Forward can change the URL even when the body is inert. Until
+    // the write settles, do not start a fetch or its document fallback.
+    if (refreshState === 'paused') return;
+    // The cleared page is still stale even if we came back to its URL.
+    if (refreshState === 'reading') return refresh();
     const url = new URL(location.href);
     const entry = navigation.currentEntry;
     if (modal && entry.key === modal.preview.entry && page(url) === modal.preview.background) {

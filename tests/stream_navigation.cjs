@@ -44,14 +44,14 @@ function hold(path, status = 200, contentType = type) {
 const server = createServer((request, reply) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (path === '/navigation.js') return reply.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
-  if (path === '/empty') return reply.writeHead(204).end();
-  if (path === '/download') {
-    return reply.writeHead(200, { 'Content-Disposition': 'attachment; filename="proof.txt"' }).end('Proof');
-  }
   const respond = waiting.get(path);
   if (respond) {
     waiting.delete(path);
     return respond(request, reply);
+  }
+  if (path === '/empty') return reply.writeHead(204).end();
+  if (path === '/download') {
+    return reply.writeHead(200, { 'Content-Disposition': 'attachment; filename="proof.txt"' }).end('Proof');
   }
   reply.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   reply.end(documentHtml(path, '<p>Full page</p>'));
@@ -299,6 +299,21 @@ async function exercise(browser, origin) {
     live.reply.end(ready(0, 'Still receiving'));
     await page.getByText('Still receiving').waitFor();
     assert.equal(page.url(), origin + '/still-here' + path);
+
+    // A cookie change between the shell and the first record must cancel
+    // that stream even if the document retry leaves the old page in view.
+    const privatePage = await open('/refresh' + path);
+    privatePage.reply.write(shell('Private page', 1).replace('<html ', '<html data-redweft-cache '));
+    await heading('Private page');
+    const pending = await open(path);
+    const retry = path === '/download' ? page.waitForEvent('download') :
+      page.waitForResponse(res => res.request().isNavigationRequest() && res.url() === origin + path);
+    await page.evaluate(value => { document.cookie = 'edition=' + value + '; Path=/'; }, path.slice(1));
+    await retry;
+    assert.equal(await bounded(privatePage.closed, 'Old stream still connected'), false);
+    assert.equal(await bounded(pending.closed, 'Old visit still connected'), false);
+    await page.getByRole('alert').filter({ hasText: 'Content unavailable' }).waitFor();
+    assert.equal(page.url(), origin + '/refresh' + path);
   }
 
   // The intercepted page needs a full template, but the background is
