@@ -150,6 +150,9 @@ pub fn navigation_script() -> str {
     segments.clear();
     cancelVisit();
     stopDelivery();
+    // The replacement can itself be cancelled or become a download.
+    // Never leave a disconnected region announcing that it is loading.
+    if (interrupted) unavailable(interrupted);
     intent?.controller.abort();
     intent = null;
   }
@@ -169,11 +172,7 @@ pub fn navigation_script() -> str {
     const streaming = delivery;
     invalidate();
     // Do not lose an activated link or start a second recovery attempt.
-    if (pending) {
-      // A download or 204 may leave this shell mounted after the retry.
-      if (streaming && interrupted) unavailable(interrupted);
-      retryDocument(pending.url, pending.traversal);
-    }
+    if (pending) retryDocument(pending.url, pending.traversal);
     else if (streaming && interrupted) refresh();
   });
   // Stop old requests before a change of identity. Wait for a separate

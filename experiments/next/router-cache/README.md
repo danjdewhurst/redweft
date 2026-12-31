@@ -153,11 +153,21 @@ refresh added two GETs. The switch also included one failed Revise POST.
 Its late failure could not resume navigation. Notes stayed disabled and
 empty until a new desk arrived. Neither sequence put the old controls back.
 
+Two more runs exercise opposite outcomes. A failed switch starts a new
+read. When that request failed and the document retry returned 204, Back
+fetched a fresh tray under the unchanged account. The form stayed empty
+until that GET succeeded. In the other run Iris submitted a valid edit
+before switching to Jay. The server received that edit after Jay had read
+the first edition. Its 303 caused a second GET as Jay, showing the second
+edition. The test starts a separate server to keep that edit independent
+of the normal invalidation run.
+
 The [stream check](../../../tests/stream_navigation.cjs) changes a visible
 cookie after the shell arrives. The old response closes before its private
 region completes. The replacement request carries the new cookie. When a
 simultaneous link activation ends in a download or 204, the unfinished
-region shows **Content unavailable**.
+region shows **Content unavailable**. The test changes the cookie both
+before and after activating the link.
 
 ## Limits
 

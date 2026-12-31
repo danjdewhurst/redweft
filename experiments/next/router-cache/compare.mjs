@@ -26,17 +26,19 @@ const report = { version: 1, name, tools, mode: 'production' };
 process.env.NEXT_TELEMETRY_DISABLED = '1';
 process.env.RAYON_NUM_THREADS = '2';
 
-async function check(origin) {
+async function check(origin, races = false) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
   try {
     tools.chrome = browser.version();
-    report.checks = await inspect(browser, origin, name);
+    report.checks = { ...report.checks, ...await inspect(browser, origin, name, races) };
   } finally {
     await browser.close();
   }
 }
 
 if (native) {
+  // The delayed edit and the normal action must each start on edition one.
+  await serve(resolve(binary), [], root, origin => check(origin, true));
   await serve(resolve(binary), [], root, check);
 } else {
   tools.npm = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();

@@ -307,6 +307,15 @@ async function interrupted({ page, native, counts }) {
 
 // Deliver the old page while the session change is still on the way to
 // the server. Inspect the gap both before and after the POST commits.
+async function intercept(page, path) {
+  const held = Promise.withResolvers();
+  await page.route(new URL(path, page.url()).href, route => held.resolve(route), { times: 1 });
+  return () => {
+    const timer = setTimeout(() => held.reject(Error('Missing request to ' + path)), 10_000);
+    return held.promise.finally(() => clearTimeout(timer));
+  };
+}
+
 async function changingAccount({ page, counts }) {
   await start(page, true);
   await push(page, '/tray/');
@@ -314,14 +323,6 @@ async function changingAccount({ page, counts }) {
   await push(page, '/desk/');
   await rendered(page, '/desk/');
   counts('setup', 3);
-  async function intercept(path) {
-    const held = Promise.withResolvers();
-    await page.route(new URL(path, page.url()).href, route => held.resolve(route), { times: 1 });
-    return () => {
-      const timer = setTimeout(() => held.reject(Error('Missing request to ' + path)), 10_000);
-      return held.promise.finally(() => clearTimeout(timer));
-    };
-  }
   async function protectedControls() {
     await frames(page);
     assert.equal(await page.locator('main').innerText(), '', 'old account reappeared');
@@ -334,12 +335,12 @@ async function changingAccount({ page, counts }) {
     await caption(page).fill(prior + ' caption');
     let older;
     if (prior === 'Iris') {
-      const edit = await intercept('/revise');
+      const edit = await intercept(page, '/revise');
       await main(page).getByRole('button', { name: 'Revise Ebb' }).press('Enter');
       older = await edit();
     }
-    const post = await intercept(action === 'Switch account' ? '/switch' : '/leave');
-    const fresh = await intercept('/desk/');
+    const post = await intercept(page, action === 'Switch account' ? '/switch' : '/leave');
+    const fresh = await intercept(page, '/desk/');
     let write;
     await holdVisit(page, '/tray/', async response => {
       assert.ok((await response.text()).includes(prior + ' · First edition'));
@@ -368,7 +369,7 @@ async function changingAccount({ page, counts }) {
     await protectedControls();
     // Interrupt that refresh with Back, then race Forward to the cleared
     // desk. Both older responses are now obsolete.
-    const back = await intercept('/tray/');
+    const back = await intercept(page, '/tray/');
     await page.goBack();
     const tray = await back();
     await protectedControls();
@@ -415,7 +416,50 @@ async function pendingAccount({ page, counts }) {
   counts('signedOutTray', 1);
 }
 
-export async function inspect(browser, origin, name) {
+async function failedSwitch({ page, counts }) {
+  await start(page, true);
+  await push(page, '/tray/');
+  await rendered(page, '/tray/');
+  await push(page, '/desk/');
+  await rendered(page, '/desk/');
+  counts('setup', 3);
+  await page.route('**/switch', route => route.abort(), { times: 1 });
+  await page.route('**/desk/', route => route.request().isNavigationRequest()
+    ? route.fulfill({ status: 204 }) : route.abort());
+  const stopped = page.waitForResponse(r => r.request().isNavigationRequest() && r.status() === 204);
+  await main(page).getByRole('button', { name: 'Switch account' }).press('Enter');
+  await stopped;
+  assert.equal(await page.locator('main').innerText(), '');
+  assert.ok(await page.locator('header input').isDisabled());
+  await page.goBack();
+  await rendered(page, '/tray/');
+  await main(page).getByText('Iris · First edition', { exact: true }).waitFor();
+  assert.equal(await notes(page).inputValue(), '');
+  assert.deepEqual(counts('recovery', 4), ['POST /switch', 'GET /desk/', 'GET /desk/', 'GET /tray/']);
+}
+
+async function lateEdit({ page, counts }) {
+  await start(page, true);
+  await push(page, '/desk/');
+  await rendered(page, '/desk/');
+  counts('setup', 2);
+  const edit = await intercept(page, '/revise');
+  await main(page).getByRole('button', { name: 'Revise Ebb' }).press('Enter');
+  const older = await edit();
+  const headers = await older.request().allHeaders();
+  await main(page).getByRole('button', { name: 'Switch account' }).press('Enter');
+  await main(page).getByText('Jay · First edition', { exact: true }).waitFor();
+  // Deliver the original authorised request after the new account has
+  // already read the page. The response must trigger another read as Jay.
+  const reply = await older.fetch({ headers, maxRedirects: 0 });
+  assert.equal(reply.status(), 303);
+  await older.fulfill({ response: reply });
+  await main(page).getByText('Jay · Second edition', { exact: true }).waitFor();
+  assert.equal(await notes(page).inputValue(), '');
+  assert.deepEqual(counts('edits', 4), ['POST /revise', 'POST /switch', 'GET /desk/', 'GET /desk/']);
+}
+
+export async function inspect(browser, origin, name, races = false) {
   const native = name === 'redweft';
   const checks = {};
   async function scenario(label, run, width = 320, javaScriptEnabled = true) {
@@ -436,6 +480,7 @@ export async function inspect(browser, origin, name) {
     page.on('response', reply => {
       const path = new URL(reply.url()).pathname;
       if (!Object.hasOwn(headings, path) || reply.request().method() !== 'GET') return;
+      if (run === failedSwitch && path === '/desk/' && reply.status() === 204 && reply.request().isNavigationRequest()) return;
       const headers = reply.headers();
       if (reply.status() !== 200) errors.push('Unexpected status on ' + path);
       if (['/desk/', '/tray/'].includes(path) && !headers['cache-control']?.includes('no-store')) {
@@ -483,6 +528,11 @@ export async function inspect(browser, origin, name) {
     } finally {
       await page.close();
     }
+  }
+  if (races) {
+    await scenario('failedSwitch', failedSwitch);
+    await scenario('lateEdit', lateEdit);
+    return checks;
   }
   for (const width of [320, 1280]) {
     await scenario('plain' + width, plain, width, false);

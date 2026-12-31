@@ -314,6 +314,24 @@ async function exercise(browser, origin) {
     assert.equal(await bounded(pending.closed, 'Old visit still connected'), false);
     await page.getByRole('alert').filter({ hasText: 'Content unavailable' }).waitFor();
     assert.equal(page.url(), origin + '/refresh' + path);
+
+    // The cookie can change first. Cancelling its replacement request
+    // must not leave the old, disconnected placeholders pending forever.
+    const privatePath = '/cookie-first' + path;
+    const previous = await open(privatePath);
+    previous.reply.write(shell('Earlier session', 1).replace('<html ', '<html data-redweft-cache '));
+    await heading('Earlier session');
+    const replacement = hold(privatePath);
+    await page.evaluate(value => { document.cookie = 'edition=next-' + value + '; Path=/'; }, path.slice(1));
+    const reading = await replacement();
+    const stayed = path === '/download' ? page.waitForEvent('download') :
+      page.waitForResponse(res => res.request().isNavigationRequest() && res.url() === origin + path);
+    await click(path);
+    await stayed;
+    assert.equal(await bounded(previous.closed, 'Old stream still connected'), false);
+    assert.equal(await bounded(reading.closed, 'Replacement still connected'), false);
+    await page.getByRole('alert').filter({ hasText: 'Content unavailable' }).waitFor();
+    assert.equal(page.url(), origin + privatePath);
   }
 
   // The intercepted page needs a full template, but the background is
