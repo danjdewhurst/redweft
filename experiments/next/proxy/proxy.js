@@ -29,6 +29,7 @@ export function proxy(request) {
     reply = NextResponse.next(options);
   }
   reply.headers.set('X-Gate', 'checked');
+  reply.headers.set('X-Gate-Route', path === '/api/ink/' ? 'direct' : path === '/room/' ? 'room' : 'front');
   reply.cookies.set('arrival', 'yes', { path: '/', httpOnly: true, sameSite: 'lax' });
   return reply;
 }

@@ -12,9 +12,11 @@ priv fn reception(req: http.Request, path: str) -> redweft.HookResult {
     }
     let night = http.Cookie.get(req.header("Cookie") ?? "", "shift") == .Some("late")
     let office = if night { "evening" } else { "morning" }
+    let route = match path { "/api/ink/" => "direct", "/room/" => "room", _ => "front" }
     redweft.HookResult {
         action, request_headers: [("X-Office", office)],
-        response_headers: [("X-Gate", "checked"), ("Set-Cookie", "arrival=yes; Path=/; HttpOnly; SameSite=Lax")],
+        response_headers: [("X-Gate", "checked"), ("X-Gate-Route", route),
+            ("Set-Cookie", "arrival=yes; Path=/; HttpOnly; SameSite=Lax")],
     }
 }
 

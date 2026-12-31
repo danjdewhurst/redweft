@@ -22,13 +22,13 @@ node proxy/compare.mjs production ../../build/press-release
 
 The [driver](compare.mjs) serves the native binary from this fixture and copies the Next.js project to a separate temporary directory per run. It writes one version 1 JSON report on success. Build messages and the deliberate Proxy error go to stderr. Failed assertions exit 1. Invalid arguments exit 2. Set `CAPTURE_DIR` to an existing absolute directory outside the checkout for new images. To try Blood alone, run `../../../build/press-dev` from `experiments/next/proxy`. Open the printed loopback URL. Stop it with Ctrl+C.
 
-Runs used [Redweft 5366c59](https://github.com/danjdewhurst/redweft/commit/5366c59b4962b26047ad2c9501b62db62fb3b330) plus this change, Blood 0.0.25 (store `e480e909`) and Linux x86-64. The [lock](../package-lock.json) supplied Next.js 16.5.3, React and React DOM 19.3.1 and Playwright 1.66.1. The App Router layout reported React `19.3.0-canary-89d7b2b4-20261123`. Node was 26.15.1, npm 11.21.3 and Chrome 159.0.8154.112.
+Runs used [Redweft c908084](https://github.com/danjdewhurst/redweft/commit/c90808401caf754a0b27291d3db90b138cab4266) plus this change, Blood 0.0.25 (store `e480e909`) and Linux x86-64. The [lock](../package-lock.json) supplied Next.js 16.5.3, React and React DOM 19.3.1 and Playwright 1.66.1. The App Router layout reported React `19.3.0-canary-89d7b2b4-20261123`. Node was 26.15.1, npm 11.21.3 and Chrome 159.0.8154.112.
 
 The reference used the Node.js runtime, Turbopack, `next dev` and `next build` followed by `next start`. [Configuration](next.config.mjs) enabled trailing slashes, disabled Cache Components and development indicators and used two build CPUs. The driver set `NEXT_TELEMETRY_DISABLED=1` and `RAYON_NUM_THREADS=2`.
 
 ## What ran
 
-Both modes passed 23 HTTP cases and two keyboard journeys per implementation. The runner checks each status, header and relevant body before recording it.
+Both modes passed 27 HTTP cases and two keyboard journeys per implementation. The runner checks each status, header and relevant body before recording it.
 
 | Request | Observed result |
 | --- | --- |
@@ -39,21 +39,36 @@ Both modes passed 23 HTTP cases and two keyboard journeys per implementation. Th
 | `/gate/turn/?colour=green` | The hook chooses a new local URL. The 307 goes to `/room/` without the old query. |
 | POST to `/gate/closed/` and GET to `/gate/unknown/` | Early 503 and downstream 404 both carry the hook header and cookie. |
 | `/gate/broken/` | Both return 500 without an arrival cookie. Next.js drops `X-Site` and shows the exception message only in development. Blood retains `X-Site` and returns `request_hook_failed`. |
-| GET and POST, directly, skipped with `X-Skip` and rewritten from `/gate/ink/` | The operation returns 403 without a ticket on all three paths. With a ticket it sees the original method, UTF-8 byte count and first decoded colour. Only the skipped request retains the visitor's office. The rewrite does not re-run the destination matcher. |
+| GET and POST to `/api/ink/` and `/gate/ink/`, each with and without `X-Skip` | The operation returns 403 without a ticket in all four cases. With a ticket it sees the original method, UTF-8 byte count and first decoded colour. Only the skipped direct request retains the visitor's office. A direct match sets `X-Gate-Route: direct`. See the rewrite results below. |
+
+### Which hook ran last?
+
+Each invocation sets `X-Gate-Route` from its input path. The header distinguishes the initial `front` match from a second pass at the destination. Development and production agreed.
+
+| Request | Next.js | Redweft |
+| --- | --- | --- |
+| Configured rewrite after continuation at `/gate/next/` | front | front |
+| Hook rewrite from `/gate/rewrite/` to `/room/`, direct and client visits | room | front |
+| Hook rewrite from `/gate/ink/` to `/api/ink/` | direct | front |
+| Same API rewrite with the destination excluded by `X-Skip` | front | front |
+
+Next.js re-enters Proxy for matching destinations of these Proxy rewrites. The Blood hook runs once. Keep permission checks inside the operation. [Issue #338](https://github.com/danjdewhurst/redweft/issues/338) tracks an explicit reroute that enters the hook again.
 
 Prefetch was off for both links. Tab and Enter made one request and set the HttpOnly, SameSite=Lax arrival cookie. With scripts off the browser scrolled to the link and loaded a [new document at 320 px](../../../tests/next/After-press-320.png). With scripts on, it fetched the page and kept the [original document at 1024 px](../../../tests/next/After-press-1024.png). Both kept the public URL, focused the return link on Tab and returned home on Back. The two frameworks produced identical screenshots at each width.
 
 ## Install a Blood hook
 
-Use `RouteRule { source: "/gate/*rest", action: .Hook(reception) }` in [RouteRules.compile](../../../redweft/src/routing/rules.blood). Install `ConfiguredPages` for pages and endpoints or `ConfiguredRoutes` for endpoints. A hook takes `(http.Request, str)` and returns a [HookResult](../../../redweft/src/routing/hooks.blood). The second argument is the path inside the mount. The request still exposes the public URL.
+Use `RouteRule { source: "/gate/*rest", action: .Hook(reception) }` in [RouteRules.compile](../../../redweft/src/routing/rules.blood). Install `ConfiguredPages` for pages and endpoints or `ConfiguredRoutes` for endpoints. Pass the listener configuration to `RouteRules.compile` if you change its header or body limits. A hook takes `(http.Request, str)` and returns a [HookResult](../../../redweft/src/routing/hooks.blood). The second argument is the path inside the mount. The request still exposes the public URL.
 
 1. Slash redirects and configured redirects take priority. Response header rules match the original path.
 2. Only the first matching hook runs. `.Continue` proceeds to file rewrites. `.Rewrite` changes their input and keeps query keys unless replaced. `.Redirect` sends a local 307 with the query supplied by the hook. `.Reply` returns early. `.Failed` produces an opaque 500.
 3. On continuation or rewrite, request overrides replace all spellings of an application `X-` field. Duplicate overrides, `X-Forwarded-*`, `X-Redweft-*` and other field families are rejected. The inner operation checks permissions and its body limit. Response fields replace matching names except for `Set-Cookie`, which appends. Configured header rules apply last.
-4. Matches and header or cookie dependent decisions force `private, no-store`. The local listener also marks every response `no-store`. The [in-process tests](../../../redweft/src/routing/rules_tests.blood) check the layer without the listener. They exercise inspection, moving the matcher, request restoration, invalid metadata and redirects, and limiting a rewritten POST.
+4. Matches and header or cookie dependent decisions force `private, no-store`. The local listener also marks every response `no-store`. The [in-process tests](../../../redweft/src/routing/rules_tests.blood) check the layer without the listener. They exercise inspection, moving the matcher, request restoration, invalid metadata and redirects, custom header limits and the body limit on a rewritten POST.
 
 **Migration.** `RouteAction` has a new `.Hook(run)` variant. Add a branch to exhaustive matches. Existing rule definitions require no edit. Treat the callback as application code. Never infer authority from a match, an override or a cookie copied from this fixture.
 
 ## Limits
 
-This example ports the behaviour to Blood. It does not run a JavaScript Proxy module. It uses Blood path patterns and exact conditions, local destinations and an explicit failure value. Cross-origin proxying, regex matchers, chained hooks, client prefetch, Cache Components, Edge and background work are outside these checks. A static file host cannot invoke the hook. A redirect can lead to a new incoming request. Only configured redirect chains and a direct return to the source are checked here. No public host was used.
+This example ports the behaviour to Blood. It does not run a JavaScript Proxy module. It uses Blood path patterns and exact conditions, local destinations and an explicit failure value. Cross-origin proxying, regex matchers, chained hooks, client prefetch, Cache Components, Edge and background work are outside these checks. A static file host cannot invoke the hook. No public host was used.
+
+The loop check follows configured redirects and detects a direct return to the source. When the hook sets a cookie, prediction stops before a matching cookie-dependent rule. To redirect once to the same address, declare a cookie condition on the hook that stops matching after the change. The next request determines which cookies the browser sent.

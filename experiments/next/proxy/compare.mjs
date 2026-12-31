@@ -49,9 +49,14 @@ async function requests(origin, native) {
     });
     assert.equal(reply.status, status, label);
     const gate = reply.headers.get('x-gate');
+    const route = reply.headers.get('x-gate-route');
     const site = reply.headers.get('x-site');
     const location = reply.headers.get('location');
     assert.equal(gate, matched ? 'checked' : null, label);
+    const atApi = url.startsWith('/api/') || (!native && !skip && url.startsWith('/gate/ink/'));
+    const atRoom = url === '/room/' || (!native && url === path);
+    const lastRoute = atApi ? 'direct' : atRoom ? 'room' : 'front';
+    assert.equal(route, matched ? lastRoute : null, label);
     const configured = url.startsWith('/gate/') && label !== 'configured' && (native || label !== 'failure');
     assert.equal(site, configured ? 'mill' : null, label);
     assert.equal(reply.headers.get('x-office'), null, label);
@@ -87,7 +92,7 @@ async function requests(origin, native) {
         assert.ok(body.includes(late ? 'Evening shift' : 'Morning shift'), label);
       }
     }
-    cases[label] = { status, gate, site, location, arrival: cookies.length };
+    cases[label] = { status, gate, route, site, location, arrival: cookies.length };
   }
   await check('home', '/', 200, false);
   await check('asset', '/mark.txt', 200, false);
@@ -101,7 +106,8 @@ async function requests(origin, native) {
   await check('failure', '/gate/broken/', 500, false);
   await check('missing', '/gate/unknown/', 404, true);
   for (const [route, url, skip] of [
-    ['direct', '/api/ink/', false], ['excluded', '/api/ink/', true], ['internal', '/gate/ink/', true],
+    ['direct', '/api/ink/', false], ['excluded', '/api/ink/', true],
+    ['internal', '/gate/ink/', false], ['internalSkip', '/gate/ink/', true],
   ]) {
     for (const post of [false, true]) {
       const label = route + (post ? 'Post' : 'Get');
@@ -146,6 +152,7 @@ async function navigate(browser, origin, name, scripts) {
     const [reply] = visits;
     assert.equal(reply.status(), 200);
     assert.equal(reply.headers()['x-gate'], 'checked');
+    assert.equal(reply.headers()['x-gate-route'], name === 'next' ? 'room' : 'front');
     assert.equal(reply.headers()['x-site'], 'mill');
     assert.equal(reply.request().isNavigationRequest(), !scripts);
     if (scripts) assert.ok(await page.evaluate(() => window.sameDocument), 'Lost the original document');
