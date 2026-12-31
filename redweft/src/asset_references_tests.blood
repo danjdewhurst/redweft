@@ -1,0 +1,78 @@
+namespace redweft
+
+priv fn asset_problem(name: str, text: str) -> Diagnostic fails { Diagnostic, std.NotFound } {
+    let assets = AssetBundle.new("/assets")?
+    assets.add(name, std.bytes.of_str(text))?
+    let .Err(problem) = try assets.url(name) else { fail std.NotFound {} }
+    problem
+}
+
+priv fn published_asset(name: str, text: str) -> str fails { Diagnostic, std.NotFound, std.Malformed } {
+    let assets = AssetBundle.new("/assets")?
+    assets.add(name, std.bytes.of_str(text))?
+    let url = assets.url(name)?
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    std.text.from_utf8_slice(site.lookup(url) ?? fail std.NotFound {})?
+}
+
+test "page assets reject quoted relative CSS imports" {
+    for text in [
+        "@import \"base.css\";", "@import './base.css' screen;", "@import\"../base.css\";",
+        "@charset \"utf-8\";\n@IMPORT /* first */ \n 'base.css?v=2';",
+        "@import \"https://example.invalid/a.css\";\n@import \"base.css\";",
+    ] {
+        let problem = asset_problem("screen.css", text)?
+        assert problem.code == "asset_css"
+        assert problem.message.contains("screen.css") && problem.message.contains("base.css")
+        assert problem.message.contains("@import url(")
+    }
+    // The suggested spelling links the file.
+    let assets = AssetBundle.new("/assets")?
+    assets.add("base.css", std.bytes.of_str("p { color: green; }"))?
+    assets.add("screen.css", std.bytes.of_str("@import url(\"base.css\");"))?
+    let _ = assets.url("screen.css")?
+}
+
+test "page assets keep absolute CSS imports and text that resembles one" {
+    for text in [
+        "@import \"https://example.invalid/a.css\";", "@import '//example.invalid/a.css';", "@import \"/raw.css\";",
+        "/* @import \"base.css\"; */ p { color: red; }", "p::after { content: '@import \"base.css\"'; }",
+        "@import-note \"base.css\";", "@important \"base.css\";", ".\\@import \"base.css\" {}", "é@", "p {} @import",
+    ] {
+        assert published_asset("screen.css", text)? == text
+    }
+}
+
+test "page assets reject leading relative re-exports" {
+    for text in [
+        "export * from './n.js'", "export { a } from './n.js';", "export{a}from\"./n.js\"",
+        "export * as names from '../x/n.js';", "export * as from from './n.js';", "export * as 'a b' from './n.js';",
+        "export {\n  a, // }\n  b as 'c}',\n} from './n.js';", "// first\n/* next */ export /* all */ * from './n.js'",
+        "export * from 'https://example.invalid/a.js'; export * from './n.js';",
+    ] {
+        let problem = asset_problem("x/entry.js", text)?
+        assert problem.code == "asset_import"
+        assert problem.message.contains("x/entry.js") && problem.message.contains("n.js")
+    }
+    let assets = AssetBundle.new("/assets")?
+    assets.add("n.js", std.bytes.of_str("export const a = 1;"))?
+    assets.add("entry.js", std.bytes.of_str("import './n.js';\nexport { a } from './n.js';"))?
+    let .Err(problem) = try assets.url("entry.js") else { assert false; return }
+    assert problem.code == "asset_import"
+    // The suggested spelling links the file.
+    assets.add("index.js", std.bytes.of_str("import { a } from './n.js';\nexport { a };"))?
+    let _ = assets.url("index.js")?
+}
+
+test "page assets keep other exports and text that resembles a re-export" {
+    for text in [
+        "export * from 'https://example.invalid/a.js';", "export { a } from '/raw.js';", "export * from 'package';",
+        "// export * from './n.js'\nexport const a = 1;", "/* export * from './n.js' */ 1;",
+        "export const a = \"export * from './n.js'\";", "export { a }; const from = './n.js';",
+        "exports * from './n.js'", "export default './n.js';", "export {", "export * as", "export",
+        "const a = 1;\nexport { a };", "export { a }\nfromage('./n.js');", "`export * from './n.js'`",
+    ] {
+        assert published_asset("entry.js", text)? == text
+    }
+}

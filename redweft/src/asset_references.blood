@@ -47,6 +47,70 @@ priv fn module_line_end(text: str) -> u64 {
     text.len()
 }
 
+// Return the offset after whitespace and comments. An unterminated comment
+// runs to the end of the text.
+priv fn module_gap(text: str, from: u64) -> u64 {
+    let at = from
+    loop {
+        at += module_start(text[at..text.len()])
+        if text.matches_at(at, "/*") {
+            at = (text.find_from("*/", at + 2) ?? return text.len()) + 2
+        } else if text.matches_at(at, "//") {
+            at += module_line_end(text[at..text.len()])
+        } else { return at }
+    }
+}
+
+priv fn module_quote(text: str, at: u64) -> bool {
+    at < text.len() && (text.byte(at) == '"' || text.byte(at) == 39)
+}
+
+// Skip one name. A module can also use a quoted string as an export name.
+priv fn module_word_end(text: str, at: u64) -> Option<u64> {
+    if module_quote(text, at) { return .Some(text_quote_end(text, at)? + 1) }
+    .Some(std.text.skip_bytes(text, at, { b => b == '_' || b == 36 || b == 92 || b >= 128 || std.text.is_ascii_alnum(b) }))
+}
+
+// Find the quoted module name of export * or export { ... } from.
+// Return None for every other statement, including an export of local names.
+priv fn reexport_quote(text: str, from: u64) -> Option<u64> {
+    if !text.matches_at(from, "export") { return .None }
+    let at = module_gap(text, from + 6)
+    if text.matches_at(at, "*") {
+        at = module_gap(text, at + 1)
+        if text.matches_at(at, "as") {
+            at = module_gap(text, module_word_end(text, module_gap(text, at + 2))?)
+        }
+    } else if text.matches_at(at, "{") {
+        at = module_gap(text, at + 1)
+        while !text.matches_at(at, "}") {
+            if at >= text.len() { return .None }
+            let end = module_word_end(text, at)?
+            at = module_gap(text, if end == at { at + 1 } else { end })
+        }
+        at = module_gap(text, at + 1)
+    } else { return .None }
+    if !text.matches_at(at, "from") { return .None }
+    at = module_gap(text, at + 4)
+    if module_quote(text, at) { .Some(at) } else { .None }
+}
+
+// The linker rewrites imports only. A relative re-export would keep a URL
+// that the bundle never publishes. Other module names stay unchanged.
+priv fn check_reexports(name: str, text: str, from: u64) fails { Diagnostic } {
+    let at = from
+    while reexport_quote(text, at) is .Some(quote) {
+        let end = text_quote_end(text, quote) ?? return
+        let path = text[quote + 1..end]
+        if path.starts_with("./") || path.starts_with("../") {
+            fail Diagnostic { code: "asset_import",
+                message: "Replace the re-export of $path in $name with a one-line import and a separate export of its names." }
+        }
+        at = module_gap(text, end + 1)
+        if text.matches_at(at, ";") { at = module_gap(text, at + 1) }
+    }
+}
+
 // Keep ranges into the original text. Never substitute other occurrences of
 // the same filename in strings, comments or the rest of a module.
 priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic } {
@@ -62,7 +126,7 @@ priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diag
         }
         let end = at + module_line_end(text[at..text.len()])
         if text.matches_at(at, "//") { at = end; continue }
-        if !text.matches_at(at, "import") { break }
+        if !text.matches_at(at, "import") { check_reexports(name, text, at)?; break }
         if at + 6 >= end { fail invalid }
         let next = text.byte(at + 6)
         if std.text.is_ascii_alnum(next) || next == '_' || next == 36 || next == '.' || next == '(' { break }
@@ -94,14 +158,35 @@ priv fn module_imports(name: str, text: str) -> Vec<AssetReference> fails { Diag
     refs
 }
 
-priv fn css_quote_end(text: str, quote: u64, invalid: Diagnostic) -> u64 fails { Diagnostic } {
+// Find the closing quote of a CSS or module string.
+priv fn text_quote_end(text: str, quote: u64) -> Option<u64> {
     let at = quote + 1
     while at < text.len() {
-        if text.byte(at) == text.byte(quote) { return at }
+        if text.byte(at) == text.byte(quote) { return .Some(at) }
         if text.byte(at) == 92 { at += 1 }
         at += 1
     }
-    fail invalid.clone()
+    .None
+}
+
+// Measure a relative file name without its query or fragment. Return None
+// for remote, absolute, data and fragment-only references.
+priv fn css_file_length(path: str) -> Option<u64> {
+    let length = std.text.find_byte_from(path, 0, { b => b == '#' || b == '?' }) ?? path.len()
+    if length == 0 || path.starts_with("/") || path[0..length].contains(":") { return .None }
+    .Some(length)
+}
+
+// Find the opening quote of an @import rule that names its file directly.
+priv fn css_import_quote(text: str, at: u64, invalid: Diagnostic) -> Option<u64> fails { Diagnostic } {
+    if text.byte(at) != '@' || at + 7 > text.len() || (at > 0 && text.byte(at - 1) == 92) ||
+        !std.bytes.eq_ignore_ascii_case(text, at, at + 7, "@import") { return .None }
+    let start = std.text.skip_bytes(text, at + 7, std.text.is_ascii_space)
+    while text.matches_at(start, "/*") {
+        let end = text.find_from("*/", start + 2) ?? fail invalid.clone()
+        start = std.text.skip_bytes(text, end + 2, std.text.is_ascii_space)
+    }
+    if start < text.len() && (text.byte(start) == '"' || text.byte(start) == 39) { .Some(start) } else { .None }
 }
 
 // Inspect lowercase url(...) tokens in authored CSS, skipping strings and
@@ -116,7 +201,16 @@ priv fn css_urls(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic
             continue
         }
         if text.byte(at) == '"' || text.byte(at) == 39 {
-            at = css_quote_end(text, at, invalid)? + 1
+            at = (text_quote_end(text, at) ?? fail invalid) + 1
+            continue
+        }
+        if css_import_quote(text, at, invalid)? is .Some(quote) {
+            let end = text_quote_end(text, quote) ?? fail invalid
+            let path = text[quote + 1..end]
+            if css_file_length(path) is .Some(_) {
+                fail Diagnostic { code: "asset_css", message: "Write @import url(\"$path\") in $name to link this file." }
+            }
+            at = end + 1
             continue
         }
         if !text.matches_at(at, "url(") { at += 1; continue }
@@ -131,7 +225,7 @@ priv fn css_urls(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic
         if start == text.len() { fail invalid }
         let end = start
         if text.byte(start) == '"' || text.byte(start) == 39 {
-            end = css_quote_end(text, start, invalid)?
+            end = text_quote_end(text, start) ?? fail invalid
             start += 1
             at = std.text.skip_bytes(text, end + 1, std.text.is_ascii_space)
         } else {
@@ -141,8 +235,7 @@ priv fn css_urls(name: str, text: str) -> Vec<AssetReference> fails { Diagnostic
         if !text.matches_at(at, ")") { fail invalid }
         at += 1
         let path = text[start..end]
-        let length = std.text.find_byte_from(path, 0, { b => b == '#' || b == '?' }) ?? path.len()
-        if length == 0 || path.starts_with("/") || path[0..length].contains(":") { continue }
+        let length = css_file_length(path) ?? continue
         refs.push(AssetReference { start, end: start + length, path: path[0..length].clone() })
     }
     refs
