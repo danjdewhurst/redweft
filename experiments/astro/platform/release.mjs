@@ -111,8 +111,9 @@ export function unchanged({ native, work }, release) {
 }
 
 export async function preview({ binary, work }, release, engine, check) {
-  const args = [release.mode, release.edition];
+  const args = release.mode ? [release.mode, release.edition] : [];
   const native = engine === 'native';
+  if (!native && release.publicBase) args.push(release.publicBase);
   const program = native ? (release.mixed ? './line' : binary) : process.execPath;
   const child = spawn(program, [native ? 'serve' : join(work, 'reference.mjs'), ...args], {
     cwd: release[engine], stdio: ['ignore', 'pipe', 'inherit'],
