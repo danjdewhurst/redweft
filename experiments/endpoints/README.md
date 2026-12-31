@@ -27,7 +27,7 @@ The [runner](check.mjs) checks installed versions, builds each reference and tes
 
 ### Recorded environment
 
-The run used [Redweft 7c388f3](https://github.com/danjdewhurst/redweft/commit/7c388f37b37d09ae1d161008191e9025854690ed) plus this fixture, Blood 0.0.25 (store vintage `e480e909`), Ubuntu 26.04 x86-64, Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
+The run used [Redweft 993744e](https://github.com/danjdewhurst/redweft/commit/993744e55ba405084924bde314ae85d875904172) plus this fixture, Blood 0.0.25 (store vintage `e480e909`), Ubuntu 26.04 x86-64, Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 
 | Target | Configuration |
 | --- | --- |
