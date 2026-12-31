@@ -19,8 +19,9 @@ priv fn failed_hook() -> http.Response {
 
 // Leave the parsed authority, framing, body and trailer spans alone. The
 // replacement header block lives only until the inner dispatch returns.
+// Return false and keep the original fields when the block is too large.
 priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
-    limits: http.ConnLimits = http.ConnLimits {}) fails { http.Answered } {
+    limits: http.ConnLimits = http.ConnLimits {}) -> bool fails { http.Answered } {
     let names = Set.new<str>()
     let block = std.bytes.Bytes.new()
     // Bound the temporary block now. The final request line is known only
@@ -33,7 +34,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
             fail http.Answered { answer: failed_hook() }
         }
         if count >= limits.max_headers || block.len() + name.len() + value.len() + 4 > limits.max_head {
-            fail http.Answered { answer: http.Response.status(431) }
+            return false
         }
         block.push_str("$name: $value\r\n")
         count += 1
@@ -57,11 +58,12 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
     }
     let offset = req.rx.len()
     if count > limits.max_headers || block.len() > limits.max_head || offset + block.len() > std.u32.MAX.to_u64() {
-        fail http.Answered { answer: http.Response.status(431) }
+        return false
     }
     req.rx.push_bytes(block.view_of())
     req.head.headers = std.bytes.Span { off: offset.to_u32(), len: block.len().to_u32() }
     req.head.header_count = count.to_u32()
+    true
 }
 
 priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
@@ -104,8 +106,10 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
                 } else {
                     let head = req.head
                     let size = req.rx.len()
-                    install_headers(mut req, result.request_headers, rules.limits)?
-                    let attempt = try dispatch_after_redirects(rules, routes, pages, mut target, mut req)
+                    // Classify an oversized target first. The operation
+                    // cannot run with fields that do not fit.
+                    let fit = install_headers(mut req, result.request_headers, rules.limits)?
+                    let attempt = try dispatch_after_redirects(rules, routes, pages, mut target, mut req, fit)
                     req.head = head
                     req.rx.truncate(size)
                     match attempt { .Ok(value) => value, .Err(problem) => fail problem }

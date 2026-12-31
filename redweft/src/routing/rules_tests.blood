@@ -656,7 +656,7 @@ test "request hooks replace every matching field and preserve unrelated header b
     let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
     let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 0 } }
     let req = http.Request.from_wire(wire, move rx)
-    install_headers(mut req, [("X-Office", "morning")])?
+    assert install_headers(mut req, [("X-Office", "morning")])?
     assert req.head.header_count == 3
     assert req.header("X-Office") == .Some("morning")
     let other = http.header(req.rx.view_of(), req.head, "X-Other")?
@@ -881,6 +881,50 @@ test "request hooks reject an oversized target before applying the destination b
         let rewritten = http.call_raw("POST /$rest", config)
         assert direct.status == 414
         assert rewritten.status == direct.status && rewritten.header("Set-Cookie").is_none()
+    }
+}
+
+test "expanded and direct oversized targets both return 414" {
+    let slug = std.text.repeat("a", 4100)
+    let rules = RouteRules.compile([
+        RouteRule { source: "/hooked/{slug}/", action: .Hook(office_cookie) },
+        RouteRule { source: "/hooked/{slug}/", action: .BeforeFiles("/echo/{slug}{slug}/") },
+        RouteRule { source: "/plain/{slug}/", action: .BeforeFiles("/echo/{slug}{slug}/") },
+        RouteRule { source: "/moved/{slug}/", action: .Temporary("/echo/{slug}{slug}/") },
+        RouteRule { source: "/field/{slug}/", action: .Header { name: "X-Copy", value: "{slug}{slug}" } },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let direct = http.call_raw("GET /echo/$slug$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {})
+        assert direct.status == 414
+        for name in ["hooked", "plain", "moved"] {
+            let reply = http.call_raw("GET /$name/$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {})
+            assert reply.status == direct.status && reply.header("Set-Cookie").is_none()
+        }
+        // A response field is not a request target.
+        assert http.call_raw("GET /field/$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {}).status == 400
+    }
+}
+
+priv fn oversized_pair(_req: http.Request, path: str) -> HookResult {
+    let size = if path == "/target/" { 60u64 } else { 59 }
+    HookResult {
+        action: .Rewrite("/echo/${std.text.repeat("a", size - 7)}/"),
+        request_headers: [("X-Office", std.text.repeat("b", 64))],
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+test "request hooks report an oversized target before oversized overrides" {
+    let config = http.Config { max_head: 64 }
+    let rules = RouteRules.compile([RouteRule { source: "/{name}/", action: .Hook(oversized_pair) }], "", .Preserve, config)?
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        for (name, status) in [("target", 414u16), ("fields", 431)] {
+            let reply = http.call_raw("GET /$name/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+            assert reply.status == status && reply.header("Set-Cookie").is_none()
+        }
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
     }
 }
 

@@ -9,8 +9,10 @@ priv struct RuleTarget {
     cookie_decision: bool = false,
 }
 
+priv fn rejected(status: u16) -> http.Answered { http.Answered { answer: http.Response.status(status) } }
+
 priv fn invalid_rule_request() -> http.Answered {
-    http.Answered { answer: http.Response.status(400) }
+    rejected(400)
 }
 
 priv fn condition_matches(condition: RouteCondition, target: RuleTarget, req: http.Request) -> bool {
@@ -40,8 +42,8 @@ priv fn checks_cookie(field: RouteField) -> bool {
 @derive(Copy)
 priv enum RuleCookies { Read, Track, Defer }
 
-priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request, cookies: RuleCookies = .Read)
-    -> Option<str> fails { http.Answered } {
+priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request, cookies: RuleCookies = .Read,
+    overflow: u16 = 414) -> Option<str> fails { http.Answered } {
     let hit = http.Hit { index: 0, params: [], query: "" }
     if !(rule.router.resolve(.Get, target.path, "", mut hit) is .Some { .. }) { return .None }
     let conditional = false
@@ -75,7 +77,7 @@ priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request,
                 }
             },
         }
-        if value.len() > target.expansion_limit { fail invalid_rule_request() }
+        if value.len() > target.expansion_limit { fail rejected(overflow) }
     }
     .Some(value)
 }
@@ -87,7 +89,7 @@ priv fn target_text(target: RuleTarget) -> str {
 // Keep all forwarded values, including repeated keys. A destination replaces
 // every incoming value for the keys it names.
 priv fn change_target(mut target: RuleTarget, text: str) fails { http.Answered } {
-    if text.len() > target.expansion_limit { fail http.Answered { answer: http.Response.status(414) } }
+    if text.len() > target.expansion_limit { fail rejected(414) }
     if !rule_destination(text, .Some(target.expansion_limit)) { fail invalid_rule_request() }
     let end = text.find("?") ?? text.len()
     target.path = text[0..end].clone()
@@ -212,12 +214,13 @@ priv fn rewrite_target(rules: RouteRules, routes: http.Router, pages: Option<vie
 }
 
 priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
-    mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
+    mut target: RuleTarget, mut req: http.Request, fields_fit: bool = true)
+    -> http.Response needs { http.App } fails { http.Answered } {
     rewrite_target(rules, routes, pages, mut target, req)?
     let text = target_text(target)
     let length = req.rx.len()
     if length + text.len() > std.u32.MAX.to_u64() {
-        fail http.Answered { answer: http.Response.status(414) }
+        fail rejected(414)
     }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     let inherited = rules.limits.max_body
@@ -249,7 +252,7 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
         let prefix = http.text(req.rx.view_of(), start, end) ?? fail invalid_rule_request()
         text = "$prefix$text"
         if length + text.len() > std.u32.MAX.to_u64() {
-            fail http.Answered { answer: http.Response.status(414) }
+            fail rejected(414)
         }
         wire.head.authority.off = (length + (host - start)).to_u32()
         wire.head.path_len = (prefix.len() + target.path.len()).to_u32()
@@ -259,12 +262,12 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     let target_size = if unchanged { req.head.target.len.to_u64() } else { text.len() }
     let end = http.method_name(req.method()).len() + 1 + target_size
     // Match Blood's head_limit. The separator following the target must fit.
-    if end >= rules.limits.max_head { fail http.Answered { answer: http.Response.status(414) } }
-    if end + " HTTP/1.1\r\n\r\n".len() + req.head.headers.len.to_u64() > rules.limits.max_head {
-        fail http.Answered { answer: http.Response.status(431) }
+    if end >= rules.limits.max_head { fail rejected(414) }
+    if !fields_fit || end + " HTTP/1.1\r\n\r\n".len() + req.head.headers.len.to_u64() > rules.limits.max_head {
+        fail rejected(431)
     }
     if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
-        fail http.Answered { answer: http.Response.status(413) }
+        fail rejected(413)
     }
     if unchanged { return http.App.handle(mut req) }
     wire.head.target = std.bytes.Span { off: length.to_u32(), len: text.len().to_u32() }
@@ -298,7 +301,7 @@ priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Optio
 
     let headers = Vec.new<(str, str)>()
     for (name, rule) in rules.headers {
-        if rule_value(rule, mut target, req)? is .Some(value) { headers.push((name.clone(), value)) }
+        if rule_value(rule, mut target, req, .Read, 400)? is .Some(value) { headers.push((name.clone(), value)) }
     }
     // A rejected rewrite or override still depends on the hook's inputs.
     let reply = try { dispatch_hook(rules, routes, pages, mut target, mut req)? } catch {
