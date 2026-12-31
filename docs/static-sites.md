@@ -28,6 +28,7 @@ These additions are available in the development workspace. The beta.3 release d
 | Render a body after reading its frontmatter | [redweft.markdown](../redweft-markdown/src/markdown.blood) · `render` returns HTML and headings |
 | Combine text assets in order and register a URL that changes with the bytes | [redweft](../redweft/src/static.blood) · `read_text_assets` and `StaticSite.fingerprinted_asset` |
 | Index published articles or main elements | [redweft.search](../redweft-search/src/search.blood) · `index_json` for inspection and `build` for gzip output |
+| Resolve titles, links and social previews | [redweft.publication](../redweft-publication/README.md#page-metadata) · `Metadata.child` and `Metadata.head` |
 | Write feeds and sitemaps | [redweft.publication](../redweft-publication/src) · `rss`, `sitemap` and `sitemap_index` |
 | Render artwork and icons | [redweft.images](../redweft-images/src/images.blood) · `social_card`, `place_crop`, `icon` and `favicon` |
 | Resize local PNGs and JPEGs for articles and components | [redweft.images](../redweft-images/README.md#render-a-responsive-image) · `responsive` and [redweft.markdown](../redweft-markdown/README.md#bind-local-images) · `render_images` |
@@ -230,7 +231,7 @@ Add only the packages you use to your application's dependencies. Each accepts
 | [redweft.images](../redweft-images/README.md) | PNG, JPEG, trusted SVG, static or variable TrueType fonts and RGBA images | Responsive images, social cards, PNG icons and ICO favicons |
 | [redweft.woff2](../redweft-woff2/README.md) | WOFF2 with FreeType and `allow_ffi: true` | Font data for redweft.images or redweft.shaping |
 | [redweft.shaping](../redweft-shaping/README.md) | TrueType or CFF2, HarfBuzz, FriBidi, zlib, optional ICU, Cairo, librsvg and libxml2, and `allow_ffi: true` | Font fallback, colour emoji, horizontal or vertical text, locale-aware wrapping, compound hyphenation and event-triggered SVG animation |
-| [redweft.publication](../redweft-publication/README.md) | Ordered feed items or public URLs | RSS, a sitemap or a sitemap index |
+| [redweft.publication](../redweft-publication/README.md) | Page metadata, ordered feed items or public URLs | HTML head elements, RSS, a sitemap or a sitemap index |
 
 Select published records before building any of these outputs. Use the same
 path for the page, search entry, feed item and sitemap. The
