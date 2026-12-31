@@ -732,6 +732,25 @@ test "request hooks can redirect once to the same path when setting a required c
     }
 }
 
+test "request hooks account for earlier cookie decisions on the source path" {
+    let returning = RouteCondition { field: .Cookie("visit"), value: .Some("yes") }
+    for earlier in [RouteAction.Temporary("/card/"), .Hook(change_office)] {
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/self/", action: earlier.clone(), conditions: [returning.clone()] },
+            RouteRule { source: "/gate/self/", action: .Hook(room_hook) },
+            RouteRule { source: "/gate/self/", action: .BeforeFiles("/card/") },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let first = http.call(.Get, "/gate/self/", "X-Visit: test")
+            assert first.status == 307 && first.header("Location") == .Some("/gate/self/")
+            let second = http.call(.Get, "/gate/self/", "Cookie: visit=yes")
+            if earlier is .Temporary(_) {
+                assert second.status == 307 && second.header("Location") == .Some("/card/")
+            } else { assert rule_text(second) == "Card" }
+        }
+    }
+}
+
 priv fn office_request(config: http.Config, fields: str) -> u16 fails { Diagnostic, http.RouteConflict } {
     let rules = RouteRules.compile([
         RouteRule { source: "/card/", action: .Hook(change_office) },
@@ -754,6 +773,32 @@ test "request hooks count the whole request head against the listener byte limit
     assert office_request(http.Config { max_head: head.len() }, "")? == 200
     let large = std.text.repeat("a", http.MAX_HEAD)
     assert office_request(http.Config { max_head: 9000 }, "X-Extra: $large\r\n")? == 200
+}
+
+priv fn shorten_path(_req: http.Request, _path: str) -> HookResult {
+    HookResult { action: .Rewrite("/card/"), request_headers: [("X-Office", "morning")] }
+}
+
+priv fn resized_head(path: str, prefix: str, cap: u64) -> u16 fails { Diagnostic, http.RouteConflict } {
+    let config = http.Config { max_head: cap }
+    let rules = RouteRules.compile([
+        RouteRule { source: "/", action: .Hook(change_office) },
+        RouteRule { source: "/", action: .BeforeFiles("/card/") },
+        RouteRule { source: "/longer-name/", action: .Hook(shorten_path) },
+    ], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        http.call_raw("GET $prefix$path HTTP/1.1\r\nHost: site.test\r\n\r\n", config).status
+    }
+}
+
+test "request hooks enforce the final target length after expanding or shortening a request" {
+    for prefix in ["", "http://site.test"] {
+        let cap = "GET ${prefix}/card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n".len()
+        for path in ["/", "/longer-name/"] {
+            assert resized_head(path, prefix, cap - 1)? == 431
+            assert resized_head(path, prefix, cap)? == 200
+        }
+    }
 }
 
 test "request hooks restore the caller and stop matching when the rule is moved" {

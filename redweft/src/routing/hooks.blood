@@ -23,9 +23,8 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
     limits: http.ConnLimits = http.ConnLimits {}) fails { http.Answered } {
     let names = Set.new<str>()
     let block = std.bytes.Bytes.new()
-    // max_head includes the request line and the final empty line. Header
-    // spans may point past the body when multiple layers wrap an application.
-    let framing = http.method_name(req.method()).len() + req.head.target.len.to_u64() + "  HTTP/1.1\r\n\r\n".len()
+    // Bound the temporary block now. The final request line is known only
+    // after the last rewrite and is checked before the operation runs.
     let count = 0u64
     for (name, value) in overrides {
         let key = std.text.ascii_lower_str(name)
@@ -33,7 +32,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
             key.starts_with("x-redweft-") || !http.is_valid_header(name, value) || !names.insert(key) {
             fail http.Answered { answer: failed_hook() }
         }
-        if count >= limits.max_headers || framing + block.len() + name.len() + value.len() + 4 > limits.max_head {
+        if count >= limits.max_headers || block.len() + name.len() + value.len() + 4 > limits.max_head {
             fail http.Answered { answer: http.Response.status(431) }
         }
         block.push_str("$name: $value\r\n")
@@ -57,7 +56,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
         at = end + 2
     }
     let offset = req.rx.len()
-    if count > limits.max_headers || framing + block.len() > limits.max_head || offset + block.len() > std.u32.MAX.to_u64() {
+    if count > limits.max_headers || block.len() > limits.max_head || offset + block.len() > std.u32.MAX.to_u64() {
         fail http.Answered { answer: http.Response.status(431) }
     }
     req.rx.push_bytes(block.view_of())
@@ -87,9 +86,10 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
             .Reply(response) => response.clone(),
             .Redirect(text) => {
                 if !rule_destination(text) { return failed_hook() }
-                // A new cookie can make this very matcher stop applying.
+                // A new cookie may select an earlier redirect or hook, or
+                // make this hook stop matching on the next request.
                 let changing = !cookies.is_empty()
-                let original = if changing && checks_cookies(matcher) { "" } else { target_text(target) }
+                let original = if changing && target.cookie_decision { "" } else { target_text(target) }
                 target.query = ""
                 target.pairs = []
                 change_target(mut target, text)?
