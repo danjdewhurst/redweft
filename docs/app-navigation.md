@@ -102,7 +102,8 @@ It pauses the router until a refresh. Back and Forward can still change
 the address. The router reads the current URL when it resumes.
 Clear sensitive controls and prevent edits while the operation is pending.
 The [example form handler](../experiments/next/router-cache/actions.js)
-reloads the current document if the write fails or times out.
+requests a router refresh even if the write fails or times out. A failed
+read falls back to a document load. The handler never repeats the POST.
 
 After a successful write, dispatch this event in the current document.
 
@@ -114,6 +115,12 @@ Refresh discards saved visits, speculative requests and pending delivery.
 It reads the current URL again without pushing history. A modal or retained
 slot composition uses a document reload. Otherwise the swap event reports
 `navigationType` as `refresh`.
+
+When a background edit finishes, a reader may already have followed a link.
+Use `new CustomEvent('redweft:refresh', { detail: { preserveVisit: true } })`
+to discard the pending response and retry its destination as a fresh visit.
+This pushes one entry when the visit succeeds. A session suspension still
+cancels the old visit. An ordinary refresh still reads the current URL.
 
 The router also drops entries on `pagehide` and on cookie changes reported
 by the Cookie Store API. A cookie change during a pending visit retries it

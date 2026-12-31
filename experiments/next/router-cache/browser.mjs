@@ -438,7 +438,7 @@ async function failedSwitch({ page, counts }) {
   assert.deepEqual(counts('recovery', 4), ['POST /switch', 'GET /desk/', 'GET /desk/', 'GET /tray/']);
 }
 
-async function lateEdit({ page, counts }) {
+async function lateEdit({ page, counts }, moving = false) {
   await start(page, true);
   await push(page, '/desk/');
   await rendered(page, '/desk/');
@@ -451,12 +451,30 @@ async function lateEdit({ page, counts }) {
   await main(page).getByText('Jay · First edition', { exact: true }).waitFor();
   // Deliver the original authorised request after the new account has
   // already read the page. The response must trigger another read as Jay.
-  const reply = await older.fetch({ headers, maxRedirects: 0 });
-  assert.equal(reply.status(), 303);
-  await older.fulfill({ response: reply });
-  await main(page).getByText('Jay · Second edition', { exact: true }).waitFor();
+  async function commit() {
+    const reply = await older.fetch({ headers, maxRedirects: 0 });
+    assert.equal(reply.status(), 303);
+    await older.fulfill({ response: reply });
+    await main(page).getByText('Jay · Second edition', { exact: true }).waitFor();
+  }
+  const writes = ['POST /revise', 'POST /switch', 'GET /desk/'];
+  if (moving) {
+    await holdVisit(page, '/tray/', async response => {
+      assert.ok((await response.text()).includes('Jay · First edition'));
+      await commit();
+    });
+    await rendered(page, '/tray/');
+    await main(page).getByText('Jay · Second edition', { exact: true }).waitFor();
+    assert.deepEqual(counts('edits', 5), [...writes, 'GET /tray/', 'GET /tray/']);
+    await page.goBack();
+    await rendered(page, '/desk/');
+    await main(page).getByText('Jay · Second edition', { exact: true }).waitFor();
+    counts('back', 1);
+  } else {
+    await commit();
+    assert.deepEqual(counts('edits', 4), [...writes, 'GET /desk/']);
+  }
   assert.equal(await notes(page).inputValue(), '');
-  assert.deepEqual(counts('edits', 4), ['POST /revise', 'POST /switch', 'GET /desk/', 'GET /desk/']);
 }
 
 export async function inspect(browser, origin, name, races = false) {
@@ -529,7 +547,11 @@ export async function inspect(browser, origin, name, races = false) {
       await page.close();
     }
   }
-  if (races) {
+  if (races === 'moving') {
+    await scenario('lateVisit', test => lateEdit(test, true));
+    return checks;
+  }
+  if (races === 'stationary') {
     await scenario('failedSwitch', failedSwitch);
     await scenario('lateEdit', lateEdit);
     return checks;

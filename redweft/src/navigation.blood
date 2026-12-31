@@ -181,10 +181,15 @@ pub fn navigation_script() -> str {
     refreshState = 'paused';
     invalidate();
   });
-  document.addEventListener('redweft:refresh', () => {
+  document.addEventListener('redweft:refresh', event => {
+    // A background write may finish after the user has activated a link.
+    // Retry only that uncommitted visit. A session change cancels it.
+    const pending = event.detail?.preserveVisit === true && !refreshState &&
+      active && !active.traversal && active.key !== page(location) ? active : null;
     if (refreshState) refreshState = 'reading';
     invalidate();
-    refresh();
+    if (pending) visit(pending.url, 'push', undefined, pending.preview);
+    else refresh();
   });
 
   function eligible(event) {
@@ -524,7 +529,7 @@ pub fn navigation_script() -> str {
     else intent?.controller.abort();
     intent = null;
     const controller = pending?.controller ?? new AbortController();
-    active = { key, controller, url, traversal };
+    active = { key, controller, url, traversal, preview };
     try {
       let result = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;

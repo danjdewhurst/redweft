@@ -159,8 +159,9 @@ fetched a fresh tray under the unchanged account. The form stayed empty
 until that GET succeeded. In the other run Iris submitted a valid edit
 before switching to Jay. The server received that edit after Jay had read
 the first edition. Its 303 caused a second GET as Jay, showing the second
-edition. The test starts a separate server to keep that edit independent
-of the normal invalidation run.
+edition. Repeating the edit with Jay's tray request in flight replaced
+that request with a fresh tray GET. One Back returned to the updated desk.
+Each late edit starts on a fresh server to isolate the stored edition.
 
 The [stream check](../../../tests/stream_navigation.cjs) changes a visible
 cookie after the shell arrives. The old response closes before its private

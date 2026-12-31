@@ -38,7 +38,9 @@ async function check(origin, races = false) {
 
 if (native) {
   // The delayed edit and the normal action must each start on edition one.
-  await serve(resolve(binary), [], root, origin => check(origin, true));
+  for (const race of ['moving', 'stationary']) {
+    await serve(resolve(binary), [], root, origin => check(origin, race));
+  }
   await serve(resolve(binary), [], root, check);
 } else {
   tools.npm = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();

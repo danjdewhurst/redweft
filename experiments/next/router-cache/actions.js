@@ -5,10 +5,10 @@ function enhance() {
   const notes = document.querySelector('header input');
   let changingAccount = false;
   let away = false;
-  function refresh() {
+  function refresh(preserveVisit = false) {
     if (changingAccount || away) return;
     button.setAttribute('aria-busy', 'true');
-    document.dispatchEvent(new Event('redweft:refresh'));
+    document.dispatchEvent(new CustomEvent('redweft:refresh', { detail: { preserveVisit } }));
   }
   function clearAccount() {
     document.dispatchEvent(new Event('redweft:suspend'));
@@ -18,7 +18,7 @@ function enhance() {
     document.querySelector('main').replaceChildren();
   }
   button.hidden = false;
-  button.addEventListener('click', refresh);
+  button.addEventListener('click', () => refresh());
   document.addEventListener('redweft:after-swap', () => {
     notes.disabled = false;
     document.body.inert = false;
@@ -45,7 +45,7 @@ function enhance() {
     // A late edit must invalidate any newer read, but cannot resume a
     // pending account switch. Its eventual read will include that edit.
     if (session) changingAccount = false;
-    refresh();
+    refresh(!session);
   });
   addEventListener('pagehide', () => {
     away = true;
