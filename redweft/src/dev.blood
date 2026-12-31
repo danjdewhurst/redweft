@@ -173,12 +173,18 @@ priv layer DevPages(state: std.sync.Shared<std.sync.Mutex<DevSession>>): http.Ap
         if req.method() != .Get && req.method() != .Head { return move reply }
         // Dynamic page trees handle router misses. Replace only the plain
         // unmatched reply, never an application's own error document.
-        if req.match_status == 404 && reply.status == 404 && reply.headers.is_empty() {
+        if req.match_status == 404 && reply.status == 404 {
             let missing = http.Response.status(404)
-            if reply.content_type == missing.content_type && reply.body == missing.body {
-                return std.sync.Shared.with_mutex(state, { mut session =>
+            // WithPages marks even its plain fallback private. Preserve that
+            // policy, and never replace a reply with any other metadata.
+            let plain = reply.headers.is_empty() ||
+                reply.headers == missing.clone().with_header("Cache-Control", "private, no-store").headers
+            if plain && reply.content_type == missing.content_type && reply.body == missing.body {
+                let fallback = std.sync.Shared.with_mutex(state, { mut session =>
                     dev_document(http.Response.html(404, session.current.not_found.clone()), session.revision)
                 })
+                fallback.headers = reply.headers
+                return move fallback
             }
         }
         dev_document(move reply, revision)

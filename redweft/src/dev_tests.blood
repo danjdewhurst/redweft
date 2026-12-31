@@ -165,6 +165,31 @@ priv layer DevPageRenderer: AppRenderer {
     }
 }
 
+test "development restores retired publications behind a page tree with no error boundary" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App, DevPageRenderer } {
+        notes_files()?
+        std.sys.Fs.make_dir_all("app/prints/[id]")?
+        std.sys.write_text("app/prints/[id]/page.md", "Print")?
+        let app = discover_app("app")?
+        provide { WithPages(app) } {
+            let state = start_dev()?
+            defer std.sync.Shared.release_mutex(move state)
+            provide { DevPages(state) } {
+                assert http.call(.Get, "/visit/").status == 200
+                std.sys.Fs.remove("pages/visit.md")?
+                assert dev_update("/visit/", 1)?.reload
+                let gone = http.call(.Get, "/visit/")
+                assert gone.status == 404 && std.text.from_utf8_slice(gone.body.as_bytes())?.contains(DEV_REVISION)
+                assert gone.header("Cache-Control") == .Some("private, no-store")
+                std.sys.write_text("pages/visit.md", "Back")?
+                assert dev_update("/visit/", 2)?.reload
+                let back = http.call(.Get, "/visit/")
+                assert back.status == 200 && std.text.from_utf8_slice(back.body.as_bytes())?.contains("Back")
+            }
+        }
+    }
+}
+
 test "development passes unpublished paths to the runtime tree and preserves its own missing page" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App, DevPageRenderer } {
         notes_files()?
