@@ -459,7 +459,11 @@ pub fn navigation_script() -> str {
     const intercept = link.hasAttribute('data-redweft-intercept');
     // Check layout compatibility on activation, not on every pointer move.
     if (!intercept && (segments.get(key)?.until > performance.now() || nearby.get(key)?.until > performance.now())) return;
-    if (viewport) warm(key);
+    if (viewport) {
+      // The link may be newer than the last scan. Observing it twice is safe.
+      observer.observe(link);
+      warm(key);
+    }
     else intent = speculate(key, intercept, false);
   }
   // Replacing a body can fire pointerover under a stationary cursor.

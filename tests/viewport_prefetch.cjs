@@ -153,10 +153,25 @@ async function run(browser) {
   assert.deepEqual(await attempts(), [['/held-lock/', true], ['/held-lock/', true]],
     'An idle cookie change should resume observation and keep cancellation');
 
+  await open(link('/dock/', 'style="position:fixed;bottom:0"') + '<p></p><div style="height:300vh"></div>');
+  await dwell();
+  await page.locator('p').evaluate((node, html) => { node.innerHTML = html; }, link('/slow-raft/'));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await settle();
+  assert.deepEqual(await attempts(), [['/dock/', false], ['/slow-raft/', false]]);
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await settle();
+  assert.deepEqual(await attempts(), [['/dock/', false], ['/slow-raft/', true]],
+    'Cancel a link added after the scan when only that link leaves view');
+
   await open('<a href="/slow-tide/" data-redweft-no-prefetch>Tide</a>' + link('/quay/') + link('/mole/'));
   await click('/slow-tide/');
   await page.keyboard.press('Tab');
-  for (const i of [1, 2]) await page.locator('a').nth(i).focus();
+  for (const i of [1, 2]) {
+    await page.locator('a').nth(i).focus();
+    await page.locator('a').nth(i).dispatchEvent('pointermove', { pointerType: 'mouse' });
+  }
   await dwell();
   assert.deepEqual(await attempts(), [['/slow-tide/', false]], 'Do not start speculative work during a visit');
   await page.evaluate(() => window.attempts[0].release());
