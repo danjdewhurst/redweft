@@ -184,7 +184,9 @@ pub fn navigation_script() -> str {
   document.addEventListener('redweft:refresh', event => {
     // A background write may finish after the user has activated a link.
     // Retry only that uncommitted visit. A session change cancels it.
-    const pending = event.detail?.preserveVisit === true && !refreshState &&
+    const background = event.detail?.preserveVisit === true;
+    if (background && refreshState === 'paused') return;
+    const pending = background && !refreshState &&
       active && !active.traversal && active.key !== page(location) ? active : null;
     if (refreshState) refreshState = 'reading';
     invalidate();

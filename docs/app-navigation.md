@@ -119,8 +119,9 @@ slot composition uses a document reload. Otherwise the swap event reports
 When a background edit finishes, a reader may already have followed a link.
 Use `new CustomEvent('redweft:refresh', { detail: { preserveVisit: true } })`
 to discard the pending response and retry its destination as a fresh visit.
-This pushes one entry when the visit succeeds. A session suspension still
-cancels the old visit. An ordinary refresh still reads the current URL.
+This pushes one entry when the visit succeeds. A session suspension cancels
+the old visit and ignores background refreshes. Send an ordinary refresh
+when the account change settles. It reads the current URL.
 
 The router also drops entries on `pagehide` and on cookie changes reported
 by the Cookie Store API. A cookie change during a pending visit retries it

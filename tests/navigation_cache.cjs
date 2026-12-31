@@ -201,6 +201,22 @@ async function run(browser) {
   await visible('/private/');
   assert.equal(await page.title(), '/private/ Jay', 'A pending private intent must be rechecked');
 
+  // An independent background write may finish during an account change.
+  // Only the ordinary refresh after the switch can resume private reads.
+  const beforeSwitch = count('/private/');
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('redweft:suspend'));
+    document.querySelector('main').replaceChildren();
+    document.dispatchEvent(new CustomEvent('redweft:refresh', { detail: { preserveVisit: true } }));
+  });
+  await settle();
+  assert.equal(count('/private/'), beforeSwitch);
+  assert.equal(await page.locator('main').textContent(), '');
+  await identity('one');
+  await refresh();
+  assert.equal(count('/private/'), beforeSwitch + 1);
+  assert.equal(await page.title(), '/private/ Iris');
+
   await go('/a/');
   await go('/b/');
   const prior = count('/a/');
