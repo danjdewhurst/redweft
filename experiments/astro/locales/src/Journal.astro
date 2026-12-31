@@ -1,0 +1,60 @@
+---
+import { i18n } from 'astro:config/client';
+import { getAbsoluteLocaleUrl, getRelativeLocaleUrl } from 'astro:i18n';
+import { ClientRouter } from 'astro:transitions';
+import en from '../dictionaries/en.json';
+import fr from '../dictionaries/fr.json';
+
+const dictionaries = { en, fr };
+const lang = Astro.currentLocale;
+const other = i18n.locales.find(code => code !== lang);
+const words = dictionaries[lang];
+const fallback = dictionaries[i18n.defaultLocale];
+if (!fallback.caption?.trim()) throw Error('missing_translation: caption');
+const captionLang = words.caption?.trim() ? lang : i18n.defaultLocale;
+const { ferry } = Astro.props;
+const path = ferry ? 'ferry' : '';
+const heading = ferry ? words.ferry : words.title;
+const description = ferry ? words.crossing : words.intro;
+const section = !ferry ? words.section + ' · 07' : Astro.url.searchParams.get('trip') === 'late'
+  ? words.evening + ' · 18:30' : words.morning + ' · 08:15';
+const alternate = getRelativeLocaleUrl(other, path) + (ferry ? Astro.url.search : '');
+---
+<!doctype html>
+<html lang={lang}>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{heading} · {words.journal}</title>
+  <meta name="description" content={description} />
+  <link rel="canonical" href={getAbsoluteLocaleUrl(lang, path)} />
+  {i18n.locales.map(code => <link rel="alternate" hreflang={code} href={getAbsoluteLocaleUrl(code, path)} />)}
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/journal.css" />
+  <ClientRouter />
+  <script>
+    // A prerendered guide only learns the query in the browser.
+    document.addEventListener('astro:page-load', () => {
+      const link = document.querySelector<HTMLAnchorElement>('header a[hreflang]');
+      if (link) link.setAttribute('href', link.pathname + location.search);
+    });
+  </script>
+</head>
+<body>
+  <header>
+    <strong>{words.journal}</strong>
+    <a lang={other} hreflang={other} href={alternate}>{dictionaries[other].language}</a>
+  </header>
+  <main>
+    <article>
+      <p class="section">{section}</p><h1>{heading}</h1><p>{description}</p>
+      {import.meta.env.JOURNAL_LIVE && <a class="action" href={ferry ? getRelativeLocaleUrl(lang)
+        : getRelativeLocaleUrl(lang, 'ferry') + '?trip=late'}>{ferry ? words.back : words.times}</a>}
+    </article>
+    <figure>
+      <img src="/light.svg" width="480" height="440" alt={words.alt} />
+      <figcaption lang={captionLang}>{dictionaries[captionLang].caption}</figcaption>
+    </figure>
+  </main>
+</body>
+</html>
