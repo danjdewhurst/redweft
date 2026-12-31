@@ -36,6 +36,7 @@ priv fn checks_cookie(field: RouteField) -> bool {
     }
 }
 
+@derive(Copy)
 priv enum RuleCookies { Read, Track, Defer }
 
 priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request, cookies: RuleCookies = .Read)
