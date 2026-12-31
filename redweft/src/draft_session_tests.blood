@@ -1,0 +1,95 @@
+namespace redweft
+
+priv layer DraftProbe(session: DraftSession, allowed: bool, now: u64): http.App {
+    fn routes(mut _builder: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response {
+        if session.visibility(req, allowed, now) == .Draft { return http.Response.status(200) }
+        http.Response.status(404)
+    }
+}
+
+priv layer RepeatedDraftBytes: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> { std.rand.stream_bytes(42, n) }
+}
+
+test "a repeated draft session marker cannot extend an earlier grant" {
+    provide { RepeatedDraftBytes } {
+        let session = DraftSession.new()
+        let reply = session.enable(true, 10, 20, http.Response.status(303).with_header("Cache-Control", "public"))?
+        let cookie = reply.header("Set-Cookie") ?? fail std.NotFound {}
+        let field = "Cookie: ${cookie.split(";")[0]}"
+        assert reply.header("Cache-Control") == .Some("private, no-store")
+        let .Err(repeated) = try session.enable(true, 15, 50, http.Response.status(303)) else { assert false; return }
+        assert repeated.code == "draft_unavailable"
+        assert previewed(session, field, true, 19)
+        assert !previewed(session, field, true, 20)
+    }
+}
+
+priv fn previewed(session: DraftSession, headers: str, allowed: bool = true, now: u64 = 10,
+    method: http.Method = .Get) -> bool {
+    provide { DraftProbe(session, allowed, now) } {
+        http.call(method, "/edition/", headers).status == 200
+    }
+}
+
+test "draft session checks the current identity, permission and server deadline on every read" {
+    provide { std.sys.Host } {
+        let session = DraftSession {}
+        let other = DraftSession {}
+        let reply = session.enable(true, 10, 20, http.Response.status(303).with_header("Location", "/edition/"))?
+        let cookie = reply.header("Set-Cookie") ?? fail std.NotFound {}
+        let field = "Cookie: ${cookie.split(";")[0]}"
+        assert reply.status == 303 && reply.header("Location") == .Some("/edition/")
+        assert reply.header("Cache-Control") == .Some("private, no-store")
+        assert cookie.ends_with("; Path=/; SameSite=Lax; Secure; HttpOnly")
+        assert !cookie.contains("Expires") && !cookie.contains("Max-Age") && !cookie.contains("Domain")
+        assert !previewed(session, "")
+        assert !previewed(session, field, false)
+        assert !previewed(session, field, true, 9)
+        assert previewed(session, field)
+        assert previewed(session, field, true, 19)
+        assert !previewed(session, field, true, 20)
+        assert !previewed(session, field, true, std.u64.MAX)
+        let _ = other.enable(true, 10, 20, http.Response.status(303))?
+        assert !previewed(other, field)
+        assert !previewed(session, field, true, 10, .Post)
+        assert !previewed(session, "$field\r\nPurpose: prefetch")
+        assert !previewed(session, "$field\r\nSec-Purpose: prefetch;prerender")
+        assert !previewed(session, "$field\r\nX-Moz: prefetch")
+        assert !previewed(session, "$field\r\nCookie: other=1")
+        assert !previewed(session, "$field; $DRAFT_COOKIE=bad")
+        assert !previewed(session, "${field}x")
+        assert previewed(session, "$field; other=1")
+    }
+}
+
+test "draft session rejects invalid grants, rotates markers and revokes before sign-out delivery" {
+    provide { std.sys.Host } {
+        let session = DraftSession {}
+        let reply = session.enable(true, 10, 20, http.Response.status(303))?
+        let cookie = reply.header("Set-Cookie") ?? fail std.NotFound {}
+        let field = "Cookie: ${cookie.split(";")[0]}"
+        provide { NoPageRandom } {
+            let .Err(denied) = try session.enable(false, 10, 20, http.Response.status(303)) else { assert false; return }
+            assert denied.code == "draft_denied"
+            let .Err(expired) = try session.enable(true, 10, 10, http.Response.status(303)) else { assert false; return }
+            assert expired.code == "draft_expired"
+            let .Err(random) = try session.enable(true, 10, 20, http.Response.status(303)) else { assert false; return }
+            assert random.code == "draft_unavailable"
+        }
+        assert previewed(session, field)
+        let next = session.enable(true, 10, 20, http.Response.status(303))?
+        assert !previewed(session, field)
+        let fresh = next.header("Set-Cookie") ?? fail std.NotFound {}
+        let changed = "Cookie: ${fresh.split(";")[0]}"
+        assert previewed(session, changed)
+        let left = session.disable(http.Response.status(303).with_header("Set-Cookie", "other=; Max-Age=0"))
+        assert left.header("Set-Cookie") == .Some("other=; Max-Age=0")
+        assert left.headers.contains("$DRAFT_COOKIE=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly")
+        assert left.header("Cache-Control") == .Some("private, no-store")
+        assert !previewed(session, changed)
+        let _ = session.disable(http.Response.status(303))
+        assert !previewed(session, changed)
+    }
+}
