@@ -61,7 +61,8 @@ const types = {
 
 // One host policy for both exports. Serve only the files we actually emitted.
 // In particular, never fall back to a different page on a missing path.
-export async function staticServer(root, inspect) {
+// A host may know the type of extensionless files such as opengraph-image.
+export async function staticServer(root, inspect, mediaType = () => undefined) {
   const files = new Map();
   for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
@@ -72,7 +73,7 @@ export async function staticServer(root, inspect) {
     const path = new URL(request.url, 'http://127.0.0.1').pathname;
     const file = files.get(path.endsWith('/') ? path + 'index.html' : path);
     if (!file) return reply.writeHead(404).end();
-    reply.setHeader('Content-Type', types[extname(file)] ?? 'application/octet-stream');
+    reply.setHeader('Content-Type', mediaType(path) ?? types[extname(file)] ?? 'application/octet-stream');
     reply.end(readFileSync(file));
   });
   server.listen(0, '127.0.0.1');
