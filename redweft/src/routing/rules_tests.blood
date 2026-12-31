@@ -845,6 +845,45 @@ test "request hooks distinguish a target that reaches the cap from an oversized 
     }
 }
 
+priv fn long_rewrite(req: http.Request, path: str) -> HookResult {
+    let size = if req.method() == .Post { 59u64 } else if path == "/larger/" { 8400 } else { 8188 }
+    HookResult {
+        action: .Rewrite("/echo/${std.text.repeat("a", size - 7)}/"),
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+test "request hooks use the listener limit for long local rewrites" {
+    for cap in [8192u64, 8200, 9000] {
+        let config = http.Config { max_head: cap }
+        let rules = RouteRules.compile([RouteRule { source: "/{name}/", action: .Hook(long_rewrite) }], "", .Preserve, config)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            for name in ["long", "larger"] {
+                let n = if name == "long" { 8188u64 } else { 8400 }
+                let path = "/echo/${std.text.repeat("a", n - 7)}/"
+                let direct = http.call_raw("GET $path HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                let rewritten = http.call_raw("GET /$name/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                assert direct.status == (if cap == 9000 { 200 } else if cap > n + 4 { 431 } else { 414 })
+                assert rewritten.status == direct.status
+                assert rewritten.header("Set-Cookie").is_some() == (cap == 9000)
+            }
+        }
+    }
+}
+
+test "request hooks reject an oversized target before applying the destination body limit" {
+    let config = http.Config { max_head: 64 }
+    let rules = RouteRules.compile([RouteRule { source: "/", action: .Hook(long_rewrite) }], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let rest = " HTTP/1.1\r\nHost: h\r\nContent-Length: 17\r\n\r\n12345678901234567"
+        let path = "/echo/${std.text.repeat("a", 52)}/"
+        let direct = http.call_raw("POST $path$rest", config)
+        let rewritten = http.call_raw("POST /$rest", config)
+        assert direct.status == 414
+        assert rewritten.status == direct.status && rewritten.header("Set-Cookie").is_none()
+    }
+}
+
 priv fn resized_head(path: str, prefix: str, cap: u64) -> u16 fails { Diagnostic, http.RouteConflict } {
     let config = http.Config { max_head: cap }
     let rules = RouteRules.compile([

@@ -4,6 +4,7 @@ priv struct RuleTarget {
     path: str,
     query: str,
     pairs: Vec<(str, str)>,
+    expansion_limit: u64,
     varies: bool = false,
     cookie_decision: bool = false,
 }
@@ -74,7 +75,7 @@ priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request,
                 }
             },
         }
-        if value.len() > http.MAX_HEAD { fail invalid_rule_request() }
+        if value.len() > target.expansion_limit { fail invalid_rule_request() }
     }
     .Some(value)
 }
@@ -86,7 +87,8 @@ priv fn target_text(target: RuleTarget) -> str {
 // Keep all forwarded values, including repeated keys. A destination replaces
 // every incoming value for the keys it names.
 priv fn change_target(mut target: RuleTarget, text: str) fails { http.Answered } {
-    if !rule_destination(text) { fail invalid_rule_request() }
+    if text.len() > target.expansion_limit { fail http.Answered { answer: http.Response.status(414) } }
+    if !rule_destination(text, .Some(target.expansion_limit)) { fail invalid_rule_request() }
     let end = text.find("?") ?? text.len()
     target.path = text[0..end].clone()
     if end == text.len() { return }
@@ -214,7 +216,7 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     rewrite_target(rules, routes, pages, mut target, req)?
     let text = target_text(target)
     let length = req.rx.len()
-    if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() {
+    if length + text.len() > std.u32.MAX.to_u64() {
         fail http.Answered { answer: http.Response.status(414) }
     }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
@@ -232,9 +234,6 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
         .BadTarget | .OptionsStar { .. } => fail invalid_rule_request(),
         .WrongMethod { .. } | .NotFound => inherited,
     }
-    if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
-        fail http.Answered { answer: http.Response.status(413) }
-    }
     let unchanged = rules.base_path.is_empty() && std.bytes.eq(req.path(), target.path) && std.bytes.eq(req.query(), target.query)
     // Re-match the final target with Blood. Reuse the receive buffer and the
     // original method, headers, body and trailers. Leave the caller's spans intact.
@@ -249,7 +248,7 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
         if host < start || end > start + wire.head.target.len.to_u64() { fail invalid_rule_request() }
         let prefix = http.text(req.rx.view_of(), start, end) ?? fail invalid_rule_request()
         text = "$prefix$text"
-        if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() {
+        if length + text.len() > std.u32.MAX.to_u64() {
             fail http.Answered { answer: http.Response.status(414) }
         }
         wire.head.authority.off = (length + (host - start)).to_u32()
@@ -263,6 +262,9 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     if end >= rules.limits.max_head { fail http.Answered { answer: http.Response.status(414) } }
     if end + " HTTP/1.1\r\n\r\n".len() + req.head.headers.len.to_u64() > rules.limits.max_head {
         fail http.Answered { answer: http.Response.status(431) }
+    }
+    if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
+        fail http.Answered { answer: http.Response.status(413) }
     }
     if unchanged { return http.App.handle(mut req) }
     wire.head.target = std.bytes.Span { off: length.to_u32(), len: text.len().to_u32() }
@@ -285,7 +287,10 @@ priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Optio
     }
     let query = std.text.from_utf8_slice(req.query()) ?? fail invalid_rule_request()
     let pairs = http.parse_query_pairs(query) ?? fail invalid_rule_request()
-    let target = RuleTarget { path: path[base.len()..].clone(), query, pairs }
+    // Bound intermediate rewrites independently of the final wire head.
+    // A subsequent rule may shorten an intermediate destination.
+    let expansion_limit = std.num.max<u64>(http.MAX_HEAD, rules.limits.max_head)
+    let target = RuleTarget { path: path[base.len()..].clone(), query, pairs, expansion_limit }
     if rule_redirect(rules, mut target, req)? is .Some(redirect) {
         if target.varies { return redirect.with_header("Cache-Control", "private, no-store") }
         return move redirect

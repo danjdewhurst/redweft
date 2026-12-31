@@ -170,8 +170,8 @@ priv fn rendered_tags(page: str, field: str = "", field_tag: str = "input",
     .Some(move tags)
 }
 
-priv fn local_destination(target: str) -> bool {
-    if !valid_target(.Get, target) { return false }
+priv fn local_destination(target: str, target_limit: Option<u64> = .None) -> bool {
+    if !valid_target(.Get, target, target_limit) { return false }
     let end = target.find("?") ?? target.len()
     // HTTP(S) URLs escape a literal apostrophe in the query.
     !has_dot_segment(target[0..end].clone()) && !target[end..].contains("'")
