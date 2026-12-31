@@ -163,7 +163,9 @@ priv fn change(mut club: Club, input: Change) -> http.Response {
     club.ms = input.ms
     club.title = input.title.clone()
     club.mode = input.mode.clone()
-    if input.purge == "path" { let _ = club.cache.invalidate_path(Walks.Http.Url {}.page(.None, .None)) }
+    if input.purge == "path" {
+        let _ = club.cache.invalidate_path(Walks.Http.Url {}.page(.None, .None)) ?? return http.Response.status(500)
+    }
     if input.purge == "tag" { let _ = club.cache.invalidate_tag("walks") }
     if input.purge != "none" || club.mode != "hold" { club.serving_stale = false }
     // Invalidation must reject a render already in progress at the edit.

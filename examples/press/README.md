@@ -101,7 +101,7 @@ Which ink do both prints use? In a disposable copy, add `"compare_inks": true,` 
 
 Stop the server. Run `./build/press export ./build/compare`. Only the catalogue loads the [script](assets/compare-inks.js) and [stylesheet](assets/compare-inks.css). The ink names come from the [same cards](src/layout.blood) in both views. If either asset fails to load, the names stay visible and the button stays hidden.
 
-With the [browser prerequisites](#check-the-layout-offline), run `node tests/press.cjs ./build/compare --compare` to check the export offline. The test follows every link without JavaScript, checks which pages request the assets and blocks each asset in turn.
+With the [browser test setup](../../docs/workspace.md#check-the-browser-scripts), run `node tests/press.cjs ./build/compare --compare` to check the export offline. The test follows every link without JavaScript, checks which pages request the assets and blocks each asset in turn.
 
 Remove the setting before continuing. If it is absent or `false`, or fewer than two published prints remain, the builder skips both files. With comparison active, a missing source file gives `site_io` before any output is written.
 
@@ -194,10 +194,9 @@ diff -r ./build/prints "$sample/public"
 
 ### Check the layout offline
 
-With Chrome, Node.js and `playwright-core` available to the test runner, run the [browser check](../../tests/press.cjs) on the original selection and the latest preview. It reads the exported files directly and opens no port. Pass the edited file as the second argument to check the Low Water title on both cards and the detail page.
+With the [browser test setup](../../docs/workspace.md#check-the-browser-scripts), run `make browser-press` to [check](../../tests/press.cjs) a fresh export of the original selection. It reads the exported files directly and opens no port. To check the latest preview, pass the edited file as the second argument. The check then expects that Low Water title on both cards and the detail page.
 
 ```sh
-node tests/press.cjs ./build/prints
 node tests/press.cjs "$preview" "$sample/ink.json"
 ```
 
@@ -215,4 +214,4 @@ In a disposable copy, move [the Low Water essay](pages/editions/low-water.md) fr
 
 Run `blood test --frozen examples/press` and `make cli-press` from the repository root to check the selection and repeat the move in a temporary workspace. The [CLI test](../../tests/src/cli/press.blood) adds a conflicting index, an unlisted graphic and a draft with invalid text. It also retires the prints and checks that the new export drops their pages, links and artwork. The [server test](../../tests/src/cli/press_dev.blood) needs IPv4 loopback.
 
-With the [browser prerequisites](#check-the-layout-offline), run `node tests/press-dev.cjs ./build/press` to repeat the edits in Chrome. The [test](../../tests/press-dev.cjs) copies the example into a temporary directory and starts its own loopback server. It checks manual refresh, a renamed page, a stylesheet swap, a script reload and recovery from broken inputs.
+With the [browser test setup](../../docs/workspace.md#check-the-browser-scripts), run `make browser-press-dev` to repeat the edits in Chrome. The [test](../../tests/press-dev.cjs) copies the example into a temporary directory and starts its own loopback server. It checks manual refresh, a renamed page, a stylesheet swap, a script reload and recovery from broken inputs.

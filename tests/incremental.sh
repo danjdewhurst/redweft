@@ -22,7 +22,7 @@ fingerprint() {
         # Include untracked files, names, modes and symlink contents. Ignore
         # timestamps so a checkout of identical sources can reuse its result.
         tar --sort=name --mtime=@0 --dereference --anchored --exclude=site/node_modules \
-            --exclude=site/dist --exclude=site/.wrangler -cf - \
+            --exclude=site/dist --exclude=site/.wrangler --exclude=tests/node_modules -cf - \
             Makefile workspace.blood package.lock redweft redweft-*/ \
             examples site tests docs experiments/bakery .agents/skills/redweft
     } | sha256sum

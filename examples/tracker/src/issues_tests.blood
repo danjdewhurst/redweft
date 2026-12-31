@@ -168,3 +168,67 @@ test "response inspection follows the selected role without storage or a request
         assert denied.stdout.contains("unpublished_action") && !denied.stdout.contains("properties")
     }
 }
+
+test "closing from the board checks the role before the filter" {
+    for role in [Role.Reader, Role.Anonymous] {
+        provide { Memory, FixtureIds, Handlers(role), Issues.Http.App, Requests(role) } {
+            assert Issues.resolve("1", .Some("zzz")).status == 403
+            assert http.call(.Post, "/board/1/close?state=zzz").status == 403
+            assert Store.list()? == fixtures()
+        }
+    }
+}
+
+test "stale filters cannot open, rename or close an issue from the board" {
+    let header = "Content-Type: application/x-www-form-urlencoded"
+    let edit = http.format_query(example_edit())
+    let board = request(.Get, "/?stat=open")
+    let expected = std.text.from_utf8_slice(board.body.as_bytes())?
+    let calls: Vec<(http.Method, str)> = [
+        (.Get, "/board/1/edit?stat=open"), (.Head, "/board/1/edit?stat=open"),
+        (.Post, "/board/1/edit?stat=open"), (.Post, "/board/1/edit?state=open&stat=open"),
+        (.Post, "/board/1/close?stat=open"),
+    ]
+    for role in [Role.Editor, Role.Reader, Role.Anonymous] {
+        provide { Memory, FixtureIds, Handlers(role), Issues.Http.App, Requests(role) } {
+            for (method, target) in calls {
+                let (headers, body) = if target.contains("/edit") && method == .Post { (header.clone(), edit.clone()) } else { ("", "") }
+                let reply = http.call(method, target, headers, body)
+                assert reply.status == if role == .Editor { 400u16 } else { 403u16 }
+                assert reply.content_type == "text/html; charset=utf-8"
+                if role == .Editor && method != .Head {
+                    assert std.text.from_utf8_slice(reply.body.as_bytes())? == expected
+                }
+                assert Store.list()? == fixtures()
+            }
+        }
+    }
+    provide { Memory, FixtureIds, Handlers(.Editor), Issues.Http.App, Requests(.Editor) } {
+        assert http.call(.Get, "/board/1/edit?state=open").status == 200
+        assert http.call(.Post, "/board/1/edit?state=open", header, edit).status == 303
+        assert http.call(.Post, "/board/1/close?state=open").status == 303
+        assert Store.list()?[0].title == example_edit().title && Store.list()?[0].state == "closed"
+    }
+}
+
+priv fn wrong_receipt(_method: http.Method, target: str, _headers: str, _body: str) -> http.Response {
+    let url = Issues.Http.Url {}
+    if target == url.create() { return http.Response.json(201, Created { id: 4 }) }
+    if target == url.close("1") { return http.Response.json(200, Closed { id: 1, changed: false }) }
+    http.Response.json(200, Edited { id: 1, changed: false })
+}
+
+test "write examples name the check and the member that differs" {
+    let cli = redweft.Cli { body_fixture: .Some(wrong_receipt), ..checks() }
+    for (id, name, pointer) in [
+        ("issues.close", "issue-1-closed", "/changed"),
+        ("issues.create", "issue-3-created", "/id"),
+        ("issues.edit", "issue-1-changed", "/changed"),
+    ] {
+        let output = cli.execute(["verify", "--operation", id.clone(), "--json"])
+        assert output.exit == 1 && output.stderr.is_empty()
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        assert error.get("expectation")?.as_str() == .Some(name.clone())
+        assert error.get("json_difference")?.get("pointer")?.as_str() == .Some(pointer.clone())
+    }
+}

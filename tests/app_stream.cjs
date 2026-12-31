@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const read = file => fs.readFileSync(path.join(process.argv[2], file), 'utf8');
 const script = read('stream.js');
 const chunks = Array.from({ length: 4 }, (_, i) => read('chunk-' + i + '.txt'));

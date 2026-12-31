@@ -6,13 +6,11 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   blood:
     name: Blood / ${{ matrix.suite }}
-    # Shaping tests require HarfBuzz 11.2 or later.
-    runs-on: ${{ matrix.target == 'ci-workspace' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -46,7 +44,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 3
       - name: Install Blood 0.0.25
         run: |
           mkdir "$RUNNER_TEMP/blood"
@@ -56,11 +53,6 @@ jobs:
           echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
           tar -xzf blood.tar.gz
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Install font test dependencies
-        if: matrix.target == 'ci-workspace'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y zlib1g-dev libfreetype6 libharfbuzz0b libfribidi0 libicu78 libcairo2 librsvg2-2 libxml2-16
       - name: Fetch locked dependencies
         run: |
           blood --version
@@ -73,43 +65,9 @@ jobs:
       - name: Test local result invalidation
         if: matrix.target == 'ci-workspace'
         run: |
+          bash .agents/test-scratch.sh
           bash tests/incremental_test.sh
-          bash tests/ci-inputs_test.sh
-      - name: Identify test inputs
-        id: inputs
-        env:
-          TARGET: ${{ matrix.target }}
-        shell: bash
-        run: |
-          key=$({
-            bash tests/ci-inputs.sh inputs "$TARGET"
-            echo "${ImageVersion:?}"
-            git ls-remote --tags origin
-          } | sha256sum)
-          echo "key=${key%% *}" >> "$GITHUB_OUTPUT"
-      - name: Check for matching results
-        if: runner.debug != '1'
-        id: previous
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SUITE: ${{ matrix.suite }}
-          KEY: ${{ steps.inputs.outputs.key }}
-        run: bash tests/ci-inputs.sh previous
-      - name: Check packages at the new commit
-        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'upgrade'
-        run: |
-          BLOOD_OFFLINE=1 blood build integration.upgrade.main --dev --frozen -o ./build/upgrade-tests
-          ./build/upgrade-tests --check-install
-      - name: Check the new Press archive
-        if: steps.previous.outputs.passed == 'true' && github.run_attempt == '1' && matrix.target == 'press-recovery'
-        run: |
-          make press-bundle
-          cd build/press-bundle
-          sha256sum -c tidemark-press-linux-x86_64.tar.gz.sha256
-          tar -xOf tidemark-press-linux-x86_64.tar.gz VERSION | cmp VERSION -
-          grep -Fx "Source $GITHUB_SHA" VERSION
       - name: Test ${{ matrix.suite }}
-        if: steps.previous.outputs.passed != 'true'
         env:
           TARGET: ${{ matrix.target }}
           JOBS: ${{ matrix.jobs }}
@@ -117,15 +75,47 @@ jobs:
           # The optional script must survive local tar defaults.
           if [ "$TARGET" = press-recovery ]; then export TAR_OPTIONS=--exclude=compare-inks.js; fi
           make -j"$JOBS" "$TARGET"
-      - name: Verified ${{ steps.inputs.outputs.key }}
-        run: echo "Verified $GITHUB_SHA"
 
-  # Keep the existing required status and cover every new matrix entry.
+  browser:
+    name: Blood / browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.25
+        run: |
+          mkdir "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
+          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
+          tar -xzf blood.tar.gz
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Fetch locked dependencies
+        run: |
+          blood --version
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          BLOOD_OFFLINE=1 blood pkg fetch --offline --frozen
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+      - name: Install the pinned browser driver
+        run: npm ci --prefix tests --ignore-scripts
+      - name: Test the shipped JavaScript in Chrome
+        # Run one check at a time. Their short timeouts need a free CPU.
+        run: make browser
+
+  # Keep the existing required status. It covers every matrix entry and Chrome.
   standalone:
     name: Blood / standalone
-    needs: blood
+    needs: [blood, browser]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: Require every suite to pass
-        run: test "${{ needs.blood.result }}" = success
+        run: |
+          test "${{ needs.blood.result }}" = success
+          test "${{ needs.browser.result }}" = success

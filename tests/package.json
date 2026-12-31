@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Browser test driver for make browser. Never part of a published package.",
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

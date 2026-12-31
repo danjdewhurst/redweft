@@ -1,0 +1,238 @@
+namespace integration.plates
+
+priv const COAST: str = "/coast.png"
+priv const TERNS: str = "https://plates.invalid/terns.png"
+priv const QUALITY: u32 = 82
+
+priv struct Plate {
+    name: str
+    alt: str
+    file: str
+    policy: redweft.images.ImagePolicy
+}
+
+priv fn collection() -> Map<str, Plate> {
+    let plates = Map.new<str, Plate>()
+    plates.insert(COAST.clone(), Plate {
+        name: "coast", alt: "Two sails off Cape Finch", file: "public/coast.png",
+        policy: redweft.images.ImagePolicy {
+            options: redweft.images.ResponsiveOptions {
+                width: 1600, widths: [320, 640, 800, 1600], sizes: "(min-width: 800px) 800px, 100vw",
+                format: .Jpeg, preferred: .Some(.Webp), priority: true,
+            },
+            qualities: [50, QUALITY], placeholder: true,
+        },
+    })
+    // An exact, injected fixture binding. There is no URL fetch or path fallback.
+    plates.insert(TERNS.clone(), Plate {
+        name: "terns", alt: "Three terns & a crescent moon above the inlet", file: "fixtures/terns.png",
+        policy: redweft.images.ImagePolicy {
+            options: redweft.images.ResponsiveOptions {
+                width: 640, widths: [320, 640], format: .Png, preferred: .Some(.Webp),
+            },
+            qualities: [50, QUALITY],
+        },
+    })
+    plates
+}
+
+priv fn read(plate: Plate) -> Vec<u8> needs { std.sys.Fs } fails { redweft.images.ImageDiagnostic } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(plate.file, redweft.images.MAX_SOURCE_BYTES) ??
+        fail redweft.images.ImageDiagnostic { code: "plate_unavailable", message: "Restore the bounded fixture file." }
+    bytes.into_vec()
+}
+
+priv fn asset(plate: Plate, width: u32, quality: u32) -> str {
+    "/plates/${plate.name}-$width-$quality.webp"
+}
+
+priv fn picture(plates: Map<str, Plate>, id: str, live: bool) -> html.Html
+    needs { std.sys.Fs } fails { redweft.images.ImageDiagnostic } {
+    let plate = plates.get_view(id) ?? fail redweft.images.ImageDiagnostic {
+        code: "plate_missing", message: "Register the artwork before rendering.",
+    }
+    let bytes = read(plate)?
+    plate.policy.render(bytes, plate.alt, QUALITY) { width, quality =>
+        if !live { return .Some(html.Url.parse_local(asset(plate, width, quality)) ?? return .None) }
+        let url = html.Url.parse_local("/image") ?? return .None
+        .Some(url.with_query([("url", id.clone()), ("w", "$width"), ("q", "$quality")]))
+    }?
+}
+
+priv fn page(plates: Map<str, Plate>, live: bool) -> html.Html
+    needs { std.sys.Fs } fails { redweft.images.ImageDiagnostic } {
+    let coast = picture(plates, COAST, live)?
+    let terns = picture(plates, TERNS, live)?
+    html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>The evening watch</title>
+        <link rel="icon" href="data:,">
+        <link rel="stylesheet" href="/watch.css">
+      </head>
+      <body>
+        <main>
+          <header><p>Cape Finch <span>Field notes · 09</span></p>
+            <h1>The evening watch</h1>
+            <a href="#last-light">Follow the terns ↓</a>
+          </header>
+          $coast
+          <article>
+            <h2 id="last-light">Last light</h2>
+            <p>Look just above the ridge. The first bird turns inland, then the others follow its line.</p>
+            <p>$terns</p>
+          </article>
+        </main>
+      </body>
+    </html>
+    """
+}
+
+// The custom loader only writes URLs. Supply their files separately, using
+// the static pipeline so no server, credentials or fixture map ships.
+priv fn export(plates: Map<str, Plate>) needs { std.sys.Fs }
+    fails { redweft.images.ImageDiagnostic, std.sys.IoError, redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    site.page("/", http.Response.html(200, page(plates, false)?))?
+    site.asset("/watch.css", std.sys.Fs.read("public/watch.css")?)?
+    for (_, plate) in plates.entries() {
+        let options = plate.policy.options.clone()
+        options.format = .Webp
+        options.preferred = .None
+        let art = redweft.images.responsive(read(plate)?, options) { _ => .None }?
+        let i = 0u64
+        for file in move art.files {
+            site.asset(asset(plate, options.widths[i], QUALITY), move file.bytes)?
+            i += 1
+        }
+    }
+    site.write("native")?
+}
+
+priv fn invalid(code: str, message: str, status: u16 = 400) -> http.Response {
+    http.Response.error_json(status, code, message).with_header("Cache-Control", "no-store")
+}
+
+priv fn decimal(value: str) -> Option<u32> {
+    let number = std.num.parse_u32(value) ?? return .None
+    if "$number" != value { return .None }
+    .Some(number)
+}
+
+// Accept can span multiple header lines. A more specific exclusion on
+// another line must still take precedence over a wildcard.
+priv fn accepted(req: http.Request) -> Option<str> {
+    let bytes = req.rx.view_of()
+    let lines = req.head.headers
+    let end = lines.off + lines.len
+    let value = ""
+    while lines.len > 0 {
+        let field = http.header_in(bytes, lines, "Accept") ?? break
+        let next = field.off + field.len
+        if !value.is_empty() { value.push(",") }
+        value.push(std.text.from_utf8_slice(bytes[field.off.to_u64()..next.to_u64()]) ?? return .None)
+        lines = std.bytes.Span { off: next, len: end - next }
+    }
+    .Some(value)
+}
+
+priv fn image_request(req: http.Request, plates: Map<str, Plate>, cache: redweft.images.ImageCache)
+    -> http.Response needs { std.sys.Fs } {
+    let bad = invalid("image_query", "Supply one url, w and q.")
+    let query = std.bytes.to_str(req.query()) ?? return bad
+    let pairs = http.parse_query_pairs(query) ?? return bad
+    if pairs.len() != 3 { return bad }
+    let source = ""
+    let w = ""
+    let q = ""
+    for (name, value) in pairs {
+        match name {
+            "url" => { source = value.clone() }
+            "w" => { w = value.clone() }
+            "q" => { q = value.clone() }
+            _ => return bad,
+        }
+    }
+    if source.is_empty() || w.is_empty() || q.is_empty() { return bad }
+    let plate = plates.get_view(source) ?? return invalid("image_source", "Use a registered plate.")
+    let width = decimal(w) ?? return invalid("image_width", "Use a positive integer width.")
+    let quality = decimal(q) ?? return invalid("image_quality", "Use an integer quality from 1 through 100.")
+    let accept = accepted(req) ?? return invalid("image_accept", "Use valid Accept header values.")
+    let image = try {
+        cache.variant(plate.policy, width, quality, accept) { read(plate)? }?
+    } catch {
+        redweft.images.ImageDiagnostic { code, message } => {
+            let status = match code {
+                "image_accept" => 406u16,
+                "image_width" | "image_quality" => 400u16,
+                "plate_unavailable" => 503u16,
+                _ => 422u16,
+            }
+            return invalid(code, message, status)
+        }
+    }
+    let reply = match http.check_conditions(req.wire(), req.rx.view_of(), .None, .Some(image.etag.clone())) {
+        .Proceed => http.Response.bytes(200, move image.bytes).with_content_type(image.media_type),
+        .NotModified => http.Response.empty(304),
+        .PreconditionFailed => return invalid("image_precondition", "Use the current image validator.", 412),
+    }
+    reply.with_header("Cache-Control", "public, max-age=0, must-revalidate")
+        .with_header("ETag", image.etag).with_header("Vary", "Accept")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("X-Image-Cache", if image.reused { "HIT" } else { "MISS" })
+}
+
+priv layer Watch(authority: str, plates: Map<str, Plate>, index: html.Html, css: str): http.App needs { std.sys.Fs } {
+    let cache: redweft.images.ImageCache = redweft.images.ImageCache.new()
+    defer redweft.images.ImageCache.close(move cache)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/", 1)?
+        builder.add(.Get, "/watch.css", 2)?
+        builder.add(.Get, "/image", 3)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if !redweft.local_request(req, authority) { return invalid("forbidden", "Use the printed local URL.", 403) }
+        if http.unmatched_response(req) is .Some(reply) { return move reply }
+        if req.route_id == 3 { return image_request(req, plates, cache) }
+        let reply = if req.route_id == 1 { http.Response.html(200, index.clone()) }
+            else { http.Response.ok(css.clone()).with_content_type("text/css") }
+        reply.with_header("Cache-Control", "no-store")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let plates = collection()
+        try {
+            if args == ["export"] {
+                export(plates)?
+            } else if args == ["serve"] {
+                let index = page(plates, true)?
+                let css = std.sys.Fs.read_text("public/watch.css")?
+                let signals = std.sys.Signals.open([.Int, .Term])?
+                defer { std.sys.Signals.close(move signals) ?? () }
+                let listener = http.listen(0)?
+                defer { std.sys.Net.close(move listener) ?? () }
+                let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+                provide { Watch(authority, plates, index, css) } {
+                    std.sys.Stdio.write_out("http://$authority/\n")?
+                    http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+                }
+            } else {
+                std.sys.Stdio.eprintln("usage  Choose serve or export.")
+                return 2
+            }
+            0
+        } catch {
+            redweft.images.ImageDiagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            _ => { std.sys.Stdio.eprintln("plate_io  Check the artwork, stylesheet and local listener."); 1 },
+        }
+    }
+}

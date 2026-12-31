@@ -249,11 +249,13 @@ priv fn cancel_refresh<T>(mut cache: PageTable<T>, token: PageRefresh) -> bool {
     false
 }
 
-pub fn PageCache.invalidate_path(mut cache: PageCache, path: str) -> u64 {
-    invalidate_page_path(mut cache.table, path)
+/// Use the canonical path from begin. Zero means no entry at that path.
+pub fn PageCache.invalidate_path(mut cache: PageCache, path: str) -> u64 fails { Diagnostic } {
+    invalidate_page_path(mut cache.table, path)?
 }
 
-priv fn invalidate_page_path<T>(mut cache: PageTable<T>, path: str) -> u64 {
+priv fn invalidate_page_path<T>(mut cache: PageTable<T>, path: str) -> u64 fails { Diagnostic } {
+    validate_cache_path(path)?
     for i in 0..cache.pages.len() {
         if cache.pages[i].path == path {
             remove_page(mut cache, i)

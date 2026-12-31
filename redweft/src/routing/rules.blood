@@ -14,6 +14,7 @@ pub enum RouteAction {
     Header { name: str, value: str },
     Temporary(str),
     Permanent(str),
+    Hook(fn(http.Request, str) -> HookResult),
     BeforeFiles(str),
     AfterFiles(str),
     Fallback(str),
@@ -40,9 +41,10 @@ priv struct RuleMatcher {
 pub struct RouteRules {
     priv base_path: str,
     priv trailing_slash: TrailingSlash,
-    priv listener_max_body: u64,
+    priv limits: http.ConnLimits,
     priv headers: Vec<(str, RuleMatcher)>,
     priv redirects: Vec<(u16, RuleMatcher)>,
+    priv hooks: Vec<(RuleMatcher, fn(http.Request, str) -> HookResult)>,
     priv before_files: Vec<RuleMatcher>,
     priv after_files: Vec<RuleMatcher>,
     priv fallback: Vec<RuleMatcher>,
@@ -62,8 +64,15 @@ priv fn rule_header(name: str, value: str) -> bool {
     }
 }
 
-priv fn rule_destination(text: str) -> bool {
-    if !local_destination(text) { return false }
+// Some proxies and CDNs prefer their own field, such as CDN-Cache-Control, to Cache-Control.
+priv fn cache_policy_header(name: str) -> bool {
+    let field = std.text.ascii_lower_str(name)
+    field == "cache-control" || field.ends_with("-cache-control") || field == "surrogate-control" ||
+        field == "x-accel-expires" || field == "edge-control"
+}
+
+priv fn rule_destination(text: str, target_limit: Option<u64> = .None) -> bool {
+    if !local_destination(text, target_limit) { return false }
     let end = text.find("?") ?? text.len()
     let path = text[0..end]
     !path.contains("//") && !path.contains("\\")
@@ -130,7 +139,7 @@ priv fn compile_rule(rule: RouteRule, template: str, header: bool) -> RuleMatche
 
 /// Validate once without rendering or calling any route. Order within each
 /// phase is the order in rules. The empty base path mounts at the origin.
-/// Pass the listener config when changing its inherited body limit.
+/// Pass the listener config when changing its header or body limits.
 pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slash: TrailingSlash = .Preserve,
     listener: http.Config = http.Config {})
     -> RouteRules fails { Diagnostic } {
@@ -138,8 +147,12 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
         fail Diagnostic { code: "invalid_base_path", message: "Use an empty base path or a local prefix such as /studio." }
     }
     let result = RouteRules {
-        base_path: base_path.clone(), trailing_slash, listener_max_body: listener.max_body,
-        headers: [], redirects: [], before_files: [], after_files: [], fallback: [],
+        base_path: base_path.clone(), trailing_slash,
+        limits: http.ConnLimits {
+            max_body: listener.max_body, max_head: std.num.min<u64>(listener.max_head, std.u32.MAX.to_u64()),
+            max_headers: std.num.min<u64>(listener.max_headers, std.u16.MAX.to_u64()),
+        },
+        headers: [], redirects: [], hooks: [], before_files: [], after_files: [], fallback: [],
     }
     for rule in rules {
         match rule.action {
@@ -152,6 +165,7 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
             },
             .Temporary(text) => result.redirects.push((307, compile_rule(rule, text, false)?)),
             .Permanent(text) => result.redirects.push((308, compile_rule(rule, text, false)?)),
+            .Hook(run) => result.hooks.push((compile_rule(rule, "", true)?, run)),
             .BeforeFiles(text) => result.before_files.push(compile_rule(rule, text, false)?),
             .AfterFiles(text) => result.after_files.push(compile_rule(rule, text, false)?),
             .Fallback(text) => result.fallback.push(compile_rule(rule, text, false)?),

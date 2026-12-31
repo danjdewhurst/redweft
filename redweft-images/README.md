@@ -28,9 +28,37 @@ The callback receives a root-relative output path. Return `.None` for a miss. On
 
 The key includes the source bytes, crop, width, format and a recipe version. Changing alternative text, title, priority or sizes leaves the files reusable. Adding a new width leaves existing widths reusable. The application controls cache lifetime and should register each public file once.
 
+## Serve variants on demand
+
+Use [`ImagePolicy`](src/demand.blood) for a request-time application. This fragment uses the opaque source and `options` above. The application binds the public name `/coast.png` to that source on the server. The loader returns one URL per width. It does no I/O.
+
+```blood
+let policy = redweft.images.ImagePolicy {
+    options, qualities: [50, 82], placeholder: true,
+}
+let picture = policy.render(bytes, "Two sails off Cape Finch", 82) { width, quality =>
+    let url = html.Url.parse_local("/image") ?? return .None
+    .Some(url.with_query([("url", "/coast.png"), ("w", "$width"), ("q", "$quality")]))
+}?
+```
+
+The renderer checks and decodes the source to calculate the dimensions. It writes one `img` with width descriptors, sizes and the same loading options as `responsive`. The optional background is a PNG up to 8 × 8 pixels. It stays behind the image without JavaScript. Transparent images omit it. No full-size candidates are generated here.
+
+Create one `ImageCache.new()` per application and call `ImageCache.close(move cache)` on shutdown. In a handler, authorise the source first. Resolve only registered names. This fragment uses a bounded provider that returns a `Vec<u8>`.
+
+```blood
+let result = cache.variant(policy, width, quality, accept) { read(plate)? }?
+```
+
+Use the same policy as the page. Only configured widths and qualities pass. Choose qualities from 1 through 100. The default list contains 82. The server selects the preferred format for an explicit match on equal weight. An empty `Accept` or a wildcard tie selects the fallback. The [negotiation tests](src/demand_tests.blood) cover media ranges, quality weights and exclusions. An unacceptable request fails with `image_accept` before reading the source.
+
+Send `result.bytes` with `result.media_type`, `result.etag` and `Vary: Accept`. The [Cape Finch handler](../tests/src/image_server.blood) checks HTTP preconditions, sets a revalidation policy and keeps errors out of caches. See the [offline example and comparison](../experiments/next/images/README.md) for setup, static export and a custom loader.
+
+Each accepted request reads and hashes the current source. The key includes its digest, crop, width, format and JPEG quality. PNG and WebP are lossless. A hit skips decoding, resizing and encoding. A failed read or transform never serves an older version. The process-local cache holds up to 32 entries and 32 MiB of encoded data by default. Set `max_bytes` and `capacity` on `ImageCache.new` to change those limits. Oversized results bypass storage. The oldest entries leave first. A mutex serializes lookups and transforms, including different keys. Providers run outside the lock.
+
 ## Render artwork
 
-For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
+For [colour emoji](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
 
 Use this fragment inside a function that propagates `svg.Error`, `image.Error` and `std.Malformed`. To encode the card, also add `Dep { name: "image", source: .Blood, caps: [] }`.
 
@@ -66,7 +94,7 @@ let card = redweft.images.social_card(doc)?
 
 The reader supports standalone SFNT files with TrueType outlines, Unicode cmap formats 4 and 12, short and long loca tables, and shared horizontal advances. It renders simple outlines and nested components with XY offsets and affine transforms. It uses the first supported horizontal GPOS kern pair adjustment or legacy horizontal kern pairs when no supported GPOS table is available. The layout callbacks, `font_kern` and `vertical_bounds` use thousandths of an em. `glyph_id` returns zero for missing characters.
 
-Use TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](../redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.
+Use TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.
 
 ## Select a variable font instance
 
@@ -80,7 +108,7 @@ let face = redweft.images.variable_truetype(bytes, axes)?
 
 Set multiple tags in the same map to combine axes. Unspecified axes keep their initial values. Unknown tags and out-of-range values fail with `std.Malformed`. An empty map retains the ordinary TrueType path.
 
-The reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](../redweft-shaping/README.md) for CFF2 outlines or complex text layout.
+The reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-shaping/README.md) for CFF2 outlines or complex text layout.
 
 ### Read instance metrics
 

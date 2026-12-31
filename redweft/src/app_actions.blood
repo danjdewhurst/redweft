@@ -1,13 +1,17 @@
 namespace redweft
 
-priv fn single_header(req: http.Request, name: str, expected: str) -> bool {
-    if req.header(name) != .Some(expected.clone()) { return false }
-    let lines = req.head.headers
-    let bytes = req.rx.view_of()
-    let first = http.header_in(bytes, lines, name) ?? return false
+// Blood's header lookups return only the first value. Reject a repeated field,
+// even an identical one, so two readers cannot disagree about its value.
+priv fn unique_header(bytes: [u8], lines: std.bytes.Span, name: str) -> Option<std.bytes.Span> {
+    let first = http.header_in(bytes, lines, name) ?? return .None
     let end = first.off + first.len
     let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
-    (try http.header_in(bytes, rest, name)) is .Err(_)
+    if (try http.header_in(bytes, rest, name)) is .Ok(_) { return .None }
+    .Some(first)
+}
+
+priv fn single_header(req: http.Request, name: str, expected: str) -> bool {
+    unique_header(req.rx.view_of(), req.head.headers, name).is_some() && req.header(name) == .Some(expected.clone())
 }
 
 /// Install directly around a typed POST form service. Use the configured

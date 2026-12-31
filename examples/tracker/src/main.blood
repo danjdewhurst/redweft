@@ -124,11 +124,13 @@ priv fn checks() -> redweft.Cli {
         request_examples: [
             redweft.ScenarioStep {
                 name: "close-first", operation: "issues.close",
-                target: Issues.Http.Url {}.close("1"), check: .Some(closed_first),
+                target: Issues.Http.Url {}.close("1"),
+                expectations: [redweft.expect_json("issue-1-closed", Closed { id: 1, changed: true })],
             },
             redweft.ScenarioStep {
                 name: "create-issue", operation: "issues.create",
-                target: Issues.Http.Url {}.create(), check: .Some(created_issue),
+                target: Issues.Http.Url {}.create(),
+                expectations: [redweft.expect_json("issue-3-created", Created { id: 3 })],
             }.with_json(draft),
             redweft.ScenarioStep {
                 name: "submit-issue", operation: "issues.submit",
@@ -136,7 +138,8 @@ priv fn checks() -> redweft.Cli {
             }.with_form(draft),
             redweft.ScenarioStep {
                 name: "edit-title", operation: "issues.edit",
-                target: Issues.Http.Url {}.edit("1"), check: .Some(edited_first),
+                target: Issues.Http.Url {}.edit("1"),
+                expectations: [redweft.expect_json("issue-1-changed", Edited { id: 1, changed: true })],
             }.with_json(example_edit()),
             redweft.ScenarioStep {
                 name: "closed-only", operation: "issues.list",

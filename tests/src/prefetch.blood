@@ -1,0 +1,99 @@
+namespace integration.prefetch
+
+// The island and bay pages are identical for all visitors. The live
+// departures and the ticket must reach their own handlers on activation.
+priv fn document(title: str, links: html.Html = html.Html.empty()) -> html.Html {
+    html"""
+    <!doctype html><html lang="en" data-redweft-navigation="ferry" data-redweft-cache="">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Wick Ferry</title><link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/departures.css"><script defer src="/navigation.js"></script></head>
+    <body data-redweft-layout="wick"><main data-redweft-outlet="page"><header>Wick Ferry</header>
+    <h1>$title</h1>$links</main></body></html>
+    """
+}
+
+@derive(http.Api)
+priv service Ferry {
+    @http.get(path: "/")
+    fn board() -> http.Response
+    @http.get(path: "/{stop}/")
+    @http.request(req)
+    fn stop(stop: str, req: http.Request) -> http.Response
+    @http.get(path: "/navigation.js")
+    fn navigation() -> http.Response
+    @http.get(path: "/departures.css")
+    fn style() -> http.Response
+}
+
+priv layer Board(css: str): Ferry {
+    fn board() -> http.Response {
+        let links = html"""
+        <a data-time="08:00" href="/bay/" data-redweft-prefetch="viewport">Silver Bay</a>
+        <a data-time="08:30" href="/pier/" data-redweft-no-prefetch="">West Pier</a>
+        <a data-time="09:10" href="/lock/" data-redweft-no-prefetch="">Sea Lock</a>
+        <a data-time="09:40" href="/bay/" data-redweft-prefetch="viewport">Silver Bay</a>
+        <a data-time="10:15" href="/ticket/" data-redweft-no-prefetch="">My ticket</a>
+        <footer><a data-time="14:00" href="/isle/" data-redweft-prefetch="viewport">Rook Island</a></footer>
+        """
+        redweft.public_navigation_page(document("Departures", links), 60)
+    }
+    fn stop(stop: str, req: http.Request) -> http.Response {
+        let title = match stop {
+            "bay" => return redweft.public_navigation_page(document("Silver Bay"), 60),
+            "isle" => return redweft.public_navigation_page(document("Rook Island"), 60),
+            "ticket" => "My ticket",
+            "pier" => if req.header("Host").is_some() { "West Pier" } else { "No sailing" },
+            "lock" => if req.header("Host").is_some() { "Sea Lock" } else { "No sailing" },
+            _ => return http.Response.status(404),
+        }
+        http.Response.html(200, document(title)).with_header("Cache-Control", "private, no-store")
+    }
+    fn navigation() -> http.Response {
+        http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")
+    }
+    fn style() -> http.Response {
+        http.Response.ok(css.clone()).with_content_type("text/css")
+    }
+}
+
+// Keep the public cache headers for this comparison. serve_local applies
+// no-store to every response, including these two public destinations.
+priv layer Local(authority: str): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if !redweft.local_request(req, authority) { return http.Response.status(403) }
+        http.App.handle(mut req)
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let css = std.sys.Fs.read_text("departures.css")?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        provide { Board(css), Ferry.Http.App, Local(authority) } {
+            std.sys.Stdio.write_out("http://$authority/\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
+
+test "only public ferry destinations may supply reusable HTML" {
+    provide { Board(""), Ferry.Http.App, Local("localhost") } {
+        for path in ["/bay/", "/isle/"] {
+            let reply = http.call(.Get, path)
+            assert reply.status == 200 && reply.header("Redweft-Cache") == .Some("outlet")
+        }
+        for path in ["/pier/", "/lock/", "/ticket/"] {
+            let reply = http.call(.Get, path)
+            assert reply.status == 200 && reply.header("Cache-Control") == .Some("private, no-store")
+            assert reply.header("Redweft-Cache").is_none()
+        }
+        assert http.call(.Get, "/elsewhere/").status == 404
+        assert http.call(.Get, "/bay/", "Host: another").status == 403
+    }
+}

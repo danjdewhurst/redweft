@@ -366,11 +366,23 @@ priv fn examples(cli: Cli, table: RouteTable, command: ExampleCommand, selection
         return success(json, entries, std.text.join(lines, "\n"))
     }
     if selected.is_empty() {
-        if selection is .ByOperation {
-            return failure(json, 1, "no_examples", "Add a named example for this operation to Cli.examples before running verify.")
+        if selection is .ByOperation(id) {
+            if cli.scenarios.any({ item => includes_scenario(selection, item) }) {
+                return failure(json, 1, "no_examples",
+                    "No named example covers this operation. Use the same executable with `verify --all --operation $id` to run its scenarios.",
+                    ["verify", "--all", "--operation", id.clone(), "--json"])
+            }
+            return failure(json, 1, "no_examples",
+                "Add a named example for this operation to Cli.examples or Cli.request_examples before running verify.")
         }
         if selection is .All {
-            return failure(json, 1, "no_examples", "Add a named example to Cli.examples before running verify.")
+            if !cli.scenarios.is_empty() {
+                return failure(json, 1, "no_examples",
+                    "No named examples are registered. Use the same executable with `verify --all` to run the scenarios.",
+                    ["verify", "--all", "--json"])
+            }
+            return failure(json, 1, "no_examples",
+                "Add a named example to Cli.examples or Cli.request_examples before running verify.")
         }
         return failure(json, 2, "unknown_example", "Use the same executable with `examples` to find an example name.")
     }

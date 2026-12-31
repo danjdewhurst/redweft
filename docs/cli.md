@@ -57,7 +57,7 @@ The layer name and dependencies are application declarations. Verify the layer w
 
 ### Generate a mount layer
 
-Mount a greeting service twice. A request to `/casual/hello` should get the usual greeting. A request to `/formal/hello` should get a different reply. With alpha.36 or later, `StaticMounts` uses the layer in each `@redweft.serve` for both dispatch and inspection.
+Mount a greeting service twice. A request to `/casual/hello` should get the usual greeting. A request to `/formal/hello` should get a different reply. `StaticMounts` uses the layer in each `@redweft.serve` for both dispatch and inspection.
 
 Start with the [greeting app](start.md#2-add-a-typed-route) before changing its route. [Check your package version](versions.md#upgrade-a-standalone-application). Save this as `src/styles.blood`.
 
@@ -152,11 +152,11 @@ The team edit returns `{"note-id":"7","title":"Art & design"}`. The draft previe
 ./build/notes routes --unchecked
 ```
 
-With alpha.40 or later, `examples --handler desk.Writer` lists `team-edit`, `team-preview`, `draft-edit` and `draft-preview` without making a request. The handler check runs all four across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
+`examples --handler desk.Writer` lists `team-edit`, `team-preview`, `draft-edit` and `draft-preview` without making a request. The handler check runs all four across both mounts. The last command lists two `context` routes that read a request header. They have no registered examples. Try moving the team mount to `/studio` and rebuild. The examples use generated URLs, so the handler check still passes. The old path no longer matches.
 
 ### Manual bindings
 
-Use manual bindings with `v0.1.0-alpha.4` or to identify only selected children. Supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
+Use manual bindings to identify only selected children. Supply a `redweft.Mount` for each of them in `Api.mounts`. Unbound endpoints keep the root service name and handler.
 
 ```blood
 redweft.Mount {
@@ -206,7 +206,7 @@ Use test data on a trusted machine. Any local program can send those headers. Ch
 
 To find the file to edit, run [`locate METHOD /path`](#locate-a-layer-in-the-current-checkout) from the workspace root. It asks Blood to resolve the handler in this checkout. If you only need the route and its inputs, `match METHOD /path` gives the same output as `inspect ID` without starting the compiler.
 
-In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways. Use alpha.14 or later for `operation`, `declared` and the [field helpers on an operation](#inspect-a-post-form).
+In Blood, start with the value you have. These [desk checks](../examples/desk/src/main_tests.blood) select the same operation three ways. They use `operation` and `declared`. See also the [field helpers on an operation](#inspect-a-post-form).
 
 ```blood
 let desk = api()
@@ -258,7 +258,7 @@ For a [mounted child](actions.md#choose-a-response-schema-per-mount), put its re
 
 ### Locate a layer in the current checkout
 
-Build the [desk CLI](#inspect-mounted-services) from this checkout. Run `locate` from the workspace root to find the file and the command to check an edit. The command is available from alpha.23.
+Build the [desk CLI](#inspect-mounted-services) from this checkout. Run `locate` from the workspace root to find the file and the command to check an edit.
 
 ```sh
 ./build/desk locate GET /api/projects/7
@@ -275,7 +275,7 @@ The `project-seven` example expects HTTP 200 and the text `project-7`. Its targe
 
 To try a failing edit, change the prefix in `ProjectsLive.show` from `project-` to `issue-`. Rebuild and repeat the check. The status is still 200, but `project-label` fails with `unexpected_response`. Run `./build/desk example project-seven` to see `issue-7`. Restore the prefix, rebuild and verify again.
 
-The other mount, `issues.show`, has no registered checks. Its verification command exits with `no_checks`. Desk builds through alpha.37 also report `no_checks` for `projects.show`.
+The other mount, `issues.show`, has no registered checks. Its verification command exits with `no_checks`.
 
 For an operation with several checks, try the tracker after the [quick start](workspace.md#run-the-issue-tracker).
 
@@ -284,19 +284,19 @@ For an operation with several checks, try the tracker after the [quick start](wo
 ./build/redweft verify --all --operation issues.list --json
 ```
 
-With alpha.24 or later, `locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the six scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
+`locate` also lists the registered checks. The tracker in this checkout lists [seven examples for the filter](#check-one-operation), followed by the six scenarios that read the list. A scenario appears once even if several steps call the operation. Lookup runs no fixtures. Run verification to find out whether the checks pass.
 
-With alpha.40 or later, look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a GET form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias and use `Api.query_member_name` for a GET form input. These tips appear only in human-readable `locate` output.
+Look below `File` for help editing query keys. For a direct parameter such as `state`, [set the URL key](#use-a-different-name-in-the-url) with `@http.query_params`. Use `Api.query_name` for a GET form input and `Api.invalid_field` for a validation error. For a [query record](#share-a-filter-between-two-routes), edit the member’s alias and use `Api.query_member_name` for a GET form input. These tips appear only in human-readable `locate` output.
 
 For a POST form, keep the query in the action URL. Run `./build/redweft locate POST '/board/1/edit?state=open'`. The [editor](../examples/tracker/src/editor.blood) passes the filter to `url.rename(id, state)`. It sends the original and proposed titles in the body.
 
-In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure. Alpha.23 omits `checks`. With that release, use [`examples --operation ID`](#check-one-operation) and [`scenarios --operation ID`](#find-scenarios-for-a-handler).
+In JSON, `result.checks.examples` and `result.checks.scenarios` contain names in declaration order. Two empty arrays mean no checks are registered. If an example or scenario declaration fails validation, `checks` is `null` and the file is still available. Run the returned `verify_args` to diagnose the failure.
 
 To enable this in your own CLI, call `cli.run_in_project()?` with `std.sys.Host` as in [desk](../examples/desk/src/main.blood). It needs `std.sys.Process` in addition to the environment and standard I/O providers. The regular `cli.run()?` and in-memory calls can still match and inspect routes without process access.
 
 Only `locate` runs `blood map --frozen --json` offline. It passes the declared layer symbol and keeps the request target out of compiler arguments. Install Blood and fetch locked dependencies first. The location identifies the file that contains the layer. A file move needs no rebuild. If the symbol changes, update its binding and rebuild. Local file paths stay out of OpenAPI and MCP.
 
-If the route matches but Blood cannot confirm its source file, `locate` exits 1 with `source_unavailable`. From alpha.38, the error gives you an `inspect` command for the matched operation. Run it with the same executable, even if Blood is missing.
+If the route matches but Blood cannot confirm its source file, `locate` exits 1 with `source_unavailable`. The error gives you an `inspect` command for the matched operation. Run it with the same executable, even if Blood is missing.
 
 ```sh
 ./build/desk inspect projects.show --json
@@ -342,7 +342,7 @@ Listing never calls a fixture. The `example` command calls only the selected fix
 
 ### Reuse a request in an example
 
-Use alpha.21 or later. The [tracker](../examples/tracker/src/main.blood) sends the same draft as JSON and as a form. It gives both examples one [body fixture](#connect-a-body-fixture). Each call starts with a fresh store.
+The [tracker](../examples/tracker/src/main.blood) sends the same draft as JSON and as a form. It gives both examples one [body fixture](#connect-a-body-fixture). Each call starts with a fresh store.
 
 ```blood
 let draft = CreateIssue { request_id: "demo-1", title: "Add filters" }
@@ -368,7 +368,7 @@ The CLI lists and verifies `examples` first, then `request_examples`. Names must
 
 ### Choose a fixture for one example
 
-From alpha.39, use `example_fixture` to send the same request with different data or permissions. For example, an editor can close an issue. A reader should get HTTP 403.
+Use `example_fixture` to send the same request with different data or permissions. For example, an editor can close an issue. A reader should get HTTP 403.
 
 In [the tracker](../examples/tracker/src/main.blood), add this function above `checks`. It installs the reader’s providers and forwards the request to the application.
 
@@ -406,7 +406,7 @@ Remove `example_fixture` before reusing the step in [a scenario](#share-a-fixtur
 
 ## Send JSON or a form from stdin
 
-Use alpha.15 or later for `--body-stdin`. Build the tracker from this checkout with the [quick start](workspace.md#run-the-issue-tracker). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
+Use `--body-stdin` to send your own body. Build the tracker from this checkout with the [quick start](workspace.md#run-the-issue-tracker). These commands each start with two issues in memory. The first sends [a sample issue](../examples/tracker/issue.json) as JSON. The second submits a URL-encoded form.
 
 ```sh
 ./build/redweft request POST /issues --body-stdin json --json \
@@ -422,7 +422,7 @@ The JSON request returns HTTP 201 with `{"id":3}` in `result.body`. The form ret
 
 Redirect a file or close the pipe after writing. The CLI refuses interactive input. It reads up to 65,536 bytes and checks one extra byte for overflow. Bad paths and methods that reach the application can return HTTP 404 or 405.
 
-Check the route before sending a large request. With alpha.16 or later, `./build/redweft inspect issues.create` shows `max 8192 bytes` on the body input. That limit covers the entire encoded request body, including a final newline. A request with 8,193 bytes fits through the CLI but gets HTTP 413 from the tracker.
+Check the route before sending a large request. `./build/redweft inspect issues.create` shows `max 8192 bytes` on the body input. That limit covers the entire encoded request body, including a final newline. A request with 8,193 bytes fits through the CLI but gets HTTP 413 from the tracker.
 
 Use synthetic inputs. Commands and URLs can appear in shell history. Responses can echo submitted values. Command diagnostics omit the body.
 
@@ -448,7 +448,7 @@ In Blood tests, use `cli.execute_with_input(args, bytes)` to supply the same byt
 
 ## Verify examples
 
-Build `tracker.main` from this checkout using the [quick start](workspace.md#run-the-issue-tracker). Packages through alpha.10 lack `verify` and the `check` and `expected_status` fields.
+Build `tracker.main` from this checkout using the [quick start](workspace.md#run-the-issue-tracker).
 
 Run `verify` after rebuilding an edited application or in CI. The tracker checks that a closed-issue filter returns just issue 2. It also expects an invalid filter to produce HTTP 400 with the correct field name.
 
@@ -490,7 +490,7 @@ By itself, `verify` runs all examples in declaration order. It stops at the firs
 
 ### Check an HTML response
 
-A preview served as `text/plain` can contain every expected tag. A browser will show the markup as text. With alpha.40 or later, use `redweft.html_body` before checking what the page says.
+A preview served as `text/plain` can contain every expected tag. A browser will show the markup as text. Use `redweft.html_body` before checking what the page says.
 
 The [Postcards scenario](../examples/postcards/README.md#retry-a-draft) expects HTTP 400 when the recipient is missing. It then checks the HTML for the right validation message.
 
@@ -507,7 +507,7 @@ The helper returns the original UTF-8 text for `text/html` with no parameters or
 
 The [tracker](../examples/tracker/src/main.blood) distinguishes two failures that both return HTTP 200. If the filter includes an open issue, `only-closed-issues` fails. If it returns an empty list, `issue-2-only` fails.
 
-Named expectations require alpha.16 or later. In this checkout, [`check_json`](../redweft/src/json_checks.blood) decodes the body as the type you specify. Malformed JSON or an incompatible value fails the check without running your predicate. The helper reads the body regardless of status or media type. Check the headers separately if they matter. With older packages, decode the bytes as in [the single check above](#verify-examples).
+[`check_json`](../redweft/src/json_checks.blood) decodes the body as the type you specify. Malformed JSON or an incompatible value fails the check without running your predicate. The helper reads the body regardless of status or media type. Check the headers separately if they matter.
 
 ```blood
 priv fn only_closed_issues(reply: http.Response) -> bool {
@@ -548,7 +548,7 @@ For the broken filter that returns both issues, `./build/redweft verify closed-o
 
 ### Find the first JSON difference
 
-With alpha.34 or later, use `redweft.expect_json` to compare the entire body. In the [equipment library](../examples/lending/src/cli.blood) the list must contain exactly one camp lamp on loan. Both the example and the [search scenario](../examples/lending/src/scenarios.blood) use this expectation.
+Use `redweft.expect_json` to compare the entire body. In the [equipment library](../examples/lending/src/cli.blood) the list must contain exactly one camp lamp on loan. Both the example and the [search scenario](../examples/lending/src/scenarios.blood) use this expectation.
 
 ```blood
 priv fn camp_only() -> redweft.Expectation {
@@ -579,7 +579,7 @@ Only expected keys and array indexes can appear in the pointer. Keep expected ke
 
 ### Report a count
 
-Use alpha.22 or later. The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
+The [original reports](../experiments/diagnosis/README.md) left readers unsure how many issues came back. The tracker adds `error.observed_count` to the failure above. A count of `2` means the list has an extra item. A count of `0` means the list is empty.
 
 For a JSON array in this checkout, give `json_count` the type of one item. It returns `.Some(0)` for an empty array and `.None` if the body or any item fails to decode. Use a named function for the callback. Report only counts that are safe to log.
 
@@ -642,7 +642,7 @@ Only the first failed expectation calls its reporter. It receives the same respo
 
 ### Check one operation
 
-After changing a handler, use the `id` from `match` to find and run its checks. Packages through alpha.11 lack `--operation`.
+After changing a handler, use the `id` from `match` to find and run its checks.
 
 ```sh
 ./build/redweft match GET '/issues?state=closed' --json
@@ -662,17 +662,17 @@ The second command lists the examples without calling a fixture. The last comman
 | `closed-empty` | `?state=closed` | HTTP 200 with `[]` when all issues are open |
 | `open-empty` | `?state=open` | HTTP 200 with `[]` when all issues are closed |
 
-The last four checks arrived in alpha.39. They use [read-only fixtures](../examples/tracker/src/filter.blood). The tracker in alpha.38 has the first three checks. A normal `request` still uses the original two issues.
+The last four checks use [read-only fixtures](../examples/tracker/src/filter.blood). A normal `request` still uses the original two issues.
 
 A filter that stops at the first match can pass `closed-only`. Run `./build/redweft verify closed-many --json` to check every field and the order. If only issue 83 comes back, verification exits 1. It reports `expected_ids: [83,14]` and `observed_ids: [83]`. Run `./build/redweft example closed-many --json` to see the response from the same [example fixture](#choose-a-fixture-for-one-example).
 
-If both filters return issue 2, the status and count still look correct. The `open-only` check exits 1 and [reports the wrong ID](#report-fixture-ids). Run `./build/redweft example open-only` to see the response. The tracker through alpha.29 has only the closed and invalid cases.
+If both filters return issue 2, the status and count still look correct. The `open-only` check exits 1 and [reports the wrong ID](#report-fixture-ids). Run `./build/redweft example open-only` to see the response.
 
-Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1. To include multi-step checks, [add `--all`](#check-an-operation-and-its-scenarios).
+Use the exact ID, including case. Choose either a name or `--operation ID` for `verify`. An unknown ID gives `unknown_operation` and exit 2. For a known operation with no examples, such as `issues.board`, the list is empty and verification reports `no_examples` with exit 1. If a scenario covers the operation, follow [`error.next_args`](#follow-a-command-error) to run it. To include multi-step checks yourself, [add `--all`](#check-an-operation-and-its-scenarios).
 
 ### Check the board’s JSON link
 
-Build the [tracker](workspace.md#run-the-issue-tracker) from alpha.41 or later. Run the check, then replay the second step to see the rows behind **View JSON**.
+Build the [tracker](workspace.md#run-the-issue-tracker). Run the check, then replay the second step to see the rows behind **View JSON**.
 
 ```sh
 ./build/redweft verify --scenario closed-board --json
@@ -689,7 +689,7 @@ Both `verify --all --operation issues.board` and `verify --all --operation issue
 
 ### Find scenarios for a handler
 
-Use alpha.18 or later for the operation filter. Alpha.17 supports `scenarios` without a filter. Build the tracker from this checkout and find every scenario that uses the issue form.
+Build the tracker from this checkout and find every scenario that uses the issue form.
 
 ```sh
 ./build/redweft match POST /board/issues --json
@@ -710,7 +710,7 @@ Use `scenarios --operation issues.list --json` to find the close, create and edi
 
 ## Preview a scenario
 
-Which editor page supplied the form in `stale-form`? Build the [tracker](workspace.md#run-the-issue-tracker) from alpha.41 or later and ask for the plan.
+Which editor page supplied the form in `stale-form`? Build the [tracker](workspace.md#run-the-issue-tracker) and ask for the plan.
 
 ```sh
 ./build/redweft scenario edit-conflict --plan
@@ -747,7 +747,7 @@ A fixed request has an empty `sources` array and omits `from_step`. The optional
 
 ## Verify a retry
 
-Use alpha.17 or later. Build the tracker from this checkout. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
+Build the tracker from this checkout. Running `example close-first` twice starts with a fresh store each time. A scenario gives several requests the same store.
 
 ```sh
 ./build/redweft scenarios --json
@@ -786,7 +786,7 @@ The [scenario](../examples/tracker/src/scenarios.blood) encodes the same Blood r
 
 Two editors start with the same title. The first saves a change over JSON and retries it through the form. The second submits a different title from the page they opened before the change.
 
-The tracker in alpha.39 [uses the original page](#use-an-earlier-response) to build the second editor’s request. In alpha.24 through alpha.38 the tracker constructs that request from fixture values. Those versions omit the `editor` step and its replay command.
+The tracker [uses the original page](#use-an-earlier-response) to build the second editor’s request.
 
 ```sh
 ./build/redweft verify --all --operation issues.rename
@@ -810,14 +810,14 @@ A handler could return 409 and still overwrite the title. The final `saved-title
 
 ### Check the close form
 
-Use the tracker from alpha.25 or later. A form can redirect back to **Open** even if the handler forgets to close the issue. Check the form and both filtered pages in memory.
+A form can redirect back to **Open** even if the handler forgets to close the issue. Check the form and both filtered pages in memory.
 
 ```sh
 ./build/redweft verify --all --operation issues.resolve
 ./build/redweft scenario close-form --step read-open
 ```
 
-The first command runs the `close-form` scenario once. From alpha.35, selecting `issues.board` also checks the board after [a title edit](#follow-a-303-redirect).
+The first command runs the `close-form` scenario once. Selecting `issues.board` also checks the board after [a title edit](#follow-a-303-redirect).
 
 | Step | HTTP | What the tracker checks |
 | --- | --- | --- |
@@ -830,7 +830,7 @@ If the close did nothing, `empty-open-board` fails at `read-open`. The second co
 
 ### Replay one step
 
-Use alpha.19 or later to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. Alpha.24 and later also give you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
+Replay a scenario to see the response from one step. When verification fails, use `error.scenario` and `error.name` to replay that step. The report also gives you the [replay arguments](#follow-a-command-error). Try these commands with the tracker.
 
 ```sh
 ./build/redweft scenario close-retry --step retry
@@ -862,11 +862,11 @@ priv fn run_scenario(plan: redweft.ScenarioPlan) -> redweft.ScenarioReport {
 }
 ```
 
-If setup fails, return `plan.unavailable()` before calling `plan.run()`. This method requires alpha.34 or later. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
+If setup fails, return `plan.unavailable()` before calling `plan.run()`. The [equipment library](../examples/lending/src/scenarios.blood) does this when it cannot prepare its query checks. Verification and replay exit 1 with `fixture_unavailable` and the scenario name. No step runs. The suggested `scenarios --json` command lists the steps without opening a fixture. Check the fixture setup in your application for the cause.
 
 Register a `redweft.Scenario` in `Cli.scenarios` with its `name`, `fixture` and ordered `steps`. Give each `redweft.ScenarioStep` a name, operation ID and local target. Use generated URLs to follow route changes. After the first step you can [build the target from the preceding response](#use-the-preceding-response) or [choose an earlier response](#use-an-earlier-response). The method and default status come from the operation. The optional `expected_status`, `check` and `expectations` work as for [examples](#verify-examples).
 
-Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. With alpha.21 or later you can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
+Set `headers` and `body` in the step to supply synthetic input to `http.call`. Both default to empty strings. You can also [encode a typed request](#reuse-a-request-in-an-example) with `with_json` or `with_form`.
 
 To check that several replies refer to the same record, [compare a value across steps](#compare-a-value-across-steps). This also works when unrelated requests come between the replies.
 
@@ -876,7 +876,7 @@ Run a scenario by name to preserve the order of its steps. Plain `verify`, `veri
 
 ### Submit a rendered GET form
 
-A direct API check can pass even when a search form loses a hidden filter. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout. Use alpha.37 or later for the `get_form` step.
+A direct API check can pass even when a search form loses a hidden filter. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout to try the `get_form` step.
 
 ```sh
 ./build/lending verify --scenario search-on-loan
@@ -900,7 +900,7 @@ If the input is missing, its type differs from the requested type or the value f
 
 ### Read the controls directly
 
-With alpha.34 or later, you can also read the controls in a test or a [callback](#use-the-preceding-response).
+You can also read the controls in a test or a [callback](#use-the-preceding-response).
 
 1. Call `redweft.read_get_form(page, "term")` to find the input by ID. Read its `key`, `value` and `input_type` and the form’s `action`.
 2. Call `form.target("lamp")` to replace the search text. The query keeps the hidden fields and repeated names in document order.
@@ -912,7 +912,7 @@ The helpers reject unsupported markup with `invalid_get_form` or `invalid_local_
 
 ### Follow a rendered link
 
-When an item page loses a search filter, the return link can still give HTTP 200. In alpha.37 or later, set `follow_link` to the class of the anchor you want to follow. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout and run the [return journey](../examples/lending/README.md#return-to-the-same-results).
+When an item page loses a search filter, the return link can still give HTTP 200. Set `follow_link` to the class of the anchor you want to follow. Build the [equipment library](../examples/lending/README.md#try-the-filter) from this checkout and run the [return journey](../examples/lending/README.md#return-to-the-same-results).
 
 ```sh
 ./build/lending verify --scenario return-to-shelf
@@ -935,7 +935,7 @@ If Redweft cannot find one matching local link, `unresolved_target` points to th
 
 ### Submit a rendered POST form
 
-A hand-written request can pass even when the save button sends the wrong field. With alpha.35 or later, follow the [quick start](workspace.md#run-the-issue-tracker) and try the [edit-form scenario](../examples/tracker/src/scenarios.blood).
+A hand-written request can pass even when the save button sends the wrong field. Follow the [quick start](workspace.md#run-the-issue-tracker) and try the [edit-form scenario](../examples/tracker/src/scenarios.blood).
 
 ```sh
 ./build/redweft verify --scenario edit-form
@@ -963,7 +963,7 @@ A missing form or disabled input gives `unresolved_target`. A different operatio
 
 ### Keep a field on retry
 
-A form can ask for a missing recipient and accidentally erase the message. Sending the same draft twice would hide that mistake. From alpha.38, submit the fields on the error page and change only the recipient.
+A form can ask for a missing recipient and accidentally erase the message. Sending the same draft twice would hide that mistake. Submit the fields on the error page and change only the recipient.
 
 Start a [scenario](#share-a-fixture-across-steps) by opening the [postcard form](../examples/postcards/src/page.blood). Add these two steps. The form uses `novalidate` so the empty recipient reaches the handler.
 
@@ -986,7 +986,7 @@ redweft.ScenarioStep {
 
 The retry reads the message from the HTTP 400 response. Leave out `value` to keep it. Pass `.Some("")` to clear it. Check the final preview text as well as its status. A different message can still produce HTTP 200.
 
-Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. Alpha.42 and later also accept [single selects](#choose-an-offered-value) in either position. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
+Use a text or search input as the primary field. List every other editable text input, search input or textarea once in `additional`. You can use [single selects](#choose-an-offered-value) in either position. Give each a distinct ID and field name. Hidden fields need no entry. Redweft sends the controls in page order, including repeated hidden keys.
 
 With additional controls, a form can use `novalidate` to send an empty required field. A textarea can specify `rows`. Escape its text as in the postcard template. The reader drops one initial line break, decodes character references once and submits line breaks as CRLF. Single-line inputs still reject line breaks. Use the [same simple markup](#read-the-controls-directly) for the other controls.
 
@@ -994,7 +994,7 @@ A duplicate ID in the step is an `invalid_scenario`. A missing control, a repeat
 
 ### Choose an offered value
 
-With alpha.42 or later, a POST scenario can choose a pickup time from a dropdown. This lets the test catch a form that stops offering a slot even when the handler still accepts it.
+A POST scenario can choose a pickup time from a dropdown. This lets the test catch a form that stops offering a slot even when the handler still accepts it.
 
 ```html
 <form method="post" action="/review">
@@ -1019,7 +1019,7 @@ Give each option a unique, explicit, single-line value and a closing tag. Only t
 
 ### Render a dropdown from a form field
 
-Blood’s HTML templates restrict dynamic markup inside a `select`. With alpha.42 or later, build the complete control with [`FormControl.select`](../redweft/src/select_control.blood). The following fragment uses the [bakery](../examples/bakery/README.md) checkout operation. The enclosing function must handle `redweft.Diagnostic`.
+Blood’s HTML templates restrict dynamic markup inside a `select`. Build the complete control with [`FormControl.select`](../redweft/src/select_control.blood). The following fragment uses the [bakery](../examples/bakery/README.md) checkout operation. The enclosing function must handle `redweft.Diagnostic`.
 
 ```blood
 let op = bakery.api().operation("storefront.place")?
@@ -1041,7 +1041,7 @@ The route maps `pickup` to the wire name `pickup-time`. Declare the `Vec` type b
 
 ### Choose a form by ID
 
-With alpha.42 or later, choose which form to submit by its ID. The [basket page](../examples/bakery/src/review.blood) has two POST forms. **Edit basket** sends the quantities and the original request ID back to the menu. **Confirm preorder** sends the same fields plus a pickup time. The request ID stays out of the URL.
+Choose which form to submit by its ID. The [basket page](../examples/bakery/src/review.blood) has two POST forms. **Edit basket** sends the quantities and the original request ID back to the menu. **Confirm preorder** sends the same fields plus a pickup time. The request ID stays out of the URL.
 
 ```blood
 redweft.PostForm.hidden("edit-basket")
@@ -1064,7 +1064,7 @@ blood build bakery.main --dev --frozen -o ./build/bakery
 
 The [issue board](../examples/tracker/src/board.blood) has a separate POST form for each open issue. The URL identifies the issue and the current filter. The button is the only control in that form.
 
-From alpha.38, the [close scenario](#check-the-close-form) selects the button by its HTML ID. Earlier trackers constructed the POST URL separately. Their checks could pass even if a disabled fieldset prevented the click.
+The [close scenario](#check-the-close-form) selects the button by its HTML ID. A check that constructs the POST URL separately can pass even if a disabled fieldset prevents the click.
 
 ```blood
 redweft.ScenarioStep {
@@ -1083,7 +1083,7 @@ A different operation gives `unexpected_target` before dispatch. Two buttons can
 
 A save can update the right record and still send the editor to the wrong row. The browser uses `#issue-1` to scroll to issue 1. It leaves that fragment out of the GET request. Checking the page alone cannot tell you which row the browser selected.
 
-In alpha.42 and later, the [tracker](../examples/tracker/src/scenarios.blood) checks the full destination on the save step. Use `see_other_location` to read one local `Location` from an HTTP 303 response. The comparison includes the encoded query and the fragment.
+The [tracker](../examples/tracker/src/scenarios.blood) checks the full destination on the save step. Use `see_other_location` to read one local `Location` from an HTTP 303 response. The comparison includes the encoded query and the fragment.
 
 ```blood
 priv fn returned_to_edited_issue(reply: http.Response) -> bool {
@@ -1092,7 +1092,7 @@ priv fn returned_to_edited_issue(reply: http.Response) -> bool {
 }
 ```
 
-For the next step, use `see_other_target` from alpha.35 or later. It returns the GET target for the same response.
+For the next step, use `see_other_target`. It returns the GET target for the same response.
 
 ```blood
 redweft.ScenarioStep {
@@ -1134,7 +1134,7 @@ When a create request assigns an ID, use that ID to edit the new record. Build t
 
 Run `./build/redweft verify --all --operation issues.editor` to select every scenario that opens the form. In this checkout that includes [edit-conflict](#check-a-competing-title-edit), `create-edit` and [edit-form](#submit-a-rendered-post-form). A [CLI test](../tests/src/cli/tracker.blood) makes the store assign ID 41 and checks that both requests follow it. Changing just the final ID to 42 fails the [`issue-id` comparison](#compare-a-value-across-steps).
 
-In your own scenario, set `target_from` on the edit step and omit `target`. Packages through alpha.30 require fixed targets. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
+In your own scenario, set `target_from` on the edit step and omit `target`. This callback decodes the tracker’s `Created` receipt and uses the generated URL for `issues.edit`.
 
 ```blood
 priv fn edit_created(reply: http.Response) -> Option<str> {
@@ -1160,7 +1160,7 @@ Listing checks the declarations without calling the fixture or callback. Replayi
 
 An editor opens a form. A colleague saves a change before the editor submits it. To test the conflict, submit the original form with its old hidden fields.
 
-From alpha.39, set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
+Set `from_step` to the name of an earlier step in the same scenario. Without it, a dynamic request reads the immediately preceding response.
 
 The [tracker’s `edit-conflict` scenario](../examples/tracker/src/scenarios.blood) opens issue 1 in a step named `editor`. Two requests later, `stale-form` submits the original form.
 
@@ -1182,7 +1182,7 @@ The saved response supplies the form action and the original title. The request 
 
 ### Compare a value across steps
 
-A create receipt can say issue 41 while a later read returns the right title under issue 42. To catch this in a single run, put a `redweft.ScenarioKey` with the same name on each step that must agree. Packages through alpha.30 lack `same_key`.
+A create receipt can say issue 41 while a later read returns the right title under issue 42. To catch this in a single run, put a `redweft.ScenarioKey` with the same name on each step that must agree.
 
 The tracker [compares three replies](../examples/tracker/src/create_edit.blood). The create receipt establishes `issue-id`. The edit receipt and the new row in the list must both match. The intervening HTML form has its own checks and skips the comparison.
 
@@ -1209,7 +1209,7 @@ Redweft reads the key only after the step passes its status and other response c
 
 ### Build the next request body
 
-Suppose a notes service returns `{"revision":"r7"}` when you read a note. To save a new title, send that revision back as `expected_revision`. If the fixture starts at `r8`, the same check should still work. This feature needs a checkout newer than alpha.31.
+Suppose a notes service returns `{"revision":"r7"}` when you read a note. To save a new title, send that revision back as `expected_revision`. If the fixture starts at `r8`, the same check should still work.
 
 In a service that accepts `SaveNote` as JSON, decode the preceding reply and return a typed body. A missing or empty revision stops the edit.
 
@@ -1246,7 +1246,7 @@ Returning `.None` from `body_from` gives `unresolved_body` and skips the request
 
 ## Run all checks
 
-Use alpha.19 or later to run every example and scenario in one command. In CI, build the tracker and run the full set with JSON output.
+Run every example and scenario in one command. In CI, build the tracker and run the full set with JSON output.
 
 ```sh
 ./build/redweft verify --all --json
@@ -1260,7 +1260,7 @@ Either list can be empty. If both are empty, the command exits 1 with `no_checks
 
 ### Find routes without checks
 
-A successful `verify --all` can leave a new handler untested. With alpha.25 or later, list the operations that have no registered example or scenario step.
+A successful `verify --all` can leave a new handler untested. List the operations that have no registered example or scenario step.
 
 ```sh
 ./build/redweft routes --unchecked
@@ -1285,7 +1285,7 @@ The command keeps route declaration order. A registration counts even if it chec
 
 ### Require a check for each route
 
-With alpha.36 or later, put `routes --require-checks` before `verify --all` in CI. The tracker from the [quick start](workspace.md#run-the-issue-tracker) passes both commands. The first succeeds silently. The second runs the fixtures.
+Put `routes --require-checks` before `verify --all` in CI. The tracker from the [quick start](workspace.md#run-the-issue-tracker) passes both commands. The first succeeds silently. The second runs the fixtures.
 
 ```sh
 ./build/redweft routes --require-checks && ./build/redweft verify --all
@@ -1311,7 +1311,7 @@ If you add a third route without a check, the first command fails on its ID. Reg
 
 ### Show a missing check in a Blood test
 
-In a Blood test, use `assert_route_checks` with alpha.37 or later. It checks registrations without running fixtures. Follow it with `assert_verified` to run the checks, as in [Postcards](../examples/postcards/src/cli.blood).
+In a Blood test, use `assert_route_checks`. It checks registrations without running fixtures. Follow it with `assert_verified` to run the checks, as in [Postcards](../examples/postcards/src/cli.blood).
 
 ```blood
 cli.assert_route_checks()
@@ -1330,11 +1330,11 @@ blood test --frozen -k "only the notebook header routes"
 
 The test fails with `unchecked_operation` and names `notes.context`. Restore the entry and run the same command to check the fix.
 
-For a structured `redweft.CliError`, use `cli.require_checks()?` or pass the same list of exceptions to `require_checks`. This method works from alpha.36 and can run outside a test. Propagating its error with `?` in a test can show only the error type and tag.
+For a structured `redweft.CliError`, use `cli.require_checks()?` or pass the same list of exceptions to `require_checks`. This method can run outside a test. Propagating its error with `?` in a test can show only the error type and tag.
 
 ### Check an operation and its scenarios
 
-With alpha.21 or later, combine `--all` with the operation ID from `match` to include every scenario that calls that operation. Use `verify --operation ID` for examples alone on alpha.12 or later.
+Combine `--all` with the operation ID from `match` to include every scenario that calls that operation. Use `verify --operation ID` for examples alone.
 
 After an edit, use `blood run` from the workspace root. Pass the [lookup result’s `verify_args`](#locate-a-layer-in-the-current-checkout) after `--`. Try it on the tracker’s issue list.
 
@@ -1358,7 +1358,7 @@ Both `--all --operation ID` and `--operation ID --all` work. All declarations mu
 
 ### Check a handler across routes
 
-Use alpha.26 or later. If you edited a layer shared by several routes, take the exact `handler` from `match`. For example, the tracker handles form and JSON submissions in `tracker.Handlers`.
+If you edited a layer shared by several routes, take the exact `handler` from `match`. For example, the tracker handles form and JSON submissions in `tracker.Handlers`.
 
 ```sh
 ./build/redweft match POST /board/issues --json
@@ -1367,7 +1367,7 @@ Use alpha.26 or later. If you edited a layer shared by several routes, take the 
 
 All tracker operations use this layer. The result contains all thirteen examples and seven scenarios in this checkout.
 
-With alpha.40 or later, preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
+Preview the same checks without running fixtures. Use the exact symbol from `result.handler` in the `match` output.
 
 ```sh
 ./build/redweft examples --handler tracker.Handlers --json
@@ -1392,7 +1392,7 @@ The last argument can be `--json`. Standard output then holds exactly one JSON d
 | `inspect ID` | One operation. Use `handler` with `blood show`. |
 | [`inspect ID --response`](#inspect-a-json-response) | Operation ID in `operation`, declared success `status` and JSON `schema` or null. |
 | `match METHOD /path` | The operation selected by Blood's router. |
-| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file` and `verify_args`. Alpha.24 and later also return `checks`. |
+| [`locate METHOD /path`, `locate --operation ID`](#locate-a-layer-in-the-current-checkout) | A project CLI returns `operation`, `file`, `verify_args` and `checks`. |
 | `request METHOD /path` | HTTP `status`, `content_type` and `body`. JSON responses are decoded. Text stays a string. HEAD, 204 and 304 have a null body. |
 | `request METHOD /path --body-stdin FORMAT` | Same HTTP result. Use `json` or `form` for `FORMAT`. |
 | `examples`, `examples --operation ID`, `examples --handler SYMBOL` | Array of `name` and `operation` pairs in declaration order. |
@@ -1447,24 +1447,25 @@ Use the version and code for branching. Ignore extra fields and do not parse the
 
 ### Follow a command error
 
-Starting with alpha.12, a version 1 error can include an optional `error.next_args` array. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
+A version 1 error can include an optional `error.next_args` array. The arguments belong to the executable that produced the report, whatever you named it. They include `--json`.
 
 | Error code | `error.next_args` |
 | --- | --- |
 | `unknown_route`, `unknown_operation`, `unknown_handler` | `["routes","--json"]` |
-| `source_unavailable` | From alpha.38, [inspect the compiled route](#locate-a-layer-in-the-current-checkout) with `["inspect","ID","--json"]`. |
+| `source_unavailable` | [Inspect the compiled route](#locate-a-layer-in-the-current-checkout) with `["inspect","ID","--json"]`. |
 | `missing_catalog`, `unpublished_action`, `invalid_json_response` during response inspection | `["inspect","ID","--json"]` for the requested operation |
 | `unknown_example` | `["examples","--json"]` |
+| `no_examples` | `["verify","--all","--json"]` if the CLI has scenarios. With `--operation ID`, use `["verify","--all","--operation","ID","--json"]` if a scenario covers that operation. Omitted when no scenario matches. |
 | `unchecked_operation`, `invalid_exclusion` | `["routes","--unchecked","--json"]` lists every gap, including any exclusions. |
 | `unknown_scenario`, `unknown_step`, `fixture_unavailable` | `["scenarios","--json"]` |
-| `invalid_example`, `invalid_scenario` | With alpha.25 or later, an unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
+| `invalid_example`, `invalid_scenario` | An unknown operation ID suggests `["routes","--json"]`. A target that no longer matches a known operation suggests `inspect` with that operation’s ID. |
 | `unresolved_target`, `unresolved_body` | Replay the source with `["scenario","NAME","--step","SOURCE","--json"]`. This is the preceding step unless you [set `from_step`](#use-an-earlier-response). |
 | `unexpected_target` | Inspect the intended operation with `["inspect","ID","--json"]`. |
 | `unexpected_status`, `unexpected_response` | `["example","closed-only","--json"]` for the failing example `closed-only`. A failing scenario step points to its operation, for example `["inspect","issues.close","--json"]`. |
 
 For example, if you move the close route and an example still uses the old path, follow `["inspect","issues.close","--json"]`. Compare the declared path with the target at the position in the error message. Use a generated URL to keep them in sync. The report omits the target. A duplicate example name or an invalid status has no route suggestion.
 
-With alpha.24 or later, a scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
+A scenario mismatch also includes `error.replay_args`. If the retry in `close-retry` fails, you have two choices.
 
 - Use `["inspect","issues.close","--json"]` from `next_args` to read the route declaration.
 - Use `["scenario","close-retry","--step","retry","--json"]` from `replay_args` to [replay the step](#replay-one-step) with the same executable. This runs the earlier steps and the retry in a fresh fixture. The response may show fixture input. Use synthetic data and run the command only when you want that output.
@@ -1491,7 +1492,7 @@ fn list(project: u64, state: Option<str>, assigned_to: Option<str>) -> Vec<Issue
 
 Use `assigned_to` in the layer. Use `assigned-to` in the request. Rebuild the executable and check the input name with `./build/desk match GET /api/inbox/projects/7/issues` in the exercise project. Try an omitted key, `?assigned-to=` and `?assigned-to=lena`. Blood passes an absent optional string as `.None` and an empty value as `.Some("")`.
 
-The original exercise pins alpha.4, which reports only the HTTP name. With the current workspace, `match` and `inspect` show both names on one line.
+`match` and `inspect` show both names on one line.
 
 ```text
 query  assigned-to  Option<str>  optional  parameter assigned_to
@@ -1519,9 +1520,9 @@ api().invalid_field("greetings.card", "name", "Enter a name.")
 
 ### Share a filter between two routes
 
-Suppose a product page and a JSON endpoint accept the same search term and stock filter. Use one `@http.query_struct` parameter on each route. Derive `redweft.QueryRecords` on the service so local tools can see the URL keys. Packages through alpha.31 lack this derive.
+Suppose a product page and a JSON endpoint accept the same search term and stock filter. Use one `@http.query_struct` parameter on each route. Derive `redweft.QueryRecords` on the service so local tools can see the URL keys.
 
-If `inspect`, `match` or `locate` shows `keys unavailable` with alpha.40 or later, check the record binding. In this example, `filter` names the Blood parameter. The URL uses `q` and `available`. After you bind the fields and rebuild, `inspect products.list` shows both keys.
+If `inspect`, `match` or `locate` shows `keys unavailable`, check the record binding. In this example, `filter` names the Blood parameter. The URL uses `q` and `available`. After you bind the fields and rebuild, `inspect products.list` shows both keys.
 
 ```blood
 @derive(http.Query)
@@ -1571,13 +1572,13 @@ Use public `str`, `bool`, `Option<str>` or `Option<bool>` fields without default
 
 Derive the records and contract from the same service. Redweft checks the operation, parameter and short record name. A mismatch, an ambiguous parameter or overlapping keys in a described record returns `invalid_query_record`. Blood 0.0.25 omits member names and aliases from the HTTP contract. Redweft cannot detect an old alias in hand-written metadata.
 
-Member lookup returns `unknown_input` for an unknown parameter or member. Local inspection and key checks work without a grant. To [publish a filter](actions.md#publish-a-query-record), use a public GET whose only input is the record. Packages through alpha.32 return `unsupported_input` for that grant.
+Member lookup returns `unknown_input` for an unknown parameter or member. Local inspection and key checks work without a grant. To [publish a filter](actions.md#publish-a-query-record), use a public GET whose only input is the record.
 
 ### Reject stale query keys
 
 An old bookmark can still return HTTP 200 after you rename an optional parameter. For example, if the card expects `name`, a request for `/?recipient=Ada` can produce “Hello, world!”.
 
-Use `query_checks` to reject unknown keys on selected operations. Use alpha.27 or later. Add this test to the [starter service](../starter/src/main.blood) to check the card while leaving the text route unchanged.
+Use `query_checks` to reject unknown keys on selected operations. Add this test to the [starter service](../starter/src/main.blood) to check the card while leaving the text route unchanged.
 
 ```blood
 test "the card rejects stale bookmarks" {
@@ -1599,7 +1600,7 @@ The layer compares decoded keys with the current HTTP names, including aliases. 
 
 An old bookmark can point to a search field that no longer exists. Give the reader a form to try again. Keep the same JSON error for API clients.
 
-With alpha.36 or later, use `on_invalid` to choose the reply by operation. Try this test in the [greeting app](../starter/src/main.blood) after [upgrading the package](versions.md#upgrade-a-standalone-application). It uses the app’s [recovery page](../starter/src/page.blood).
+Use `on_invalid` to choose the reply by operation. Try this test in the [greeting app](../starter/src/main.blood) after [upgrading the package](versions.md#upgrade-a-standalone-application). It uses the app’s [recovery page](../starter/src/page.blood).
 
 ```blood
 priv fn stale_link(move error: redweft.InvalidQuery) -> http.Response {
@@ -1671,7 +1672,7 @@ For a single key, `api.form_name("submissions.submit", "request_id")?` and `api.
 
 Use a direct, non-generic record with public fields and no defaults. A field can have an `@http.Query(name: ...)` alias. Leave out the derive and binding to inspect just the form parameter. Keep form operations out of the public catalog. Granting a public form returns `unsupported_input`.
 
-Use `str` for a required text field. For a required Boolean, use `bool` and a select control with values `true` and `false`. Blood also accepts `1` and `0`. Required Booleans need alpha.18 or later.
+Use `str` for a required text field. For a required Boolean, use `bool` and a select control with values `true` and `false`. Blood also accepts `1` and `0`.
 
 Starting with beta.1, `FormBodies` also describes signed and unsigned integers of 8, 16, 32 or 64 bits. Wrap a field in `Option` if the browser can omit it. The [packing form](../redweft/src/integer_form_tests.blood) accepts a required `i64` and an optional `u8`. Blood rejects an out-of-range value such as `bun-count=256` before the handler runs.
 
@@ -1685,7 +1686,7 @@ These names describe decoding. Blood 0.0.25 rejects missing required fields and 
 
 ### Report a field error
 
-Use alpha.22 or later. The record above has one `request_id` member. A browser submits `ticket`. A JSON client sends `request-id`. Have the shared validation rule return the Blood member and a message that is safe to show either caller.
+The record above has one `request_id` member. A browser submits `ticket`. A JSON client sends `request-id`. Have the shared validation rule return the Blood member and a message that is safe to show either caller.
 
 ```blood
 let issue = redweft.InvalidMember { member: "request_id", message: "Enter an ID." }
@@ -1702,7 +1703,7 @@ The [tracker](../examples/tracker/src/create.blood) checks permission before val
 
 ### Report several field errors
 
-Try [Postcards](../examples/postcards/README.md) in alpha.26 or later. Submit a blank card to see both errors. Enter a recipient and submit again. Only the message needs correction.
+Try [Postcards](../examples/postcards/README.md). Submit a blank card to see both errors. Enter a recipient and submit again. Only the message needs correction.
 
 Collect one `InvalidMember` per failed field in the order you want to show them. The code below uses the Blood member names from [the shared record](#inspect-a-post-form).
 
@@ -1740,7 +1741,7 @@ A repeated member gives `duplicate_member`. An unknown member gives `unknown_inp
 
 ### Connect an error to a form control
 
-Use alpha.23 or later. An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
+An HTTP 400 tells you the submission failed. Use the validator's `InvalidMember` to find the input that needs correction. Pass the same error to each control. For a new form, omit the last argument.
 
 In the [two-field example](#inspect-a-post-form), the browser sends `ticket` for the member `request_id`. The label and description use IDs you choose for the page. They stay the same if the form key changes.
 
@@ -1770,7 +1771,7 @@ Reserve both `draft-title` and `draft-title-error` for that control. Empty IDs, 
 
 ### Read a checkbox
 
-Use alpha.20 or later for [optional form fields](../redweft/src/optional_form_tests.blood). The form parameter itself stays required. A shared record can use different names for [optional JSON fields](actions.md#omit-a-json-field).
+The tests show [optional form fields](../redweft/src/optional_form_tests.blood). The form parameter itself stays required. A shared record can use different names for [optional JSON fields](actions.md#omit-a-json-field).
 
 For a checkbox named `done`, declare `@http.Query(name: "done") pub is_closed: Option<bool>,` in the record. Use `value="true"` on the checkbox. The default browser value `on` fails decoding.
 
