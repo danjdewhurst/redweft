@@ -195,6 +195,11 @@ async function journeys(editorBrowser, readerBrowser, options, access) {
   const out = await submit(editor, 'sign-out', 'Sign out', published);
   assert.equal((await out.headerValues('set-cookie')).length, 2);
   assert.ok(!(await editor.context().cookies(origin)).some(row => [marker, 'fixture'].includes(row.name)));
+  await editor.goBack();
+  await shown(editor, published);
+  await editor.goForward();
+  await shown(editor, published);
+  result.signedOutHistory = true;
   result.signedOutLink = await follow(editor, options, published);
   const replay = 'fixture=' + identities.editor + '; ' + marker + '=' + previous.value;
   const old = await fetch(origin + note, { headers: { cookie: replay } });
