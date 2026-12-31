@@ -100,6 +100,12 @@ priv fn lending(root: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.NotFound, integration.Failure, std.json.Bad } {
     let sample = std.sys.Fs.read_text("examples/lending/session.jsonl")?
     integration.build(root, "lending.agent.main", "agent")?
+    let help = "lending-agent\nServe products.list as an MCP tool over standard input and output."
+    check(root, "agent", ["--help"], 0, "$help\n", "", 0, "pipe")?
+    let invalid: Vec<Vec<str>> = [["--hepl"], ["--help", "extra"], [""]]
+    for args in invalid {
+        check(root, "agent", args, 2, "usage  $help\n", "", 0, "pipe")?
+    }
     check_shelf(root, "q", sample, false)?
     wrong_availability(root)?
 
