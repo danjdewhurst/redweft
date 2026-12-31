@@ -1,0 +1,61 @@
+namespace redweft
+
+test "page scripts register local files and named inline functions once per shell" {
+    let plan = ScriptPlan.new()
+    plan.add("base", .Early, .Local { path: "/guide/base.js" })?
+    plan.add("map", .Interactive, .Local { path: "/guide/map.1234.js" }, "base")?
+    plan.add("legend-1", .Idle, .Inline, "map")?
+    let marker = plan.marker("legend-1")?
+    assert marker.as_str() == "<template data-redweft-script=\"legend-1\"></template>"
+    assert !plan.marker("map")?.as_str().contains("/guide/")
+    assert plan.marker("legend-1")?.as_str() == marker.as_str()
+    let loader = plan.loader()
+    assert loader.contains("/guide/map.1234.js")
+    assert loader.contains("legend-1")
+    assert !navigation_script().contains("data-redweft-script")
+}
+
+test "page scripts reject ambiguous identities and unsafe local paths before publication" {
+    let plan = ScriptPlan.new()
+    plan.add("base", .Early, .Local { path: "/guide/base.js" })?
+    let before = plan.loader()
+    for id in ["", "a b", "../base", "a\" onclick=\"alert(1)", "x</script>"] {
+        let code = try { plan.add(id, .Idle, .Inline)?; "" } catch { Diagnostic { code, .. } => code }
+        assert code == "script_id"
+    }
+    for path in ["", "base.js", "/a//b.js", "/../a.js", "//other.test/x.js", "https://other.test/x.js",
+        "data:text/javascript,x", "/a.txt", "/a%20b.js", "/a.js?v=1", "/a.js#b", "/a\\b.js"] {
+        let code = try {
+            plan.add("new", .Interactive, .Local { path: path.clone() })?
+            ""
+        } catch { Diagnostic { code, .. } => code }
+        assert code == "script_path"
+    }
+    let duplicate = try { plan.add("base", .Interactive, .Inline)?; "" } catch { Diagnostic { code, .. } => code }
+    assert duplicate == "script_duplicate"
+    let alias = try {
+        plan.add("alias", .Idle, .Local { path: "/guide/base.js" })?
+        ""
+    } catch { Diagnostic { code, .. } => code }
+    assert alias == "script_duplicate"
+    assert plan.loader() == before
+}
+
+test "page scripts resolve dependencies in registration order and reserve early scripts for the shell" {
+    let plan = ScriptPlan.new()
+    plan.add("first", .Early, .Inline)?
+    plan.add("second", .Early, .Inline)?
+    plan.add("late", .Idle, .Inline)?
+    for after in ["missing", "late", "self"] {
+        let code = try { plan.add("self", .Interactive, .Inline, after)?; "" }
+            catch { Diagnostic { code, .. } => code }
+        assert code == "script_dependency"
+    }
+    let order = try { plan.add("third", .Early, .Inline, "first")?; "" }
+        catch { Diagnostic { code, .. } => code }
+    assert order == "script_dependency"
+    for id in ["first", "second", "self", "missing", "third"] {
+        let code = try { let _ = plan.marker(id)?; "" } catch { Diagnostic { code, .. } => code }
+        assert code == "script_marker"
+    }
+}
