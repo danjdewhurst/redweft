@@ -1,0 +1,205 @@
+namespace integration.walks
+
+// Synthetic data and clock for experiments/astro/cache. No live content,
+// accounts or real-time sleeps are involved in a refresh.
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Change { ms: u64, title: str, mode: str = "live", purge: str = "none" }
+
+@derive(http.Api)
+pub service Walks {
+    @http.get(path: "/walks/")
+    @http.query_params(selection: "view")
+    @http.request(req)
+    fn page(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response
+
+    @http.get(path: "/walks.json")
+    @http.query_params(selection: "view")
+    @http.request(req)
+    fn endpoint(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response
+
+    @http.get(path: "/walks.css")
+    fn style() -> http.Response
+
+    @http.get(path: "/control")
+    fn counts() -> http.Response
+
+    @http.post(path: "/control", max_body: 512)
+    @http.body(input)
+    @http.request(req)
+    fn change(input: Change, req: http.Request) -> http.Response
+}
+
+@derive(std.Json)
+priv struct Walk { time: str, title: str, distance: str }
+
+@derive(std.Json)
+priv struct Listing { heading: str, walks: Vec<Walk> }
+
+priv struct Pending { token: redweft.PageRefresh, body: html.Html }
+
+@derive(std.Json, Copy)
+priv struct Counts {
+    page: u64 = 0,
+    page_renders: u64 = 0,
+    json: u64 = 0,
+    waiting: u64 = 0,
+    rejected: u64 = 0,
+}
+
+priv struct Club {
+    cache: redweft.PageCache,
+    ms: u64 = 0,
+    title: str = "Reed beds",
+    mode: str = "live",
+    pending: Option<Pending> = .None,
+    serving_stale: bool = false,
+    calls: Counts = Counts {},
+}
+
+priv fn listing(title: str, selection: str, late: bool, req: http.Request) -> Listing fails { http.Answered } {
+    let miles = if selection == "cookie" {
+        http.cookie_str_opt(req.wire(), req.rx.view_of(), "units") == .Some("mi")
+    } else { req.header("X-Units") == .Some("mi") }
+    let first = Walk { time: "09:00", title: title.clone(), distance: if miles { "2 mi" } else { "3 km" } }
+    let second = Walk { time: "11:30", title: "Salt meadow", distance: if miles { "5 mi" } else { "8 km" } }
+    if selection == "mine" || (selection == "optional" && req.header("X-Test-Access") is .Some(_)) {
+        return match req.header("X-Test-Access") {
+            .Some("iris") => Listing { heading: "Iris’s walk", walks: [first] },
+            .Some("jay") => Listing { heading: "Jay’s walk", walks: [second] },
+            _ => fail http.Answered { answer: http.Response.text(403, "Denied") },
+        }
+    }
+    let walks: Vec<Walk> = [first]
+    if selection != "short" { walks.push(second) }
+    walks.push(Walk { time: "15:00", title: "Ferry steps", distance: if miles { "1 mi" } else { "2 km" } })
+    if late { walks.swap(0, walks.len() - 1) }
+    Listing { heading: if selection == "short" { "Short walks" } else { "Estuary walks" }, walks }
+}
+
+priv fn row(walk: Walk) -> html.Html {
+    html"<li><time>${walk.time}</time><b>${walk.title}</b><span>${walk.distance}</span></li>"
+}
+
+priv fn document(data: Listing, short: bool) -> html.Html {
+    let rows = [row(walk) for walk in data.walks]
+    let url = Walks.Http.Url {}.page(if short { .None } else { .Some("short") }, .None)
+    let label = if short { "All walks" } else { "Short walks" }
+    html"""
+    <!doctype html>
+    <html lang="en-GB">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>${data.heading} · Fen club</title>
+        <link rel="icon" href="data:,">
+        <link rel="stylesheet" href="/walks.css">
+      </head>
+      <body>
+        <main>
+          <header>Fen club <span>Saturday</span></header>
+          <h1>${data.heading}</h1>
+          <p>Meet your guide at the old boathouse.</p>
+          <ol>$rows</ol>
+          <a href="$url">$label</a>
+        </main>
+      </body>
+    </html>
+    """
+}
+
+// PageCache accepts an app path and public HTML. JSON and request-specific
+// representations never enter it. Count each actual render, including retries.
+priv fn uncached(mut club: Club, json: bool, selection: str, late: bool, req: http.Request) -> http.Response {
+    if json { club.calls.json += 1 } else { club.calls.page_renders += 1 }
+    let data = try { listing(club.title, selection, late, req)? } catch { err => return err.answer }
+    if club.mode == "offline" { return http.Response.text(503, "Unavailable") }
+    let reply = if json { http.Response.json(200, data) } else { http.Response.html(200, document(data, selection == "short")) }
+    if selection == "remember" {
+        reply = reply.with_header("Set-Cookie", "units=mi; Path=/; SameSite=Lax")
+    }
+    reply.with_header("Vary", if selection == "cookie" { "Cookie" } else { "X-Units" })
+}
+
+priv fn page(mut club: Club, selection: str, late: bool, req: http.Request) -> http.Response {
+    club.calls.page += 1
+    if req.method() != .Get || !req.query().is_empty() || req.header("Cookie") is .Some(_) ||
+        req.header("X-Units") is .Some(_) || req.header("X-Test-Access") is .Some(_) {
+        return uncached(mut club, false, selection, late, req)
+    }
+    let policy = redweft.PagePolicy { fresh_ms: 2000, stale_ms: 1000, tags: ["walks"] }
+    let path = Walks.Http.Url {}.page(.None, .None)
+    let read = club.cache.begin(path, policy, club.ms) ?? return http.Response.status(500)
+    if read.refresh is .Some(token) {
+        club.calls.page_renders += 1
+        if club.mode == "offline" {
+            if !club.cache.cancel(token) { return http.Response.status(500) }
+        } else {
+            let data = listing(club.title, "", false, req) ?? return http.Response.status(500)
+            let body = document(data, false)
+            if read.body is .Some(_) && club.mode == "hold" {
+                club.pending = .Some(Pending { token, body })
+                club.serving_stale = true
+                club.calls.waiting = 1
+            } else {
+                if !club.cache.commit(token, body.clone(), club.ms) { return http.Response.status(500) }
+                if read.body is .None {
+                    return http.Response.html(200, move body).with_header("X-Fixture-Read", "MISS").with_header("Vary", "X-Units")
+                }
+            }
+        }
+    }
+    let saved = read.body ?? return http.Response.text(503, "Unavailable")
+    let result = if read.refresh is .Some(_) || club.serving_stale { "STALE" } else { "HIT" }
+    http.Response.html(200, move saved).with_header("X-Fixture-Read", result).with_header("Vary", "X-Units")
+}
+
+priv fn change(mut club: Club, input: Change) -> http.Response {
+    if input.ms < club.ms || input.title.trim().is_empty() || input.title.len() > 48 ||
+        (input.mode != "live" && input.mode != "hold" && input.mode != "offline") ||
+        (input.purge != "none" && input.purge != "path" && input.purge != "tag") {
+        return http.Response.status(400)
+    }
+    club.ms = input.ms
+    club.title = input.title.clone()
+    club.mode = input.mode.clone()
+    if input.purge == "path" { let _ = club.cache.invalidate_path(Walks.Http.Url {}.page(.None, .None)) }
+    if input.purge == "tag" { let _ = club.cache.invalidate_tag("walks") }
+    if input.purge != "none" || club.mode != "hold" { club.serving_stale = false }
+    // Invalidation must reject a render already in progress at the edit.
+    if club.mode != "hold" && std.mem.replace(mut club.pending, .None) is .Some(job) {
+        club.calls.waiting = 0
+        if !club.cache.commit(job.token, move job.body, club.ms) { club.calls.rejected += 1 }
+    }
+    http.Response.status(204)
+}
+
+priv layer Guide(state: std.sync.Shared<std.sync.Mutex<Club>>, css: str): Walks {
+    fn page(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut club =>
+            page(mut club, selection ?? "", order == .Some("late"), req)
+        })
+    }
+    fn endpoint(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut club =>
+            uncached(mut club, true, selection ?? "", order == .Some("late"), req)
+        })
+    }
+    fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
+    fn counts() -> http.Response {
+        http.Response.json(200, std.sync.Shared.with_mutex(state, { club => club.calls }))
+    }
+    fn change(input: Change, req: http.Request) -> http.Response {
+        if req.header("X-Test-Access") != .Some("edit") { return http.Response.status(403) }
+        std.sync.Shared.with_mutex(state, { mut club => change(mut club, input) })
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let css = std.sys.Fs.read_text("public/walks.css")?
+        let state = std.sync.Shared.new_mutex(Club { cache: redweft.PageCache.new(1, 8192)? })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Guide(state, css), Walks.Http.App } { redweft.serve_local()? }
+    }
+}

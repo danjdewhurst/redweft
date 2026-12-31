@@ -1,0 +1,83 @@
+namespace integration.walks
+
+priv fn set(input: Change, access: str = "edit") -> http.Response needs { http.App } {
+    let headers = "Content-Type: application/json\r\nX-Test-Access: $access"
+    http.call(.Post, Walks.Http.Url {}.change(), headers, std.json.encode(input))
+}
+
+priv fn check_page(title: str, result: str, query: str = "", headers: str = "") -> bool needs { http.App } {
+    let reply = http.call(.Get, "/walks/$query", headers)
+    let marker: Option<str> = if result.is_empty() { .None } else { .Some(result.clone()) }
+    reply.status == 200 && reply.header("X-Fixture-Read") == marker &&
+        (redweft.html_body(reply) ?? "").contains("<b>$title</b>")
+}
+
+test "walk cache keeps failed refreshes only through the original stale window" {
+    let state = std.sync.Shared.new_mutex(Club { cache: redweft.PageCache.new(1, 8192)? })
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Guide(state, ""), Walks.Http.App } {
+        assert check_page("Reed beds", "MISS")
+        for ms in [1999u64, 2000, 2999, 3000] {
+            assert set(Change { ms, title: "South bank", mode: "offline" }).status == 204
+            if ms == 3000 { assert http.call(.Get, "/walks/").status == 503 }
+            else { assert check_page("Reed beds", if ms == 1999 { "HIT" } else { "STALE" }) }
+            assert http.call(.Get, "/walks.json").status == 503
+        }
+        assert set(Change { ms: 2999, title: "Time travel" }).status == 400
+        assert set(Change { ms: 3000, title: "South bank" }).status == 204
+        assert check_page("South bank", "MISS")
+        assert check_page("South bank", "HIT")
+        let calls = std.sync.Shared.with_mutex(state, { club => club.calls })
+        assert calls.page == 7 && calls.page_renders == 5 && calls.json == 4 && calls.waiting == 0
+    }
+}
+
+test "walk cache guards an edit against a late render and rejects unauthorised changes" {
+    for purge in ["tag", "path"] {
+        let state = std.sync.Shared.new_mutex(Club { cache: redweft.PageCache.new(1, 8192)? })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Guide(state, ""), Walks.Http.App } {
+            assert check_page("Reed beds", "MISS")
+            assert set(Change { ms: 2001, title: "Delayed", mode: "hold" }).status == 204
+            assert check_page("Reed beds", "STALE")
+            assert check_page("Reed beds", "STALE")
+            let waiting = std.sync.Shared.with_mutex(state, { club => club.calls })
+            assert waiting.page == 3 && waiting.page_renders == 2 && waiting.waiting == 1
+            let edit = Change { ms: 2001, title: "Path & pier", mode: "hold", purge: purge.clone() }
+            assert set(edit, "read").status == 403
+            assert check_page("Reed beds", "STALE")
+            assert set(edit).status == 204
+            assert check_page("Path &amp; pier", "MISS")
+            assert check_page("Path &amp; pier", "HIT")
+            assert set(Change { ms: 2001, title: "Path & pier" }).status == 204
+            assert check_page("Path &amp; pier", "HIT")
+            let done = std.sync.Shared.with_mutex(state, { club => club.calls })
+            assert done.page == 7 && done.page_renders == 3 && done.waiting == 0 && done.rejected == 1
+        }
+    }
+}
+
+test "walk cache bypasses JSON, variants and private views before lookup" {
+    let cache = redweft.PageCache.new(1, 8192)?
+    let endpoint = Walks.Http.Url {}.endpoint(.None, .None)
+    let .Err(issue) = try cache.begin(endpoint, redweft.PagePolicy { fresh_ms: 2000 }, 0)
+        else { assert false; return }
+    assert issue.code == "page_cache_path"
+    let state = std.sync.Shared.new_mutex(Club { cache })
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Guide(state, ""), Walks.Http.App } {
+        assert check_page("Reed beds", "MISS")
+        assert set(Change { ms: 1, title: "South bank" }).status == 204
+        assert check_page("South bank", "", "?view=short")
+        assert check_page("South bank", "", "", "X-Units: mi")
+        assert check_page("South bank", "", "", "Cookie: units=mi")
+        assert check_page("South bank", "", "?view=mine", "X-Test-Access: iris")
+        for path in ["/walks/?view=mine", "/walks.json?view=mine"] {
+            assert http.call(.Get, path, "Cookie: units=mi").status == 403
+        }
+        let json = http.call(.Get, endpoint)
+        let data = std.json.decode_bytes<Listing>(json.body.as_bytes())?
+        assert data.walks.len() == 3 && data.walks[0].title == "South bank"
+        assert check_page("Reed beds", "HIT")
+    }
+}

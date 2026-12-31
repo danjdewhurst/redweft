@@ -1,0 +1,27 @@
+---
+import { listing } from '../walks.js';
+const result = await listing(Astro, 'page', Astro.response.headers);
+if (result instanceof Response) return result;
+const short = Astro.url.searchParams.get('view') === 'short';
+---
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{result.heading} · Fen club</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/walks.css">
+  </head>
+  <body>
+    <main>
+      <header>Fen club <span>Saturday</span></header>
+      <h1>{result.heading}</h1>
+      <p>Meet your guide at the old boathouse.</p>
+      <ol>
+        {result.walks.map(walk => <li><time>{walk.time}</time><b>{walk.title}</b><span>{walk.distance}</span></li>)}
+      </ol>
+      <a href={short ? '/walks/' : '/walks/?view=short'}>{short ? 'All walks' : 'Short walks'}</a>
+    </main>
+  </body>
+</html>
