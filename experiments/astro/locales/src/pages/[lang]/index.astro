@@ -1,0 +1,10 @@
+---
+import { i18n } from 'astro:config/client';
+import Journal from '../../Journal.astro';
+
+export const prerender = true;
+export function getStaticPaths() {
+  return i18n.locales.map(lang => ({ params: { lang } }));
+}
+---
+<Journal />
