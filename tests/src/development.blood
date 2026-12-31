@@ -5,12 +5,13 @@ namespace integration.development
 priv fn frame(title: str, content: html.Html) -> http.Response {
     http.Response.html(200, html"""
     <!doctype html>
-    <html lang="en">
+    <html lang="en" data-redweft-navigation="yard">
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>$title · Clay Yard</title>
         <link rel="stylesheet" href="/yard.css">
+        <script defer src="/navigation.js"></script>
       </head>
       <body><main>
         <header><a href="/">Clay Yard</a><a href="#sample">Label a sample</a></header>
@@ -78,6 +79,14 @@ priv fn notes(mut inputs: redweft.DevInputs) -> redweft.content.Collection<str> 
     }
     provide { Notes(sources) } {
         redweft.content.load("notes") { row =>
+            // The shared loader validates the type but permits omission.
+            // This publication requires an explicit decision on every note.
+            if !row.has("draft") {
+                fail redweft.content.Diagnostic {
+                    code: "frontmatter_required", source: row.source.clone(), field: "draft",
+                    message: "${row.source}  Add the required field 'draft'.",
+                }
+            }
             let id = row.text("id")?
             if row.source != "notes/$id.md" {
                 fail redweft.content.Diagnostic {
@@ -94,6 +103,7 @@ priv layer Kiln: redweft.DevSource needs { std.sys.Fs } {
     fn build(mut inputs: redweft.DevInputs) -> redweft.DevSite fails { redweft.Diagnostic } {
         try {
             let site = redweft.StaticSite.new()
+            site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
             site.asset("/yard.css", inputs.read("src/yard.css")?)?
             let stamp = seal(mut inputs)?
             let collection = notes(mut inputs)?
@@ -162,7 +172,7 @@ test "the production desk uses the query and serves no development client" {
             let page = http.call(.Get, target)
             assert page.status == 200
             let body = std.text.from_utf8_slice(page.body.as_bytes())?
-            assert body.contains(text) && !body.contains("/__redweft/") && !body.contains("<script")
+            assert body.contains(text) && !body.contains("/__redweft/") && !body.contains("data-revision")
         }
     }
 }

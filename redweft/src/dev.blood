@@ -67,7 +67,7 @@ priv fn dev_build(runtime: http.Router, mut inputs: DevInputs) -> DevSite needs 
         }
         check_dev_path(runtime, file.path)?
         if file.path.ends_with("/index.html") {
-            check_dev_path(runtime, file.path[0..file.path.len() - 10])?
+            check_dev_path(runtime, static_public_path(file))?
         }
     }
     move build
@@ -146,12 +146,17 @@ priv fn dev_media(path: str) -> str {
     }
 }
 
-priv fn dev_public(session: DevSession, req: http.Request) -> http.Response {
-    if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
-    let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
-    if path == DEV_REVISION { return dev_poll(session, req) }
-    let bytes = session.current.site.lookup(path) ?? return http.Response.html(404, session.current.not_found.clone())
-    http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(dev_media(path))
+priv fn dev_public(session: DevSession, req: http.Request) -> Option<http.Response> {
+    if req.match_status != 404 { return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Some(http.Response.status(400))
+    let read = req.method() == .Get || req.method() == .Head
+    if path == DEV_REVISION {
+        if !read { return .Some(http.Response.wrong_method("GET, HEAD")) }
+        return .Some(dev_poll(session, req))
+    }
+    let bytes = session.current.site.lookup(path) ?? return .None
+    if !read { return .Some(http.Response.wrong_method("GET, HEAD")) }
+    .Some(http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(dev_media(path)))
 }
 
 priv layer DevPages(state: std.sync.Shared<std.sync.Mutex<DevSession>>): http.App
@@ -162,11 +167,20 @@ priv layer DevPages(state: std.sync.Shared<std.sync.Mutex<DevSession>>): http.Ap
         // A direct asset request may be the first request after a retirement.
         let (revision, file) = std.sync.Shared.with_mutex(state, { mut session =>
             dev_refresh(mut session)
-            let file: Option<http.Response> = if req.match_status == 404 { .Some(dev_public(session, req)) } else { .None }
-            (session.revision, file)
+            (session.revision, dev_public(session, req))
         })
         let reply = file ?? http.App.handle(mut req)
         if req.method() != .Get && req.method() != .Head { return move reply }
+        // Dynamic page trees handle router misses. Replace only the plain
+        // unmatched reply, never an application's own error document.
+        if req.match_status == 404 && reply.status == 404 && reply.headers.is_empty() {
+            let missing = http.Response.status(404)
+            if reply.content_type == missing.content_type && reply.body == missing.body {
+                return std.sync.Shared.with_mutex(state, { mut session =>
+                    dev_document(http.Response.html(404, session.current.not_found.clone()), session.revision)
+                })
+            }
+        }
         dev_document(move reply, revision)
     }
 }

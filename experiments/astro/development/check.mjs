@@ -237,6 +237,17 @@ async function visit(context, origin, log) {
       write(entry, hidden.replace('Oak ash', 'Elm ash'));
       assert.equal((await request(origin + poll)).text, String(revision));
       assert.equal(log().trim().split('\n').length, 2, 'Report each invalid edit once');
+      for (const field of ['', 'drfat: true']) {
+        write(entry, hidden.replace('draft: true', field));
+        for (const command of ['inspect', 'build', 'dev']) {
+          cli(context, command, 1, /^frontmatter_required +notes\/ash\.md .*'draft'/);
+        }
+        assert.equal((await request(origin + poll)).text, String(revision));
+        assert.doesNotMatch((await request(origin + paths.note, 404)).text, /Unfired study|ash leaves/);
+        assert.doesNotMatch((await request(origin)).text, /Unfired study|\/notes\/ash\//);
+        assert.match(log(), /frontmatter_required +notes\/ash\.md .*'draft'/);
+      }
+      assert.equal(log().trim().split('\n').length, 3, 'Deduplicate repeated schema failures');
     }
     await restore('note', entry, repaired);
     await checkText(note, 'h1', 'Sea glaze');
@@ -294,6 +305,51 @@ async function fallbacks({ browser, work }, origin) {
   }
 }
 
+// Hold a real response while editing only its destination. The previous
+// page can acknowledge that edit before the swap or receive its poll later.
+async function delayedVisit({ browser, work }, origin, late) {
+  const tab = await browser.newPage({ reducedMotion: 'reduce' });
+  tab.setDefaultTimeout(timeout);
+  const incoming = Promise.withResolvers();
+  const resumePoll = Promise.withResolvers();
+  const file = join(work, 'pages/visit.md');
+  const before = readFileSync(file, 'utf8');
+  const target = origin + paths.visit;
+  try {
+    const saved = await tab.request.get(target);
+    assert.equal(saved.status(), 200);
+    const revision = Number((await request(origin + poll)).text);
+    await tab.route(target, async route => {
+      await incoming.promise;
+      await route.fulfill({ response: saved });
+    }, { times: 1 });
+    if (late) await tab.route(origin + poll, async route => {
+      await resumePoll.promise;
+      await route.continue();
+    });
+    const observed = late ? tab.waitForRequest(origin + poll) : tab.waitForResponse(r =>
+      r.url() === origin + poll && r.status() === 204 && r.request().headers()['x-redweft-revision'] === String(revision + 1));
+    await tab.goto(origin);
+    const fetching = tab.waitForRequest(r => r.url() === target && !r.isNavigationRequest());
+    await tab.locator('a[href="/visit/"]').evaluate(link => link.click());
+    await fetching;
+    replace(file, before + '\n\nRevised opening hours\n');
+    await observed;
+    const refreshed = tab.waitForResponse(r => r.request().isNavigationRequest() && r.url() === target);
+    incoming.resolve();
+    await tab.waitForURL(target);
+    resumePoll.resolve();
+    assert.equal((await refreshed).status(), 200);
+    await tab.getByText('Revised opening hours').waitFor();
+    console.log('  native · stale soft visit corrected · previous poll arrived ' + (late ? 'after swap' : 'before swap'));
+  } finally {
+    incoming.resolve();
+    resumePoll.resolve();
+    await tab.close();
+    replace(file, before);
+  }
+}
+
 await compare({
   source: 'development', entry: 'integration.development.main',
   prebuilt: process.env.YARD_BINARY, target: process.argv[2],
@@ -306,7 +362,10 @@ await compare({
     await production(app, false);
     await serve(app, async (origin, log) => {
       await visit(app, origin, log);
-      if (native) await fallbacks(app, origin);
+      if (native) {
+        await fallbacks(app, origin);
+        for (const late of [false, true]) await delayedVisit(app, origin, late);
+      }
     });
     unlinkSync(join(work, native ? 'pages/visit.md' : 'src/pages/visit.astro'));
     await production(app, true);

@@ -147,10 +147,46 @@ test "development leaves fragments, encoded bodies and other responses alone" {
     for reply in [
         fragment_response(200, markup.clone()),
         http.Response.html(200, markup.clone()).with_header("Content-Encoding", "gzip"),
+        http.Response.html(200, markup.clone()).with_header("Content-Disposition", "attachment; filename=notes.html"),
+        http.Response.html(200, markup.clone()).with_header("ETag", "\"v3\""),
+        http.Response.html(200, markup.clone()).with_header("Last-Modified", "Thu, 31 Dec 2026 00:00:00 GMT"),
+        http.Response.html(200, markup.clone()).with_header("Content-Digest", "sample"),
         http.Response.html(403, markup.clone()),
         http.Response.text(200, "<body>Plain</body>"),
         http.Response.html(200, html"<p>Plain</p>"),
     ] {
         assert dev_document(reply.clone(), 3).body == reply.body
+    }
+}
+
+priv layer DevPageRenderer: AppRenderer {
+    fn render(hit: AppMatch, _req: http.Request) -> PageResult {
+        .Ready(html"<body>Live at ${hit.path}</body>")
+    }
+}
+
+test "development passes unpublished paths to the runtime tree and preserves its own missing page" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App, DevPageRenderer } {
+        notes_files()?
+        std.sys.Fs.make_dir_all("app/prints/[id]")?
+        std.sys.write_text("app/prints/[id]/page.md", "Print")?
+        std.sys.write_text("app/not-found.html", "<body>No print here</body>")?
+        let app = discover_app("app")?
+        provide { WithPages(app) } {
+            let state = start_dev()?
+            defer std.sync.Shared.release_mutex(move state)
+            provide { DevPages(state) } {
+                let live = http.call(.Get, "/prints/ebb/")
+                assert live.status == 200 && std.text.from_utf8_slice(live.body.as_bytes())?.contains("Live at /prints/ebb/")
+                assert std.text.from_utf8_slice(live.body.as_bytes())?.contains(DEV_REVISION)
+                assert live.header("Cache-Control") == .Some("private, no-store")
+                assert http.call(.Post, "/prints/ebb/").status == 405
+                let missing = http.call(.Get, "/gone/")
+                assert missing.status == 404 && std.text.from_utf8_slice(missing.body.as_bytes())?.contains("No print here")
+                assert http.call(.Get, "/status").body == .Text("Open")
+                assert http.call(.Get, "/").status == 200
+                assert http.call(.Post, "/").status == 405
+            }
+        }
     }
 }

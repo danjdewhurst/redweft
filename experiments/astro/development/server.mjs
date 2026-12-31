@@ -97,7 +97,7 @@ export async function production(context, retired) {
   assert.equal(plan.mode, 'mixed');
   assert.deepEqual(plan.routes.filter(row => row.render === 'runtime').map(row => row.path), ['/desk/']);
   const files = plan.routes.filter(row => row.render === 'static').map(row => row.file.slice(1)).sort();
-  assert.deepEqual(files, [...expected, 'yard.css'].sort());
+  assert.deepEqual(files, [...expected, 'yard.css', 'navigation.js'].sort());
   assert.deepEqual(cli(context, 'build'), plan);
   assert.deepEqual(JSON.parse(readFileSync(join(release, 'routes.json'))), plan);
   assert.deepEqual(clean(release, retired), expected.map(name => 'public/' + name));
