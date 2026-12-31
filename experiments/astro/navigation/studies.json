@@ -1,0 +1,20 @@
+[
+  {
+    "path": "/",
+    "title": "Count the crossings",
+    "prompt": "Add one each time the disc passes behind a gate. Stop when it reaches the right edge.",
+    "tip": "The gates are evenly spaced. Watch the front edge of the disc to keep a steady count."
+  },
+  {
+    "path": "/middle/",
+    "title": "Watch the middle",
+    "prompt": "Count only the passes behind the middle gate. Watch for a full trip out and back.",
+    "tip": "Pick a fixed point on the centre gate. The disc will pass that point once in each direction."
+  },
+  {
+    "path": "/turns/",
+    "title": "Spot the turns",
+    "prompt": "Count each change of direction during the film. Start at zero and stop before it loops.",
+    "tip": "Use the timer on the film controls. The disc turns every five seconds, even at the loop boundary."
+  }
+]

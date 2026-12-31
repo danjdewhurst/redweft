@@ -1,0 +1,65 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import studies from '../../studies.json';
+
+export function getStaticPaths() {
+  return studies.map((study, i) => ({
+    params: { lesson: study.path.slice(1, -1) || undefined },
+    props: { study, number: i + 1, next: studies[(i + 1) % studies.length] },
+  }));
+}
+const { study, number, next } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{study.title} · Motion notes</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/motion.css" />
+  <ClientRouter />
+  <script is:inline type="module">
+    import { mountTally } from '/tally.js';
+    document.dispatchEvent(new Event('study:boot'));
+    // A link can win the race with the first film load. The initial
+    // page-load event may then arrive after the new lesson's own event.
+    let dispose;
+    document.addEventListener('astro:before-swap', () => {
+      dispose?.();
+      dispose = undefined;
+    });
+    document.addEventListener('astro:page-load', () => { dispose ??= mountTally(); });
+  </script>
+</head>
+<body>
+  <header><strong>Motion notes</strong><span>30 s · Silent loop</span></header>
+  <figure>
+    <video transition:persist="player" transition:name="film"
+      controls loop playsinline preload="auto" width="640" height="300"
+      src="/track.webm" aria-label="Gate study" aria-describedby="caption"></video>
+    <figcaption id="caption">A disc crosses three gates and returns.</figcaption>
+  </figure>
+  <main>
+    <p class="number">Study 0{number}</p>
+    <h1 transition:name="lesson">{study.title}</h1>
+    <p>{study.prompt}</p>
+    <div class="counter">
+      <label for="tally">Your tally</label>
+      <input id="tally" type="number" min="0" value="0" autocomplete="off" />
+      <button type="button" hidden>Add one</button>
+      <span class="sr" role="status"></span>
+    </div>
+    <nav aria-label="Studies">
+      <a href={next.path}>Next · {next.title}</a>
+      <a href={next.path + '#tip'}>Next tip</a>
+    </nav>
+    <section id="tip" tabindex="-1" aria-labelledby="tip-title">
+      <h2 id="tip-title">Replay tip</h2>
+      <p>{study.tip}</p>
+      <a href="/" data-astro-reload>Restart from the beginning</a>
+    </section>
+    <script is:inline data-astro-rerun>document.dispatchEvent(new Event("study:script"))</script>
+  </main>
+</body>
+</html>

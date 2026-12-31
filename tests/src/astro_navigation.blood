@@ -1,0 +1,104 @@
+namespace integration.motion
+
+@derive(std.Json)
+priv struct Study {
+    path: str,
+    title: str,
+    prompt: str,
+    tip: str,
+}
+
+priv fn lesson(number: u64, study: Study, next: Study) -> html.Html {
+    // The player and route announcement stay in the shared layout.
+    // Only the lesson changes. Each lesson also works on a direct visit.
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="motion-1">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>${study.title} · Motion notes</title>
+      <link rel="icon" href="data:,">
+      <link rel="stylesheet" href="/motion.css">
+      <script defer src="/navigation.js"></script>
+      <script type="module" src="/study.js"></script>
+    </head>
+    <body data-redweft-layout="player">
+      <header><strong>Motion notes</strong><span>30 s · Silent loop</span></header>
+      <div class="sr" id="route" aria-live="polite" aria-atomic="true"></div>
+      <figure>
+        <video controls loop playsinline preload="auto" width="640" height="300"
+          src="/track.webm" aria-label="Gate study" aria-describedby="caption"></video>
+        <figcaption id="caption">A disc crosses three gates and returns.</figcaption>
+      </figure>
+      <main data-redweft-outlet="lesson">
+        <p class="number">Study 0$number</p>
+        <h1>${study.title}</h1>
+        <p>${study.prompt}</p>
+        <div class="counter">
+          <label for="tally">Your tally</label>
+          <input id="tally" type="number" min="0" value="0" autocomplete="off">
+          <button type="button" hidden>Add one</button>
+          <span class="sr" role="status"></span>
+        </div>
+        <nav aria-label="Studies">
+          <a href="${next.path}">Next · ${next.title}</a>
+          <a href="${next.path}#tip">Next tip</a>
+        </nav>
+        <section id="tip" tabindex="-1" aria-labelledby="tip-title">
+          <h2 id="tip-title">Replay tip</h2>
+          <p>${study.tip}</p>
+          <a href="/" data-redweft-reload="">Restart from the beginning</a>
+        </section>
+        <script>document.dispatchEvent(new Event("study:script"))</script>
+      </main>
+    </body>
+    </html>
+    """
+}
+
+priv fn pages(studies: [Study]) -> redweft.StaticSite fails { redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    for i in 0..studies.len() {
+        let page = lesson(i + 1, studies[i], studies[(i + 1) % studies.len()])
+        site.page(studies[i].path, http.Response.html(200, move page))?
+    }
+    site
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, redweft.Diagnostic } {
+    provide { std.sys.Host } {
+        let studies = std.json.decode<Vec<Study>>(std.sys.Fs.read_text("studies.json")?) ??
+            fail std.Malformed { at: 0 }
+        let site = pages(studies)?
+        for name in ["motion.css", "track.webm", "tally.js"] {
+            site.asset("/$name", std.sys.Fs.read("public/$name")?)?
+        }
+        site.asset("/study.js", std.sys.Fs.read("study.js")?)?
+        site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+        site.write("native")?
+    }
+}
+
+test "motion studies keep the player outside the outlet and link complete direct pages" {
+    let first = Study { path: "/", title: "First", prompt: "Count", tip: "Look" }
+    let last = Study { path: "/last/", title: "A & B", prompt: "Turn", tip: "Wait" }
+    let studies = [first, last]
+    let site = pages(studies)?
+    for path in ["/", "/last/"] {
+        let page = std.text.from_utf8_slice(site.lookup(path) ?? { assert false; return })?
+        let parts = page.split("<main data-redweft-outlet=\"lesson\">")
+        assert parts.len() == 2 && parts[0].contains("<video controls")
+        assert parts[1].contains("type=\"number\"") && !parts[1].contains("<video")
+        assert parts[1].contains("data-redweft-reload")
+        if path == "/" {
+            assert parts[1].contains("href=\"/last/\">Next · A &amp; B")
+        } else {
+            assert parts[1].contains("<h1>A &amp; B</h1>") && parts[1].contains("href=\"/\">Next · First")
+        }
+    }
+    let reduced = pages(studies[0..1])?
+    assert reduced.lookup("/last/").is_none()
+    let home = std.text.from_utf8_slice(reduced.lookup("/") ?? { assert false; return })?
+    assert !home.contains("/last/") && home.contains("href=\"/\">Next · First")
+}

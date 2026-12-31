@@ -1,0 +1,42 @@
+:root {
+  color: #15383e;
+  background: #faf8f1;
+  font: 100%/1.5 system-ui, sans-serif;
+}
+body { max-width: 44rem; margin: auto; padding: 0 1rem 3rem; }
+header, nav, .counter { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; }
+header { padding: 1.3rem 0; }
+strong { display: flex; align-items: center; gap: .55rem; font-size: 1.18rem; letter-spacing: -.04em; }
+strong::before { content: ""; width: 1em; height: 1em; border-radius: 50%; background: #f77c55; }
+header span, figcaption { color: #475f61; font-size: .86rem; }
+figure { margin: 0; }
+video { display: block; width: 100%; height: auto; background: #123841; border-radius: .55rem; }
+figcaption { margin-top: .55rem; }
+main { margin-top: 2rem; }
+.number { font: bold .8rem ui-monospace, monospace; color: #a23820; text-transform: uppercase; letter-spacing: .13em; }
+h1, h2 { margin: .45rem 0; font: normal clamp(2.1rem, 6vw, 3.3rem)/1.08 Georgia, serif; letter-spacing: -.04em; }
+h2 { font-size: 1.75rem; }
+p { max-width: 56ch; margin: .7rem 0; }
+.counter { justify-content: flex-start; margin: 1.45rem 0; padding: 1rem; background: #e4ece3; border-radius: .55rem; }
+label { margin-right: auto; font-weight: 600; }
+input, button { font: inherit; font-weight: 600; border-radius: .35rem; border: 1px solid #4d6b6d; min-height: 2.75rem; box-sizing: border-box; }
+input { width: 4.5rem; padding-left: .65rem; color: inherit; }
+button { background: #15383e; color: white; cursor: pointer; padding: 0 .9rem; }
+button:hover { background: #27575f; }
+a { padding: .45rem 0; color: #155b60; text-underline-offset: .22em; }
+a:hover { color: #a23820; }
+nav a:first-child { font-weight: 650; }
+section { border-top: 1px solid #b2c6bd; padding-top: 1.1rem; margin-top: 1.4rem; }
+:focus-visible { outline: 3px solid #ba421c; outline-offset: 4px; }
+main:focus-visible, section:focus-visible { outline: 2px solid #477775; outline-offset: .55rem; border-radius: .15rem; }
+.sr { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+
+[data-redweft-layout] video { view-transition-name: film; }
+[data-redweft-layout] h1 { view-transition-name: lesson; }
+
+@media (max-width: 25rem) {
+  .counter { padding: .75rem; }
+  input { width: 3.7rem; }
+  button { padding: 0 .7rem; }
+  main { margin-top: 1.5rem; }
+}
