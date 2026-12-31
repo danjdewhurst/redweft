@@ -36,7 +36,7 @@ async function run(browser) {
           cancel() { window.cancelled = true; },
         }), { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'public, max-age=60', 'Redweft-Cache': 'outlet' } }));
       }
-      if (path.startsWith('/held-') && priority === 'low') {
+      if (path.startsWith('/slow-') || (path.startsWith('/held-') && priority === 'low')) {
         return new Promise((resolve, reject) => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true });
           call.release = () => resolve(send(url, options));
@@ -71,7 +71,12 @@ async function run(browser) {
       <h1>${path} ${count}</h1>${content}${padding}</main>
       <dialog data-redweft-outlet="detail"></dialog></body></html>` });
   });
-  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // The installed clock also fakes requestAnimationFrame. An intersection
+  // callback still needs a rendered frame, and the router's observer runs first.
+  const settle = () => page.evaluate(() => new Promise(done => {
+    const probe = new IntersectionObserver(() => { probe.disconnect(); done(); });
+    probe.observe(document.documentElement);
+  }));
   async function dwell() {
     await settle();
     await page.clock.fastForward(350);
@@ -139,6 +144,24 @@ async function run(browser) {
   await page.evaluate(() => document.dispatchEvent(new Event('redweft:suspend')));
   assert.deepEqual(await attempts(), [['/held-session/', true]]);
 
+  await open(link('/held-lock/') + '<div style="height:300vh"></div>');
+  await dwell();
+  await page.evaluate(() => cookieStore.dispatchEvent(new Event('change')));
+  await dwell();
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await settle();
+  assert.deepEqual(await attempts(), [['/held-lock/', true], ['/held-lock/', true]],
+    'An idle cookie change should resume observation and keep cancellation');
+
+  await open('<a href="/slow-tide/" data-redweft-no-prefetch>Tide</a>' + link('/quay/') + link('/mole/'));
+  await click('/slow-tide/');
+  await page.keyboard.press('Tab');
+  for (const i of [1, 2]) await page.locator('a').nth(i).focus();
+  await dwell();
+  assert.deepEqual(await attempts(), [['/slow-tide/', false]], 'Do not start speculative work during a visit');
+  await page.evaluate(() => window.attempts[0].release());
+  await visible('/slow-tide/');
+
   await open(link('/held-road/') + link('/held-rail/'));
   await dwell();
   await page.evaluate(() => navigator.connection.dispatchEvent(new Event('change')));
@@ -196,6 +219,9 @@ async function run(browser) {
   await page.getByRole('dialog').waitFor();
   await page.keyboard.press('Escape');
   await page.waitForURL(origin + '/');
+  // The URL can change before popstate dismisses the preview. Its handler
+  // returns focus to the link in the same task that resumes observation.
+  await page.locator('a[href="/preview/"]:focus').waitFor();
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await dwell();
   assert.deepEqual(await attempts(), [['/preview/', false], ['/beyond/', false]], 'Escape resumes viewport observation');

@@ -175,6 +175,7 @@ pub fn navigation_script() -> str {
     // Do not lose an activated link or start a second recovery attempt.
     if (pending) retryDocument(pending.url, pending.traversal);
     else if (streaming && interrupted) refresh();
+    else watchViewport();
   });
   // Stop old requests before a change of identity. Wait for a separate
   // refresh after commit so no request races the session update.
@@ -450,7 +451,8 @@ pub fn navigation_script() -> str {
     if (link.closest('[data-redweft-no-prefetch]')) return;
     const key = page(url);
     const viewport = link.matches(viewportSelector);
-    if (viewport && (!viewportKey(link) || !navigator.onLine || document.hidden)) return;
+    // Only a live observer can cancel this work when the link leaves view.
+    if (viewport && (!observer || active || modal || !viewportKey(link) || !navigator.onLine || document.hidden)) return;
     if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
     intent = null;
