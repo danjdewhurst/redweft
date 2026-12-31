@@ -1,0 +1,25 @@
+---
+import { group, snapshot } from '../../links.mjs';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/lock.css">
+    <title>Reed Lock · Canal log</title>
+  </head>
+  <body>
+    <main>
+      <header>Canal log <span>Lock 07</span></header>
+      <h1>Reed Lock</h1>
+      {snapshot ? <>
+        <p>The opening record shows the gate at the start of the day. {group && 'Check the live reading for its current position.'}</p>
+        <nav>
+          {group && <a href={group + '/7'}>Live reading</a>}
+          <a href={snapshot}>Opening record</a>
+        </nav>
+      </> : <p>Records retired.</p>}
+    </main>
+  </body>
+</html>
