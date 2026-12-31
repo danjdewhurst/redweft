@@ -114,6 +114,7 @@ test('Estuary log production workflow on one build per server', async t => {
         await reading(await survey(tree));
         await log.rendered(origin);
       }, 'editor');
+      log.check();
     });
   }
 });
