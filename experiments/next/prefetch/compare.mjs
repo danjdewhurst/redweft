@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { build, nextServer, serve } from '../servers.mjs';
-import { trace } from '../../prefetch/trace.mjs';
+import { journeys } from '../../prefetch/trace.mjs';
 
 const [name, binary] = process.argv.slice(2);
 const native = name === 'redweft';
@@ -23,8 +23,7 @@ async function check(origin) {
   const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
   try {
     tools.chrome = browser.version();
-    report.normal = await trace(browser, origin, name);
-    report.saver = await trace(browser, origin, name, true);
+    Object.assign(report, await journeys(browser, origin, name));
   } finally { await browser.close(); }
 }
 if (native) {
