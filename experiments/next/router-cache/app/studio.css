@@ -1,0 +1,20 @@
+nav { justify-content: flex-start; gap: 1rem; padding-block: 1.1rem; border-bottom: 1px solid #92aaa4 }
+nav button { margin-left: auto }
+button { color: #faf7ee; background: #183f48; font: bold .85rem system-ui, sans-serif; padding: .5rem .85rem; border: 0; border-radius: .25rem; cursor: pointer }
+main { margin-block: 2rem }
+main label { display: block; margin-block: 1.25rem }
+form { display: inline-block; margin: .25rem .75rem .25rem 0 }
+.ebb, .flood {
+  aspect-ratio: 2.6;
+  background:
+    linear-gradient(168deg, transparent 66%, #183f48 66.2%),
+    linear-gradient(19deg, #28696b 33%, transparent 33.2%),
+    linear-gradient(180deg, transparent 52%, #4a9395 52.2%),
+    radial-gradient(circle at 69% 37%, #c84929 11%, transparent 11.2%), #f1ce99;
+}
+.flood { transform: scaleX(-1); background-color: #a7ced1 }
+@media (max-width: 30rem) {
+  nav { gap: .75rem }
+  nav button { margin-left: 0 }
+  input { width: 10rem }
+}

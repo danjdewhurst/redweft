@@ -44,14 +44,14 @@ function hold(path, status = 200, contentType = type) {
 const server = createServer((request, reply) => {
   const path = new URL(request.url, 'http://127.0.0.1').pathname;
   if (path === '/navigation.js') return reply.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
-  if (path === '/empty') return reply.writeHead(204).end();
-  if (path === '/download') {
-    return reply.writeHead(200, { 'Content-Disposition': 'attachment; filename="proof.txt"' }).end('Proof');
-  }
   const respond = waiting.get(path);
   if (respond) {
     waiting.delete(path);
     return respond(request, reply);
+  }
+  if (path === '/empty') return reply.writeHead(204).end();
+  if (path === '/download') {
+    return reply.writeHead(200, { 'Content-Disposition': 'attachment; filename="proof.txt"' }).end('Proof');
   }
   reply.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   reply.end(documentHtml(path, '<p>Full page</p>'));
@@ -299,12 +299,47 @@ async function exercise(browser, origin) {
     live.reply.end(ready(0, 'Still receiving'));
     await page.getByText('Still receiving').waitFor();
     assert.equal(page.url(), origin + '/still-here' + path);
+
+    // A cookie change between the shell and the first record must cancel
+    // that stream even if the document retry leaves the old page in view.
+    const privatePage = await open('/refresh' + path);
+    privatePage.reply.write(shell('Private page', 1).replace('<html ', '<html data-redweft-cache '));
+    await heading('Private page');
+    const pending = await open(path);
+    const retry = path === '/download' ? page.waitForEvent('download') :
+      page.waitForResponse(res => res.request().isNavigationRequest() && res.url() === origin + path);
+    await page.evaluate(value => { document.cookie = 'edition=' + value + '; Path=/'; }, path.slice(1));
+    await retry;
+    assert.equal(await bounded(privatePage.closed, 'Old stream still connected'), false);
+    assert.equal(await bounded(pending.closed, 'Old visit still connected'), false);
+    await page.getByRole('alert').filter({ hasText: 'Content unavailable' }).waitFor();
+    assert.equal(page.url(), origin + '/refresh' + path);
+
+    // The cookie can change first. Cancelling its replacement request
+    // must not leave the old, disconnected placeholders pending forever.
+    const privatePath = '/cookie-first' + path;
+    const previous = await open(privatePath);
+    previous.reply.write(shell('Earlier session', 1).replace('<html ', '<html data-redweft-cache '));
+    await heading('Earlier session');
+    const replacement = hold(privatePath);
+    await page.evaluate(value => { document.cookie = 'edition=next-' + value + '; Path=/'; }, path.slice(1));
+    const reading = await replacement();
+    const stayed = path === '/download' ? page.waitForEvent('download') :
+      page.waitForResponse(res => res.request().isNavigationRequest() && res.url() === origin + path);
+    await click(path);
+    await stayed;
+    assert.equal(await bounded(previous.closed, 'Old stream still connected'), false);
+    assert.equal(await bounded(reading.closed, 'Replacement still connected'), false);
+    await page.getByRole('alert').filter({ hasText: 'Content unavailable' }).waitFor();
+    assert.equal(page.url(), origin + privatePath);
   }
 
   // The intercepted page needs a full template, but the background is
   // still live. Escape and Forward must preserve the edited region.
   const gallery = await open('/gallery');
-  const launcher = '<a href="/detail" data-redweft-intercept="detail">Preview</a>';
+  // Escape restores keyboard focus. Keep that focus from consuming the
+  // response reserved for the subsequent Forward visit.
+  const launcher = '<a href="/detail" data-redweft-intercept="detail" data-redweft-no-prefetch>Preview</a>';
   gallery.reply.write(shell('Gallery', 2, launcher) + ready(0, '<input aria-label="Title">'));
   await heading('Gallery');
   const title = page.getByLabel('Title');
@@ -410,6 +445,19 @@ async function exercise(browser, origin) {
   await page.getByText('List two').waitFor();
   assert.ok(await page.getByText('Last selection').isVisible());
   assert.equal(await notes.inputValue(), 'Still writing');
+
+  // The first shell has already committed. Its private region must be
+  // cancelled when the visible session changes, even without another link.
+  const old = await open('/private');
+  old.reply.write(shell('Private', 1).replace('<html ', '<html data-redweft-cache '));
+  await heading('Private');
+  const refreshed = hold('/private');
+  await page.evaluate(() => { document.cookie = 'edition=new; Path=/'; });
+  assert.equal(await bounded(old.closed, 'Old delivery still connected'), false);
+  const updated = await refreshed();
+  assert.match(updated.request.headers.cookie, /edition=new/);
+  updated.reply.end(shell('Private', 1) + ready(0, 'Current caption'));
+  await page.getByText('Current caption').waitFor();
 
   // An invalid or incompatible first record uses the normal document path.
   for (const [path, status, first] of [

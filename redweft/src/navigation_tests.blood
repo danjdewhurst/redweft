@@ -17,3 +17,16 @@ test "navigation is an explicit, standalone static asset" {
         assert std.sys.Fs.read_text("$enhanced/navigation.js")? == script
     }
 }
+
+test "public navigation pages have a bounded lifetime and an explicit opt out" {
+    for seconds in [1u64, 300u64, 301u64] {
+        let page = public_navigation_page(html"<p>First edition</p>", seconds)
+        let header = if seconds == 1 { "public, max-age=1" } else { "public, max-age=300" }
+        assert page.status == 200 && page.header("Cache-Control") == .Some(header)
+        assert page.header("Redweft-Cache") == .Some("outlet")
+        assert std.text.from_utf8_slice(page.body.as_bytes())? == "<p>First edition</p>"
+    }
+    let disabled = public_navigation_page(html"<p>One visit</p>", 0)
+    assert disabled.header("Cache-Control") == .Some("no-store")
+    assert disabled.header("Redweft-Cache").is_none()
+}
