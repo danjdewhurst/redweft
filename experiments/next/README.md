@@ -70,6 +70,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Public shell and private regions [#279](https://github.com/danjdewhurst/redweft/issues/279) | Production, Cache Components | Partial | [Salt marsh](prerender/README.md) served two visitors from one build. Stock, basket, failure isolation and tag invalidation matched. Cancellation and visibility without scripts differed. |
 | Stream regions on a soft visit [#261](https://github.com/danjdewhurst/redweft/issues/261) | Dev and production | Partial | [Tidal studies](streaming.md) keeps Notes while three results arrive independently. Cancellation, focus, Forward reuse and the script-free result differ. Export cannot stream on request. |
 | Cache-Control on successful page requests | Production | Partial | [Response results](#response-results). A local listener and a self-hosted static render use different cache policies. See [#276](https://github.com/danjdewhurst/redweft/issues/276). |
+| Shared data and cached components [#280](https://github.com/danjdewhurst/redweft/issues/280) | Dev, production and build limits | Partial | [Two rooms and call counts](cache/README.md). Blood uses explicit keys and request scopes. Refresh failures and script-free views differ. |
 | Typed JSON title edit, rejection, restart, retry and conflict | Dev and production | Verified | [Edit results](#edit-results). The [Next handler](tracker/issues/%5Bid%5D/title/route.ts) implements the tested subset of the [tracker operation](../../examples/tracker/src/edit.blood). Both use explicit SQLite stores. |
 
 ### Shared page regeneration
@@ -150,7 +151,7 @@ node compare.mjs production --inject=duplicate-write
 
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
-- Rendering and data include [Cache Components](https://github.com/danjdewhurst/redweft/issues/280) and [nested recovery](https://github.com/danjdewhurst/redweft/issues/306).
+- [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
 - Navigation includes [segment reuse](https://github.com/danjdewhurst/redweft/issues/281), [prefetch policies](https://github.com/danjdewhurst/redweft/issues/282), [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
 - Routing includes [other Route Handler cases](https://github.com/danjdewhurst/redweft/issues/304), precedence, [Proxy](https://github.com/danjdewhurst/redweft/issues/283), [redirects and rewrites](https://github.com/danjdewhurst/redweft/issues/284), [locales](https://github.com/danjdewhurst/redweft/issues/285), [metadata inheritance](https://github.com/danjdewhurst/redweft/issues/286) and [draft access](https://github.com/danjdewhurst/redweft/issues/287).
 - Publishing includes [responsive images](https://github.com/danjdewhurst/redweft/issues/271), [image optimisation](https://github.com/danjdewhurst/redweft/issues/288), [fonts](https://github.com/danjdewhurst/redweft/issues/289) and [script lifecycle](https://github.com/danjdewhurst/redweft/issues/290).
