@@ -1,0 +1,192 @@
+namespace integration.router_cache
+
+// Local counterpart of experiments/next/router-cache. Only the two named
+// prints have the same content for every visitor. The desk and tray never do.
+priv fn document(title: str, detail: str, print: str = "", controls: html.Html = html.Html.empty()) -> html.Html {
+    let picture = if print.is_empty() { html.Html.empty() } else { html"<div class=\"$print\" aria-hidden=\"true\"></div>" }
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="room-1" data-redweft-cache="">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Print room · Tidemark Press</title>
+      <link rel="icon" href="data:,">
+      <link rel="stylesheet" href="/studio.css">
+      <script defer src="/navigation.js"></script>
+      <script type="module" src="/actions.js"></script>
+    </head>
+    <body data-redweft-layout="room">
+      <header>
+        <strong>Tidemark Press</strong>
+        <label>Notes <input autocomplete="off"></label>
+      </header>
+      <nav aria-label="Print room">
+        <a href="/ebb/">Ebb</a>
+        <a href="/flood/">Flood</a>
+        <a href="/desk/" data-redweft-no-prefetch="">Desk</a>
+        <a href="/tray/" data-redweft-no-prefetch="">Tray</a>
+        <button type="button" aria-busy="false" hidden>Refresh</button>
+      </nav>
+      <main data-redweft-outlet="page">
+        $picture
+        <h1>$title</h1>
+        <p>$detail</p>
+        <label>Caption <input autocomplete="off"></label>
+        $controls
+      </main>
+    </body>
+    </html>
+    """
+}
+
+priv fn workspace(title: str, edition: str, studio: Option<str>) -> http.Response {
+    let user = match studio { .Some("one") => "Iris", .Some("two") => "Jay", _ => "Signed out" }
+    let editor = if user == "Iris" {
+        html"""
+        <form method="post" action="/revise"><button>Revise Ebb</button></form>
+        <form method="post" action="/switch" data-session=""><button>Switch account</button></form>
+        """
+    } else { html.Html.empty() }
+    let leave = if user == "Signed out" { html.Html.empty() } else {
+        html"""
+        <form method="post" action="/leave" data-session=""><button>Sign out</button></form>
+        """
+    }
+    let page = document(title, "$user · $edition", "", html"$editor$leave")
+    http.Response.html(200, move page).with_header("Cache-Control", "private, no-store")
+}
+
+@derive(http.Api)
+priv service Room {
+    @http.get(path: "/")
+    fn home() -> http.Response
+    @http.get(path: "/ebb/")
+    fn ebb() -> http.Response
+    @http.get(path: "/flood/")
+    fn flood() -> http.Response
+    @http.get(path: "/desk/")
+    @http.cookies(studio)
+    fn desk(studio: Option<str>) -> http.Response
+    @http.get(path: "/tray/")
+    @http.cookies(studio)
+    fn tray(studio: Option<str>) -> http.Response
+
+    @http.post(path: "/revise", status: 303)
+    @http.cookies(studio)
+    fn revise(studio: Option<str>) -> http.Response
+    @http.post(path: "/switch", status: 303)
+    @http.cookies(studio)
+    fn switch_account(studio: Option<str>) -> http.Response
+    @http.post(path: "/leave", status: 303)
+    fn leave() -> http.Response
+
+    @http.get(path: "/navigation.js")
+    fn navigation() -> http.Response
+    @http.get(path: "/studio.css")
+    fn stylesheet() -> http.Response
+    @http.get(path: "/actions.js")
+    fn actions() -> http.Response
+}
+
+priv fn saved() -> http.Response {
+    http.Response.status(303).with_header("Location", "/desk/")
+}
+
+priv fn current(edition: std.sync.Shared<std.sync.Mutex<str>>) -> str {
+    std.sync.Shared.with_mutex(edition, { value => value.clone() })
+}
+
+priv layer Studio(style: str, script: str, edition: std.sync.Shared<std.sync.Mutex<str>>): Room {
+    fn home() -> http.Response {
+        http.Response.html(200, document("Print room", "Choose a print or open the studio desk."))
+            .with_header("Cache-Control", "no-store")
+    }
+    fn ebb() -> http.Response { redweft.public_navigation_page(document("Ebb tide", current(edition), "ebb"), 300) }
+    fn flood() -> http.Response { redweft.public_navigation_page(document("Flood tide", "First edition", "flood"), 300) }
+    fn desk(studio: Option<str>) -> http.Response { workspace("Studio desk", current(edition), studio) }
+    fn tray(studio: Option<str>) -> http.Response { workspace("Print tray", current(edition), studio) }
+
+    // Test accounts only. Each operation checks its own permission.
+    fn revise(studio: Option<str>) -> http.Response {
+        if studio != .Some("one") { return http.Response.status(403) }
+        std.sync.Shared.with_mutex(edition, { mut value => value = "Second edition" })
+        saved()
+    }
+    fn switch_account(studio: Option<str>) -> http.Response {
+        if studio != .Some("one") { return http.Response.status(403) }
+        saved().with_header("Set-Cookie", "studio=two; Path=/; HttpOnly; SameSite=Lax")
+    }
+    fn leave() -> http.Response {
+        saved().with_header("Set-Cookie", "studio=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+    }
+    fn navigation() -> http.Response {
+        http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")
+    }
+    fn stylesheet() -> http.Response { http.Response.ok(style.clone()).with_content_type("text/css") }
+    fn actions() -> http.Response { http.Response.ok(script.clone()).with_content_type("text/javascript") }
+}
+
+// serve_local deliberately sets no-store on all responses. Keep the same
+// loopback Host and Origin checks here while testing an actual public policy.
+priv layer Local(authority: str): http.App needs { http.App } {
+    fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut routes)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.header("Host") != .Some(authority.clone()) { return http.Response.status(403) }
+        if req.method() == .Post {
+            if req.header("Origin") != .Some("http://$authority") { return http.Response.status(403) }
+            return http.App.handle(mut req).with_header("Cache-Control", "no-store")
+        }
+        http.App.handle(mut req)
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict } {
+    provide { std.sys.Host } {
+        let style = std.sys.Fs.read_text("../catalogue/app/studies.css")?
+        style.push(std.sys.Fs.read_text("app/studio.css")?)
+        let script = std.sys.Fs.read_text("actions.js")?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let edition = std.sync.Shared.new_mutex<str>("First edition")
+        defer std.sync.Shared.release_mutex(move edition)
+        provide { Studio(style, script, edition), Room.Http.App, Local(authority) } {
+            std.sys.Stdio.write_out("http://$authority/\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
+
+test "print changes require the fixture editor and tolerate retries" {
+    let edition = std.sync.Shared.new_mutex<str>("First edition")
+    defer std.sync.Shared.release_mutex(move edition)
+    provide { Studio("", "", edition), Room.Http.App, Local("localhost") } {
+        let origin = "Origin: http://localhost"
+        let editor = "$origin\r\nCookie: studio=one"
+        assert http.call(.Get, "/desk/", "Host: other").status == 403
+        assert http.call(.Post, "/revise", "Cookie: studio=one").status == 403
+        assert http.call(.Post, "/revise", "$origin\r\nCookie: studio=two").status == 403
+        assert http.call(.Post, "/switch", origin).status == 403
+        let first = http.call(.Get, "/ebb/", editor)
+        assert first.header("Redweft-Cache") == .Some("outlet")
+        assert std.text.from_utf8_slice(first.body.as_bytes())?.contains("First edition")
+        for _ in 0..2 {
+            let reply = http.call(.Post, "/revise", editor)
+            assert reply.status == 303 && reply.header("Cache-Control") == .Some("no-store")
+            assert reply.header("Location") == .Some("/desk/")
+        }
+        let revised = http.call(.Get, "/ebb/")
+        assert std.text.from_utf8_slice(revised.body.as_bytes())?.contains("Second edition")
+        for path in ["/desk/", "/tray/"] {
+            let page = http.call(.Get, path, editor)
+            assert page.header("Redweft-Cache").is_none()
+            assert page.header("Cache-Control") == .Some("private, no-store")
+            assert std.text.from_utf8_slice(page.body.as_bytes())?.contains("Iris · Second edition")
+            let guest = http.call(.Get, path)
+            assert std.text.from_utf8_slice(guest.body.as_bytes())?.contains("Signed out · Second edition")
+        }
+    }
+}

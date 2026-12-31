@@ -4,7 +4,8 @@ Start with the [static navigation example](static-sites.md). Publish
 `redweft.navigation_script()` once. Use the same `data-redweft-navigation`
 value on the HTML element for pages that share styles and startup scripts.
 Each URL must still render a complete HTML page. Only enable prefetch on
-public pages where a speculative GET is safe.
+public pages where a speculative GET is safe. Use `data-redweft-no-prefetch`
+on a link or its container to wait for activation and still swap the page.
 
 For a slow region inside an outlet, [stream a soft visit](streaming.md#stream-a-soft-visit).
 The shell swaps once and each result replaces its own loading message.
@@ -39,6 +40,81 @@ extra, nested or duplicate outlets cause a full body swap. A different layout
 also replaces the body. Change the layout name when the persistent markup
 changes. Use root-relative paths in the persistent shell because the address
 changes on each visit.
+
+## Reuse a public outlet
+
+By default, a visit fetches the next document unless it can use a pending
+intent. To reuse a visited print on a sibling link, Back or Forward, mark
+the compatible HTML elements with `data-redweft-cache` and return the public
+print with [`redweft.public_navigation_page`](../redweft/src/navigation.blood).
+Keep account data and unsaved private input out of the shared layout.
+
+```html
+<html lang="en" data-redweft-navigation="room-1" data-redweft-cache>
+  <head>
+    <title>Print room</title>
+    <script defer src="/navigation.js"></script>
+  </head>
+  <body data-redweft-layout="room">
+    <label>Notes <input autocomplete="off"></label>
+    <a href="/ebb/">Ebb</a>
+    <a href="/desk/" data-redweft-no-prefetch>Desk</a>
+    <main data-redweft-outlet="page"><h1>Ebb tide</h1></main>
+  </body>
+</html>
+```
+
+For example, return `redweft.public_navigation_page(move page, 60)` for
+one minute. **The entire HTTP response must be public and identical for
+every visitor.** Keep cookies, private names and form tokens out of it.
+This helper sets `Cache-Control: public, max-age=60` and
+`Redweft-Cache: outlet`. It caps the lifetime at 300 seconds. Zero sends
+`no-store`. A private desk must authorise the request and send
+`Cache-Control: private, no-store`. The [print room](../tests/src/router_cache.blood)
+shows both handlers. The standard local preview always sends `no-store`.
+
+The router saves a pristine copy of one matching outlet, page metadata
+and HTML and body attributes before the swap hook runs. Each hit supplies
+a fresh copy to `redweft:before-swap`. Its `newDocument` omits the persistent
+layout on a hit. Edit the outlet or metadata there. The live Notes control
+keeps its identity. Fields inside the outlet start from the server values.
+The initial document never seeds this cache.
+
+Each document keeps up to 16 successful visits in memory. The oldest
+entry leaves first. The limit per source is 131,072 UTF-16 code
+units. An `Age` header reduces the remaining lifetime. Hits never renew it.
+The router skips query URLs, `Vary`, other cache policies, multiple outlets,
+defaults, previews, server fragments and streams. A miss in this shell
+bypasses the browser HTTP cache. A router refresh cannot purge an HTTP
+cache or change how long a direct document request can reuse a public page.
+
+In a shell with `data-redweft-cache`, only a response with a fresh public
+policy can satisfy a speculative request on activation. Mark links to
+private or streaming routes with `data-redweft-no-prefetch`. Otherwise
+activation can require a second GET.
+
+### Refresh after a write
+
+After the server commits a change, dispatch this event in the current
+document. The [example form handler](../experiments/next/router-cache/actions.js)
+waits for the successful redirect. It also clears account controls on
+switch and sign-out.
+
+```js
+document.dispatchEvent(new Event('redweft:refresh'));
+```
+
+Refresh discards saved visits, speculative requests and pending delivery.
+It reads the current URL again without pushing history. A modal or retained
+slot composition uses a document reload. Otherwise the swap event reports
+`navigationType` as `refresh`.
+
+The router also drops entries on `pagehide` and on cookie changes reported
+by the Cookie Store API. A cookie change during a pending visit retries it
+as a document. Scripts cannot observe HttpOnly cookie changes through this
+API. Signal session changes explicitly, clear any sensitive mounted controls
+and refresh other open tabs if the application shares a session. Each private
+visit still needs a fresh permission check. See [request counts and limits](../experiments/next/router-cache/README.md).
 
 ## Navigate one outlet while keeping another
 
@@ -107,4 +183,5 @@ root with Playwright installed. They use synthetic responses and open no port.
 
 ```sh
 node tests/app_navigation.cjs /absolute/path/to/dist/navigation.js
+node tests/navigation_cache.cjs /absolute/path/to/dist/navigation.js
 ```

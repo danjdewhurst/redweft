@@ -1,5 +1,15 @@
 namespace redweft
 
+/// Opt one complete public HTML page into browser outlet reuse. The entire
+/// response must be identical for all visitors, including signed-out readers.
+/// Use a matching data-redweft-cache shell. Never use for a private render.
+pub fn public_navigation_page(move body: html.Html, seconds: u64) -> http.Response {
+    let page = http.Response.html(200, move body)
+    if seconds == 0 { return page.with_header("Cache-Control", "no-store") }
+    let lifetime = std.num.min<u64>(seconds, 300)
+    page.with_header("Cache-Control", "public, max-age=$lifetime").with_header("Redweft-Cache", "outlet")
+}
+
 /// Publish this JavaScript as a deferred script on compatible pages only.
 /// Use the same data-redweft-navigation value on each html element that shares
 /// a shell (styles and persistent scripts). Mark links or subtrees with
@@ -8,7 +18,7 @@ namespace redweft
 /// initialise the new body. Matching data-redweft-layout bodies may opt into
 /// named outlets and intercepted links as described in docs/app-navigation.md.
 /// Before the swap, event.newDocument is editable and
-/// event.navigationType is 'push' or 'traverse'. Run initial setup separately on first load.
+/// event.navigationType is 'push', 'traverse' or 'refresh'. Run initial setup separately on first load.
 pub fn navigation_script() -> str {
     r#"(() => {
   const root = document.documentElement;
@@ -21,6 +31,9 @@ pub fn navigation_script() -> str {
   // Only keep the URLs of active outlets that differ from the page URL.
   // Never retain a response body or a detached layout in history.
   const slots = new WeakMap();
+  const segments = new Map();
+  const caching = () => root.hasAttribute('data-redweft-cache');
+  const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet]), script[type="application/ld+json" i]';
   let retained = new Map();
   let rendered = page(location);
   let intent;
@@ -87,6 +100,12 @@ pub fn navigation_script() -> str {
     active = null;
   }
 
+  function retryDocument(url, traversal) {
+    if (!traversal && location.href !== url.href) return location.assign(url);
+    location.reload();
+    if (traversal) offerReturn();
+  }
+
   // A pending visit can still become a download, a 204 or a dialog. Keep
   // its background alive until we know the new page replaces it.
   function stopDelivery() {
@@ -126,14 +145,33 @@ pub fn navigation_script() -> str {
     // A new canonical URL leaves the mounted shell and its regions intact.
     if (previous.pathname !== location.pathname) cancelVisit();
   });
-  addEventListener('pagehide', () => {
+  function invalidate() {
+    segments.clear();
     cancelVisit();
-    stopDelivery();
     intent?.controller.abort();
     intent = null;
+  }
+  addEventListener('pagehide', () => {
+    invalidate();
+    stopDelivery();
   });
   addEventListener('pageshow', event => {
-    if (event.persisted && interrupted && !modal) visit(new URL(location.href), true);
+    if (event.persisted && interrupted && !modal) visit(new URL(location.href), 'traverse');
+  });
+  // HttpOnly changes are invisible here. Dispatch redweft:refresh after
+  // committing an action or changing sessions, including sign-out.
+  window.cookieStore?.addEventListener('change', () => {
+    if (!caching()) return;
+    const pending = active;
+    invalidate();
+    // Do not lose an activated link or start a second recovery attempt.
+    if (pending) retryDocument(pending.url, pending.traversal);
+  });
+  document.addEventListener('redweft:refresh', () => {
+    invalidate();
+    stopDelivery();
+    if (modal || retained.size) return location.reload();
+    visit(new URL(location.href), 'refresh', [scrollX, scrollY]);
   });
 
   function eligible(event) {
@@ -196,6 +234,17 @@ pub fn navigation_script() -> str {
     }
   }
 
+  // Accept only the explicit public_navigation_page policy. An intermediary
+  // can narrow that policy or send an already aged representation.
+  function expiry(key, headers) {
+    if (!caching() || key.includes('?') || headers.get('Redweft-Cache') !== 'outlet' || headers.has('Vary')) return 0;
+    const policy = /^public,\s*max-age=(\d+)$/i.exec(headers.get('Cache-Control'));
+    const age = headers.get('Age') ?? '0';
+    if (!policy || !/^\d+$/.test(age)) return 0;
+    const seconds = Math.min(300, Number(policy[1])) - Number(age);
+    return seconds > 0 ? performance.now() + seconds * 1000 : 0;
+  }
+
   async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
     const headers = { Accept: 'text/html' };
@@ -204,6 +253,8 @@ pub fn navigation_script() -> str {
     }
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
+      // A router miss or invalidation must reach the server.
+      cache: caching() ? 'no-store' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
     });
     const type = response.headers.get('Content-Type');
@@ -213,11 +264,19 @@ pub fn navigation_script() -> str {
       await response.body?.cancel();
       return null;
     }
-    // A click can claim an in-flight response. Never cache a no-store body.
-    if (prefetch && !prefetch.claimed && (streaming || /no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control')))) {
-      await response.body?.cancel();
-      return;
+    const until = !streaming && expiry(key, response.headers);
+    if (prefetch) {
+      // A session can change between intent and click, even before the
+      // headers arrive. In a mixed shell only a public request can be claimed.
+      const restricted = streaming || /private|no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control')) ||
+        /cookie|authorization|\*/i.test(response.headers.get('Vary'));
+      if (caching() ? !until : !prefetch.claimed && restricted) {
+        await response.body?.cancel();
+        return;
+      }
+      if (until) prefetch.until = Math.min(prefetch.until, until);
     }
+    if (until && !buffered) return { html: await response.text(), until };
     return streaming ? response : response.text();
   }
 
@@ -227,10 +286,17 @@ pub fn navigation_script() -> str {
     if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
     const url = eligible(event);
     if (!url || navigator.connection?.saveData) return;
+    const link = event.target.closest('a[href]');
+    if (link.closest('[data-redweft-no-prefetch]')) return;
     const key = page(url);
     if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
-    const intercept = event.target.closest('a[href]').hasAttribute('data-redweft-intercept');
+    const intercept = link.hasAttribute('data-redweft-intercept');
+    // Check layout compatibility on activation, not on every pointer move.
+    if (!intercept && segments.get(key)?.until > performance.now()) {
+      intent = null;
+      return;
+    }
     intent = { key, intercept, until: performance.now() + 10000, controller: new AbortController() };
     intent.result = load(key, intent.controller, intent, intercept).catch(() => null);
   }
@@ -299,6 +365,33 @@ pub fn navigation_script() -> str {
     if (!sources?.size || !layout?.trim() || layout !== document.body.dataset.redweftLayout) return;
     const targets = outlets(document.body);
     if (targets?.size === sources.size && [...targets.keys()].every(name => sources.has(name))) return targets;
+  }
+
+  // Copy only a pristine, single public outlet and its page metadata into
+  // a new inert document. Keeping a node from the parsed response would
+  // retain its entire ownerDocument, including the surrounding layout.
+  function snapshot(next) {
+    const sources = outlets(next.body);
+    if (sources?.size !== 1 || !matchingOutlets(next.body, sources) ||
+        !next.documentElement.hasAttribute('data-redweft-cache') ||
+        next.querySelector('[data-redweft-default], [data-redweft-stream], [data-redweft-modal], [data-redweft-fragment]')) return;
+    const copy = document.implementation.createHTMLDocument();
+    const html = copy.importNode(next.documentElement, false);
+    const head = copy.importNode(next.head, false);
+    const body = copy.importNode(next.body, false);
+    for (const node of next.head.querySelectorAll(metadata)) head.append(copy.importNode(node, true));
+    body.append(copy.importNode(sources.values().next().value, true));
+    html.append(head, body);
+    copy.documentElement.replaceWith(html);
+    return copy;
+  }
+
+  function reusable(key) {
+    const entry = segments.get(key);
+    if (!entry || !caching() || modal) return;
+    const body = entry.copy.body;
+    if (performance.now() < entry.until && matchingOutlets(body, outlets(body))) return entry.copy;
+    segments.delete(key);
   }
 
   // A cancelled region cannot finish in a retained outlet. Use the incoming
@@ -402,31 +495,35 @@ pub fn navigation_script() -> str {
     return true;
   }
 
-  async function visit(url, traversal, position = traversal ? positions.get(navigation.currentEntry) : undefined, preview) {
+  async function visit(url, type, position, preview) {
     cancelVisit();
+    const traversal = type !== 'push';
+    if (traversal) position ??= positions.get(navigation.currentEntry);
     const key = page(url);
-    const pending = intent?.key === key && intent.intercept === !!preview &&
+    const saved = traversal && slots.get(navigation.currentEntry);
+    const cached = !preview && !saved?.size && reusable(key);
+    const pending = !cached && intent?.key === key && intent.intercept === !!preview &&
       performance.now() < intent.until ? intent : null;
     if (pending) pending.claimed = true;
     else intent?.controller.abort();
     intent = null;
     const controller = pending?.controller ?? new AbortController();
-    active = { key, controller };
+    active = { key, controller, url, traversal };
     try {
       let result = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
-      if (result === undefined) result = await load(key, controller, null, !!preview);
+      if (!cached && result === undefined) result = await load(key, controller, null, !!preview);
       if (controller.signal.aborted) return;
       const parts = result?.body && frames(result.body, controller.signal);
-      const next = parsePage(parts ? (await parts.next()).value : result);
+      const next = cached ? cached.cloneNode(true) : parsePage(parts ? (await parts.next()).value : result?.html ?? result);
       if (controller.signal.aborted) return;
+      const copy = result?.until && result.html.length <= 131072 && !saved?.size && snapshot(next);
       const selector = '[data-redweft-stream] > [data-redweft-slot]';
       const original = parts && [...next.querySelectorAll(selector)];
       if (original && (!original.length || original.some((node, i) => node.dataset.redweftSlot !== String(i)))) {
         throw new Error();
       }
       const targets = parts && Array(original.length).fill(false);
-      const saved = traversal && slots.get(navigation.currentEntry);
       const background = modal?.preview.background ?? rendered;
       const restored = saved?.size ? await restoreSlots(next.body, saved, controller, background) : null;
       let retryPosition;
@@ -436,18 +533,20 @@ pub fn navigation_script() -> str {
         // A late replaceState during Back can change the destination while
         // the old body is visible. Keep the position of the original entry.
         if (traversal && url.href !== location.href) {
-          visit(new URL(location.href), true, position, preview);
+          visit(new URL(location.href), type, position, preview);
           return;
         }
         if (showPreview(next, url, traversal, preview)) return;
         dismiss();
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
-          newDocument: next, navigationType: traversal ? 'traverse' : 'push'
+          newDocument: next, navigationType: type
         }));
         if (controller.signal.aborted) return;
         // Cleanup has run. If it changed the destination, a full load avoids
         // dispatching cleanup twice or showing the previous response.
         if (traversal && url.href !== location.href) return location.reload();
+        // Never replace the whole body with a partial copy if a hook changed the layout.
+        if (cached && !matchingOutlets(next.body, outlets(next.body))) throw new Error();
         if (parts) {
           // The hook may clone the incoming outlet. A restored outlet can
           // also remove some of the slots present in the original shell.
@@ -466,7 +565,6 @@ pub fn navigation_script() -> str {
         rendered = key;
         for (const name of root.getAttributeNames()) root.removeAttribute(name);
         for (const attr of next.documentElement.attributes) root.setAttribute(attr.name, attr.value);
-        const metadata = 'title, meta:not([http-equiv]), link:not([rel~=stylesheet]), script[type="application/ld+json" i]';
         const incoming = [...next.head.querySelectorAll(metadata)];
         for (const node of document.head.querySelectorAll(metadata)) {
           // Reattaching an unchanged preload can request a shared font again.
@@ -487,6 +585,11 @@ pub fn navigation_script() -> str {
         swapBody(next.body, restored, background, traversal);
         syncInteraction();
         if (controller.signal.aborted) return;
+        if (!caching()) segments.clear();
+        else if (copy && performance.now() < result.until) {
+          if (segments.size >= 16) segments.delete(segments.keys().next().value);
+          segments.set(key, { copy, until: result.until });
+        }
         interrupted = null;
         if (parts) {
           active = null;
@@ -511,10 +614,7 @@ pub fn navigation_script() -> str {
     } catch {
       if (controller.signal.aborted) return;
       controller.abort();
-      if (traversal || location.href === url.href) {
-        location.reload();
-        if (traversal) offerReturn();
-      } else location.assign(url);
+      retryDocument(url, traversal);
     } finally {
       if (active?.controller === controller) active = null;
       if (delivery?.controller === controller) delivery = null;
@@ -534,7 +634,7 @@ pub fn navigation_script() -> str {
     const name = link.dataset.redweftIntercept;
     const preview = name && !modal && !url.hash && window.WeakRef && document.body.dataset.redweftLayout?.trim()
       ? { name, link: new WeakRef(link), background: rendered, entry: navigation.currentEntry.key } : null;
-    visit(url, false, undefined, preview);
+    visit(url, 'push', undefined, preview);
   });
   addEventListener('popstate', () => {
     cancelVisit();
@@ -548,7 +648,7 @@ pub fn navigation_script() -> str {
       dismiss();
       link.deref()?.focus({ preventScroll: true });
       const position = positions.get(entry);
-      if (interrupted) return visit(url, true, position);
+      if (interrupted) return visit(url, 'traverse', position);
       if (position) scrollTo({ left: position[0], top: position[1], behavior: 'instant' });
       return;
     }
@@ -557,7 +657,7 @@ pub fn navigation_script() -> str {
     // Forward can return to a cancelled shell before Back replaced its body.
     if (page(url) !== rendered || (modal && previews.get(entry) !== modal.preview) ||
         (!modal && (interrupted || (saved !== retained && (saved?.size || retained.size))))) {
-      return visit(url, true, positions.get(entry), previews.get(entry));
+      return visit(url, 'traverse', positions.get(entry), previews.get(entry));
     }
     // New same-page anchors retain the browser's native fragment behaviour.
     if (positions.has(entry)) restore(url, positions.get(entry));

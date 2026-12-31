@@ -414,11 +414,14 @@ The browser keeps the document, updates the title and restores the garden's
 scroll position. With JavaScript off or without the required Navigation and
 AbortSignal APIs, the same links load complete pages.
 
-Use this only for public static pages that are safe to fetch before a click.
-Pointer intent or keyboard focus can start a same-origin GET. Set
+Use speculative navigation only for public static pages that are safe to
+fetch before a click. Pointer intent or keyboard focus can start a same-origin
+GET. Use `data-redweft-no-prefetch` to wait for activation. Set
 `data-redweft-reload` on a link or its container to skip both prefetch and
 swapping. Downloads, external links and modified clicks keep their usual
 behaviour. Failed fetches and incompatible pages use native navigation.
+See [public outlet reuse](app-navigation.md#reuse-a-public-outlet) for
+an opt-in response policy and invalidation after writes.
 
 Back and Forward can change the address before the next page arrives.
 Redweft disables the old controls while their links and forms would use
@@ -435,7 +438,8 @@ stylesheets and startup scripts. It does not rerun page scripts. Run setup
 once on initial load, then listen on `document` for these events.
 
 - Use `redweft:before-swap` to clean up listeners and apply preferences to
-  `event.newDocument`. The `event.navigationType` is `push` or `traverse`.
+  `event.newDocument`. The `event.navigationType` is `push`, `traverse` or
+  `refresh`.
 - Use `redweft:after-swap` to initialise the new body before focus and scroll
   restoration. The router focuses the fragment target or `main` and skips
   the view transition when the reader prefers reduced motion.
