@@ -14,6 +14,7 @@ pub enum RouteAction {
     Header { name: str, value: str },
     Temporary(str),
     Permanent(str),
+    Hook(fn(http.Request, str) -> HookResult),
     BeforeFiles(str),
     AfterFiles(str),
     Fallback(str),
@@ -43,6 +44,7 @@ pub struct RouteRules {
     priv listener_max_body: u64,
     priv headers: Vec<(str, RuleMatcher)>,
     priv redirects: Vec<(u16, RuleMatcher)>,
+    priv hooks: Vec<(RuleMatcher, fn(http.Request, str) -> HookResult)>,
     priv before_files: Vec<RuleMatcher>,
     priv after_files: Vec<RuleMatcher>,
     priv fallback: Vec<RuleMatcher>,
@@ -139,7 +141,7 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
     }
     let result = RouteRules {
         base_path: base_path.clone(), trailing_slash, listener_max_body: listener.max_body,
-        headers: [], redirects: [], before_files: [], after_files: [], fallback: [],
+        headers: [], redirects: [], hooks: [], before_files: [], after_files: [], fallback: [],
     }
     for rule in rules {
         match rule.action {
@@ -152,6 +154,7 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
             },
             .Temporary(text) => result.redirects.push((307, compile_rule(rule, text, false)?)),
             .Permanent(text) => result.redirects.push((308, compile_rule(rule, text, false)?)),
+            .Hook(run) => result.hooks.push((compile_rule(rule, "", true)?, run)),
             .BeforeFiles(text) => result.before_files.push(compile_rule(rule, text, false)?),
             .AfterFiles(text) => result.after_files.push(compile_rule(rule, text, false)?),
             .Fallback(text) => result.fallback.push(compile_rule(rule, text, false)?),

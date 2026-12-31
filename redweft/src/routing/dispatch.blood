@@ -114,6 +114,11 @@ priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Reque
 priv fn rule_redirect(rules: RouteRules, mut target: RuleTarget, req: http.Request)
     -> Option<http.Response> fails { http.Answered } {
     let status = redirect_step(rules, mut target, req)? ?? return .None
+    .Some(redirect_response(rules, mut target, req, status)?)
+}
+
+priv fn redirect_response(rules: RouteRules, mut target: RuleTarget, req: http.Request, status: u16, source: str = "")
+    -> http.Response fails { http.Answered } {
     // A browser escapes literal apostrophes in HTTP(S) queries. Preserve
     // existing escapes, repeated keys and the path's original spelling.
     if target.query.contains("'") { target.query = target.query.replace("'", "%27") }
@@ -122,13 +127,14 @@ priv fn rule_redirect(rules: RouteRules, mut target: RuleTarget, req: http.Reque
     // Only inspect configured redirects. Never follow a handler's response
     // or run a handler to find out whether a destination exists.
     let seen = Set.new<str>()
+    if !source.is_empty() { let _ = seen.insert(source.clone()) }
     loop {
         if seen.len() == 16 || !seen.insert(target_text(target)) {
-            return .Some(http.Response.error_json(508, "redirect_loop", "Check the configured redirect chain."))
+            return http.Response.error_json(508, "redirect_loop", "Check the configured redirect chain.")
         }
         if redirect_step(rules, mut target, req)? is .None { break }
     }
-    .Some(http.Response.status(status).with_header("Location", location))
+    http.Response.status(status).with_header("Location", location)
 }
 
 @derive(Copy)
@@ -175,8 +181,6 @@ priv fn rewrite_target(rules: RouteRules, routes: http.Router, pages: Option<vie
     }
 }
 
-// A request hook can return here before rewrites. The caller still applies
-// the original path's response headers to that early reply.
 priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
     mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
     rewrite_target(rules, routes, pages, mut target, req)?
@@ -251,7 +255,10 @@ priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Optio
     for (name, rule) in rules.headers {
         if rule_value(rule, mut target, req)? is .Some(value) { headers.push((name.clone(), value)) }
     }
-    let reply = dispatch_after_redirects(rules, routes, pages, mut target, mut req)?
+    // A rejected rewrite or override still depends on the hook's inputs.
+    let reply = try { dispatch_hook(rules, routes, pages, mut target, mut req)? } catch {
+        http.Answered { answer } => answer,
+    }
     for (name, value) in headers { reply = reply.with_header(name, value) }
     if target.varies { return reply.with_header("Cache-Control", "private, no-store") }
     reply

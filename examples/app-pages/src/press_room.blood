@@ -1,0 +1,125 @@
+namespace apppages.press_room
+
+// Comparison fixture only. These two synthetic cookies are not credentials.
+priv fn reception(req: http.Request, path: str) -> redweft.HookResult {
+    let action: redweft.HookAction = match path {
+        "/gate/closed/" => .Reply(http.Response.text(503, "Printing paused")),
+        "/gate/broken/" => .Failed,
+        "/gate/turn/" => .Redirect("/room/"),
+        "/gate/rewrite/" => .Rewrite("/room/"),
+        "/gate/ink/" => .Rewrite("/api/ink/"),
+        _ => .Continue,
+    }
+    let night = http.Cookie.get(req.header("Cookie") ?? "", "shift") == .Some("late")
+    let office = if night { "evening" } else { "morning" }
+    redweft.HookResult {
+        action, request_headers: [("X-Office", office)],
+        response_headers: [("X-Gate", "checked"), ("Set-Cookie", "arrival=yes; Path=/; HttpOnly; SameSite=Lax")],
+    }
+}
+
+priv fn press_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/gate/*rest", action: .Header { name: "X-Site", value: "mill" } },
+        redweft.RouteRule { source: "/gate/old/", action: .Temporary("/room/") },
+        redweft.RouteRule { source: "/gate/*rest", action: .Hook(reception) },
+        redweft.RouteRule { source: "/room/*rest", action: .Hook(reception) },
+        redweft.RouteRule { source: "/api/*rest", action: .Hook(reception),
+            conditions: [redweft.RouteCondition { field: .Header("X-Skip"), missing: true }] },
+        redweft.RouteRule { source: "/gate/rewrite/", action: .BeforeFiles("/wrong/") },
+        redweft.RouteRule { source: "/gate/next/", action: .BeforeFiles("/room/") },
+    ], "", .Add)?
+}
+
+@derive(std.Json)
+priv struct Slip {
+    pub office: Option<str>,
+    pub method: str,
+    pub colour: Option<str>,
+}
+
+priv fn ink(req: http.Request) -> http.Response {
+    // Keep permission inside the operation. Neither X-Office nor X-Gate grants access.
+    if http.Cookie.get(req.header("Cookie") ?? "", "ticket") != .Some("ink") {
+        return http.Response.text(403, "No ticket")
+    }
+    let text = std.text.from_utf8_slice(req.query()) ?? return http.Response.status(400)
+    let query = http.parse_query_pairs(text) ?? return http.Response.status(400)
+    let colour: Option<str> = .None
+    for (name, value) in query {
+        if name == "colour" { colour = .Some(value.clone()); break }
+    }
+    http.Response.json(200, Slip { office: req.header("X-Office"), method: http.method_name(req.method()), colour })
+}
+
+@derive(http.Api)
+priv service Press {
+    @http.get(path: "/api/ink/")
+    @http.request(req)
+    fn read(req: http.Request) -> http.Response
+
+    @http.post(path: "/api/ink/")
+    @http.request(req)
+    fn print(req: http.Request) -> http.Response
+
+    @http.get(path: "/mark.txt")
+    fn mark() -> http.Response
+
+    @http.get(path: "/press.css")
+    fn stylesheet() -> http.Response
+
+    @http.get(path: "/navigation.js")
+    fn navigation() -> http.Response
+}
+
+priv layer Counter(mark: str, css: str): Press {
+    fn read(req: http.Request) -> http.Response { ink(req) }
+    fn print(req: http.Request) -> http.Response { ink(req) }
+    fn mark() -> http.Response { http.Response.ok(mark.clone()) }
+    fn stylesheet() -> http.Response { http.Response.ok(css.clone()).with_content_type("text/css") }
+    fn navigation() -> http.Response {
+        http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")
+    }
+}
+
+priv layer Room: redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
+        let home = hit.source == "page.md"
+        if !home && hit.source != "room/page.md" { return .Missing }
+        let title = if home { "Mill Street" } else { "Press room" }
+        let shift = if req.header("X-Office") == .Some("evening") { "Evening shift" } else { "Morning shift" }
+        let copy = if home { "A two-colour print workshop" } else { shift }
+        let target = if home { "/gate/rewrite/?colour=green" } else { "/" }
+        let label = if home { "Visit the press room" } else { "Return to Mill Street" }
+        .Ready(html"""
+        <!doctype html><html lang="en" data-redweft-navigation="mill">
+        <head><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Mill Street · Press room</title><link rel="stylesheet" href="/press.css">
+        <link rel="icon" href="data:,"><script defer src="/navigation.js"></script></head>
+        <body><main><div aria-hidden="true"></div><h1>$title</h1><p>$copy</p>
+        <a data-redweft-no-prefetch="" href="$target">$label</a></main></body>
+        </html>
+        """)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let app = redweft.discover_app("app")?
+            let rules = press_rules()?
+            let mark = std.sys.Fs.read_text("public/mark.txt")?
+            let css = std.sys.Fs.read_text("public/press.css")?
+            provide { Room, Counter(mark, css), Press.Http.App, redweft.ConfiguredPages(rules, app) } {
+                redweft.serve_local()?
+            }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } | redweft.PageDiagnostic { code, message, .. } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                1
+            },
+            _ => { std.sys.Stdio.eprintln("Check the press room directory and listener."); 1 },
+        }
+    }
+}

@@ -567,3 +567,100 @@ test "configured rules keep matching and missed request conditions out of shared
         assert http.call(.Get, "/other").header("Cache-Control").is_none()
     }
 }
+
+priv fn room_hook(req: http.Request, path: str) -> HookResult {
+    // A compile, an inspection, an excluded request or a configured redirect
+    // must never invoke this function.
+    assert req.header("X-Visit") == .Some("test")
+    let action: HookAction = match path {
+        "/gate/go/" => .Redirect("/card/"),
+        "/gate/reply/" => .Reply(http.Response.text(503, "Paused").with_header("Set-Cookie", "old=1")),
+        "/gate/ink/" => .Rewrite("/echo/ink/?tool=pen"),
+        "/gate/limit/" => .Rewrite("/limited/"),
+        "/gate/pass/" => .Continue,
+        "/gate/bad/" => .Failed,
+        "/gate/self/" => .Redirect("/gate/self/"),
+        "/gate/away/" => .Redirect("//other.invalid"),
+        "/gate/escape/" => .Rewrite("/a/../card/"),
+        _ => { assert false; .Failed },
+    }
+    HookResult {
+        action,
+        request_headers: [("X-Office", "morning")],
+        response_headers: [("X-Gate", "open"), ("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+priv fn room_rules() -> RouteRules fails { Diagnostic } {
+    RouteRules.compile([
+        RouteRule { source: "/gate/*rest", action: .Header { name: "X-Site", value: "Mill" } },
+        RouteRule { source: "/gate/old/", action: .Temporary("/card/") },
+        RouteRule { source: "/gate/*rest", action: .Hook(room_hook),
+            conditions: [RouteCondition { field: .Header("X-Skip"), missing: true }] },
+        RouteRule { source: "/gate/pass/", action: .BeforeFiles("/card/"),
+            conditions: [RouteCondition { field: .Header("X-Office"), value: .Some("morning") }] },
+        RouteRule { source: "/gate/ink/", action: .BeforeFiles("/card/") },
+    ], "/press", .Add, http.Config { max_body: 4 })?
+}
+
+test "request hooks run only on a live match and preserve original site headers" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(room_rules()?) } {
+        let _ = http.compile_app()?
+        assert http.call(.Get, "/press/card/").status == 200
+        assert http.call(.Get, "/press/gate/old/").status == 307
+        assert http.call(.Get, "/press/gate/pass").status == 308
+        assert http.call(.Get, "/press/gate/pass/", "X-Skip: yes").status == 404
+        let pass = http.call(.Get, "/press/gate/pass/", "X-Visit: test\r\nX-Office: first\r\nx-office: second")
+        assert rule_text(pass) == "Card"
+        assert pass.header("X-Office").is_none()
+        assert pass.header("X-Site") == .Some("Mill")
+        assert pass.header("X-Gate") == .Some("open")
+        assert pass.header("Cache-Control") == .Some("private, no-store")
+        let stop = http.call(.Post, "/press/gate/reply/", "X-Visit: test")
+        assert stop.status == 503 && stop.body == .Text("Paused")
+        assert stop.headers.contains("old=1") && stop.headers.contains("visit=yes")
+        assert stop.header("X-Site") == .Some("Mill")
+        let redirect = http.call(.Get, "/press/gate/go/?old=1", "X-Visit: test")
+        assert redirect.status == 307 && redirect.header("Location") == .Some("/press/card/")
+        assert redirect.header("X-Gate") == .Some("open")
+    }
+}
+
+test "request hooks retain downstream permissions, method, body and effective limit" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(room_rules()?) } {
+        let headers = "X-Visit: test"
+        let source = "/press/gate/ink/?tool=old&tag=x&tag=y"
+        assert http.call(.Post, source, headers, "expected").status == 403
+        let posted = http.call(.Post, source, "$headers\r\nX-Role: editor", "expected")
+        assert rule_text(posted) == "POST ink /echo/ink/?tag=x&tag=y&tool=pen"
+        assert http.call(.Post, "/press/gate/limit/", headers, "1234").status == 200
+        assert http.call(.Post, "/press/gate/limit/", headers, "12345").status == 413
+        let failure = http.call(.Get, "/press/gate/bad/", headers)
+        assert failure.status == 500 && failure.header("Cache-Control") == .Some("private, no-store")
+        assert failure.header("Set-Cookie").is_none()
+        assert http.call(.Get, "/press/gate/self/", headers).status == 508
+        assert http.call(.Get, "/press/gate/away/", headers).status == 500
+        assert http.call(.Get, "/press/gate/escape/", headers).status == 400
+    }
+}
+
+priv fn unsafe_hook_headers(_req: http.Request, path: str) -> HookResult {
+    match path {
+        "/forged/" => HookResult { request_headers: [("Authorization", "forbidden")] },
+        "/duplicate/" => HookResult { request_headers: [("X-Test", "a"), ("x-test", "b")] },
+        "/framing/" => HookResult { response_headers: [("Content-Length", "1")] },
+        _ => HookResult { response_headers: [("Set-Cookie", "bad\r\nX-Inject: no")] },
+    }
+}
+
+test "request hooks reject unsafe metadata before the operation runs" {
+    let rules = RouteRules.compile([RouteRule { source: "/*rest", action: .Hook(unsafe_hook_headers) }])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        for path in ["/forged/", "/duplicate/", "/framing/", "/card/"] {
+            let rejected = http.call(.Get, path)
+            assert rejected.status == 500
+            assert rejected.header("Cache-Control") == .Some("private, no-store")
+            assert rejected.header("X-Inject").is_none()
+        }
+    }
+}
