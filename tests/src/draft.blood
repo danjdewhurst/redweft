@@ -5,7 +5,7 @@ namespace integration.draft
 @derive(std.Json)
 priv struct Note { path: str, title: str, body: str }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct Access { allowed: bool, now: u64, expires: u64 }
 
 priv struct Editor {
