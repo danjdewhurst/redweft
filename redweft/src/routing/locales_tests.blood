@@ -62,6 +62,26 @@ priv layer TestLocales(locales: Locales): http.App {
     }
 }
 
+test "locale redirects combine repeated language fields in client order" {
+    let locales = Locales.new(["en", "fr"])?
+    provide { TestLocales(locales) } {
+        for (first, second, expected) in [
+            ("*;q=0", "fr", "/fr/"),
+            ("en;q=0.4", "fr;q=0.8", "/fr/"),
+            ("fr;q=0.8", "en;q=0.8", "/fr/"),
+            ("en;q=0.8", "fr;q=0.8", "/en/"),
+        ] {
+            let split = http.call(.Get, "/", "Accept-Language: $first\r\nX-Other: en\r\naccept-language: $second")
+            let combined = http.call(.Get, "/", "Accept-Language: $first, $second")
+            assert split.status == 307
+            assert split.header("Location") == .Some(expected.clone())
+            assert split.header("Location") == combined.header("Location")
+        }
+        let fields = "Accept-Language:\r\nAccept-Language: *;q=0 \t\r\nAccept-Language: fr"
+        assert http.call(.Head, "/", fields).header("Location") == .Some("/fr/")
+    }
+}
+
 test "locale redirects vary privately and never chain or turn a missing prefix into a path" {
     let locales = Locales.new(["en", "fr"])?
     provide { TestLocales(locales) } {

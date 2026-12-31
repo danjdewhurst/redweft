@@ -130,13 +130,31 @@ pub fn Locales.preferred(locales: Locales, preference: str, accept_language: str
     result
 }
 
+// Accept-Language is a list. Request.header would drop every field after
+// the first, which can change both the winning weight and the tie break.
+priv fn accepted_languages(req: http.Request) -> str {
+    let bytes = req.rx.view_of()
+    let lines = req.head.headers
+    let end = lines.off + lines.len
+    let languages = ""
+    loop {
+        let field = http.header_in(bytes, lines, "Accept-Language") ?? break
+        let next = field.off + field.len
+        lines = std.bytes.Span { off: next, len: end - next }
+        let value = http.text(bytes, field.off.to_u64(), next.to_u64()) ?? continue
+        if !languages.is_empty() { languages.push(",") }
+        languages.push(value)
+    }
+    languages
+}
+
 /// Negotiate only exact, unprefixed GET and HEAD entry points. Pass a
 /// preference from e.g. a cookie. Other paths continue to normal dispatch.
 pub fn Locales.redirect(locales: Locales, req: http.Request, pages: [str], preference: str = "") -> Option<http.Response> {
     if req.method() != .Get && req.method() != .Head { return .None }
     for page in pages {
         if !std.bytes.eq(req.path(), page) { continue }
-        let selected = locales.preferred(preference, req.header("Accept-Language") ?? "")
+        let selected = locales.preferred(preference, accepted_languages(req))
         let response = if selected is .Some(tag) {
             let location = locales.path(tag, page) ?? return .None
             let query = std.text.from_utf8_slice(req.query()) ?? return .Some(http.Response.status(400))
