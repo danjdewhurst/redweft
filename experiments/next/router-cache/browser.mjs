@@ -305,6 +305,52 @@ async function interrupted({ page, native, counts }) {
   counts('failedVisit', 2);
 }
 
+// Deliver the old page while the session change is still on the way to
+// the server. Inspect the gap both before and after the POST commits.
+async function changingAccount({ page, counts }) {
+  await start(page, true);
+  await push(page, '/desk/');
+  await rendered(page, '/desk/');
+  counts('setup', 2);
+  async function intercept(path) {
+    const held = Promise.withResolvers();
+    await page.route(new URL(path, page.url()).href, route => held.resolve(route), { times: 1 });
+    return () => {
+      const timer = setTimeout(() => held.reject(Error('Missing request to ' + path)), 10_000);
+      return held.promise.finally(() => clearTimeout(timer));
+    };
+  }
+  async function protectedControls() {
+    await frames(page);
+    assert.equal(await page.locator('main').innerText(), '', 'old account reappeared');
+    const field = page.locator('header input');
+    assert.equal(await field.inputValue(), '');
+    assert.ok(await field.isDisabled());
+  }
+  for (const [action, prior, account] of changes) {
+    await notes(page).fill(prior + ' notes');
+    await caption(page).fill(prior + ' caption');
+    const post = await intercept(action === 'Switch account' ? '/switch' : '/leave');
+    const fresh = await intercept('/desk/');
+    let write;
+    await holdVisit(page, '/tray/', async response => {
+      assert.ok((await response.text()).includes(prior + ' · First edition'));
+      await main(page).getByRole('button', { name: action }).press('Enter');
+      write = await post();
+    });
+    await protectedControls();
+    await write.continue();
+    const refresh = await fresh();
+    await protectedControls();
+    await refresh.continue();
+    await main(page).getByText(account + ' · First edition', { exact: true }).waitFor();
+    assert.ok(await notes(page).isEnabled());
+    assert.equal(await notes(page).inputValue(), '');
+    assert.equal(await caption(page).inputValue(), '');
+    counts(action, 3);
+  }
+}
+
 async function pendingAccount({ page, counts }) {
   await start(page, true);
   await push(page, '/flood/');
@@ -414,7 +460,10 @@ export async function inspect(browser, origin, name) {
   await scenario('dynamic', test => visits(test, false));
   await scenario('interrupted', interrupted);
   await scenario('externalChange', externalChange);
-  if (native) await scenario('pendingAccount', pendingAccount);
+  if (native) {
+    await scenario('pendingAccount', pendingAccount);
+    await scenario('changingAccount', changingAccount);
+  }
   await scenario('actions', actions);
   return checks;
 }

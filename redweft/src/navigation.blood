@@ -148,13 +148,15 @@ pub fn navigation_script() -> str {
   function invalidate() {
     segments.clear();
     cancelVisit();
+    stopDelivery();
     intent?.controller.abort();
     intent = null;
   }
-  addEventListener('pagehide', () => {
-    invalidate();
-    stopDelivery();
-  });
+  function refresh() {
+    if (modal || retained.size) return location.reload();
+    visit(new URL(location.href), 'refresh', [scrollX, scrollY]);
+  }
+  addEventListener('pagehide', invalidate);
   addEventListener('pageshow', event => {
     if (event.persisted && interrupted && !modal) visit(new URL(location.href), 'traverse');
   });
@@ -163,15 +165,18 @@ pub fn navigation_script() -> str {
   window.cookieStore?.addEventListener('change', () => {
     if (!caching()) return;
     const pending = active;
+    const streaming = delivery;
     invalidate();
     // Do not lose an activated link or start a second recovery attempt.
     if (pending) retryDocument(pending.url, pending.traversal);
+    else if (streaming && interrupted) refresh();
   });
+  // Stop old requests before a change of identity. Wait for a separate
+  // refresh after commit so no request races the session update.
+  document.addEventListener('redweft:invalidate', invalidate);
   document.addEventListener('redweft:refresh', () => {
     invalidate();
-    stopDelivery();
-    if (modal || retained.size) return location.reload();
-    visit(new URL(location.href), 'refresh', [scrollX, scrollY]);
+    refresh();
   });
 
   function eligible(event) {

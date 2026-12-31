@@ -24,6 +24,7 @@ node router-cache/compare.mjs default
 node router-cache/compare.mjs components
 node router-cache/compare.mjs redweft ../../build/print-room
 NODE_PATH="$PWD/node_modules" node ../../tests/navigation_cache.cjs ../../build/router-fixtures/navigation.js
+NODE_PATH="$PWD/node_modules" node ../../tests/stream_navigation.cjs ../../build/router-fixtures/navigation.js
 ```
 
 Each [comparison](compare.mjs) runs independently on a kernel-selected port.
@@ -144,7 +145,15 @@ The Cookie Store API cannot observe HttpOnly cookies.
 All three ignored a late Ebb response after Flood won. Aborting a Tray fetch
 caused one full document request and recovered the page. The Blood test
 also held an earlier account's actual Tray response across a switch and
-sign-out. Delivery after the refreshed desk left the desk unchanged.
+sign-out. It released the response first while the POST was pending and
+then, in a separate visit, after the refreshed desk appeared. Both sequences
+used one Tray GET, one POST and one desk GET for each change. Neither put
+the old controls back. The test paused the desk GET to check that Notes
+stayed disabled and empty until a fresh response arrived.
+
+The [stream check](../../../tests/stream_navigation.cjs) changes a visible
+cookie after the shell arrives. The old response closes before its private
+region completes. The replacement request carries the new cookie.
 
 ## Limits
 

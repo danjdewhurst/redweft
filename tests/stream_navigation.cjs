@@ -411,6 +411,19 @@ async function exercise(browser, origin) {
   assert.ok(await page.getByText('Last selection').isVisible());
   assert.equal(await notes.inputValue(), 'Still writing');
 
+  // The first shell has already committed. Its private region must be
+  // cancelled when the visible session changes, even without another link.
+  const old = await open('/private');
+  old.reply.write(shell('Private', 1).replace('<html ', '<html data-redweft-cache '));
+  await heading('Private');
+  const refreshed = hold('/private');
+  await page.evaluate(() => { document.cookie = 'edition=new; Path=/'; });
+  assert.equal(await bounded(old.closed, 'Old delivery still connected'), false);
+  const updated = await refreshed();
+  assert.match(updated.request.headers.cookie, /edition=new/);
+  updated.reply.end(shell('Private', 1) + ready(0, 'Current caption'));
+  await page.getByText('Current caption').waitFor();
+
   // An invalid or incompatible first record uses the normal document path.
   for (const [path, status, first] of [
     ['/missing', 404, shell('Not a page')], ['/error', 500, shell('Not a page')],

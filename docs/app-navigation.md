@@ -95,10 +95,14 @@ activation can require a second GET.
 
 ### Refresh after a write
 
-After the server commits a change, dispatch this event in the current
-document. The [example form handler](../experiments/next/router-cache/actions.js)
-waits for the successful redirect. It also clears account controls on
-switch and sign-out.
+Before changing accounts or signing out, dispatch
+`document.dispatchEvent(new Event('redweft:invalidate'))`. It clears saved
+visits and cancels in-flight requests and streams without fetching a page.
+Clear sensitive controls and prevent edits while the operation is pending.
+The [example form handler](../experiments/next/router-cache/actions.js)
+also cancels swaps from Back and Forward until the POST completes.
+
+After a successful write, dispatch this event in the current document.
 
 ```js
 document.dispatchEvent(new Event('redweft:refresh'));
@@ -111,7 +115,8 @@ slot composition uses a document reload. Otherwise the swap event reports
 
 The router also drops entries on `pagehide` and on cookie changes reported
 by the Cookie Store API. A cookie change during a pending visit retries it
-as a document. Scripts cannot observe HttpOnly cookie changes through this
+as a document. If a streamed page is still loading regions, the router
+stops delivery and reads the current page again. Scripts cannot observe HttpOnly cookie changes through this
 API. Signal session changes explicitly, clear any sensitive mounted controls
 and refresh other open tabs if the application shares a session. Each private
 visit still needs a fresh permission check. See [request counts and limits](../experiments/next/router-cache/README.md).
