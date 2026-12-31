@@ -128,9 +128,10 @@ async function revisit(page, options, access, direction) {
 
 // Leave the entire document, then revoke access without touching cookies.
 // History may restore the live DOM before making any network request.
-async function restoreDocument(page, access) {
+async function restoreDocument(page, options, access, linked) {
   access(207, true, 240);
-  await page.goto(note);
+  if (linked) await follow(page, options, proof, () => {});
+  else await page.goto(note);
   await shown(page, proof);
   await page.evaluate(() => {
     sessionStorage.removeItem('restored');
@@ -150,10 +151,12 @@ async function restoreDocument(page, access) {
     await page.waitForURL(url => url.pathname === note, { waitUntil: 'commit' });
     await page.waitForFunction(() => !document.documentElement.hidden);
     const restored = await page.evaluate(() => sessionStorage.getItem('restored'));
+    const reasons = await page.evaluate(() =>
+      performance.getEntriesByType('navigation')[0].notRestoredReasons?.reasons?.map(x => x.reason) ?? []);
     assert.notEqual(restored, 'visible', 'The browser restored a revoked proof before checking access');
     await shown(page, published);
     assert.ok(requests > 0, 'A document return must recheck access');
-    return { restored, requests };
+    return { restored, requests, reasons };
   } finally { page.off('request', count); }
 }
 
@@ -204,7 +207,10 @@ async function journeys(editorBrowser, readerBrowser, options, access) {
   for (const direction of ['link', 'back', 'forward']) {
     result.revisit[direction] = await revisit(editor, options, access, direction);
   }
-  result.document = await restoreDocument(editor, access);
+  result.document = {
+    direct: await restoreDocument(editor, options, access, false),
+    linked: await restoreDocument(editor, options, access, true),
+  };
   result.deniedLink = await follow(editor, options, published, () => access(210, false, 240));
   access(239, true, 240);
   await editor.goto(note);
