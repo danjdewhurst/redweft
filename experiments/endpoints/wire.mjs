@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 
 export const initial = { group: '/locks', snapshot: '/guide.json' };
@@ -16,6 +17,30 @@ function request(origin, path, method = 'GET', headers = {}, body) {
     method, headers: { Origin: origin, 'Accept-Encoding': 'identity', ...headers }, body,
     redirect: 'manual', signal: AbortSignal.timeout(20_000),
   });
+}
+
+// Fetch hides any bytes following HEAD and 204 headers. Repeat only
+// those safe requests over HTTP/1.1 and read through the server's close.
+async function emptyResponse(origin, method, path, status, label) {
+  const { host, hostname, port } = new URL(origin);
+  assert.equal(hostname, '127.0.0.1');
+  assert(['HEAD', 'OPTIONS'].includes(method));
+  const socket = createConnection({ host: hostname, port: Number(port), signal: AbortSignal.timeout(10_000) });
+  try {
+    socket.write(method + ' ' + path + ' HTTP/1.1\r\nHost: ' + host + '\r\nOrigin: ' + origin +
+      '\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n');
+    let received = '';
+    for await (const chunk of socket) {
+      received += chunk.toString('latin1');
+      assert(received.length <= 65536, label + ' exceeded the probe limit');
+    }
+    assert(received.startsWith('HTTP/1.1 ' + status + ' '), label + ' unexpected status line');
+    const end = received.indexOf('\r\n\r\n');
+    assert(end > 0, label + ' incomplete headers');
+    assert.equal(received.length, end + 4, label + ' unexpected bytes after the headers');
+  } finally {
+    socket.destroy();
+  }
 }
 
 // The writer cannot send the second line until this client changes the gate.
@@ -72,8 +97,10 @@ export async function inspect(origin, pin, stage, book, dev = false) {
       assert.equal(res.headers.get('Content-Length'), native ? String(Buffer.byteLength(JSON.stringify(data))) : null, label);
     }
     const result = await res.text();
-    if (method === 'HEAD' || status === 204) assert.equal(result, '', label);
-    else if (data) assert.deepEqual(JSON.parse(result), data, label);
+    if (method === 'HEAD' || status === 204) {
+      assert.equal(result, '', label);
+      await emptyResponse(origin, method, path, status, label);
+    } else if (data) assert.deepEqual(JSON.parse(result), data, label);
     else if (text !== undefined) assert.equal(result, text, label);
     return result;
   }

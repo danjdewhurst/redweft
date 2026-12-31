@@ -37,7 +37,7 @@ The run used [Redweft 7c388f3](https://github.com/danjdewhurst/redweft/commit/7c
 
 ## What matched
 
-Both [Astro](astro/src/pages/locks/%5Bid%5D.js) and [Next.js](next/app/locks/%5Bid%5D/route.js) pass the route parameter and request to the same [JavaScript application](lock.mjs). The Blood fixture implements the policy independently. The [HTTP checks](wire.mjs) send the listener's own Origin and disable redirect following.
+Both [Astro](astro/src/pages/locks/%5Bid%5D.js) and [Next.js](next/app/locks/%5Bid%5D/route.js) pass the route parameter and request to the same [JavaScript application](lock.mjs). The Blood fixture implements the policy independently. The [HTTP checks](wire.mjs) send the listener's own Origin and disable redirect following. Fetch hides bodies on HEAD and 204 responses. The runner repeats these requests on a separate HTTP/1.1 connection and checks for zero bytes between the header terminator and the server closing the connection.
 
 1. GET `/guide.json` and `/locks/7` both return `{"id":"7","gate":"open"}`. HEAD returns 200 with the corresponding media type and no body. GET `/locks/latest` selects the literal endpoint, even with a matching parameter pattern.
 2. The live endpoint returns JSON with `Cache-Control: no-store`, `X-Lock: live` and `Accept` in `Vary`. Lock 8 returns 404 with `unknown_lock`. Lock 9 returns 503 with `gate_offline` and `Retry-After: 30`.
@@ -102,6 +102,7 @@ The production page passed Tab, Enter and Back for both JSON links. The narrow t
 With `CAPTURE_DIR` set above, compare the focused links against the recorded images.
 
 ```sh
+set -e
 for width in 320 1024; do
   for pin in baseline upgrade next; do
     cmp "$CAPTURE_DIR/After-$pin-$width.png" "$CAPTURE_DIR/After-$pin-redweft-$width.png"
@@ -112,6 +113,8 @@ done
 
 ## Limits
 
+Follow the remaining work on [page collisions](https://github.com/danjdewhurst/redweft/issues/354), [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355), [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356) and [trailing slashes](https://github.com/danjdewhurst/redweft/issues/357).
+
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 
-Untested cases include explicit HEAD and OPTIONS overrides, Astro `ALL`, other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
+Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include explicit HEAD and OPTIONS overrides, Astro `ALL`, other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
