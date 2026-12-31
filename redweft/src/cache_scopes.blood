@@ -195,10 +195,7 @@ priv fn inherit_scope(mut request: CacheRequest, child: ScopeFrame) fails { Diag
     }
     if child.failed_refresh { request.stack[i].failed_refresh = true }
     let prior = request.stack[i].tags.len()
-    errdefer {
-        request.stack[i].tags.truncate(prior)
-        request.stack[i].failed_refresh = true
-    }
+    errdefer { request.stack[i].tags.truncate(prior) }
     for tag in child.tags {
         if !request.stack[i].tags.contains(tag) { request.stack[i].tags.push(tag.clone()) }
     }
@@ -270,11 +267,21 @@ priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CacheP
     .Some(move entry)
 }
 
+// A caller may catch an error and render a fallback. It can use that
+// result for this request, but must retry the dependency on the next one.
+priv fn failed_dependency(mut request: CacheRequest) {
+    if !request.stack.is_empty() {
+        let parent = request.stack.len() - 1
+        request.stack[parent].failed_refresh = true
+    }
+}
+
 /// Encode public arguments structurally. Use one stable name and result
 /// type per data function. Return None only for a temporary source outage.
 pub fn CacheRequest.data<A: std.Json, T: std.Json>(mut request: CacheRequest, name: str, args: A,
     policy: CachePolicy, load: (mut CacheRequest) -> Option<T> from { load } fails E)
     -> Option<Cached<T>> fails { Diagnostic, E } {
+    errdefer { failed_dependency(mut request) }
     let key = ScopeKey { name: name.clone(), args: std.json.encode(args), component: false, visibility: policy.visibility }
     let entry = read_scope(mut request, move key, policy, { mut inner =>
         let value = load(mut inner)? ?? return .None
@@ -292,6 +299,7 @@ pub fn CacheRequest.data<A: std.Json, T: std.Json>(mut request: CacheRequest, na
 pub fn CacheRequest.component<A: std.Json>(mut request: CacheRequest, name: str, props: A,
     policy: CachePolicy, render: (mut CacheRequest) -> Option<html.Html> from { render } fails E)
     -> Option<Cached<html.Html>> fails { Diagnostic, E } {
+    errdefer { failed_dependency(mut request) }
     let key = ScopeKey { name: name.clone(), args: std.json.encode(props), component: true, visibility: policy.visibility }
     let entry = read_scope(mut request, move key, policy, { mut inner =>
         let body = render(mut inner)? ?? return .None

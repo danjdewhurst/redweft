@@ -397,3 +397,24 @@ test "cache scopes reject oversized inherited tag sets even if the component cat
     })? ?? fail std.Malformed { at: 0 }
     assert fallback.failed_refresh && cache.entries.is_empty()
 }
+
+test "cache scopes keep a caught provider failure out of the public component cache" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    for available in [false, true] {
+        let card = cache.request("/gallery/", 0, { mut request =>
+            request.component("card", "ebb", scope_policy(), { mut inner =>
+                let data = try inner.data("source", "ebb", scope_policy(), { mut _scope =>
+                    if !available { fail Diagnostic { code: "offline", message: "Try the provider again." } }
+                    return Option.Some("Sunrise")
+                })
+                if data is .Ok(.Some(caption)) { return .Some(html"<p>${caption.value}</p>") }
+                return .Some(html"<p>Unavailable</p>")
+            })?
+        })? ?? fail std.NotFound {}
+        if available {
+            assert !card.failed_refresh && card.value == html"<p>Sunrise</p>"
+        } else {
+            assert card.failed_refresh && cache.entries.is_empty()
+        }
+    }
+}
