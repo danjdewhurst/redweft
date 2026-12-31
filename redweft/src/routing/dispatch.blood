@@ -272,26 +272,30 @@ priv fn mounted_routes(rules: RouteRules, routes: http.Router, mut builder: http
         defer { let _ = builder.pop_prefix() }
         http.App.routes(mut builder)?
     }
-    // Blood joins "/shop" and "/" as "/shop". The slash form is also
-    // a public root unless it always redirects. Give the listener the same
-    // policy for both spellings. Dispatch still uses the original route ID.
-    if rules.trailing_slash is .Remove { return }
+    // Blood mounts "/" at "/shop", but "/*rest" matches an empty capture
+    // at "/shop/" only. Publish the effective root policy on the missing
+    // spelling too. The listener checks it before any slash redirect.
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     let methods: [http.Method; 10] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Connect, .Trace, .Query]
     let id = builder.len()
     let get = http.NO_ROUTE.to_u64()
+    let slash = "${rules.base_path}/"
     for method in methods {
         let .Found { index, policy, .. } = routes.match_target_bytes(method, "/", mut spans) else { continue }
-        if routes.route_pattern(index.to_u32()) != .Some("/") { continue }
         if method == .Get { get = index }
         if method == .Head && index == get { continue }
         while id < http.NO_ROUTE.to_u64() && routes.policy(id.to_u32()).is_some() { id += 1 }
         if id >= http.NO_ROUTE.to_u64() {
             fail http.RouteConflict.InvalidPattern { index, path: rules.base_path.clone(), reason: "too many routes" }
         }
-        builder.add(method, "${rules.base_path}/", id.to_u32(), http.RoutePolicy {
+        let root = http.RoutePolicy {
             max_body: policy.max_body, body_plan: policy.body_plan, route_kind: policy.route_kind, encoding: policy.encoding,
-        })?
+        }
+        if routes.route_pattern(index.to_u32()) == .Some("/") {
+            builder.add(method, slash, id.to_u32(), root)?
+        } else {
+            builder.add(method, rules.base_path, id.to_u32(), root)?
+        }
         id += 1
     }
 }

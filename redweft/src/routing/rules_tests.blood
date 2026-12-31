@@ -519,6 +519,32 @@ test "configured rules publish the root policy on a slash mount with sparse rout
     }
 }
 
+priv layer RuleCatchAll: http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Post, "/*rest", 13, http.RoutePolicy { max_body: .Some(16) })?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        http.unmatched_response(req) ?? http.Response.status(200)
+    }
+}
+
+test "configured rules apply the root catch-all limit before reading the request body" {
+    let config = http.Config { max_body: 4 }
+    for slash in [TrailingSlash.Preserve, .Remove, .Add] {
+        let rules = RouteRules.compile([], "/shop", slash, config)?
+        provide { RuleCatchAll, ConfiguredRoutes(rules) } {
+            for path in ["/shop", "/shop/"] {
+                let redirects = if path == "/shop" { slash is .Add } else { slash is .Remove }
+                let status = if redirects { 308u16 } else { 200u16 }
+                assert http.call_req(http.TestReq.post(path).body_text("fifth"), config).status == status
+                let raw = "POST $path HTTP/1.1\r\nHost: site.test\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nfifth\r\n0\r\n\r\n"
+                assert http.call_raw(raw, config).status == status
+                assert http.call_req(http.TestReq.post(path).body_text("12345678901234567"), config).status == 413
+            }
+        }
+    }
+}
+
 test "configured rules keep matching and missed request conditions out of shared caches" {
     let rules = RouteRules.compile([
         RouteRule { source: "/choose", action: .Permanent("/member"),
