@@ -21,7 +21,7 @@ priv fn failed_hook() -> http.Response {
 // replacement header block lives only until the inner dispatch returns.
 priv fn install_headers(mut req: http.Request, overrides: Vec<(str,str)>) fails { http.Answered } {
     let names = Set.new<str>()
-    let block = ""
+    let block = std.bytes.Bytes.new()
     let count = 0u64
     for (name, value) in overrides {
         let key = std.text.ascii_lower_str(name)
@@ -29,25 +29,34 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str,str)>) fails 
             key.starts_with("x-redweft-") || !http.is_valid_header(name, value) || !names.insert(key) {
             fail http.Answered { answer: failed_hook() }
         }
-        block.push("$name: $value\r\n")
+        if count >= http.MAX_HEADERS || block.len() + name.len() + value.len() + 4 > http.MAX_HEAD {
+            fail http.Answered { answer: http.Response.status(431) }
+        }
+        block.push_str("$name: $value\r\n")
         count += 1
     }
     let span = req.head.headers
-    let start = span.off.to_u64()
-    let original = http.text(req.rx.view_of(), start, start + span.len.to_u64()) ?? fail invalid_rule_request()
-    for line in original.split("\r\n") {
-        if line.is_empty() { continue }
-        let field = line.split_once(":") ?? fail invalid_rule_request()
-        if names.contains(std.text.ascii_lower_str(field.before)) { continue }
-        block.push(line)
-        block.push("\r\n")
-        count += 1
+    let at = span.off.to_u64()
+    let limit = at + span.len.to_u64()
+    let raw = req.rx.view_of()
+    if limit > raw.len() { fail invalid_rule_request() }
+    while at < limit {
+        let end = http.line_end_of(raw, at, limit)
+        let colon = http.token_end(raw, at, end)
+        if end == limit || colon == at || colon == end || raw[colon] != 58 { fail invalid_rule_request() }
+        // Only the field name must be ASCII. Copy other values verbatim.
+        let name = http.text(raw, at, colon) ?? fail invalid_rule_request()
+        if !names.contains(std.text.ascii_lower_str(name)) {
+            block.push_bytes(raw[at..end + 2])
+            count += 1
+        }
+        at = end + 2
     }
     let offset = req.rx.len()
     if count > http.MAX_HEADERS || block.len() > http.MAX_HEAD || offset + block.len() > std.u32.MAX.to_u64() {
         fail http.Answered { answer: http.Response.status(431) }
     }
-    req.rx.push_str(block)
+    req.rx.push_bytes(block.view_of())
     req.head.headers = std.bytes.Span { off: offset.to_u32(), len: block.len().to_u32() }
     req.head.header_count = count.to_u32()
 }

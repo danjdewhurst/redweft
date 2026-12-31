@@ -36,6 +36,7 @@ priv struct Slip {
     pub office: Option<str>,
     pub method: str,
     pub colour: Option<str>,
+    pub bytes: u64,
 }
 
 priv fn ink(req: http.Request) -> http.Response {
@@ -49,7 +50,9 @@ priv fn ink(req: http.Request) -> http.Response {
     for (name, value) in query {
         if name == "colour" { colour = .Some(value.clone()); break }
     }
-    http.Response.json(200, Slip { office: req.header("X-Office"), method: http.method_name(req.method()), colour })
+    http.Response.json(200, Slip {
+        office: req.header("X-Office"), method: http.method_name(req.method()), colour, bytes: req.body_bytes().len(),
+    })
 }
 
 @derive(http.Api)
