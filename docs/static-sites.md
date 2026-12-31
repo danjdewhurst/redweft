@@ -351,6 +351,65 @@ only when the comparison styles are available.
 
 Keep ordinary links between pages that have different startup scripts.
 
+## Schedule scripts across visits
+
+For pages with a [shared layout](app-navigation.md), this checkout provides
+an optional [`redweft.ScriptPlan`](../redweft/src/scripts.blood). The
+[Harbour lights builder](../tests/src/page_scripts.blood) registers local
+classic scripts and named functions once for the shell. Each page selects
+the entries it needs. The navigation script alone never activates them.
+
+For example, these lines belong inside a Blood build with a `StaticSite`
+called `site`. Publish the two local files and your entry module alongside
+the generated loader.
+
+```blood
+let plan = redweft.ScriptPlan.new()
+plan.add("base", .Early, .Local { path: "/signals/base.js" })?
+plan.add("notes", .Interactive, .Local { path: "/signals/notes.js" }, "base")?
+plan.add("seal", .Idle, .Inline)?
+site.asset("/loader.js", std.bytes.of_str(plan.loader()))?
+let notes = plan.marker("notes")?
+let seal = plan.marker("seal")?
+```
+
+Place `$notes` in a persistent layout and `$seal` in the outlet that needs it.
+Each marker is an inert `template` with one ID. Use ASCII letters, digits,
+hyphens or underscores. Register each ID and each root-relative `.js` path
+only once. Keep the plan, scripts and callbacks under application control.
+A marker can select any registered page entry. Never grant permissions
+through a marker or copy code or URLs from a fetched document.
+
+Load the same [entry module](../experiments/next/scripts/init.js) in every
+compatible document. Import `watchScripts` from the generated loader and
+call it once with a `Map` of IDs to callbacks. An inline entry requires an
+`inline()` function in that map. No inline source text goes into the HTML.
+
+- `.Early` runs in registration order without a marker. Await `watchScripts`
+  before starting application code that needs this phase to finish.
+- `.Interactive` starts for a mounted marker after the early phase. An
+  optional fourth argument names an earlier registration, either early
+  or interactive. The loader runs that prerequisite even without its own
+  marker. Other scripts can run concurrently.
+- `.Idle` waits for window load and a browser idle callback. It uses a timer
+  if the browser lacks `requestIdleCallback`. Removing the marker during
+  navigation cancels pending idle work.
+
+For a local file, `onLoad()` runs once when the browser reports a successful
+load. Check that the script installed its feature before enabling a control.
+A runtime exception in a classic script can still produce a load event.
+`onReady(marker, signal)` runs on each live mount after a successful load or
+inline function. Use `{ signal }` when attaching listeners. The loader aborts
+the signal when a swap removes the marker. A retained marker keeps its
+listeners. A started download can finish after the page has gone away.
+
+A failed early script calls `onError()` and blocks the remaining early scripts.
+A failed file, rejected inline function or blocked prerequisite calls
+`onError(marker, signal)` on each affected page mount. Independent scripts
+can still run. The document remembers failures until reload. Keep the
+original links and text usable without these enhancements. See the
+[browser checks and limits](../experiments/next/scripts/README.md).
+
 ## Load a widget independently
 
 In this checkout, [Ink room](../experiments/astro/islands/README.md)
