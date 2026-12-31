@@ -149,15 +149,7 @@ test "configured rules enforce an inherited limit for both buffered body framing
         assert http.call(.Post, "/echo/limited/", "", "fifth").status == 413
         // Model the decoded buffer delivered by the listener. http.call
         // only accepts Content-Length for a nonempty body.
-        let rx = std.bytes.Bytes.new()
-        rx.push_str("POST /echo/limited/ HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\n\r\n")
-        let scan = 0u64
-        let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
-        assert head.chunked
-        rx.push_str("fifth")
-        let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 5 } }
-        let req = http.Request.from_wire(wire, move rx)
-        assert http.dispatch(http.compile_app()?, mut req).status == 413
+        assert chunked_rule_body("/echo/limited/")? == 413
     }
 }
 
@@ -372,6 +364,14 @@ test "configured rules use the discovered page tree for collisions moves and fal
             assert http.call(.Get, "/prints/private/").status == 404
             assert http.call(.Post, "/show/").status == 405
         }
+        let small = RouteRules.compile([
+            RouteRule { source: "/echo/print/", action: .BeforeFiles("/print/") },
+        ], "", .Preserve, http.Config { max_body: 4 })?
+        provide { RuleHandlers, RuleEndpoints.Http.App, RulePages, ConfiguredPages(small, app) } {
+            assert http.call(.Post, "/echo/print/", "", "four").status == 405
+            assert http.call(.Post, "/echo/print/", "", "fifth").status == 413
+            assert chunked_rule_body("/echo/print/")? == 413
+        }
         let slashless = RouteRules.compile([
             RouteRule { source: "/print", action: .BeforeFiles("/print/") },
         ], "/studio", .Remove)?
@@ -439,5 +439,105 @@ test "configured rules inspect without running handlers and dispatch a rewritten
         assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
         assert http.call(.Post, "/save/", "X-Role: editor", "expected").status == 200
         assert std.sync.Shared.with_mutex(calls, { count => count }) == 1
+    }
+}
+
+priv layer RulePolicies: http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Post, "/", 12, http.RoutePolicy { max_body: .Some(16) })?
+        builder.add(.Get, "/", 3, http.RoutePolicy { max_body: .Some(2) })?
+        builder.add(.Head, "/", 8, http.RoutePolicy { max_body: .Some(1) })?
+        builder.add(.Post, "/in/{plan}", 7, http.RoutePolicy { max_body: .Some(16) })?
+        builder.add(.Post, "/spool", 0, http.RoutePolicy { body_plan: .Spool { max_bytes: 8 } })?
+        builder.add(.Post, "/worker", 4, http.RoutePolicy { body_plan: .Worker { max_bytes: .Some(8) } })?
+        builder.add(.Post, "/buffer", 42, http.RoutePolicy { body_plan: .Buffer { max_bytes: .Some(8) } })?
+        builder.add(.Get, "/card", 5)?
+        builder.add(.Post, "/explicit", 11, http.RoutePolicy {
+            max_body: .Some(6), body_plan: .Spool { max_bytes: 8 },
+        })?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        http.unmatched_response(req) ?? http.Response.status(200)
+    }
+}
+
+priv fn chunked_rule_body(target: str) -> u16 needs { http.App } fails { http.RouteConflict, std.NotFound } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("POST $target HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\n\r\n")
+    let scan = 0u64
+    let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
+    assert head.chunked
+    rx.push_str("fifth")
+    let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 5 } }
+    let req = http.Request.from_wire(wire, move rx)
+    http.dispatch(http.compile_app()?, mut req).status
+}
+
+test "configured rules enforce the listener ceiling on spool and worker rewrites" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/in/{plan}", action: .BeforeFiles("/{plan}") },
+    ], "", .Preserve, http.Config { max_body: 4 })?
+    provide { RulePolicies, ConfiguredRoutes(rules) } {
+        for path in ["/in/spool", "/in/worker"] {
+            assert http.call(.Post, path, "", "four").status == 200
+            assert http.call(.Post, path, "", "fifth").status == 413
+            assert chunked_rule_body(path)? == 413
+        }
+        for path in ["/in/buffer", "/in/explicit"] {
+            assert http.call(.Post, path, "", "fifth").status == 200
+            assert chunked_rule_body(path)? == 200
+        }
+        assert http.call(.Post, "/in/explicit", "", "seventh").status == 413
+    }
+}
+
+test "configured rules apply the inherited ceiling to a missing target and a method miss" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/in/{plan}", action: .BeforeFiles("/{plan}") },
+    ], "", .Preserve, http.Config { max_body: 4 })?
+    provide { RulePolicies, ConfiguredRoutes(rules) } {
+        for path in ["/in/absent", "/in/card"] {
+            assert http.call(.Post, path, "", "fifth").status == 413
+            assert chunked_rule_body(path)? == 413
+        }
+    }
+}
+
+test "configured rules publish the root policy on a slash mount with sparse route ids" {
+    let rules = RouteRules.compile([], "/shop", .Add, http.Config { max_body: 4 })?
+    provide { RulePolicies, ConfiguredRoutes(rules) } {
+        let router = http.compile_app()?
+        let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+        for (method, cap) in [(http.Method.Post, 16u64), (.Get, 2), (.Head, 1)] {
+            let .Found { policy, .. } = router.match_target_bytes(method, "/shop/", mut spans) else {
+                fail std.NotFound {}
+            }
+            assert policy.max_body == .Some(cap)
+        }
+        assert http.call(.Post, "/shop", "", "fifth").status == 308
+        assert http.call(.Post, "/shop/", "", "fifth").status == 200
+    }
+}
+
+test "configured rules keep matching and missed request conditions out of shared caches" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/choose", action: .Permanent("/member"),
+            conditions: [RouteCondition { field: .Cookie("member") }] },
+        RouteRule { source: "/choose", action: .Permanent("/visitor") },
+        RouteRule { source: "/card/", action: .BeforeFiles("/echo/proof/"),
+            conditions: [RouteCondition { field: .Header("X-Proof") }] },
+        RouteRule { source: "/card/", action: .Header { name: "Cache-Control", value: "public" } },
+        RouteRule { source: "/other", action: .Permanent("/visitor") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        for header in ["", "Cookie: member=yes"] {
+            let reply = http.call(.Get, "/choose", header)
+            assert reply.status == 308
+            assert reply.header("Cache-Control") == .Some("private, no-store")
+        }
+        for header in ["", "X-Proof: on"] {
+            assert http.call(.Get, "/card/", header).header("Cache-Control") == .Some("private, no-store")
+        }
+        assert http.call(.Get, "/other").header("Cache-Control").is_none()
     }
 }

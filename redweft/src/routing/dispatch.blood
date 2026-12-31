@@ -4,6 +4,7 @@ priv struct RuleTarget {
     path: str,
     query: str,
     pairs: Vec<(str, str)>,
+    varies: bool = false,
 }
 
 priv fn invalid_rule_request() -> http.Answered {
@@ -26,10 +27,13 @@ priv fn condition_matches(condition: RouteCondition, target: RuleTarget, req: ht
     matched != condition.missing
 }
 
-priv fn rule_value(rule: RuleMatcher, target: RuleTarget, req: http.Request) -> Option<str> fails { http.Answered } {
+priv fn rule_value(rule: RuleMatcher, mut target: RuleTarget, req: http.Request) -> Option<str> fails { http.Answered } {
     let hit = http.Hit { index: 0, params: [], query: "" }
     if !(rule.router.resolve(.Get, target.path, "", mut hit) is .Some { .. }) { return .None }
     for condition in rule.conditions {
+        // A miss can select a later redirect or a public fallback. The URL
+        // alone no longer identifies the response once we consult a header.
+        if !(condition.field is .Query(_)) { target.varies = true }
         if !condition_matches(condition, target, req) { return .None }
     }
     let value = ""
@@ -99,7 +103,7 @@ priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Reque
     if canonical_slash(rules, mut target) { return .Some(308) }
     if target.path.is_empty() { target.path = "/" }
     for (status, rule) in rules.redirects {
-        if rule_value(rule, target, req)? is .Some(text) {
+        if rule_value(rule, mut target, req)? is .Some(text) {
             change_target(mut target, text)?
             return .Some(status)
         }
@@ -150,13 +154,13 @@ priv fn rewrite_target(rules: RouteRules, routes: http.Router, pages: Option<vie
     mut target: RuleTarget, req: http.Request) fails { http.Answered } {
     // Each rule runs at most once, even if another rewrite restores its source.
     for rule in rules.before_files {
-        if rule_value(rule, target, req)? is .Some(text) { change_target(mut target, text)? }
+        if rule_value(rule, mut target, req)? is .Some(text) { change_target(mut target, text)? }
     }
     if rules.after_files.is_empty() && rules.fallback.is_empty() { return }
     let found = route_presence(routes, pages, req.method(), target.path)
     if found is .Terminal { return }
     for rule in rules.after_files {
-        if rule_value(rule, target, req)? is .Some(text) {
+        if rule_value(rule, mut target, req)? is .Some(text) {
             change_target(mut target, text)?
             found = route_presence(routes, pages, req.method(), target.path)
             if !(found is .Missing) { return }
@@ -164,7 +168,7 @@ priv fn rewrite_target(rules: RouteRules, routes: http.Router, pages: Option<vie
     }
     if found is .Dynamic { return }
     for rule in rules.fallback {
-        if rule_value(rule, target, req)? is .Some(text) {
+        if rule_value(rule, mut target, req)? is .Some(text) {
             change_target(mut target, text)?
             if !(route_presence(routes, pages, req.method(), target.path) is .Missing) { return }
         }
@@ -180,17 +184,22 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     let length = req.rx.len()
     if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() { return http.Response.status(414) }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
-    match routes.match_target_bytes(req.method(), text, mut spans) {
+    let inherited = rules.listener_max_body
+    let limit = match routes.match_target_bytes(req.method(), text, mut spans) {
         .Found { policy, .. } => {
-            // An explicit source limit may be higher than the listener default
-            // inherited by the destination. Check the decoded body as well.
-            let limit = policy.effective_max_body() ?? rules.listener_max_body
-            if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
-                return http.Response.status(413)
+            // Match Blood's pre-body check. A spool or worker plan alone
+            // cannot raise the listener ceiling. A route override can.
+            let cap = policy.effective_max_body() ?? inherited
+            match policy.body_plan {
+                .Spool { .. } | .Worker { .. } | .Pipe => std.num.min<u64>(cap, policy.max_body ?? inherited),
+                .Discard | .Buffer { .. } => cap,
             }
         },
         .BadTarget | .OptionsStar { .. } => return http.Response.status(400),
-        .WrongMethod { .. } | .NotFound => (),
+        .WrongMethod { .. } | .NotFound => inherited,
+    }
+    if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
+        return http.Response.status(413)
     }
     if rules.base_path.is_empty() && std.bytes.eq(req.path(), target.path) && std.bytes.eq(req.query(), target.query) {
         return http.App.handle(mut req)
@@ -233,14 +242,18 @@ priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Optio
     let query = std.text.from_utf8_slice(req.query()) ?? fail invalid_rule_request()
     let pairs = http.parse_query_pairs(query) ?? fail invalid_rule_request()
     let target = RuleTarget { path: path[base.len()..].clone(), query, pairs }
-    if rule_redirect(rules, mut target, req)? is .Some(redirect) { return move redirect }
+    if rule_redirect(rules, mut target, req)? is .Some(redirect) {
+        if target.varies { return redirect.with_header("Cache-Control", "private, no-store") }
+        return move redirect
+    }
 
     let headers = Vec.new<(str, str)>()
     for (name, rule) in rules.headers {
-        if rule_value(rule, target, req)? is .Some(value) { headers.push((name.clone(), value)) }
+        if rule_value(rule, mut target, req)? is .Some(value) { headers.push((name.clone(), value)) }
     }
     let reply = dispatch_after_redirects(rules, routes, pages, mut target, mut req)?
     for (name, value) in headers { reply = reply.with_header(name, value) }
+    if target.varies { return reply.with_header("Cache-Control", "private, no-store") }
     reply
 }
 
@@ -251,18 +264,42 @@ priv fn configured_request(rules: RouteRules, routes: http.Router, pages: Option
 
 // The outer listener and its body limits see the same public mount as the
 // application. Inner dispatch uses the unmounted table compiled by the layer.
-priv fn mounted_routes(rules: RouteRules, mut builder: http.RouterBuilder) needs { http.App }
+priv fn mounted_routes(rules: RouteRules, routes: http.Router, mut builder: http.RouterBuilder) needs { http.App }
     fails { http.RouteConflict } {
     if rules.base_path.is_empty() { return http.App.routes(mut builder)? }
-    builder.push_prefix(rules.base_path)?
-    defer { let _ = builder.pop_prefix() }
-    http.App.routes(mut builder)?
+    {
+        builder.push_prefix(rules.base_path)?
+        defer { let _ = builder.pop_prefix() }
+        http.App.routes(mut builder)?
+    }
+    // Blood joins "/shop" and "/" as "/shop". The slash form is also
+    // a public root unless it always redirects. Give the listener the same
+    // policy for both spellings. Dispatch still uses the original route ID.
+    if rules.trailing_slash is .Remove { return }
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    let methods: [http.Method; 10] = [.Get, .Head, .Post, .Put, .Delete, .Patch, .Options, .Connect, .Trace, .Query]
+    let id = builder.len()
+    let get = http.NO_ROUTE.to_u64()
+    for method in methods {
+        let .Found { index, policy, .. } = routes.match_target_bytes(method, "/", mut spans) else { continue }
+        if routes.route_pattern(index.to_u32()) != .Some("/") { continue }
+        if method == .Get { get = index }
+        if method == .Head && index == get { continue }
+        while id < http.NO_ROUTE.to_u64() && routes.policy(id.to_u32()).is_some() { id += 1 }
+        if id >= http.NO_ROUTE.to_u64() {
+            fail http.RouteConflict.InvalidPattern { index, path: rules.base_path.clone(), reason: "too many routes" }
+        }
+        builder.add(method, "${rules.base_path}/", id.to_u32(), http.RoutePolicy {
+            max_body: policy.max_body, body_plan: policy.body_plan, route_kind: policy.route_kind, encoding: policy.encoding,
+        })?
+        id += 1
+    }
 }
 
 /// Wrap an HTTP application. Compile its own route table once when installing the layer.
 pub layer ConfiguredRoutes(rules: RouteRules): http.App needs { http.App } fails { http.RouteConflict } {
     let endpoints: http.Router = http.compile_app()?
-    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, mut builder)? }
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, endpoints, mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
         configured_request(rules, endpoints, .None, mut req)
     }
@@ -273,7 +310,7 @@ pub layer ConfiguredRoutes(rules: RouteRules): http.App needs { http.App } fails
 pub layer ConfiguredPages(rules: RouteRules, app: AppRouter): http.App
     needs { http.App, AppRenderer, std.sys.Fs } fails { http.RouteConflict } {
     let endpoints: http.Router = http.compile_app()?
-    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, mut builder)? }
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { mounted_routes(rules, endpoints, mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
         provide { WithPages(app) } {
             configured_request(rules, endpoints, .Some(app), mut req)
