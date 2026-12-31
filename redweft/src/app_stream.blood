@@ -27,6 +27,8 @@ pub struct AppStream {
     priv pending: Vec<u64>,
     priv suffix: html.Html,
     priv stage: StreamStage,
+    // A prerendered prefix already contains the group and its placeholders.
+    priv prerendered: bool = false,
     priv navigation: bool = false,
     priv remainder: std.bytes.Bytes = std.bytes.Bytes.new(),
     priv offset: u64 = 0,
@@ -38,7 +40,7 @@ pub fn AppStream.new(move prefix: html.Html, move loading: html.Html, move suffi
 
 /// Append another placeholder before the first pull. The original region is zero.
 pub fn AppStream.add_region(mut stream: AppStream, move loading: html.Html) -> Option<u64> {
-    if !(stream.stage is .Shell) { return .None }
+    if stream.prerendered || !(stream.stage is .Shell) { return .None }
     let index = stream.loading.len()
     stream.loading.push(move loading)
     stream.pending.push(index)
@@ -53,11 +55,9 @@ pub fn AppStream.cancel(mut stream: AppStream) {
     }
 }
 
-// A navigation needs a complete, parseable shell, including anything after
-// the children slot. A document load leaves the shell open for the results.
-priv fn AppStream.open(stream: AppStream, mut out: std.bytes.Bytes) {
-    let grouped = stream.navigation || stream.loading.len() > 1
+priv fn stream_opening(stream: AppStream, mut out: std.bytes.Bytes, grouped: bool) {
     out.push_str(stream.prefix.as_str())
+    if stream.prerendered { return }
     if grouped { out.push_str("<div data-redweft-stream>") }
     for index in stream.pending {
         if grouped {
@@ -68,6 +68,12 @@ priv fn AppStream.open(stream: AppStream, mut out: std.bytes.Bytes) {
         out.push_str(stream.loading[index].as_str())
         out.push_str("</div>")
     }
+}
+
+// A navigation needs a complete, parseable shell, including anything after
+// the children slot. A document load leaves the shell open for the results.
+priv fn AppStream.open(stream: AppStream, mut out: std.bytes.Bytes) {
+    stream_opening(stream, mut out, stream.navigation || stream.loading.len() > 1)
     if stream.navigation {
         out.push_str("</div>")
         out.push_str(stream.suffix.as_str())
@@ -150,7 +156,7 @@ priv fn AppStream.emit(mut stream: AppStream, meta: http.RequestMeta, mut out: s
         out.push_str(start)
         out.push_str(content.as_str())
         out.push_str("</div>")
-        if stream.loading.len() > 1 {
+        if stream.prerendered || stream.loading.len() > 1 {
             out.push_str("<redweft-swap hidden data-slot=\"$index\"></redweft-swap>")
             if !stream.pending.is_empty() { return .More }
             out.push_str("<span hidden data-redweft-end></span></div>")

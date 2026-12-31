@@ -53,3 +53,7 @@ BLOOD_OFFLINE=1 blood build apppages.streaming.main --dev --frozen -o ./build/ti
 Open the printed loopback URL. Type in **Notes**. Press Tab and Enter to open the series. The three loading messages give way to Flood tide, a stock alert and Ebb tide. Return to **Catalogue** during loading to cancel the visit. Stop the process with Ctrl+C.
 
 See [Stream a page while data loads](../../docs/streaming.md) for the HTTP callbacks and full-page fallback.
+
+## Build the public part once
+
+The [Salt marsh catalogue](../../experiments/next/prerender/README.md) builds a reusable shell with two placeholders. The [example](src/prerender.blood) sends cached stock and a private basket on each request. It also shows how to invalidate stock and release a cancelled visit.
