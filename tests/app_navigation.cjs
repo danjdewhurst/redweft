@@ -1,7 +1,7 @@
 // Run with the exported navigation.js. All requests are synthetic.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const script = fs.readFileSync(process.argv[2] || 'dist/navigation.js', 'utf8');
 const origin = 'https://test.invalid';
 

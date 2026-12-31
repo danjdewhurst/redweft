@@ -3,14 +3,14 @@
 EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES) cli-skill
-OFFLINE := unit smoke tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery $(CLI)
+OFFLINE := unit smoke tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery browser-fixtures $(CLI)
 
 .PHONY: test test-all workspace ci-workspace cli-tracker examples $(OFFLINE)
 .PHONY: standalone guide starter upgrade
 
 test: cli-tracker examples workspace
 
-test-all: upgrade standalone press-recovery test
+test-all: upgrade standalone press-recovery smoke browser test
 
 workspace: unit tracker-agent bakery regeneration
 
@@ -80,6 +80,45 @@ cli-driver:
 $(CLI): cli-driver
 	./build/cli-tests $(@:cli-%=%)
 	@echo "Passed $@"
+
+# Chrome checks for the shipped JavaScript. Install the pinned driver once
+# with npm ci --prefix tests. The exporters refuse an existing directory, so
+# each run replaces ./build/browser.
+NAVIGATION := $(addprefix browser-,app_navigation navigation navigation_cache stream_navigation viewport_prefetch)
+PAGES := browser-app_stream browser-islands browser-server_islands
+BROWSER := browser-press browser-press-compare browser-press-dev browser-search $(NAVIGATION) $(PAGES)
+
+.PHONY: browser browser-ready $(BROWSER)
+browser: $(BROWSER)
+
+browser-ready:
+	node tests/browser_ready.cjs
+
+browser-fixtures: browser-ready
+	$(COMPILER) build press.main --dev --frozen -o ./build/press
+	$(COMPILER) build apppages.browser.main --dev --frozen -o ./build/tides-browser
+	$(COMPILER) build integration.search_browser.main --dev --frozen -o ./build/search-browser
+	rm -rf ./build/browser
+	mkdir -p ./build/browser/compare/examples/press
+	./build/press export ./build/browser/prints
+	cp -R examples/press/assets examples/press/pages ./build/browser/compare/examples/press
+	sed '1s/{/{ "compare_inks": true,/' examples/press/public.json > ./build/browser/compare/examples/press/public.json
+	cd ./build/browser/compare && ../../press export ../compare-prints
+	./build/tides-browser ./build/browser/tides
+	./build/search-browser > ./build/browser/search.js
+
+$(BROWSER): browser-fixtures
+	node tests/$(CHECK).cjs $(ARGS)
+	@echo "Passed $@"
+
+$(BROWSER): CHECK = $(@:browser-%=%)
+browser-press: ARGS = ./build/browser/prints
+browser-press-compare: CHECK = press
+browser-press-compare: ARGS = ./build/browser/compare-prints --compare
+browser-press-dev: ARGS = ./build/press
+browser-search: ARGS = < ./build/browser/search.js
+$(NAVIGATION): ARGS = ./build/browser/tides/navigation.js
+$(PAGES): ARGS = ./build/browser/tides
 
 .PHONY: test-incremental
 test-incremental:

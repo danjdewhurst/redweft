@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { readFileSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 const script = readFileSync(process.argv[2], 'utf8');
 const type = 'application/x-redweft-stream-v1; charset=utf-8';

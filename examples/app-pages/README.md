@@ -23,24 +23,13 @@ BLOOD_OFFLINE=1 blood test --frozen -k "typed actions and page requests"
 
 ## Check navigation and streaming in Chrome
 
-Install Playwright and Chrome for these optional browser checks. Make Playwright available to Node. Use a fresh destination. The [fixture exporter](src/browser.blood) writes the two JavaScript assets and four HTTP body chunks. The tests use synthetic pages and open no port.
-
-```sh
-blood build apppages.browser.main --dev --frozen -o ./build/tides-browser
-./build/tides-browser ./build/tides-fixtures
-node tests/app_stream.cjs ./build/tides-fixtures
-node tests/app_navigation.cjs ./build/tides-fixtures/navigation.js
-node tests/navigation.cjs ./build/tides-fixtures/navigation.js
-node tests/viewport_prefetch.cjs ./build/tides-fixtures/navigation.js
-```
+With the [browser test setup](../../docs/workspace.md#check-the-browser-scripts), run `make -j4 browser` from the repository root. The [fixture exporter](src/browser.blood) writes the JavaScript assets, four HTTP body chunks and two pages with islands. Add a check's name to run it alone, such as `make browser-app_stream`.
 
 The [stream test](../../tests/app_stream.cjs) checks that two prints load around a failed stock lookup. Notes typed during loading survive. It covers early, late and missing placement scripts. The [navigation test](../../tests/app_navigation.cjs) checks independent outlets, modal previews and history.
 
-The [interruption test](../../tests/stream_navigation.cjs) uses the same exported script. It starts a temporary IPv4 loopback listener and closes it on exit. With Node 26.15.1 and Playwright available, run the following command.
+The [interruption test](../../tests/stream_navigation.cjs) uses the same exported script. It starts a temporary IPv4 loopback listener and closes it on exit. The other checks here use synthetic responses and open no port.
 
-```sh
-node tests/stream_navigation.cjs ./build/tides-fixtures/navigation.js
-```
+The [island test](../../tests/islands.cjs) mounts widgets once from typed props and keeps the server's HTML when a script fails. The [server island test](../../tests/server_islands.cjs) serves the exported fragment replies. It checks that a refused, interrupted or unmarked reply leaves the fallback link in place.
 
 ## Stream the print series over HTTP
 

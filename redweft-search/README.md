@@ -157,10 +157,6 @@ The menu defaults to relevance unless a supplied `sort` matches an option. Custo
 
 ## Browser verification
 
-From the repository root, with Chrome, `playwright-core` and the locked Blood packages installed, run the [browser check](../tests/search.cjs). It supplies synthetic indexes and intercepts all requests locally.
-
-```sh
-BLOOD_OFFLINE=1 blood run integration.search_browser.main --dev --frozen | node tests/search.cjs
-```
+With the [browser test setup](../docs/workspace.md#check-the-browser-scripts), run `make browser-search` from the repository root. The [check](../tests/search.cjs) supplies synthetic indexes and intercepts all requests locally.
 
 To test an exported bundle, run `node tests/search.cjs dist/pagefind/pagefind-ui.js dist/pagefind/pagefind.js`.

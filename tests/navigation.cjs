@@ -2,7 +2,7 @@
 // The optional browser check runs entirely against synthetic responses.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 const script = fs.readFileSync(process.argv[2] || 'dist/navigation.js', 'utf8');
 const origin = 'https://test.invalid';
 
