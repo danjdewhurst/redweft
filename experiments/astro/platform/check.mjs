@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { measure } from './board.mjs';
 import { compare } from '../fixture.mjs';
 import { build, east, mismatches, preview, unchanged, west } from './release.mjs';
 
@@ -16,27 +17,6 @@ async function board(origin, stop) {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'private, no-store');
   return measure(res.body.pipeThrough(new TextDecoderStream()), start, stop);
-}
-
-async function measure(parts, start, stop) {
-  let html = '', first, last, loadingRead, readyRead, reads = 0;
-  for await (const part of parts) {
-    reads++;
-    html += part;
-    const elapsed = performance.now() - start;
-    if (!loadingRead && html.includes('Checking platform…')) {
-      first = elapsed;
-      loadingRead = reads;
-      stop?.();
-    }
-    if (!readyRead && html.includes('Platform 2 confirmed')) {
-      last = elapsed;
-      readyRead = reads;
-    }
-  }
-  assert.ok(readyRead > loadingRead, 'Loading and confirmed states must arrive in separate reads');
-  assert.match(html, /<\/html>\s*$/);
-  return [first, last].map(Math.round).join('/');
 }
 
 async function routes(origin, engine, release, pin) {
@@ -131,7 +111,7 @@ async function keyboard({ browser, capture }, origin, engine, release) {
   }
 }
 
-await assert.rejects(measure(['Checking platform… Platform 2 confirmed</html>'], 0), /separate reads/);
+await assert.rejects(measure(['<p>Checking platform…</p><p>Platform 2 confirmed</p></html>'], 0), /separate reads/);
 await compare({
   source: 'platform', entry: 'integration.platform.main',
   prebuilt: process.env.PLATFORM_BINARY, target: process.argv[2],
