@@ -1,0 +1,207 @@
+namespace redweft
+
+test "web fonts resolve once per page and leave unrelated routes alone" {
+    let assets = AssetBundle.new("/guide/assets")?
+    assets.add("type/clock.woff2", [1, 2, 3])?
+    let page = PageAssets.new()
+    let dial = WebFont {
+        name: "clock",
+        faces: [WebFontFace { source: "type/clock.woff2", preload: true }],
+        generic: .Monospace,
+        axes: [("wdth", 80.0)],
+    }
+    let class_name = page.font_class(dial)?
+    assert page.font_class(dial)? == class_name
+    let head = assets.head(page)?.into_str()
+    let url = assets.url("type/clock.woff2")?
+    assert head.starts_with("<link rel=\"preload\" as=\"font\" type=\"font/woff2\" crossorigin=\"anonymous\" href=\"$url\">")
+    assert head.split("rel=\"preload\"").len() == 2
+    assert head.split("rel=\"stylesheet\"").len() == 2
+    assert assets.head(page)?.into_str() == head
+    assert assets.head(PageAssets.new())?.into_str().is_empty()
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert site.files.len() == 2
+    for file in site.files {
+        if !file.path.ends_with(".css") { continue }
+        let css = std.text.from_utf8_slice(file.bytes)?
+        assert head.contains(file.path) && css.contains("url('$url')")
+        assert css.contains(".$class_name { font-family: '$class_name', monospace;")
+        assert css.contains("font-variation-settings: 'wdth' 80")
+    }
+}
+
+priv fn reading_font(preload: bool) -> WebFont {
+    WebFont {
+        name: "reading",
+        faces: [
+            WebFontFace { source: "latin.woff2", weight: 100, max_weight: .Some(900),
+                unicode_range: .Some((0, 255)), preload },
+            WebFontFace { source: "more.woff2", weight: 100, max_weight: .Some(900),
+                unicode_range: .Some((256, 383)) },
+            WebFontFace { source: "quote.woff2", weight: 700, italic: true },
+        ],
+        fallback: .Some(FontFallback { local: "Liberation Sans", size_adjust: 107.12, ascent: 90.44, descent: 22.52 }),
+    }
+}
+
+test "web fonts merge preload requests and link nonpreloaded subsets, styles and fallback metrics" {
+    let assets = AssetBundle.new("/")?
+    for source in ["latin.woff2", "more.woff2", "quote.woff2"] { assets.add(source, [49])? }
+    let page = PageAssets.new()
+    let key = page.font_class(reading_font(false))?
+    let lazy = assets.head(page)?.into_str()
+    assert !lazy.contains("preload")
+    assert page.font_class(reading_font(true))? == key
+    let head = assets.head(page)?.into_str()
+    let latin = assets.url("latin.woff2")?
+    assert head.ends_with(lazy) && head.contains(latin) && head.split("as=\"font\"").len() == 2
+    let more = assets.url("more.woff2")?
+    let quote = assets.url("quote.woff2")?
+    assert !head.contains(more) && !head.contains(quote)
+    let site = StaticSite.new()
+    site.add_assets(move assets)?
+    assert site.files.len() == 4
+    for file in site.files {
+        if !file.path.ends_with(".css") { continue }
+        let css = std.text.from_utf8_slice(file.bytes)?
+        assert css.contains("url('$latin')") && css.contains("url('$more')") && css.contains("url('$quote')")
+        assert css.contains("font-weight: 100 900; unicode-range: U+0000-00FF;")
+        assert css.contains("unicode-range: U+0100-017F;")
+        assert css.contains("font-display: swap; font-style: italic; font-weight: 700;")
+        assert css.contains("src: local('Liberation Sans'); size-adjust: 107.12%; ascent-override: 90.44%;")
+        assert css.contains("descent-override: 22.52%; line-gap-override: 0")
+        assert css.contains(".$key { font-family: '$key', '$key fallback', sans-serif; }")
+    }
+}
+
+test "web fonts share a preload across classes and keep supplementary Unicode and axis values" {
+    let assets = AssetBundle.new("/static")?
+    assets.add("marks.woff2", [1])?
+    let page = PageAssets.new()
+    let face = WebFontFace { source: "marks.woff2", unicode_range: .Some((0x1f3a5, 0x1f3a5)), preload: true }
+    for name in ["screen", "print"] {
+        let _ = page.font_class(WebFont {
+            name: name.clone(), faces: [face.clone()], axes: [("slnt", -8.5), ("wdth", 82.5)],
+        })?
+    }
+    let head = assets.head(page)?.into_str()
+    assert head.split("rel=\"preload\"").len() == 2
+    assert head.split("rel=\"stylesheet\"").len() == 3
+    assert assets.output.files.len() == 3
+    for file in assets.output.files {
+        if !file.path.ends_with(".css") { continue }
+        let css = std.text.from_utf8_slice(file.bytes)?
+        assert css.contains("unicode-range: U+1F3A5;")
+        assert css.contains("font-variation-settings: 'slnt' -8.5, 'wdth' 82.5;")
+    }
+}
+
+test "web fonts fail atomically on missing preloads and late dependencies and allow retry" {
+    let assets = AssetBundle.new("/static")?
+    let page = PageAssets.new()
+    let _ = page.font_class(reading_font(true))?
+    for missing in ["latin.woff2", "more.woff2", "quote.woff2"] {
+        let .Err(error) = try assets.head(page) else { assert false; return }
+        assert error.code == "asset_missing" && error.message.contains(missing)
+        assert assets.output.files.is_empty()
+        assets.add(missing, [50])?
+    }
+    let head = assets.head(page)?.into_str()
+    assert head.contains("preload") && assets.output.files.len() == 4
+}
+
+test "web fonts reject invalid descriptors without leaving CSS or preload links" {
+    let page = PageAssets.new()
+    let face = WebFontFace { source: "good.woff2", preload: true }
+    for name in ["", "a b", "x';", "x_y", "x/../y"] {
+        let .Err(error) = try page.font_class(WebFont { name: name.clone(), faces: [] }) else { assert false; return }
+        assert error.code == "font_name"
+    }
+    for path in ["", "https://cdn.invalid/a.woff2", "//cdn.invalid/a.woff2", "../a.woff2", "a.woff", "x')}.woff2"] {
+        let bad = WebFontFace { source: path.clone() }
+        let .Err(error) = try page.font_class(WebFont { name: "body", faces: [face.clone(), bad] }) else { assert false; return }
+        assert error.code == "font_source"
+    }
+    for (bad, code) in [
+        (WebFontFace { weight: 0, ..face.clone() }, "font_weight"),
+        (WebFontFace { max_weight: .Some(1001), ..face.clone() }, "font_weight"),
+        (WebFontFace { max_weight: .Some(399), ..face.clone() }, "font_weight"),
+        (WebFontFace { unicode_range: .Some((256, 0)), ..face.clone() }, "font_range"),
+        (WebFontFace { unicode_range: .Some((0, 0x110000)), ..face.clone() }, "font_range"),
+    ] {
+        let .Err(error) = try page.font_class(WebFont { name: "body", faces: [bad.clone()] }) else { assert false; return }
+        assert error.code == code
+    }
+    let .Err(empty) = try page.font_class(WebFont { name: "body", faces: [] }) else { assert false; return }
+    assert empty.code == "font_faces"
+    assert page.fonts.is_empty() && page.font_preloads.is_empty()
+}
+
+test "web fonts reject CSS injection, nonfinite metrics and conflicting declarations" {
+    let page = PageAssets.new()
+    let font = reading_font(true)
+    let metrics = FontFallback { local: "Arial", size_adjust: 100.0, ascent: 90.0, descent: 25.0 }
+    for (fallback, code) in [
+        (FontFallback { local: "A');src:url(https://invalid)", ..metrics.clone() }, "font_local"),
+        (FontFallback { size_adjust: 0.0, ..metrics.clone() }, "font_metrics"),
+        (FontFallback { descent: -1.0, ..metrics.clone() }, "font_metrics"),
+        (FontFallback { line_gap: std.f64.NAN, ..metrics.clone() }, "font_metrics"),
+    ] {
+        let bad = WebFont { fallback: .Some(fallback.clone()), ..font.clone() }
+        let .Err(error) = try page.font_class(bad) else { assert false; return }
+        assert error.code == code
+    }
+    let invalid: Vec<Vec<(str, f64)>> = [
+        [("wght", std.f64.INFINITY)], [("ab'c", 2.0)], [("slant", -1.0)], [("wdth", 80.0), ("wdth", 55.0)],
+    ]
+    for axes in invalid {
+        let bad = WebFont { axes: axes.clone(), ..font.clone() }
+        let .Err(error) = try page.font_class(bad) else { assert false; return }
+        assert error.code == "font_axis"
+    }
+    assert page.fonts.is_empty() && page.font_preloads.is_empty()
+    let _ = page.font_class(reading_font(false))?
+    for changed in [WebFont { generic: .Serif, ..font.clone() }, WebFont { name: "Reading", ..font }] {
+        let .Err(conflict) = try page.font_class(changed) else { assert false; return }
+        assert conflict.code == "font_conflict" && conflict.message.contains(changed.name)
+    }
+    assert page.fonts.len() == 1 && page.font_preloads.is_empty()
+}
+
+test "web fonts retire changed bytes and their CSS without disturbing the shared family" {
+    let previous = Vec.new<str>()
+    let shared = ""
+    for version in [1u8, 2u8, 0u8] {
+        let assets = AssetBundle.new("/guide/assets")?
+        assets.add("same.woff2", [7])?
+        assets.add("change.woff2", [version])?
+        let page = PageAssets.new()
+        let _ = page.font_class(WebFont { name: "shared", faces: [WebFontFace { source: "same.woff2" }] })?
+        let common = assets.head(page)?.into_str()
+        if version == 1 { shared = common.clone() }
+        assert common == shared
+        if version != 0 {
+            let _ = page.font_class(WebFont { name: "local", faces: [WebFontFace { source: "change.woff2", preload: true }] })?
+        }
+        let head = assets.head(page)?.into_str()
+        assert head.contains(common)
+        let site = StaticSite.new()
+        site.add_assets(move assets)?
+        for old in previous {
+            assert site.lookup(old).is_none() && !head.contains(old)
+            for file in site.files {
+                if file.path.ends_with(".css") { assert !std.text.from_utf8_slice(file.bytes)?.contains(old) }
+            }
+        }
+        previous = []
+        for file in site.files {
+            if file.path.contains("/change.") || file.path.contains("/rw-font-local.") {
+                assert head.contains(file.path)
+                previous.push(file.path.clone())
+            }
+        }
+        assert previous.len() == if version == 0 { 0 } else { 2 }
+        assert site.files.len() == 2 + previous.len()
+    }
+}

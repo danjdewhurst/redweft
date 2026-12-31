@@ -339,6 +339,19 @@ shows how to resolve local dependencies, preserve styles in layout order
 and remove unused assets on a fresh build. These helpers are available in
 this checkout. Precompile syntax outside the documented subset.
 
+## Load web fonts by page
+
+[Tide FM](../experiments/fonts/README.md) shares a text font across two
+pages. Only the schedule loads the clock numerals. In this checkout, register
+trusted WOFF2 files with `AssetBundle.add`. Call `page.font_class` with a
+`redweft.WebFont` and apply the returned class to your HTML. Set `preload`
+on the faces needed immediately. Call `assets.head(page)` after rendering
+the components so the preload links and CSS use the same fingerprinted URLs.
+
+Supply prebuilt subsets and local fallback metrics explicitly. The planner
+reads no files and contacts no provider. Include the font licences in your
+export.
+
 ## Load a script on one page
 
 [Compare inks in Tidemark Press](../examples/press/README.md#compare-inks) with the beta.3 example.

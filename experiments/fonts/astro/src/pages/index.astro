@@ -1,0 +1,15 @@
+---
+import Layout from '../Layout.astro';
+import shows from '../../assets/shows.json';
+---
+<Layout schedule>
+  <p class="label">Friday / 12 June</p>
+  <h1>On air</h1>
+  <ol>{shows.map(({ time, title, detail }) =>
+    <li>
+      <time>{time}</time>
+      <div><h2>{title}</h2><p>{detail}</p></div>
+    </li>
+  )}</ol>
+</Layout>
+<style>time { font-family: var(--dial); font-variation-settings: 'wdth' 80; }</style>

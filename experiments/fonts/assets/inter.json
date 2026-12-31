@@ -1,0 +1,9 @@
+{
+  "family": "Inter",
+  "min": 100,
+  "max": 900,
+  "subsets": [
+    { "name": "latin", "first": 0, "last": 255 },
+    { "name": "latin-ext", "first": 256, "last": 383 }
+  ]
+}
