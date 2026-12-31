@@ -27,11 +27,9 @@ pub fn DraftSession.enable(mut session: DraftSession, may_preview: bool, now: u6
         fail Diagnostic { code: "draft_expired", message: "Choose a future end time for this preview." }
     }
     let unavailable = Diagnostic { code: "draft_unavailable", message: "Check the random byte provider and retry the preview." }
-    let bytes = std.sys.Random.bytes(32) ?? fail unavailable
-    if bytes.len() != 32 { fail unavailable }
-    let marker = std.enc.hex_str(bytes)
+    let marker = new_token() ?? fail unavailable
     let cookie = http.Cookie.format(DRAFT_COOKIE, marker, http.CookieOptions {}) ?? fail unavailable
-    let key = std.enc.hex_str(std.crypto.sha256(marker))
+    let key = token_key(marker)
     if key == session.key { fail unavailable }
     session = DraftSession { key, issued: now, expires }
     session_response(reply.with_added_header("Set-Cookie", cookie))
@@ -41,8 +39,7 @@ pub fn DraftSession.enable(mut session: DraftSession, may_preview: bool, now: u6
 /// Append the deletion so sign-out can clear the separate login cookie too.
 pub fn DraftSession.disable(mut session: DraftSession, move reply: http.Response) -> http.Response {
     session = DraftSession {}
-    let clear = "$DRAFT_COOKIE=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
-    session_response(reply.with_added_header("Set-Cookie", clear))
+    session_response(clear_cookie(move reply, DRAFT_COOKIE))
 }
 
 /// Decide before shared cache lookup on every GET of an otherwise public

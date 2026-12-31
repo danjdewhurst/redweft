@@ -37,7 +37,9 @@ test "tag and path invalidation also revoke outstanding renders" {
     let new_home = cache.begin("/", policy, 11)?.refresh ?? fail std.Malformed { at: 4 }
     assert !cache.commit(move home, html"<p>Two</p>", 11)
     assert !cache.commit(move stale, html"<p>Two</p>", 11)
-    assert cache.invalidate_path("/") == 1
+    let .Err(path) = try cache.invalidate_path("/news") else { assert false; return }
+    assert path.code == "page_cache_path"
+    assert cache.invalidate_path("/")? == 1
     assert !cache.commit(move new_home, html"<p>Two</p>", 12)
     assert cache.begin("/news/", other, 12)?.body == .Some(html"<p>News</p>")
 }
@@ -84,7 +86,7 @@ test "least recently used eviction and a policy change both protect unrelated pa
     }
     assert cache.begin("/one/", policy, 1)?.body is .Some(_)
     let third = cache.begin("/three/", policy, 2)?.refresh ?? fail std.Malformed { at: 1 }
-    assert cache.invalidate_path("/two/") == 0
+    assert cache.invalidate_path("/two/")? == 0
     assert cache.begin("/one/", policy, 3)?.body is .Some(_)
     let revised = PagePolicy { fresh_ms: 10, tags: ["new"] }
     let replacement = cache.begin("/three/", revised, 4)?.refresh ?? fail std.Malformed { at: 2 }
@@ -126,14 +128,14 @@ test "queued regeneration deduplicates work and drops invalidated jobs before an
         let stale = cache.read_through(path, policy, 10)?
         assert stale.body == .Some(html"Original") && stale.refresh is .None
     }
-    assert cache.invalidate_path("/a/") == 1
+    assert cache.invalidate_path("/a/")? == 1
     let first = cache.next_refresh(11)? ?? fail std.Malformed { at: 2 }
     let second = cache.next_refresh(11)? ?? fail std.Malformed { at: 3 }
     let third = cache.next_refresh(11)? ?? fail std.Malformed { at: 4 }
     assert cache.next_refresh(11)? is .None
     assert first.path != second.path && second.path != third.path && first.path != third.path
     assert first.path != "/a/" && second.path != "/a/" && third.path != "/a/"
-    assert cache.invalidate_path(first.path) == 1
+    assert cache.invalidate_path(first.path)? == 1
     assert !cache.commit(first.refresh, html"Obsolete", 12)
     assert cache.commit(second.refresh, html"Updated", 12)
     assert cache.cancel(third.refresh)

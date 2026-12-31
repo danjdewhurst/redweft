@@ -98,7 +98,27 @@ test "session logout keeps unrelated cookies and is safe to repeat" {
     provide { NoSessions, PageClock(10) } {
         let empty = Session.open<str>(basket_request()?)?
         let answer = empty.destroy(http.Response.status(204).with_header("Set-Cookie", "theme=light"))?
-        assert answer.headers.contains("theme=light") && answer.headers.contains("Max-Age=0")
+        assert answer.headers == std.text.join([
+            "Set-Cookie: theme=light",
+            "Set-Cookie: __Host-redweft=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly",
+            "Cache-Control: private, no-store\r\n",
+        ], "\r\n")
         assert answer.header("Cache-Control") == .Some("private, no-store")
+    }
+}
+
+priv layer NewSession(key: str): SessionStore {
+    fn load(_key: str) -> Option<SessionRecord> { .None }
+    fn commit(previous: Option<SessionRecord>, next: Option<SessionRecord>) fails { SessionError } {
+        if previous is .Some(_) || !(next is .Some(record) && record.key == key) { fail .Conflict }
+    }
+}
+
+test "session creation keeps its cookie attributes and stores the digest of the sent token" {
+    let id = std.enc.hex_str(std.rand.stream_bytes(42, 32))
+    provide { PageClock(10), RepeatedDraftBytes, NewSession(std.enc.hex_str(std.crypto.sha256(id))) } {
+        let empty = Session.open<str>(basket_request()?)?
+        let reply = empty.save("bun", 10, http.Response.status(204))?
+        assert reply.header("Set-Cookie") == .Some("__Host-redweft=$id; Path=/; SameSite=Lax; Secure; HttpOnly")
     }
 }

@@ -89,8 +89,8 @@ priv fn request_note(method: http.Method, target: str) -> http.Response {
     send_note(method, target, "", "")
 }
 
-priv fn proposed(reply: http.Response) -> bool {
-    redweft.check_json<Proposal>(reply) { note => note.id == "7" && note.title == "Art & design" }
+priv fn proposed() -> redweft.Expectation {
+    redweft.expect_json("trimmed-title-for-note-7", Proposal { id: "7", title: "Art & design" })
 }
 
 priv fn previewed(reply: http.Response) -> bool {
@@ -107,7 +107,7 @@ pub fn note_checks() -> redweft.Cli {
         request_examples: [
             redweft.ScenarioStep {
                 name: "team-edit", operation: "notes.edit",
-                target: root.team(notes.edit("7")), check: .Some(proposed),
+                target: root.team(notes.edit("7")), expectations: [proposed()],
             }.with_json(draft),
             redweft.ScenarioStep {
                 name: "team-preview", operation: "notes.preview",
@@ -115,7 +115,7 @@ pub fn note_checks() -> redweft.Cli {
             }.with_form(draft),
             redweft.ScenarioStep {
                 name: "draft-edit", operation: "drafts.edit",
-                target: root.mine(notes.edit("7")), check: .Some(proposed),
+                target: root.mine(notes.edit("7")), expectations: [proposed()],
             }.with_json(draft),
             redweft.ScenarioStep {
                 name: "draft-preview", operation: "drafts.preview",

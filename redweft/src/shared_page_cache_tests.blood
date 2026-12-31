@@ -152,6 +152,8 @@ test "shared page cache preserves tag fan-out, policy changes and bounded evicti
             assert cache.begin("/a/", policy, .Public)?.body == .Some(html"Saved")
             let new_policy = PagePolicy { fresh_ms: 100, tags: ["news"] }
             let news = cache.begin("/news/", new_policy, .Public)?.refresh ?? fail std.Malformed { at: 1 }
+            let .Err(path) = try cache.invalidate_path("/news") else { assert false; return }
+            assert path.code == "page_cache_path"
             assert cache.invalidate_path("/b/")? == 0
             assert !cache.commit(news, html"Oversize", .Public)?
             let retry = cache.begin("/news/", new_policy, .Public)?.refresh ?? fail std.Malformed { at: 2 }
@@ -190,6 +192,11 @@ test "shared page cache fails closed on corrupt files and permits retry after a 
             std.sys.write_text(second, "Damaged")?
             let .Err(body) = try cache.begin("/", policy, .Public) else { assert false; return }
             assert body.code == "page_cache_corrupt"
+            assert body.message.contains("page / ") && body.message.contains("page-1.html")
+            std.sys.Fs.remove(second)?
+            let .Err(missing) = try cache.begin("/", policy, .Public) else { assert false; return }
+            assert missing.code == "page_cache_store"
+            assert missing.message.contains("page / ") && missing.message.contains("page-1.html")
             let corrupt = load_page_index(cache)?
             corrupt.table.pages[0].written = 11
             std.sys.write_text(index, std.json.encode(corrupt))?

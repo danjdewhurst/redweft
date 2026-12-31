@@ -53,7 +53,7 @@ The print and tracker results use the same [Redweft base revision](https://githu
 | `node compare.mjs dev` | `next dev` with the tracker Route Handlers added | Development binaries with `serve_local` for the catalogue and tracker. No file watcher. |
 | `node compare.mjs production` | `next build` then `next start` with the same handlers | Release binaries with `serve_local`. This exercises a local preview only. |
 
-**Unsupported modes.** Neither static output can accept a persistent edit or retry without a server. The export report says so. This runner has no Edge target, public deployment, or native Fast Refresh. The separate [regeneration comparison](../../docs/revalidation.md#nextjs-comparison) tests both cache configurations.
+**Unsupported modes.** Neither static output can accept a persistent edit or retry without a server. The export report says so. This runner has no Edge target, public deployment, or native Fast Refresh. The separate [regeneration comparison](regeneration/README.md) tests both cache configurations.
 
 ## Native behaviour
 
@@ -85,7 +85,7 @@ Verified applies only to the stated check. Partial means that the results differ
 
 ### Shared page regeneration
 
-[Two workers](../../docs/revalidation.md#observed-results) tested both the default production cache and Cache Components with the same pins. This row is partial. Both systems recovered after a restart, bypassed drafts and retried failed renders. The Blood file store allowed a single refresh and rejected late commits after path or tag invalidation. The two stock Next.js workers both rendered and retained a late result across restart. Reproduce the [native tests](../../docs/revalidation.md#check-independent-workers) and [Next.js requests](regeneration/compare.mjs) separately. These tests cover one host.
+[Two workers](regeneration/README.md#observed-results) tested both the default production cache and Cache Components with the same pins. This row is partial. Both systems recovered after a restart, bypassed drafts and retried failed renders. The Blood file store allowed a single refresh and rejected late commits after path or tag invalidation. The two stock Next.js workers both rendered and retained a late result across restart. Reproduce the [native tests](../../docs/revalidation.md#check-independent-workers) and [Next.js requests](regeneration/compare.mjs) separately. These tests cover one host.
 
 ## Developer experience
 
@@ -163,7 +163,7 @@ node compare.mjs production --inject=duplicate-write
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
 - [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
-- Navigation includes [segment reuse](https://github.com/danjdewhurst/redweft/issues/281), [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
+- Navigation includes [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
 - Publishing includes [fonts](https://github.com/danjdewhurst/redweft/issues/289) and [script lifecycle](https://github.com/danjdewhurst/redweft/issues/290).
 - Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).

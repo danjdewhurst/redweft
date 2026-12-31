@@ -4,10 +4,6 @@ priv fn decoded(bytes: [u8]) -> str {
     std.text.from_utf8_lossy(bytes)
 }
 
-priv fn escape(s: str) -> str {
-    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
-}
-
 priv fn attr(s: str) -> str {
     s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 }
@@ -45,6 +41,8 @@ priv fn slugify(text: str, mut seen: Set<str>) -> str {
             std.text.push_char(mut base, c)
         }
     }
+    // Other slugs are lowercase. A capital keeps this one from claiming a later heading's anchor.
+    if base.is_empty() { base = "Section" }
     let slug = base.clone()
     let n = 0u64
     while seen.contains(slug) {

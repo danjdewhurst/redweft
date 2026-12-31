@@ -72,7 +72,7 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
                 result.open_quote = opens_quote(std.text.decode_char(value, last).c)
             }
             result.text.push(value)
-            result.html.push(escape(value))
+            result.html.push(html.escape_text(value))
         }
         .Code { text } => {
             let value = decoded(text)
@@ -80,7 +80,7 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
             if !value.is_empty() { result.open_quote = false }
             result.text.push(value)
             let cls = if length(value) <= 40 { " class=\"code-short\"" } else { "" }
-            result.html.push("<code$cls>${escape(value)}</code>")
+            result.html.push("<code$cls>${html.escape_text(value)}</code>")
         }
         .Html { text } => {
             result.validation = if mdx { element(decoded(text), mut tags, mut result.html) } else { .Markup }
@@ -92,7 +92,7 @@ priv fn emit(mut result: InlineOutput, ev: md.Inline, mdx: bool, mut tags: Vec<s
             let url = "$prefix$value"
             if !allowed_url(url) { result.validation = .Markup }
             result.text.push(value)
-            result.html.push("<a href=\"${attr(url)}\">${escape(value)}</a>")
+            result.html.push("<a href=\"${attr(url)}\">${html.escape_text(value)}</a>")
         }
         .Open { tag } => { result.html.push("<${tag_name(tag)}>") }
         .Close { tag } => { result.html.push("</${tag_name(tag)}>") }

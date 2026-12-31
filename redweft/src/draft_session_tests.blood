@@ -59,6 +59,9 @@ test "a repeated draft session marker cannot extend an earlier grant" {
         let reply = session.enable(true, 10, 20, http.Response.status(303).with_header("Cache-Control", "public"))?
         let cookie = reply.header("Set-Cookie") ?? fail std.NotFound {}
         let field = "Cookie: ${cookie.split(";")[0]}"
+        let marker = std.enc.hex_str(std.rand.stream_bytes(42, 32))
+        assert cookie == "__Host-redweft-draft=$marker; Path=/; SameSite=Lax; Secure; HttpOnly"
+        assert session.key == std.enc.hex_str(std.crypto.sha256(marker))
         assert reply.header("Cache-Control") == .Some("private, no-store")
         let .Err(repeated) = try session.enable(true, 15, 50, http.Response.status(303)) else { assert false; return }
         assert repeated.code == "draft_unavailable"
@@ -127,8 +130,11 @@ test "draft session rejects invalid grants, rotates markers and revokes before s
         assert previewed(session, changed)
         let left = session.disable(http.Response.status(303).with_header("Set-Cookie", "other=; Max-Age=0"))
         assert left.header("Set-Cookie") == .Some("other=; Max-Age=0")
-        assert left.headers.contains("$DRAFT_COOKIE=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly")
-        assert left.header("Cache-Control") == .Some("private, no-store")
+        assert left.headers == std.text.join([
+            "Set-Cookie: other=; Max-Age=0",
+            "Set-Cookie: __Host-redweft-draft=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly",
+            "Cache-Control: private, no-store\r\n",
+        ], "\r\n")
         assert !previewed(session, changed)
         let _ = session.disable(http.Response.status(303))
         assert !previewed(session, changed)

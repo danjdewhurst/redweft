@@ -1,7 +1,7 @@
 // Serve the generated Blood asset. Keep every request on a synthetic origin.
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 const origin = 'https://test.invalid';
 const script = readFileSync(process.argv[2], 'utf8');

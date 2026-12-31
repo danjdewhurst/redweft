@@ -402,8 +402,8 @@ priv fn example_target_must_match_its_operation_after_a_rebuild(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     integration.replace(root, "examples/tracker/src/main.blood",
-        r#"                target: Issues.Http.Url {}.close("1"), check: .Some(closed_first),"#,
-        r#"                target: "/board/1/close?state=example-value", headers: "X-Test: header-value", body: "body-value", check: .Some(closed_first),"#)?
+        r#"                target: Issues.Http.Url {}.close("1"),"#,
+        r#"                target: "/board/1/close?state=example-value", headers: "X-Test: header-value", body: "body-value","#)?
     integration.build(root, "tracker.main", "wrong-example")?
     check(root, "wrong-example", ["examples", "--json"], 1, "@tracker-wrong-example-examples")?
     check(root, "wrong-example", ["examples"], 1, "invalid_example  The target of example 1 does not match its operation. Use `inspect issues.close` to check the route.\n")?
@@ -962,8 +962,10 @@ priv fn operation_selection_follows_inspection(root: str)
     check(root, "app", ["--help"], 0, "@tracker-help")?
     check(root, "app", ["examples", "--operation", "issues.board", "--json"], 0,
         r#"{"version":1,"result":[]}"#)?
-    check(root, "app", ["verify", "--operation", "issues.board", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example for this operation to Cli.examples before running verify."}}"#)?
+    let missing = checked_output(root, "app", ["verify", "--operation", "issues.board", "--json"], 1,
+        r#"{"version":1,"error":{"code":"no_examples","message":"No named example covers this operation. Use the same executable with `verify --all --operation issues.board` to run its scenarios.","next_args":["verify","--all","--operation","issues.board","--json"]}}"#)?
+    check(root, "app", ["verify", "--operation", "issues.board"], 1, "no_examples  No named example covers this operation. Use the same executable with `verify --all --operation issues.board` to run its scenarios.\n")?
+    check(root, "app", returned_args(missing, "next_args")?, 0, "@tracker-verify-operation-issues-board-all")?
     check(root, "app", ["verify", "--all", "--operation", "issues.icon", "--json"], 0,
         r#"{"version":1,"result":{"examples":[{"name":"tab-icon","operation":"issues.icon","status":200,"response_checked":true}],"scenarios":[]}}"#)?
 }
@@ -1466,12 +1468,11 @@ priv fn tracker_edits(root: str)
 
 // Keep all four agent builds in one workspace so that the first build
 // can warm the compiler cache for the remaining three.
-priv fn tracker(root: str, include_edits: bool = true)
+priv fn tracker_commands(root: str)
     needs { std.sys.Process, std.sys.Fs, std.sys.Env }
     fails { integration.Failure, std.sys.IoError, std.Malformed, std.json.Bad } {
     integration.build(root, "tracker.main", "app")?
     alias_is_visible_locally_and_clients_use_only_the_wire_name(root)?
-    if include_edits { tracker_edits(root)? }
     body_input_refuses_a_terminal_and_reports_io_failures(root)?
     body_rename_updates_inspection_example_schema_calls_and_errors(root)?
     close_form_replays_filtered_boards(root)?

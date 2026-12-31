@@ -118,7 +118,7 @@ test "locale paths separate page cache entries and invalidation" {
     let french = cache.begin(fr, policy, 3)?.refresh ?? fail std.Malformed { at: 1 }
     assert cache.commit(move french, html"<h1>Carnet</h1>", 4)
     assert cache.begin(en, policy, 5)?.body == .Some(html"<h1>Guide</h1>")
-    assert cache.invalidate_path(en) == 1
+    assert cache.invalidate_path(en)? == 1
     assert cache.begin(fr, policy, 6)?.body == .Some(html"<h1>Carnet</h1>")
     assert cache.begin(en, policy, 7)?.body is .None
 }

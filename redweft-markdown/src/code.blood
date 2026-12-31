@@ -112,7 +112,7 @@ priv fn reader_tone(mut theme: Theme, line: str, span: syntax.Span, lang: str, g
 }
 
 priv fn styled(mut out: str, value: str, style: str) {
-    out.push("<span style=\"$style\">${escape(value)}</span>")
+    out.push("<span style=\"$style\">${html.escape_text(value)}</span>")
 }
 
 priv fn markdown_line(mut out: str, line: str) {
@@ -148,7 +148,7 @@ priv fn highlight(mut out: str, text: str, lang: str) {
             continue
         }
         if lexer.language is .Plain {
-            out.push("<span>${escape(line)}</span></span>")
+            out.push("<span>${html.escape_text(line)}</span></span>")
             continue
         }
         syntax.lex_line(mut lexer, line, mut spans)
@@ -176,7 +176,7 @@ priv fn highlight(mut out: str, text: str, lang: str) {
             end = span.end
         }
         if !last.is_empty() { styled(mut out, line[pos..line.len()], last) }
-        else { out.push(escape(line)) }
+        else { out.push(html.escape_text(line)) }
         theme.command = !line.ends_with("\\")
         out.push("</span>")
     }

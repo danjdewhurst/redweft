@@ -190,8 +190,8 @@ priv fn changing_one_static_provider_preserves_both_ids(root: str)
     check(root, "shelf", ["examples", "--json"], 0,
         r#"{"version":1,"result":[]}"#)?
     check(root, "shelf", ["verify", "--json"], 1,
-        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example to Cli.examples before running verify."}}"#)?
-    check(root, "shelf", ["verify"], 1, "no_examples  Add a named example to Cli.examples before running verify.\n")?
+        r#"{"version":1,"error":{"code":"no_examples","message":"Add a named example to Cli.examples or Cli.request_examples before running verify."}}"#)?
+    check(root, "shelf", ["verify"], 1, "no_examples  Add a named example to Cli.examples or Cli.request_examples before running verify.\n")?
     check_static_mount(root, "current.list", "/shelf/current/entries", "Now", "bindings.blood", "new")?
     check_static_mount(root, "history.list", "/shelf/archive/entries", "Yesterday", "static.blood", "yesterday")?
 

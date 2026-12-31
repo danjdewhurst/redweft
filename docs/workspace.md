@@ -161,6 +161,11 @@ Check [which version you built](versions.md) to find the first release with a fe
 | [Saturday bakery](../examples/bakery/README.md) | Build a [pickup dropdown](cli.md#render-a-dropdown-from-a-form-field). [Choose a form by ID](cli.md#choose-a-form-by-id) to edit or confirm a basket. Retry the same confirmation after a lost reply. |
 | Optional fields | Read an [unchecked checkbox](cli.md#read-a-checkbox) or [omit a JSON field](actions.md#omit-a-json-field). A handler can tell a missing value from `false` or an empty string. |
 | [Static sites](static-sites.md) | Export selected HTML responses and assets to a directory. Redweft builds its own release site this way. |
+| [App pages](app-pages.md) | Serve a page tree at request time. Add typed form actions, sessions and draft previews. |
+| [Routing](routing.md) | Redirect or rewrite a URL, set response headers and run a hook before a route. |
+| [Streaming](streaming.md) | Send the page first and fill slow regions as their data arrives. |
+| [Navigation](app-navigation.md) | Keep a layout and its inputs across visits. Open a detail URL in a dialog. |
+| [Revalidation](revalidation.md) | Cache public pages, data and components. Refresh them after an edit. |
 | [HTML](../examples/tracker/src/board.blood) | Renders the issue list and forms. Blood generates the links from the route declarations. |
 | [Storage](../examples/tracker/src/sqlite.blood) | Saves an issue with its creation receipt. Repeating a close leaves one event. |
 | [Actions](../redweft/src/actions.blood) | Publishes a route only when the service opts in and the caller has a grant. See how to [edit a record by ID](actions.md#edit-a-record-by-id) through HTTP and MCP. |
@@ -195,15 +200,27 @@ For a shorter check, choose the part you changed.
 | `make -j2 examples` | Mounts, notes, desk, postcards, lending and [Tidemark Press](../examples/press/README.md). Run the print catalogue checks alone with `make cli-press`. |
 | `make cli-skill` | [Search the installed guides](#search-the-installed-guides), resolve their symbols, run the print generator and check a page move. Also included in `make examples`. |
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
+| `make -j4 browser` | [Run the shipped JavaScript in Chrome](#check-the-browser-scripts). |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-GitHub runs eight [test jobs](../.github/workflows/test.yml). The required `Blood / standalone` check waits for all eight. A failed or cancelled suite fails the check.
+GitHub runs eight [test suites](../.github/workflows/test.yml) and a browser job. The required `Blood / standalone` check waits for all nine. A failed or cancelled job fails the check.
 
-Each job can reuse a passing result from the previous attempt or a successful run on its direct parent on the same branch. Pull requests also need the same repository and base commit. The [selector](../tests/ci-inputs.sh) compares tracked inputs, the runner image and release tags. For example, a catalogue edit reruns the skill job. A framework or lock change reruns every suite. Missing evidence triggers a full test. Enable debug logging on a rerun to force fresh tests.
+Every job runs in full on each push to `main` and each pull request.
 
-Even on a match, each new commit must pass the local selector tests, verify the three package pins against that commit and build a Press archive with its commit ID. A change to the upgrade or recovery inputs runs the complete rehearsal.
+In December 2026, checking only edited files, parallel builds and splitting the tracker suite cut a fresh full run from 692 s to 365 s.
 
-[Compare earlier test times](../experiments/test-time/README.md) for a fresh checkout, a warm build and the previous five-job workflow.
+### Check the browser scripts
+
+`blood test` never executes the JavaScript that Redweft ships. Install Node.js 22 or later, Google Chrome and the [pinned driver](../tests/package.json) to run it.
+
+```sh
+npm ci --prefix tests
+make -j4 browser
+```
+
+The target exports fresh fixtures to `build/browser` and runs the Chrome checks in `tests/*.cjs`. They cover [Tidemark Press](../examples/press/README.md) and its local refresh, [navigation and streaming](../examples/app-pages/README.md#check-navigation-and-streaming-in-chrome), [islands](../tests/islands.cjs), [server islands](../tests/server_islands.cjs) and [search](../redweft-search/README.md#browser-verification). A missing driver or browser fails the run. After `npm ci` it works offline. Two checks open a temporary loopback port.
+
+Add a name to run one check, such as `make browser-search` or `make browser-navigation_cache`.
 
 ### Check a clean installation and rollback
 
@@ -222,7 +239,7 @@ unset BLOOD_OFFLINE
 make -j4 test-all
 ```
 
-This includes the offline suites above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
+This includes the offline suites and the [browser checks](#check-the-browser-scripts) above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
 
 Use `make upgrade` to run just the [upgrade test](../tests/src/upgrade.blood). It installs the [beta.2 tracker](https://github.com/danjdewhurst/redweft/tree/v0.1.0-beta.2/examples/tracker/src) outside the workspace and saves an issue. It upgrades Redweft and the MCP adapter to the current Git commit, retries the request and closes another issue. It then restores the original manifest, lock and database. The offline rebuild must recover the saved issue and receipt and undo the close.
 
