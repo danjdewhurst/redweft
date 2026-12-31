@@ -67,7 +67,7 @@ At 320 and 1080 px, Tab and Enter reached the button and read the stock. The nar
 
 Follow the remaining differences in [numeric conversion](https://github.com/danjdewhurst/redweft/issues/359), [startup and request errors](https://github.com/danjdewhurst/redweft/issues/360) and [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
 
-Tested on Linux x86-64 with Redweft `d0d7b129c458f83fe3eafa25688d91a16f0ca6ba` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
+Tested on Linux x86-64 with Redweft `6956492c749a78bf012bbdc75dd9ebed3ac7b4f6` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 
 - Both Astro production builds used Vite 8.4.6 with source maps, server output and `@astrojs/node` 11.1.15 in standalone mode. The [loopback host](../actions/reference.mjs) starts the generated handler.
 - Next.js used Turbopack, two workers, the Node runtime, `cacheComponents: false`, `productionBrowserSourceMaps: true` and `next start`. The installed React and React DOM versions were 19.3.1. The server and hydrated browser reported React `19.3.0-canary-89d7b2b4-20261123`. Browser React DOM reported the same canary.
