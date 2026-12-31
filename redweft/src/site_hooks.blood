@@ -55,8 +55,7 @@ pub fn StaticSite.integrate<T>(move site: StaticSite, mode: SiteRun, input: T, h
         for file in move delta.files {
             if site.paths.get_cloned(file.path).is_some() {
                 let owner = owners.get_cloned(file.path) ?? "the application"
-                let path = if file.path.ends_with("/index.html") { file.path[0..file.path.len() - 10].clone() }
-                    else { file.path.clone() }
+                let path = static_public_path(file)
                 fail Diagnostic {
                     code: "site_hook_conflict",
                     message: "Both $owner and ${step.name} publish GET $path. Choose a different output.",

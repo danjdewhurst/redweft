@@ -5,6 +5,11 @@ priv struct StaticFile {
     bytes: Vec<u8>,
 }
 
+priv fn static_public_path(file: StaticFile) -> str {
+    if file.path.ends_with("/index.html") { file.path[0..file.path.len() - 10].clone() }
+    else { file.path.clone() }
+}
+
 /// An explicit list of public pages and assets. Planning needs no filesystem.
 pub struct StaticSite {
     files: Vec<StaticFile>,
