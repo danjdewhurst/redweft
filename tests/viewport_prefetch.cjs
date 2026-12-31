@@ -165,6 +165,13 @@ async function run(browser) {
   assert.deepEqual(await attempts(), [['/dock/', false], ['/slow-raft/', true]],
     'Cancel a link added after the scan when only that link leaves view');
 
+  await open('<a href="/plain/" data-redweft-no-prefetch>Plain</a><div style="height:300vh"></div>' + link('/slow-reef/'));
+  await dwell();
+  await page.keyboard.press('Tab');
+  await page.locator('a').nth(1).evaluate(node => node.focus({ preventScroll: true }));
+  await settle();
+  assert.deepEqual(await attempts(), [['/slow-reef/', true]], 'Recheck an observed link that is already out of view');
+
   await open('<a href="/slow-tide/" data-redweft-no-prefetch>Tide</a>' + link('/quay/') + link('/mole/'));
   await click('/slow-tide/');
   await page.keyboard.press('Tab');

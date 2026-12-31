@@ -460,7 +460,9 @@ pub fn navigation_script() -> str {
     // Check layout compatibility on activation, not on every pointer move.
     if (!intercept && (segments.get(key)?.until > performance.now() || nearby.get(key)?.until > performance.now())) return;
     if (viewport) {
-      // The link may be newer than the last scan. Observing it twice is safe.
+      // The link may be newer than the last scan or already out of view.
+      // Observe it afresh so a callback always reports its position.
+      observer.unobserve(link);
       observer.observe(link);
       warm(key);
     }
