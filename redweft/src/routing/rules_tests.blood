@@ -13,6 +13,10 @@ priv service RuleEndpoints {
     @http.get(path: "/card/")
     fn card() -> http.Response
 
+    @http.post(path: "/limited/")
+    @http.request(req)
+    fn limited(req: http.Request) -> http.Response
+
     @http.get(path: "/sheets/{id}")
     @http.query_params(tags: "tag")
     fn sheet(id: u64, label: str, tags: Vec<str>) -> str
@@ -26,13 +30,20 @@ priv fn rule_echo(slug: str, req: http.Request) -> http.Response {
 }
 
 priv layer RuleHandlers: RuleEndpoints {
-    fn echo(slug: str, req: http.Request) -> http.Response { rule_echo(slug, req) }
+    fn echo(slug: str, req: http.Request) -> http.Response {
+        rule_echo(slug, req).with_header("X-Authority", req.header("Host") ?? "")
+    }
     fn send(slug: str, req: http.Request) -> http.Response {
         if req.header("X-Role") != .Some("editor") { return http.Response.status(403) }
         if !std.bytes.eq(req.body_bytes(), "expected") { return http.Response.status(422) }
         rule_echo(slug, req)
     }
     fn card() -> http.Response { http.Response.text(200, "Card") }
+    fn limited(req: http.Request) -> http.Response {
+        // An over-limit request must never reach this handler.
+        assert req.body_span.len <= 4
+        http.Response.text(200, "Accepted")
+    }
     fn sheet(id: u64, label: str, tags: Vec<str>) -> str {
         let list = std.text.join(tags, ",")
         "$id/$label/$list"
@@ -115,6 +126,65 @@ test "configured rules re-match the destination without losing body limits or pe
         assert http.call(.Post, req, "X-Role: editor", "more than 16 bytes").status == 413
         assert http.call(.Delete, req).status == 405
         assert http.call(.Head, req).status == 200
+    }
+}
+
+test "configured rules re-match a mounted destination identical to the public URL" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/{slug}/", action: .BeforeFiles("/echo/{slug}/") },
+    ], "/echo")?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        assert rule_text(http.call(.Get, "/echo/ebb/")) == "GET ebb /echo/ebb/?"
+        assert rule_text(http.call(.Get, "/echo/card/")) == "GET card /echo/card/?"
+    }
+}
+
+test "configured rules enforce an inherited limit for both buffered body framings" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/echo/limited/", action: .BeforeFiles("/limited/") },
+    ], "", .Preserve, http.Config { max_body: 4 })?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        // The source permits 16 bytes. Only the destination inherits 4.
+        assert rule_text(http.call(.Post, "/echo/limited/", "", "four")) == "Accepted"
+        assert http.call(.Post, "/echo/limited/", "", "fifth").status == 413
+        // Model the decoded buffer delivered by the listener. http.call
+        // only accepts Content-Length for a nonempty body.
+        let rx = std.bytes.Bytes.new()
+        rx.push_str("POST /echo/limited/ HTTP/1.1\r\nHost: example.test\r\nTransfer-Encoding: chunked\r\n\r\n")
+        let scan = 0u64
+        let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
+        assert head.chunked
+        rx.push_str("fifth")
+        let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 5 } }
+        let req = http.Request.from_wire(wire, move rx)
+        assert http.dispatch(http.compile_app()?, mut req).status == 413
+    }
+}
+
+test "configured rules preserve the effective authority from an absolute target" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/via/", action: .BeforeFiles("/echo/host/"),
+            conditions: [RouteCondition { field: .Header("Host"), value: .Some("example.test") }] },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let reply = http.call(.Get, "http://example.test/via/?tag=a&tag=b", "Host: other.test")
+        assert rule_text(reply) == "GET host /echo/host/?tag=a&tag=b"
+        assert reply.header("X-Authority") == .Some("example.test")
+        let origin = http.call(.Get, "/via/", "Host: example.test")
+        assert origin.header("X-Authority") == .Some("example.test")
+    }
+}
+
+test "configured rules escape apostrophes only in forwarded redirect queries" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/move/", action: .Temporary("/card/") },
+    ], "/studio", .Add)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let input = "q=O'Reilly&q=O%27Reilly"
+        let expected = "q=O%27Reilly&q=O%27Reilly"
+        assert http.call(.Get, "/studio/move?$input").header("Location") == .Some("/studio/move/?$expected")
+        assert http.call(.Get, "/studio/move/?$input").header("Location") == .Some("/studio/card/?$expected")
+        assert http.call(.Get, "/studio/a'b?$input").header("Location") == .Some("/studio/a'b/?$expected")
     }
 }
 

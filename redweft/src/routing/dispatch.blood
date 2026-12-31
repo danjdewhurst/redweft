@@ -110,6 +110,9 @@ priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Reque
 priv fn rule_redirect(rules: RouteRules, mut target: RuleTarget, req: http.Request)
     -> Option<http.Response> fails { http.Answered } {
     let status = redirect_step(rules, mut target, req)? ?? return .None
+    // A browser escapes literal apostrophes in HTTP(S) queries. Preserve
+    // existing escapes, repeated keys and the path's original spelling.
+    if target.query.contains("'") { target.query = target.query.replace("'", "%27") }
     let location = "${rules.base_path}${target_text(target)}"
     if !rule_destination(location) { fail invalid_rule_request() }
     // Only inspect configured redirects. Never follow a handler's response
@@ -179,23 +182,37 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     match routes.match_target_bytes(req.method(), text, mut spans) {
         .Found { policy, .. } => {
-            if policy.body_plan.effective_max_body(policy.max_body) is .Some(limit) &&
-                (req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit)) {
+            // An explicit source limit may be higher than the listener default
+            // inherited by the destination. Check the decoded body as well.
+            let limit = policy.effective_max_body() ?? rules.listener_max_body
+            if req.body_span.len.to_u64() > limit || (!req.head.chunked && req.head.content_length > limit) {
                 return http.Response.status(413)
             }
         },
         .BadTarget | .OptionsStar { .. } => return http.Response.status(400),
         .WrongMethod { .. } | .NotFound => (),
     }
-    if std.bytes.eq(req.path(), target.path) && std.bytes.eq(req.query(), target.query) {
+    if rules.base_path.is_empty() && std.bytes.eq(req.path(), target.path) && std.bytes.eq(req.query(), target.query) {
         return http.App.handle(mut req)
     }
     // Re-match the final target with Blood. Reuse the receive buffer and the
     // original method, headers, body and trailers. Leave the caller's spans intact.
     let wire = req.wire()
-    wire.head.target = std.bytes.Span { off: length.to_u32(), len: text.len().to_u32() }
     wire.head.path_len = target.path.len().to_u32()
-    wire.head.authority = std.bytes.Span { off: 0, len: 0 }
+    // Blood uses the end of the authority to locate the path, and the
+    // authority itself as Host. Move the scheme and authority with the path.
+    if wire.head.authority.len > 0 {
+        let start = wire.head.target.off.to_u64()
+        let host = wire.head.authority.off.to_u64()
+        let end = host + wire.head.authority.len.to_u64()
+        if host < start || end > start + wire.head.target.len.to_u64() { fail invalid_rule_request() }
+        let prefix = http.text(req.rx.view_of(), start, end) ?? fail invalid_rule_request()
+        text = "$prefix$text"
+        if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() { return http.Response.status(414) }
+        wire.head.authority.off = (length + (host - start)).to_u32()
+        wire.head.path_len = (prefix.len() + target.path.len()).to_u32()
+    }
+    wire.head.target = std.bytes.Span { off: length.to_u32(), len: text.len().to_u32() }
     let rx = std.mem.replace(mut req.rx, std.bytes.Bytes.new())
     rx.push_str(text)
     let inner = http.Request.from_wire(wire, move rx)

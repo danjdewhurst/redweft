@@ -40,6 +40,7 @@ priv struct RuleMatcher {
 pub struct RouteRules {
     priv base_path: str,
     priv trailing_slash: TrailingSlash,
+    priv listener_max_body: u64,
     priv headers: Vec<(str, RuleMatcher)>,
     priv redirects: Vec<(u16, RuleMatcher)>,
     priv before_files: Vec<RuleMatcher>,
@@ -129,13 +130,15 @@ priv fn compile_rule(rule: RouteRule, template: str, header: bool) -> RuleMatche
 
 /// Validate once without rendering or calling any route. Order within each
 /// phase is the order in rules. The empty base path mounts at the origin.
-pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slash: TrailingSlash = .Preserve)
+/// Pass the listener config when changing its inherited body limit.
+pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slash: TrailingSlash = .Preserve,
+    listener: http.Config = http.Config {})
     -> RouteRules fails { Diagnostic } {
     if !base_path.is_empty() && !static_path(base_path) {
         fail Diagnostic { code: "invalid_base_path", message: "Use an empty base path or a local prefix such as /studio." }
     }
     let result = RouteRules {
-        base_path: base_path.clone(), trailing_slash,
+        base_path: base_path.clone(), trailing_slash, listener_max_body: listener.max_body,
         headers: [], redirects: [], before_files: [], after_files: [], fallback: [],
     }
     for rule in rules {
