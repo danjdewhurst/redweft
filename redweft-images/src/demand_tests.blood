@@ -1,0 +1,151 @@
+namespace redweft.images
+
+priv fn plates() -> ImagePolicy {
+    ImagePolicy {
+        options: ResponsiveOptions { width: 2, widths: [1, 2, 4], format: .Jpeg, preferred: .Some(.Webp) },
+        qualities: [50, 82],
+    }
+}
+
+test "on demand markup reserves space, validates the loader and encodes only a small placeholder" {
+    let policy = plates()
+    let bytes = swatches()?
+    let seen: Vec<u32> = []
+    policy.placeholder = true
+    let rendered = policy.render(bytes, "Buoy & \"bell\"", 50) { w, q =>
+        seen.push(w)
+        .Some(html.Url.parse_local("/plate?w=$w&q=$q") ?? return .None)
+    }?
+    assert seen == [1, 2, 4]
+    let tag = rendered.as_str()
+    assert tag.starts_with("<img ")
+    assert tag.contains("src=\"/plate?w=2&amp;q=50\"")
+    assert tag.contains("/plate?w=4&amp;q=50 4w")
+    assert tag.contains("width=\"2\" height=\"1\"") && tag.contains("sizes=\"(min-width: 2px) 2px, 100vw\"")
+    assert tag.contains("loading=\"lazy\"") && tag.contains("decoding=\"async\"")
+    assert tag.contains("alt=\"Buoy &amp; &quot;bell&quot;\"")
+    assert tag.contains("background-image") && tag.contains(html.escape_css_string("data:image/png;base64,"))
+    let .Err(bad) = try policy.render(bytes, "", 50) { _, _ => .None } else { assert false; return }
+    assert bad.code == "image_loader"
+    let .Err(quality) = try policy.render(bytes, "", 51) { _, _ => .None } else { assert false; return }
+    assert quality.code == "image_quality"
+    policy.placeholder = false
+    policy.options.priority = true
+    let picture = policy.render(bytes, "", 82) { w, q =>
+        .Some(html.Url.parse("https://plates.invalid/$w-$q.jpg") ?? return .None)
+    }?
+    assert picture.as_str().contains("src=\"https://plates.invalid/2-82.jpg\"")
+    assert picture.as_str().contains("loading=\"eager\"") && picture.as_str().contains("fetchpriority=\"high\"")
+    assert !picture.as_str().contains("style=")
+}
+
+test "on demand negotiation honours exclusions and validates before calling a provider" {
+    let policy = plates()
+    let cache = ImageCache.new()
+    defer ImageCache.close(move cache)
+    let bytes = swatches()?
+    for (header, expected) in [
+        ("", "jpeg"), ("*/*", "jpeg"), ("image/*", "jpeg"),
+        ("image/webp, image/*", "webp"), ("IMAGE/WEBP; Q=1.000, image/jpeg", "webp"),
+        ("image/webp;q=0, image/*;q=0.1", "jpeg"), ("image/jpeg;q=0, */*", "webp"),
+        ("image/webp;q=0.399,image/jpeg;q=0.4", "jpeg"), ("image/webp;q=1.01, image/jpeg", "jpeg"),
+        ("image/webpfoo, image/jpeg", "jpeg"),
+    ] {
+        let file = cache.variant(policy, 2, 82, header) { bytes.clone() }?
+        assert file.media_type == "image/$expected"
+    }
+    let calls = 0u64
+    for (width, quality, accept, code) in [
+        (0u32, 82u32, "*/*", "image_width"), (3, 82, "*/*", "image_width"),
+        (2, 101, "*/*", "image_quality"), (2, 70, "*/*", "image_quality"),
+        (2, 82, "image/png", "image_accept"), (2, 82, "*/*;q=0", "image_accept"),
+        (2, 82, "image/jpeg;q=0,image/webp;q=0,image/*", "image_accept"),
+    ] {
+        let attempt = try cache.variant(policy, width, quality, accept) { calls += 1; bytes.clone() }
+        let .Err(error) = attempt else { assert false; return }
+        assert error.code == code
+    }
+    policy.qualities = [0, 82]
+    let result = try cache.variant(policy, 2, 82, "*/*") { calls += 1; bytes.clone() }
+    assert result is .Err(_) && calls == 0
+}
+
+test "on demand variants match the static codecs and separate crop, source and lossy quality" {
+    let policy = plates()
+    let bytes = swatches()?
+    let cache = ImageCache.new()
+    defer ImageCache.close(move cache)
+    let art = responsive(bytes, policy.options) { _ => .None }?
+    for i in 0..policy.options.widths.len() {
+        let w = policy.options.widths[i]
+        for j in 0u64..2u64 {
+            let accept = if j == 0 { "image/jpeg" } else { "image/webp" }
+            let first = cache.variant(policy, w, 82, accept) { bytes.clone() }?
+            assert !first.reused && first.bytes == art.files[2*i+j].bytes
+            let decoded = image.decode(first.bytes, image.Caps.default())?
+            assert decoded.w == w && decoded.h == std.num.max(1u32, w/2)
+            let hit = cache.variant(policy, w, 82, accept) { bytes.clone() }?
+            assert hit.reused && hit.bytes == first.bytes && hit.etag == first.etag
+            let other = cache.variant(policy, w, 50, accept) { bytes.clone() }?
+            assert other.reused == (j == 1)
+            if j == 0 { assert other.bytes != first.bytes && other.etag != first.etag }
+        }
+    }
+    policy.options.widths = [2]
+    policy.options.crop = .Some(Rect { x: 2, y: 0, w: 2, h: 2 })
+    let blue = cache.variant(policy, 2, 82, "image/webp") { bytes.clone() }?
+    assert !blue.reused && rgba(image.decode(blue.bytes, image.Caps.default())?, 0, 0) == 0x0000dcff
+    let changed = image.decode(bytes, image.Caps.default())?
+    changed.pixels[8] = 20
+    let edited = image.png_encode(changed)?
+    let fresh = cache.variant(policy, 2, 82, "image/webp") { edited.clone() }?
+    assert !fresh.reused && fresh.etag != blue.etag
+    assert rgba(image.decode(fresh.bytes, image.Caps.default())?, 0, 0) == 0x1400dcff
+    let corrupt = try cache.variant(policy, 2, 82, "image/webp") { [0u8] }
+    assert corrupt is .Err(_)
+    let restored = cache.variant(policy, 2, 82, "image/webp") { bytes.clone() }?
+    assert restored.reused && restored.bytes == blue.bytes
+}
+
+test "on demand cache bounds total bytes and entries and never keeps an oversized result" {
+    let policy = plates()
+    let bytes = swatches()?
+    let file = responsive(bytes, policy.options) { _ => .None }?
+    let size = file.files[0].bytes.len()
+    for (limit, count) in [(size, 5u64), (100000u64, 1u64), (size-1, 5u64)] {
+        let cache = ImageCache.new(limit, count)
+        defer ImageCache.close(move cache)
+        let first = cache.variant(policy, 1, 82, "image/jpeg") { bytes.clone() }?
+        assert !first.reused
+        let second = cache.variant(policy, 1, 82, "image/jpeg") { bytes.clone() }?
+        assert second.reused == (limit >= size)
+        let replacement = cache.variant(policy, 2, 82, "image/webp") { bytes.clone() }?
+        assert !replacement.reused
+        let evicted = cache.variant(policy, 1, 82, "image/jpeg") { bytes.clone() }?
+        assert !evicted.reused
+    }
+}
+
+test "on demand preserves transparent pixels and isolates returned buffers" {
+    let clear = image.Image { w: 1, h: 1, pixels: [48, 176, 90, 80] }
+    let bytes = image.png_encode(clear)?
+    let policy = ImagePolicy {
+        options: ResponsiveOptions { width: 1, widths: [1], format: .Png, preferred: .Some(.Webp) },
+        placeholder: true,
+    }
+    let tag = policy.render(bytes, "", 82) { _, _ => .Some(html.Url.parse_local("/image") ?? return .None) }?
+    assert !tag.as_str().contains("background-image")
+    let cache = ImageCache.new()
+    defer ImageCache.close(move cache)
+    for accept in ["image/png", "image/webp"] {
+        let file = cache.variant(policy, 1, 82, accept) { bytes.clone() }?
+        assert !file.reused
+        file.bytes[0] = 0
+        let restored = cache.variant(policy, 1, 82, accept) { bytes.clone() }?
+        assert restored.reused && rgba(image.decode(restored.bytes, image.Caps.default())?, 0, 0) == 0x30b05a50
+    }
+    policy.options.format = .Jpeg
+    let result = try cache.variant(policy, 1, 82, "image/jpeg") { bytes.clone() }
+    let .Err(error) = result else { assert false; return }
+    assert error.code == "image_alpha"
+}
