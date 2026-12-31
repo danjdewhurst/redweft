@@ -1,0 +1,9 @@
+---
+import Signal from '../Signal.astro';
+import Frame from '../Frame.astro';
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<Frame title="Live board">
+  <div role="status" data-redweft-loading><p>Checking platform…</p></div>
+  <Signal />
+</Frame>

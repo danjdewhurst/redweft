@@ -1,0 +1,11 @@
+---
+import Frame from '../../Frame.astro';
+import { station, stop } from '../../../edition.mjs';
+export const prerender = true;
+export function getStaticPaths() {
+  return [{ params: { stop } }];
+}
+---
+<Frame title={station}>
+  <p>Step-free access from the market square.</p>
+</Frame>

@@ -1,31 +1,46 @@
 namespace redweft
 
+// Index explicit overrides once, including when every public file adds a GET.
+priv fn explicit_heads(contract: http.ApiContract) -> Set<str> {
+    let heads = Set.new<str>()
+    for row in contract.endpoints {
+        if row.method == .Head { heads.insert(row.path.clone()) }
+    }
+    heads
+}
+
 // Blood dispatches implicit HEAD to a reply GET while retaining
 // the incoming method. An explicit HEAD gets its own policy.
-priv fn dispatched_methods(contract: http.ApiContract, endpoint: http.EndpointContract) -> http.MethodSet {
+priv fn dispatched_methods(heads: Set<str>, endpoint: http.EndpointContract) -> http.MethodSet {
     let methods = http.MethodSet.of(endpoint.method)
-    if endpoint.method == .Get && endpoint.route_kind == .Reply &&
-        !(contract.endpoints.any { e => e.method == .Head && e.path == endpoint.path }) {
+    if endpoint.method == .Get && endpoint.route_kind == .Reply && !heads.contains(endpoint.path) {
         methods.insert(.Head)
     }
     methods
 }
 
+priv fn endpoint_policy(row: http.EndpointContract) -> http.RoutePolicy {
+    http.RoutePolicy {
+        route_kind: row.route_kind, encoding: row.encoding, max_body: row.max_body, body_plan: row.body_plan,
+    }
+}
+
 // Use a contract row as the route ID even when generated dispatch numbers
 // mounted operations after the parent's own routes. Unlike to_endpoints(),
 // RoutePolicy preserves encoded path parameters and implicit HEAD behavior.
-priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http.RouteConflict } {
-    let builder = http.RouterBuilder.new()
+priv fn register_contract(contract: http.ApiContract, mut builder: http.RouterBuilder) fails { http.RouteConflict } {
     for index in 0..contract.endpoints.len() {
         let row = contract.endpoints[index]
         if index >= http.NO_ROUTE.to_u64() {
             fail http.RouteConflict.InvalidPattern { index, path: row.path.clone(), reason: "too many routes" }
         }
-        let policy = http.RoutePolicy {
-            route_kind: row.route_kind, encoding: row.encoding, max_body: row.max_body, body_plan: row.body_plan,
-        }
-        builder.add(row.method, row.path, index.to_u32(), policy)?
+        builder.add(row.method, row.path, index.to_u32(), endpoint_policy(row))?
     }
+}
+
+priv fn compile_contract(contract: http.ApiContract) -> http.Router fails { http.RouteConflict } {
+    let builder = http.RouterBuilder.new()
+    register_contract(contract, mut builder)?
     builder.compile()?
 }
 

@@ -1,0 +1,19 @@
+---
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/line.css" />
+    <title>{title} · Bramble Line</title>
+  </head>
+  <body>
+    <main>
+      <header><a href="/">Bramble Line</a><span>Local services</span></header>
+      <h1>{title}</h1>
+      <slot />
+    </main>
+  </body>
+</html>

@@ -1,0 +1,125 @@
+namespace redweft
+
+priv fn timetable(path: str = "/trains/{number}/") -> http.ApiContract {
+    http.ApiContract {
+        name: "Timetable",
+        endpoints: [
+            http.EndpointContract { operation: "train", method: .Get, path: path.clone() },
+            http.EndpointContract { operation: "report", method: .Post, path: "/reports" },
+        ],
+    }
+}
+
+priv fn station_site() -> StaticSite fails { Diagnostic } {
+    let site = StaticSite.new()
+    site.page("/", http.Response.html(200, html"<p>Timetable</p>"))?
+    site.page("/stops/", http.Response.html(200, html"<p>Stations</p>"))?
+    site.asset("/map.bin", [255u8, 0, 7])?
+    site
+}
+
+test "deployment uses the same method, path and owner in the manifest and router" {
+    let plan = Deployment.new(station_site()?, timetable())?
+    let records = std.json.decode<DeploymentManifest>(plan.manifest())?
+    assert records.version == 1 && records.mode == "mixed" && records.routes.len() == 5
+    let builder = http.RouterBuilder.new()
+    plan.routes(mut builder)?
+    let router = builder.compile()?
+    for (method, url, expected) in [
+        (http.Method.Get, "/trains/8/?display=wide", "timetable.train"),
+        (.Post, "/reports", "timetable.report"), (.Get, "/", "timetable.public:/"),
+        (.Head, "/stops/", "timetable.public:/stops/"), (.Get, "/map.bin", "timetable.public:/map.bin"),
+    ] {
+        let index = route_index(router, method, url)?
+        let record = records.routes[index]
+        let row = plan.route(index.to_u32()) ?? { assert false; return }
+        assert row.id == expected && record.id == expected
+        assert row.method == record.method && row.path == record.path
+        assert row.implicit_head == (row.method == "GET")
+        assert (row.render == "static") == row.file.is_some()
+        if row.file.is_some() {
+            let bytes = plan.bytes(index.to_u32()) ?? { assert false; return }
+            assert row.sha256 == .Some(std.enc.hex_str(std.crypto.sha256(bytes)))
+        } else {
+            assert plan.bytes(index.to_u32()) is .None
+            assert row.sha256 is .None
+        }
+    }
+    assert plan.route(http.NO_ROUTE) is .None && plan.bytes(http.NO_ROUTE) is .None
+    let .Err(method) = try route_index(router, .Post, "/stops/") else { assert false; return }
+    assert method.code == "wrong_method"
+    let .Err(missing) = try route_index(router, .Get, "/routes.json") else { assert false; return }
+    assert missing.code == "unknown_route"
+}
+
+test "deployment preserves a runtime HEAD override for a static page" {
+    let runtime = timetable()
+    runtime.endpoints.push(http.EndpointContract { operation: "probe", method: .Head, path: "/stops/" })
+    let plan = Deployment.new(station_site()?, move runtime)?
+    let builder = http.RouterBuilder.new()
+    plan.routes(mut builder)?
+    let router = builder.compile()?
+    let get = plan.route(route_index(router, .Get, "/stops/")?.to_u32()) ?? { assert false; return }
+    let head = plan.route(route_index(router, .Head, "/stops/")?.to_u32()) ?? { assert false; return }
+    assert get.render == "static" && !get.implicit_head
+    assert head.id == "timetable.probe" && head.render == "runtime" && !head.implicit_head
+    assert plan.bytes(route_index(router, .Head, "/stops/")?.to_u32()) is .None
+}
+
+test "deployment identifies conflicting owners before any file is written" {
+    let .Err(conflict) = try Deployment.new(station_site()?, timetable("/stops/")) else { assert false; return }
+    assert conflict.code == "duplicate_route"
+    assert conflict.message.contains("GET /stops/") && conflict.message.contains("timetable.train")
+    assert conflict.message.contains("timetable.public:/stops/")
+    let duplicate = timetable()
+    duplicate.endpoints[1].operation = "train"
+    let .Err(id) = try Deployment.new(station_site()?, move duplicate) else { assert false; return }
+    assert id.code == "duplicate_operation"
+}
+
+test "deployment opens only immutable named files with the matching route declarations" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("one")?
+        let plan = Deployment.new(station_site()?, timetable())?
+        plan.write(root)?
+        let refused = try { plan.write(root)?; false } catch {
+            Diagnostic { code, .. } => code == "deployment_exists", _ => ?,
+        }
+        assert refused
+        let path = "$root/routes.json"
+        assert std.sys.Fs.read_text(path)? == plan.manifest()
+        std.sys.write_text("$root/public/extra", "unlisted")?
+        let loaded = Deployment.open(root, timetable())?
+        assert loaded.manifest() == plan.manifest()
+        let replacement = timetable("/new/{number}/")
+        let .Err(changed) = try Deployment.open(root, move replacement) else { assert false; return }
+        assert changed.code == "deployment_manifest"
+        let capped = timetable()
+        capped.endpoints[1].max_body = .Some(64)
+        let .Err(limit) = try Deployment.open(root, move capped) else { assert false; return }
+        assert limit.code == "deployment_manifest"
+        let encoded = timetable()
+        encoded.endpoints[0].encoding = .Encoded
+        let .Err(parameters) = try Deployment.open(root, move encoded) else { assert false; return }
+        assert parameters.code == "deployment_manifest"
+        let buffered = timetable()
+        buffered.endpoints[1].body_plan = .Buffer { max_bytes: .Some(32) }
+        let .Err(plan_change) = try Deployment.open(root, move buffered) else { assert false; return }
+        assert plan_change.code == "deployment_manifest"
+        std.sys.Fs.write("$root/public/map.bin", [1u8])?
+        let .Err(corrupt) = try Deployment.open(root, timetable()) else { assert false; return }
+        assert corrupt.code == "deployment_manifest"
+        std.sys.Fs.write("$root/public/map.bin", [255u8, 0, 7])?
+        std.sys.write_text(path, "{}")?
+        let .Err(bad) = try Deployment.open(root, timetable()) else { assert false; return }
+        assert bad.code == "deployment_manifest"
+        std.sys.write_text(path, plan.manifest())?
+        assert Deployment.open(root, timetable())?.manifest() == plan.manifest()
+        let only = Deployment.new(station_site()?, http.ApiContract { name: "Timetable" })?
+        let record = std.json.decode<DeploymentManifest>(only.manifest())?
+        assert record.mode == "static" && record.routes.len() == 3
+        assert !only.manifest().contains("number")
+    }
+}

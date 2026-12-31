@@ -1,0 +1,140 @@
+namespace redweft
+
+/// Keep the endpoint limit and the body plan's limit distinct. A missing
+/// limit inherits the listener setting unless the plan discards the body.
+@derive(std.Json)
+pub struct DeploymentPolicy {
+    pub kind: str,
+    pub encoding: str,
+    pub max_body: Option<u64>,
+    pub body_plan: str,
+    pub plan_max_bytes: Option<u64>,
+}
+
+priv fn deployment_policy(policy: http.RoutePolicy) -> DeploymentPolicy {
+    let kind = match policy.route_kind { .Reply => "reply", .Sse => "sse", .Upgrade => "upgrade" }
+    let encoding = match policy.encoding { .Strict => "strict", .Encoded => "encoded" }
+    let (body_plan, plan_max_bytes) = match policy.body_plan {
+        .Buffer { max_bytes } => ("buffer", max_bytes),
+        .Discard => ("discard", Option<u64>.None),
+        .Spool { max_bytes } => ("spool", Option<u64>.Some(max_bytes)),
+        .Pipe => ("pipe", Option<u64>.None),
+        .Worker { max_bytes } => ("worker", max_bytes),
+    }
+    DeploymentPolicy { kind, encoding, max_body: policy.max_body, body_plan, plan_max_bytes }
+}
+
+/// The public file is relative to the public directory, with a leading slash.
+/// A runtime operation has neither a file nor a digest.
+@derive(std.Json)
+pub struct DeploymentRoute {
+    pub id: str,
+    pub method: str,
+    pub path: str,
+    pub render: str,
+    pub implicit_head: bool,
+    pub policy: DeploymentPolicy,
+    pub file: Option<str> = .None,
+    pub sha256: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct DeploymentManifest {
+    version: u64 = 1,
+    mode: str,
+    routes: Vec<DeploymentRoute>,
+}
+
+/// One immutable set of public files and request-time route declarations.
+/// The host supplies the handlers. The manifest cannot install new handlers.
+pub struct Deployment {
+    priv site: StaticSite,
+    priv contract: http.ApiContract,
+    priv description: DeploymentManifest,
+}
+
+/// Build the router and its inventory without starting a listener or calling
+/// any runtime handler. The same order supplies the live Exchange route IDs.
+pub fn Deployment.new(move site: StaticSite, move runtime: http.ApiContract) -> Deployment fails { Diagnostic } {
+    let count = runtime.endpoints.len()
+    let mode = if count == 0 { "static" } else if site.files.is_empty() { "server" } else { "mixed" }
+    for file in site.files {
+        let path = if file.path.ends_with("/index.html") { file.path[0..file.path.len() - 10].clone() }
+            else { file.path.clone() }
+        runtime.endpoints.push(http.EndpointContract {
+            operation: "public:$path", method: .Get, path, max_body: .Some(0),
+        })
+    }
+    let api = Api { contract: move runtime, handler: "deployment" }
+    let operations = api.routes()?
+    let heads = explicit_heads(api.contract)
+    let routes: Vec<DeploymentRoute> = []
+    for index in 0..operations.len() {
+        let op = operations[index]
+        let endpoint = api.contract.endpoints[index]
+        let row = DeploymentRoute {
+            id: op.id.clone(), method: op.method.clone(), path: op.path.clone(),
+            render: if index >= count { "static" } else { "runtime" },
+            implicit_head: endpoint.method == .Get && dispatched_methods(heads, endpoint).contains(.Head),
+            policy: deployment_policy(endpoint_policy(endpoint)),
+        }
+        if index >= count {
+            let file = site.files[index - count]
+            row.file = .Some(file.path.clone())
+            row.sha256 = .Some(std.enc.hex_str(std.crypto.sha256(file.bytes)))
+        }
+        routes.push(move row)
+    }
+    Deployment { site, contract: move api.contract, description: DeploymentManifest { mode, routes } }
+}
+
+/// Write this complete JSON document to routes.json outside the document root.
+pub fn Deployment.manifest(plan: Deployment) -> str {
+    "${std.json.encode(plan.description)}\n"
+}
+
+pub fn Deployment.routes(plan: Deployment, mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+    register_contract(plan.contract, mut builder)?
+}
+
+pub fn Deployment.route(plan: Deployment, id: u32) -> Option<DeploymentRoute> {
+    if id.to_u64() >= plan.description.routes.len() { return .None }
+    .Some(plan.description.routes[id.to_u64()].clone())
+}
+
+/// Borrow the named output. A runtime route has no static representation.
+pub fn Deployment.bytes(plan: Deployment, id: u32) -> Option<[u8]> from { plan } {
+    if id.to_u64() >= plan.description.routes.len() { return .None }
+    let file = plan.description.routes[id.to_u64()].file ?? return .None
+    let index = plan.site.paths.get_cloned(file) ?? return .None
+    .Some(plan.site.files[index].bytes.view_of())
+}
+
+/// Stage under a private parent. Activate a fresh release only after verifying it.
+pub fn Deployment.write(plan: Deployment, root: str) needs { std.sys.Fs } fails { Diagnostic, std.sys.IoError } {
+    if std.sys.Fs.exists(root)? {
+        fail Diagnostic { code: "deployment_exists", message: "Keep $root intact. Choose a new release directory." }
+    }
+    std.sys.Fs.create_dir_mode(root, 0o700)?
+    errdefer { std.sys.Fs.remove_tree(root) ?? () }
+    plan.site.write("$root/public")?
+    std.sys.write_text("$root/routes.json", plan.manifest())?
+}
+
+/// Reopen a completed, trusted, immutable release. Only named public files
+/// enter the host. Recompute ownership and digests before accepting traffic.
+pub fn Deployment.open(root: str, move runtime: http.ApiContract) -> Deployment needs { std.sys.Fs } fails { Diagnostic } {
+    let invalid = Diagnostic { code: "deployment_manifest", message: "Rebuild routes.json with the matching release and handlers." }
+    let release = StaticSite.from_export(root, ["/routes.json"])?
+    let bytes = release.lookup("/routes.json") ?? fail invalid
+    let recorded = std.json.decode_bytes<DeploymentManifest>(bytes) ?? fail invalid
+    if recorded.version != 1 { fail invalid }
+    let files: Vec<str> = []
+    for row in recorded.routes {
+        if row.file is .Some(file) { files.push(file.clone()) }
+    }
+    let site = StaticSite.from_export("$root/public", files)?
+    let plan = Deployment.new(move site, move runtime)?
+    if !std.bytes.eq(bytes, plan.manifest()) { fail invalid }
+    move plan
+}

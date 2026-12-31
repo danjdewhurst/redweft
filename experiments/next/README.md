@@ -84,7 +84,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | App Router build and module diagnostics | Verified for Estuary log | The [opt-in adapter](adapter/README.md) built the same source in dev and production. Both modes rejected the two invalid import directions and a type error. The [tests](adapter/build.test.mjs) also reject server code in client bundles and source maps. |
 | Detect a stale route or duplicate write | Verified | [Fault results](#fault-results). Each fault fails its own invocation. |
 | Edit loop and recovery | Untested | Clean development builds do not establish Fast Refresh or recovery after editing a running application. See [#272](https://github.com/danjdewhurst/redweft/issues/272). |
-| Production deployment and rollback | Untested | The local previews and build adapter do not exercise a deployment, proxies or replacement. See [#262](https://github.com/danjdewhurst/redweft/issues/262) and [#276](https://github.com/danjdewhurst/redweft/issues/276). |
+| Production deployment and rollback [#276](https://github.com/danjdewhurst/redweft/issues/276) | Partial | [Bramble Line](../astro/platform/README.md#compare-the-nextjs-release) compared static export, two production builds, runtime settings, public manifests, streaming and rollback. Cache policy and the script-free board differ. Proxy and live deployment evidence belongs to [#262](https://github.com/danjdewhurst/redweft/issues/262). |
 | Cold builds and warm request timings | Untested | No performance comparison was made. |
 
 ## Source compatibility
