@@ -73,6 +73,7 @@ jobs:
       - name: Test local result invalidation
         if: matrix.target == 'ci-workspace'
         run: |
+          bash .agents/test-scratch.sh
           bash tests/incremental_test.sh
           bash tests/ci-inputs_test.sh
       - name: Identify test inputs
