@@ -98,6 +98,7 @@ test "locale redirects vary privately and never chain or turn a missing prefix i
         let refused = http.call(.Get, "/", "Accept-Language: *;q=0")
         assert refused.status == 406 && refused.header("Location") is .None
         assert refused.header("Cache-Control") == .Some("private, no-store")
+        assert refused.header("Vary") == .Some("Accept-Language, Cookie")
         assert http.call(.Get, "/fr/", "Accept-Language: *;q=0").status == 404
         assert http.call(.Post, "/", choice).status == 404
         for path in ["/fr/", "/fr/prints/", "/en/", "/de/", "/de/prints/", "/france/", "/prints/old/", "/asset.js"] {

@@ -148,6 +148,13 @@ priv fn accepted_languages(req: http.Request) -> str {
     languages
 }
 
+priv fn locale_redirect(move location: str, raw_query: [u8]) -> http.Response {
+    let query = std.text.from_utf8_slice(raw_query) ?? return http.Response.status(400)
+    if !query.is_empty() { location.push("?${query.replace("'", "%27")}") }
+    if !local_destination(location) { return http.Response.status(400) }
+    http.Response.status(307).with_header("Location", location)
+}
+
 /// Negotiate only exact, unprefixed GET and HEAD entry points. Pass a
 /// preference from e.g. a cookie. Other paths continue to normal dispatch.
 pub fn Locales.redirect(locales: Locales, req: http.Request, pages: [str], preference: str = "") -> Option<http.Response> {
@@ -157,10 +164,7 @@ pub fn Locales.redirect(locales: Locales, req: http.Request, pages: [str], prefe
         let selected = locales.preferred(preference, accepted_languages(req))
         let response = if selected is .Some(tag) {
             let location = locales.path(tag, page) ?? return .None
-            let query = std.text.from_utf8_slice(req.query()) ?? return .Some(http.Response.status(400))
-            if !query.is_empty() { location.push("?${query.replace("'", "%27")}") }
-            if !local_destination(location) { return .Some(http.Response.status(400)) }
-            http.Response.status(307).with_header("Location", location)
+            locale_redirect(move location, req.query())
         } else {
             if !unprefixed(locales, page) { return .None }
             http.Response.status(406)

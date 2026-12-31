@@ -31,7 +31,8 @@ test "locale guides isolate translated files, caption fallback and request queri
         fr.caption = .Some("Le rivage")
         std.sys.write_text("dictionaries/fr.json", std.json.encode(fr))?
         let book = journal(true)?
-        provide { Publication(book) } {
+        let slashes = redweft.RouteRules.compile([], "", .Add)?
+        provide { Publication(book), redweft.ConfiguredRoutes(slashes) } {
             let live = http.call(.Get, "/fr/ferry/?trip=late&tag=1&tag=2", "Cookie: NEXT_LOCALE=en")
             assert live.status == 200 && live.header("Cache-Control") == .Some("private, no-store")
             let text = std.text.from_utf8_slice(live.body.as_bytes())?
@@ -39,6 +40,14 @@ test "locale guides isolate translated files, caption fallback and request queri
             assert text.contains("href=\"/en/ferry/?trip=late&amp;tag=1&amp;tag=2\"")
             assert text.contains("rel=\"canonical\" href=\"https://islands.example/fr/ferry/\"")
             assert http.call(.Get, "/fr/en/").status == 404
+            // The request fits in MAX_HEAD. Escaping each apostrophe as %27
+            // makes the negotiated Location too large. Check before serve_local
+            // can replace the application's Cache-Control header.
+            let query = std.text.repeat("'", 2800)
+            let oversized = http.call(.Get, "/?name=$query", "Accept-Language: fr")
+            assert oversized.status == 400 && oversized.header("Location") is .None
+            assert oversized.header("Vary") == .Some("Accept-Language, Cookie")
+            assert oversized.header("Cache-Control") == .Some("private, no-store")
         }
     }
 }
