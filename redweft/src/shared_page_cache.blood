@@ -38,6 +38,10 @@ priv fn corrupt_page_store() -> Diagnostic {
     Diagnostic { code: "page_cache_corrupt", message: "Check the page cache format and files. Activate a clean directory before restarting workers." }
 }
 
+priv fn page_body_error(problem: Diagnostic, path: str, name: str) -> Diagnostic {
+    Diagnostic { code: problem.code.clone(), message: "Cannot use $name for page $path in the cache directory. ${problem.message}" }
+}
+
 // A stable lock name protects both reads and replacements of the index.
 // A worker can exit anywhere without leaving a lock file that blocks recovery.
 priv fn lock_pages(store: SharedPageCache) -> std.os.Fd from {} needs { std.sys.Fs } fails { Diagnostic } {
@@ -163,10 +167,13 @@ priv fn read_shared_page(store: SharedPageCache, path: str, policy: PagePolicy, 
         let read = lookup_page(mut table, path, policy, now, queue)?
         let result = PageRead { refresh: read.refresh }
         if read.body is .Some(file) {
-            let bytes = std.sys.Fs.read_regular_bounded_nofollow("${store.directory}/page-${file.slot}.html", table.max_page_bytes) ?? fail page_store_error()
-            if std.hash.crc32c(bytes.view_of()) != file.checksum { fail corrupt_page_store() }
+            let name = "page-${file.slot}.html"
+            let corrupt = page_body_error(corrupt_page_store(), path, name)
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow("${store.directory}/$name", table.max_page_bytes) ??
+                fail page_body_error(page_store_error(), path, name)
+            if std.hash.crc32c(bytes.view_of()) != file.checksum { fail corrupt }
             // Only typed public HTML is admitted to this application-owned directory.
-            result.body = .Some(html.Html.raw_trusted(bytes.to_str() ?? fail corrupt_page_store()))
+            result.body = .Some(html.Html.raw_trusted(bytes.to_str() ?? fail corrupt))
         }
         result
     })?
@@ -237,7 +244,7 @@ pub fn SharedPageCache.cancel(store: SharedPageCache, move token: PageRefresh)
 
 pub fn SharedPageCache.invalidate_path(store: SharedPageCache, path: str)
     -> u64 needs { std.sys.Fs } fails { Diagnostic } {
-    update_pages(store, { mut table => invalidate_page_path(mut table, path) })?
+    update_pages(store, { mut table => invalidate_page_path(mut table, path)? })?
 }
 
 pub fn SharedPageCache.invalidate_tag(store: SharedPageCache, tag: str)
