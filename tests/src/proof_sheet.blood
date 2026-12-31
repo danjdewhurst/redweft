@@ -1,0 +1,190 @@
+namespace integration.proof_sheet
+
+// The checkout owns this example. A caller cannot mark itself as a build.
+priv struct Visit { id: str, trail: str }
+
+@derive(std.Json)
+priv struct Print { pub id: str, pub print: str, pub trail: str }
+
+@derive(http.Api)
+priv service Workshop {
+    @http.get(path: "/")
+    fn index() -> http.Response
+
+    @http.get(path: "/page/")
+    fn page(ink: Option<str>, from: Option<str>) -> http.Response
+
+    @http.get(path: "/poster/")
+    fn poster() -> str
+
+    @http.get(path: "/prints/{slug}/")
+    @http.request(req)
+    fn sheet(slug: str, req: http.Request) -> http.Response
+}
+
+priv fn document(visit: Visit, blue: bool, register: bool) -> http.Response {
+    let ink = if blue { "Indigo" } else { "Umber" }
+    let tone = if blue { "print blue" } else { "print" }
+    let source = if register { "yes" } else { "no" }
+    http.Response.html(200, html"""
+      <!doctype html>
+      <html lang="en"><head>
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Proof sheet · Weir</title><link rel="stylesheet" href="/press/register.css">
+      </head><body>
+        <main data-trail="${visit.trail},page" data-register="$source">
+          <header>Print workshop <span>03 / 12</span></header>
+          <div aria-hidden="true" class="$tone"></div>
+          <h1>Weir</h1>
+          <dl>
+            <div><dt>Ink</dt><dd>$ink</dd></div>
+            <div><dt>Proof</dt><dd>${visit.id}</dd></div>
+          </dl>
+          <nav><a href="/press/pass/?from=register">Pass to page</a><a href="/press/route/?from=register">Route again</a></nav>
+        </main>
+      </body></html>
+    """).with_header("X-Trail", "${visit.trail},page")
+}
+
+priv layer Sheets(visit: Visit): Workshop {
+    fn index() -> http.Response { document(visit, false, false) }
+    fn page(ink: Option<str>, from: Option<str>) -> http.Response {
+        document(visit, ink == .Some("blue"), from == .Some("register"))
+    }
+    fn poster() -> str { "Original poster" }
+    fn sheet(slug: str, req: http.Request) -> http.Response {
+        let trail = "${visit.trail},endpoint"
+        let reply = if slug != "weir" { http.Response.text(404, "Unknown print") }
+            else if http.cookie_str_opt(req.wire(), req.rx.view_of(), "ticket") != .Some("print") {
+                http.Response.text(403, "Ticket required")
+            } else {
+                http.Response.json(200, Print { id: visit.id.clone(), print: "Weir", trail: trail.clone() })
+            }
+        reply.with_header("X-Trail", trail)
+    }
+}
+
+@derive(Copy)
+priv struct PrintFailure {}
+
+priv fn leave(move reply: http.Response, stage: str) -> http.Response {
+    let trail = reply.header("X-Trail") ?? return move reply
+    reply.with_header("X-Trail", "$trail,$stage")
+}
+
+priv fn check(mut req: http.Request, move visit: Visit, label: str) -> http.Response fails { PrintFailure } {
+    if std.bytes.eq(req.path(), "/error/") { fail PrintFailure {} }
+    visit.trail.push(",check-$label")
+    provide { Sheets(visit), Workshop.Http.App } {
+        let reply = http.App.handle(mut req)
+        leave(move reply, "back").with_header("X-Checked", visit.id)
+    }
+}
+
+priv layer Stamp(build: bool): http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        let _ = Workshop.Http.Routes.register(mut builder, 0)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        if path == "/stop/" { return http.Response.text(403, "Stopped") }
+        if path == "/jump/" { return http.Response.status(307).with_header("Location", "/press/page/") }
+        let id = if build { "build" } else {
+            match req.header("X-Sample") {
+                .Some("tile-1") => "tile-1",
+                .Some("tile-2") => "tile-2",
+                _ => "guest",
+            }
+        }
+        let label = if path == "/page/" { "page" } else { "other" }
+        let visit = Visit { id: id.clone(), trail: "stamp-$label" }
+        let reply = check(mut req, move visit, label) ?? return http.Response.html(500, html"""
+          <!doctype html><html lang="en"><head><title>Print unavailable</title></head>
+          <body><h1>Print unavailable</h1></body></html>
+        """)
+        leave(move reply, "out").with_header("X-Sample", id).with_header("Cache-Control", "private, no-store")
+    }
+}
+
+priv fn rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/archive/{slug}/", action: .Permanent("/prints/{slug}/") },
+        redweft.RouteRule { source: "/moved/", action: .Temporary("/page/") },
+        redweft.RouteRule { source: "/poster/", action: .Permanent("/prints/weir/") },
+        redweft.RouteRule { source: "/loop/", action: .Permanent("/loop/") },
+        redweft.RouteRule { source: "/pass/", action: .BeforeFiles("/page/?ink=blue") },
+        redweft.RouteRule { source: "/route/", action: .BeforeFiles("/page/?ink=blue") },
+        redweft.RouteRule { source: "/proof/", action: .BeforeFiles("/prints/weir/") },
+    ], "/press")?
+}
+
+priv layer Files(index: str, css: str): http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        if path != "/press/" && path != "/press/register.css" { return http.App.handle(mut req) }
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        if path == "/press/" { return http.Response.text(200, index.clone()).with_content_type("text/html; charset=utf-8") }
+        http.Response.text(200, css.clone()).with_content_type("text/css; charset=utf-8")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            let policy = rules()?
+            if args == ["build"] {
+                provide { Stamp(true), redweft.ConfiguredRoutes(policy) } {
+                    let site = redweft.StaticSite.new()
+                    site.page("/press/", http.call(.Get, "/press/"))?
+                    site.asset("/press/register.css", std.sys.Fs.read("public/register.css")?)?
+                    site.write("native")?
+                }
+            } else if args == ["serve"] {
+                let index = std.sys.Fs.read_text("native/press/index.html")?
+                let css = std.sys.Fs.read_text("native/press/register.css")?
+                provide { Stamp(false), redweft.ConfiguredRoutes(policy), Files(index, css) } {
+                    redweft.serve_local()?
+                }
+            } else {
+                std.sys.Stdio.eprintln("usage  Choose build or serve.")
+                return 2
+            }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            _ => { std.sys.Stdio.eprintln("proof_sheet  Check the build, route table and loopback listener."); 1 },
+        }
+    }
+}
+
+test "proof sheet scopes both middleware stages to a single dispatch" {
+    provide { Stamp(false), redweft.ConfiguredRoutes(rules()?) } {
+        for (header, id) in [("X-Sample: tile-1", "tile-1"), ("X-Sample: build", "guest"), ("", "guest")] {
+            let page = http.call(.Get, "/press/pass/?from=register", header)
+            assert page.status == 200 && page.header("X-Sample") == .Some(id.clone())
+            assert page.header("X-Checked") == .Some(id.clone())
+            assert page.header("X-Trail") == .Some("stamp-page,check-page,page,back,out")
+            assert std.text.from_utf8_slice(page.body.as_bytes())?.contains("<dd>$id</dd>")
+        }
+        assert http.call(.Get, "/press/stop/").header("X-Checked").is_none()
+        assert http.call(.Get, "/press/error/").status == 500
+        assert http.call(.Get, "/press/loop/").status == 508
+        assert http.call(.Get, "/press/page/").status == 200
+    }
+}
+
+test "proof sheet checks the ticket inside the direct and rewritten target" {
+    provide { Stamp(false), redweft.ConfiguredRoutes(rules()?) } {
+        for path in ["/press/proof/", "/press/prints/weir/"] {
+            let denied = http.call(.Get, path, "X-Sample: tile-1")
+            assert denied.status == 403 && denied.body == .Text("Ticket required")
+            let allowed = http.call(.Get, path, "X-Sample: tile-2\r\nCookie: ticket=print")
+            assert allowed.status == 200 && allowed.header("X-Checked") == .Some("tile-2")
+            assert allowed.header("X-Trail") == .Some("stamp-other,check-other,endpoint,back,out")
+            assert http.call(.Get, path).status == 403
+        }
+    }
+}

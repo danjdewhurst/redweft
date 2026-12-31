@@ -6,6 +6,7 @@ import { extname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const mixed = process.argv[2] === 'mixed';
+const publicBase = process.argv[4] ?? '';
 const root = resolve(mixed ? 'client' : '.');
 const runtime = mixed ? await import(pathToFileURL(resolve('server/entry.mjs'))) : null;
 const published = new Map();
@@ -13,7 +14,7 @@ const types = { '.html': 'text/html', '.css': 'text/css' };
 for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
   if (!file.isFile() || !Object.hasOwn(types, extname(file.name))) continue;
   const path = join(file.parentPath, file.name);
-  published.set('/' + relative(root, path).replace(/index\.html$/, ''),
+  published.set(publicBase + '/' + relative(root, path).replace(/index\.html$/, ''),
     { bytes: readFileSync(path), type: types[extname(file.name)] });
 }
 const server = createServer((req, res) => {
