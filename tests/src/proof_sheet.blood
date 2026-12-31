@@ -103,7 +103,9 @@ priv layer Stamp(build: bool): http.App {
           <!doctype html><html lang="en"><head><title>Print unavailable</title></head>
           <body><h1>Print unavailable</h1></body></html>
         """)
-        leave(move reply, "out").with_header("X-Sample", id).with_header("Cache-Control", "private, no-store")
+        let stamped = leave(move reply, "out").with_header("X-Sample", id)
+        if build { return move stamped }
+        stamped.with_header("Cache-Control", "private, no-store")
     }
 }
 
