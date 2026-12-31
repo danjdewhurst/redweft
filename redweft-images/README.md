@@ -58,7 +58,7 @@ Each accepted request reads and hashes the current source. The key includes its 
 
 ## Render artwork
 
-For [colour emoji](../redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
+For [colour emoji](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-shaping/README.md#paint-colour-emoji), rasterise the SVG first. Then call [`paint_bitmaps`](src/bitmap.blood) with the positioned PNGs and pixel offsets. It resizes each image, clips it to the card and composites its alpha over the destination. All images are decoded before the first write.
 
 Use this fragment inside a function that propagates `svg.Error`, `image.Error` and `std.Malformed`. To encode the card, also add `Dep { name: "image", source: .Blood, caps: [] }`.
 
@@ -94,7 +94,7 @@ let card = redweft.images.social_card(doc)?
 
 The reader supports standalone SFNT files with TrueType outlines, Unicode cmap formats 4 and 12, short and long loca tables, and shared horizontal advances. It renders simple outlines and nested components with XY offsets and affine transforms. It uses the first supported horizontal GPOS kern pair adjustment or legacy horizontal kern pairs when no supported GPOS table is available. The layout callbacks, `font_kern` and `vertical_bounds` use thousandths of an em. `glyph_id` returns zero for missing characters.
 
-Use TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](../redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.
+Use TTF files or first expand a TrueType WOFF2 file with [redweft.woff2](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-woff2/README.md). The reader does not decode WOFF1, collections or CFF outlines. It does not apply hinting, complex shaping or automatic fallback. A point-attached component fails the whole decode. The reader limits input and total SVG path data to 32 MiB each. Per glyph it allows eight levels of nesting, 256 components including the root and 16,384 points.
 
 ## Select a variable font instance
 
@@ -108,7 +108,7 @@ let face = redweft.images.variable_truetype(bytes, axes)?
 
 Set multiple tags in the same map to combine axes. Unspecified axes keep their initial values. Unknown tags and out-of-range values fail with `std.Malformed`. An empty map retains the ordinary TrueType path.
 
-The reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](../redweft-shaping/README.md) for CFF2 outlines or complex text layout.
+The reader applies `fvar` ranges, optional version 1 or 2 `avar` remapping and [gvar deltas](src/gvar.blood) to outlines and component positions. It interpolates unspecified contour points. Version 2 can adjust one axis based on the others. The reader evaluates all adjustments against the same intermediate location. `normalized_axes(bytes, axes)` returns coordinates in font axis order on the 2.14 grid. Use [redweft.shaping](https://github.com/danjdewhurst/redweft-fonts/blob/main/redweft-shaping/README.md) for CFF2 outlines or complex text layout.
 
 ### Read instance metrics
 
