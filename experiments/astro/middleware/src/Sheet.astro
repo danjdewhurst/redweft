@@ -1,0 +1,26 @@
+---
+const { id, trail } = Astro.locals;
+trail.push('page');
+const ink = Astro.url.searchParams.get('ink') === 'blue' ? 'Indigo' : 'Umber';
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Proof sheet · Weir</title>
+  <link rel="stylesheet" href="/press/register.css" />
+</head>
+<body>
+  <main data-trail={trail.join(',')} data-register={Astro.url.searchParams.get('from') === 'register' ? 'yes' : 'no'}>
+    <header>Print workshop <span>03 / 12</span></header>
+    <div aria-hidden="true" class:list={['print', { blue: ink === 'Indigo' }]}></div>
+    <h1>Weir</h1>
+    <dl>
+      <div><dt>Ink</dt><dd>{ink}</dd></div>
+      <div><dt>Proof</dt><dd>{id}</dd></div>
+    </dl>
+    <nav><a href="/press/pass/?from=register">Pass to page</a><a href="/press/route/?from=register">Route again</a></nav>
+  </main>
+</body>
+</html>

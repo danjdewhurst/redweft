@@ -1,0 +1,70 @@
+# Trace two middleware steps through a print workshop
+
+[Issue #300](https://github.com/danjdewhurst/redweft/issues/300) · [Astro matrix](../README.md#capability-matrix) · [Configured routing #284](../../next/routing/README.md)
+
+The workshop prints a public sheet at build time. A visitor can request an indigo proof or fetch the print record with a synthetic ticket. Each operation records the steps that reached it. The outgoing headers record the return path.
+
+The [Astro middleware](src/middleware.js) uses `sequence` and `context.locals`. The [Blood example](../../../tests/src/proof_sheet.blood) passes a typed `Visit` to the second step and installs `Sheets` for that request. The example owns those two steps. Redweft supplies the configured routes, static exporter and loopback host. Neither framework needs a process-wide “current visitor”.
+
+## Run the comparison
+
+Use the [locked journal setup](../README.md#reproduce-the-journal) on Linux. Disconnect external networking and leave IPv4 loopback available. Use only the supplied synthetic data. From the repository root run
+
+```sh
+export BLOOD_OFFLINE=1
+blood check --frozen
+blood lint --frozen
+blood test --frozen -k 'proof sheet'
+node experiments/astro/middleware/check.mjs
+```
+
+Run one reference by adding `baseline` or `upgrade`. The [runner](../fixture.mjs) prints the current Git revision with its default development build. To reuse a release build or inspect new screenshots, use an empty directory.
+
+```sh
+sample=$(mktemp -d)
+blood build integration.proof_sheet.main --release --frozen -o "$sample/workshop"
+PROOF_BINARY="$sample/workshop" CAPTURE_DIR="$sample/captures" node experiments/astro/middleware/check.mjs
+```
+
+For a manual native visit, copy [public](public) into that empty project next to the executable. Run `./workshop build` once in the project. Then run `./workshop serve` and append `press/` to the printed URL. Press Tab and Enter to follow **Pass to page**. The ink changes. The URL stays on the selected link. Select **Route again** and use Back. Stop with Ctrl+C.
+
+## What ran
+
+The [checks](check.mjs) use Astro 7.3.3 and 7.5.5 with `@astrojs/node` 11.1.15 in middleware mode. Each production build starts a fresh adapter process. The [host](../platform/reference.mjs) serves the built index and stylesheet under `/press`. It passes all other paths to the adapter without enforcing the mount. Blood 0.0.25 ran in development and release mode. The native build calls the same two steps through `http.call` and publishes only the body and stylesheet. Serving those files bypasses the steps. The local server disables caching.
+
+The runs used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 on Linux x86-64. The [fixture commit](https://github.com/danjdewhurst/redweft/commit/32bb2369b57218c67788b5801f0af98981f40ca7) uses the configured rules from [#330](https://github.com/danjdewhurst/redweft/pull/330).
+
+| Operation | Both Astro pins | Native Blood |
+| --- | --- | --- |
+| Build `/press/` | Stamp, check, page. The proof says `build`. A live request cannot inject a different ID. | Same. The generated file stayed byte-identical through all requests. |
+| Live `/press/page/` | Stamp and check see the page. The response unwinds through check, then stamp. | Same. `X-Checked` and `X-Sample` identify the request. `X-Trail` includes the return steps. |
+| `/press/pass/?from=register` | `next(target)` stamps the source, checks the page and replaces the query with `ink=blue`. | The configured rewrite applies before both steps. Both see the destination. `from=register` survives beside `ink=blue`. |
+| `/press/route/?from=register` | `context.rewrite(target)` stamps the source, stamps the page again with the same locals, checks once and unwinds through both stamps. | The configured rewrite runs each step once. Both native links keep their public URL. |
+| Direct print and `/press/proof/` | The endpoint checks the cookie on both paths. A missing ticket yields 403. | Same. The ticket and request ID are independent test inputs. Neither is a real credential. |
+| Stop, jump, loop | 403 before check, 307 to the page, 508 from an application guard on the second entry. | Same statuses. The native loop uses the configured redirect cycle detector. |
+| Error in the second step | [The explicit error page](src/pages/500.astro) returns 500. Removing it and rebuilding let [the broad endpoint](src/pages/%5Bother%5D.js) answer the error lookup with 200. | A typed failure reaches the outer step and returns 500. The next valid request succeeds. |
+
+Each run issued 18 concurrent calls across two visitor IDs, an invalid ID, authorised and denied cookies, and direct and rewritten URLs. No response used another visitor’s data. The test checks overlapping calls from the client. It makes no claim about scheduling inside the hosts.
+
+The keyboard test checked history and scrolling at 320 px, a wide visit at 1024 px and a second narrow visit with scripting disabled. The baseline images matched Blood byte for byte at [320 px](../../../tests/astro/proof-320.png) and [1024 px](../../../tests/astro/proof-1024.png).
+
+## Redirects and base paths
+
+The [Astro configuration](astro.config.mjs) includes a file collision, a captured slug and a 302 declaration for `/moved/`. The comparison checks the actual HTTP response with redirect following disabled. Neither application ran the proof handlers for a configured redirect.
+
+| Request | Both Astro Node previews | Native Blood |
+| --- | --- | --- |
+| GET or POST `/press/moved/?from=register` | GET 301, POST 308 to `/page/` | Both 307 to `/press/page/?from=register` |
+| GET or POST `/press/archive/weir/?from=register` | GET 301, POST 308 to `/prints/weir/` | Both 308 to `/press/prints/weir/?from=register` |
+| GET `/press/poster/` | 301 wins over the file | 308 wins over the handler |
+| GET `/page/` and `/press/page` | Both return 200 on this adapter host | Both return 404. The mounted page requires `/press/page/`. |
+
+## Porting limits
+
+Move the typed check into the target operation. A rewrite is never proof of permission. Carry the synthetic identifier in the provider scope. Choose whether to keep the incoming query and whether the first step needs to see the new target. The examples do not run unchanged Astro middleware in Blood.
+
+- [#283](https://github.com/danjdewhurst/redweft/issues/283) covers a reusable matched request hook. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks the two continuation modes and replacement queries.
+- [#339](https://github.com/danjdewhurst/redweft/issues/339) tracks explicit redirect choices. Keep targets inside the mount. Configure any public aliases separately at the host.
+- [#306](https://github.com/danjdewhurst/redweft/issues/306) covers error recovery across visits. The accidental 200 is an observed hazard. Do not use it as the intended error response.
+
+Other adapters, unguarded recursion, streamed request bodies, external destinations, screen-reader speech and production hosting remain untested here.

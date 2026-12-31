@@ -167,18 +167,25 @@ priv fn match_app(page: AppPage, path: str, parts: [str]) -> Option<AppMatch> {
     .Some(AppMatch { source: page.source.clone(), path: path.clone(), params: move params, layouts: page.layouts.clone() })
 }
 
-/// Match canonical site paths. Literal segments take precedence over parameters,
-/// then required catch-alls, then optional catch-alls.
-pub fn AppRouter.resolve(app: AppRouter, path: str) -> Option<AppMatch> {
+// Keep the winning declaration available for rewrite precedence. An optional
+// catch-all can win without capturing anything.
+priv fn resolve_app_page(app: AppRouter, path: str) -> Option<(u64, AppMatch)> {
     if !path.ends_with("/") || !static_path("${path}index.html") { return .None }
     let parts = Vec.new<str>()
     for part in path.split("/") {
         if !part.is_empty() { parts.push(part.clone()) }
     }
-    for page in app.pages {
-        if match_app(page,path,parts) is .Some(hit) { return .Some(move hit) }
+    for index in 0..app.pages.len() {
+        if match_app(app.pages[index],path,parts) is .Some(hit) { return .Some((index, move hit)) }
     }
     .None
+}
+
+/// Match canonical site paths. Literal segments take precedence over parameters,
+/// then required catch-alls, then optional catch-alls.
+pub fn AppRouter.resolve(app: AppRouter, path: str) -> Option<AppMatch> {
+    let (_, hit) = resolve_app_page(app, path) ?? return .None
+    .Some(move hit)
 }
 
 /// Materialise one explicit parameter set, then check it against lookup.
