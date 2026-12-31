@@ -72,7 +72,7 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
         let cookies = http.HeaderBuf.new()
         for (name, value) in result.response_headers {
             if name.eq_ignore_ascii_case("Set-Cookie") {
-                if !cookies.push(name.clone(), value.clone()) { return failed_hook() }
+                if !cookies.push(name, value) { return failed_hook() }
             } else if !rule_header(name, value) ||
                 (name.eq_ignore_ascii_case("Content-Type") && value.is_empty()) {
                 return failed_hook()
