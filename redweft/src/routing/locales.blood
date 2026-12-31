@@ -1,0 +1,175 @@
+namespace redweft
+
+/// Ordered, public URL spellings. The first locale is the default.
+pub struct Locales { priv tags: Vec<str> }
+
+priv const MAX_LOCALE_BYTES: u64 = 63
+
+// A small URL-safe subset of language tags. No registry or alias lookup.
+priv fn language_tag(tag: str) -> bool {
+    if tag.is_empty() || tag.len() > MAX_LOCALE_BYTES { return false }
+    let first = true
+    for part in tag.split("-") {
+        if part.is_empty() || part.len() > 8 || (first && part.len() < 2) { return false }
+        for i in 0..part.len() {
+            let byte = part.byte(i)
+            if !std.text.is_ascii_alpha(byte) && (first || !std.text.is_ascii_digit(byte)) { return false }
+        }
+        first = false
+    }
+    true
+}
+
+pub fn Locales.new(tags: [str]) -> Locales fails { Diagnostic } {
+    if tags.is_empty() {
+        fail Diagnostic { code: "missing_locale", message: "Supply at least one locale. Put the default first." }
+    }
+    let seen = Set.new<str>()
+    let names = Vec.new<str>()
+    for tag in tags {
+        if !language_tag(tag) {
+            fail Diagnostic { code: "invalid_locale", message: "Use language tags such as en or fr-CA for locale paths." }
+        }
+        if !seen.insert(std.text.ascii_lower_str(tag)) {
+            fail Diagnostic { code: "duplicate_locale", message: "Choose one spelling for $tag." }
+        }
+        names.push(tag.clone())
+    }
+    Locales { tags: move names }
+}
+
+priv fn unprefixed(locales: Locales, page: str) -> bool {
+    if !page.ends_with("/") || !static_path("${page}index.html") { return false }
+    let first = page.split("/")[1]
+    for name in locales.tags {
+        if name.eq_ignore_ascii_case(first) { return false }
+    }
+    true
+}
+
+/// Generate one canonical path for links, static files and cache keys.
+/// Pass an unprefixed page path without a query or fragment.
+pub fn Locales.path(locales: Locales, tag: str, page: str) -> str fails { Diagnostic } {
+    if !locales.tags.contains(tag) {
+        fail Diagnostic { code: "unsupported_locale", message: "Use a configured locale with its exact URL spelling." }
+    }
+    if !unprefixed(locales, page) {
+        fail Diagnostic { code: "invalid_locale_path", message: "Use a page path like /guide/ without a locale, query or fragment." }
+    }
+    "/$tag$page"
+}
+
+// Parse HTTP quality values as thousandths. Ignore malformed preferences
+// rather than promoting e.g. q=2 or q=0.0001 to full weight.
+priv fn language_quality(parameter: str) -> Option<u64> {
+    let pair = parameter.split_once("=") ?? return .None
+    if !pair.before.eq_ignore_ascii_case("q") { return .None }
+    let value = pair.after
+    if value == "0" || value == "1" { return .Some(if value == "0" { 0u64 } else { 1000u64 }) }
+    if value.len() > 5 || !(value.starts_with("0.") || value.starts_with("1.")) { return .None }
+    let scale = 100u64
+    let weight = if value.starts_with("1") { 1000u64 } else { 0u64 }
+    for i in 2..value.len() {
+        let digit = value.byte(i)
+        if !std.text.is_ascii_digit(digit) { return .None }
+        weight += (digit.to_u64() - 48) * scale
+        scale /= 10
+    }
+    if weight > 1000 { return .None }
+    .Some(weight)
+}
+
+@derive(Copy)
+priv struct LanguageScore { specificity: u64 = 0, weight: u64 = 0, order: u64 = 0 }
+
+/// An explicit selection must name a supported locale. Otherwise compare
+/// Accept-Language weights in client order. More specific ranges override
+/// broader ones for the same locale, including exclusions. None means that
+/// every locale was explicitly refused.
+pub fn Locales.preferred(locales: Locales, preference: str, accept_language: str) -> Option<str> {
+    let scores = Vec.new<LanguageScore>()
+    for tag in locales.tags {
+        if tag.eq_ignore_ascii_case(preference) { return .Some(tag.clone()) }
+        scores.push(LanguageScore {})
+    }
+    let order = 0u64
+    for item in accept_language.split(",") {
+        order += 1
+        let parts = item.split(";")
+        if parts.len() > 2 { continue }
+        let range = std.text.ascii_lower_str(parts[0].trim())
+        if range != "*" && !language_tag(range) { continue }
+        let weight = if parts.len() == 1 { 1000u64 } else { language_quality(parts[1].trim()) ?? continue }
+        for i in 0..locales.tags.len() {
+            let tag = std.text.ascii_lower_str(locales.tags[i])
+            // Rank an exact tag above the longest matching client prefix,
+            // then the closest configured parent, then the wildcard.
+            // Refusing fr-CA alone does not exclude a different French edition.
+            let specificity = if range == "*" { 1u64 }
+                else if range == tag { std.u64.MAX }
+                else if tag.starts_with("$range-") { MAX_LOCALE_BYTES + range.len() }
+                else if weight > 0 && range.starts_with("$tag-") { tag.len() }
+                else { continue }
+            if specificity > scores[i].specificity || (specificity == scores[i].specificity && weight > scores[i].weight) {
+                scores[i] = LanguageScore { specificity, weight, order }
+            }
+        }
+    }
+    let result: Option<str> = .None
+    let best = LanguageScore {}
+    for i in 0..scores.len() {
+        let score = scores[i]
+        if score.specificity == 0 && result.is_none() { result = .Some(locales.tags[i].clone()) }
+        if score.weight == 0 { continue }
+        if score.weight > best.weight || (score.weight == best.weight &&
+            (score.order < best.order || (score.order == best.order && score.specificity > best.specificity))) {
+            result = .Some(locales.tags[i].clone())
+            best = score
+        }
+    }
+    result
+}
+
+// Accept-Language is a list. Request.header would drop every field after
+// the first, which can change both the winning weight and the tie break.
+priv fn accepted_languages(req: http.Request) -> str {
+    let bytes = req.rx.view_of()
+    let lines = req.head.headers
+    let end = lines.off + lines.len
+    let languages = ""
+    loop {
+        let field = http.header_in(bytes, lines, "Accept-Language") ?? break
+        let next = field.off + field.len
+        lines = std.bytes.Span { off: next, len: end - next }
+        let value = http.text(bytes, field.off.to_u64(), next.to_u64()) ?? continue
+        if !languages.is_empty() { languages.push(",") }
+        languages.push(value)
+    }
+    languages
+}
+
+priv fn locale_redirect(move location: str, raw_query: [u8]) -> http.Response {
+    let query = std.text.from_utf8_slice(raw_query) ?? return http.Response.status(400)
+    if !query.is_empty() { location.push("?${query.replace("'", "%27")}") }
+    if !local_destination(location) { return http.Response.status(400) }
+    http.Response.status(307).with_header("Location", location)
+}
+
+/// Negotiate only exact, unprefixed GET and HEAD entry points. Pass a
+/// preference from e.g. a cookie. Other paths continue to normal dispatch.
+pub fn Locales.redirect(locales: Locales, req: http.Request, pages: [str], preference: str = "") -> Option<http.Response> {
+    if req.method() != .Get && req.method() != .Head { return .None }
+    for page in pages {
+        if !std.bytes.eq(req.path(), page) { continue }
+        let selected = locales.preferred(preference, accepted_languages(req))
+        let response = if selected is .Some(tag) {
+            let location = locales.path(tag, page) ?? return .None
+            locale_redirect(move location, req.query())
+        } else {
+            if !unprefixed(locales, page) { return .None }
+            http.Response.status(406)
+        }
+        return .Some(response.with_header("Cache-Control", "private, no-store").with_header("Vary", "Accept-Language, Cookie"))
+    }
+    .None
+}
