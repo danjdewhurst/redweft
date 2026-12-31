@@ -7,6 +7,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { chromium } from 'playwright';
 import { build, nextServer, serve, staticServer } from '../servers.mjs';
 import { navigate } from './browser.mjs';
+import { requests } from './requests.mjs';
 
 const [mode, binary] = process.argv.slice(2);
 if (process.argv.length !== 4 || !binary || !['export', 'dev', 'production', 'components'].includes(mode)) {
@@ -113,91 +114,6 @@ function exportsAndErrors(project) {
   report.nextFailures = ['missing_translation'];
 }
 
-async function requests(name, origin) {
-  const blood = name === 'redweft';
-  const results = {};
-  async function read(label, path, status, headers = {}, method = 'GET') {
-    stage = name + '.' + label;
-    const reply = await fetch(origin + path, { method, headers, redirect: 'manual', signal: AbortSignal.timeout(30_000) });
-    const body = await reply.text();
-    assert.equal(reply.status, status, path);
-    const location = reply.headers.get('location');
-    const cache = reply.headers.get('cache-control');
-    if (status !== 307 && status !== 308) assert.equal(location, null);
-    if (status === 307 || status === 406) {
-      assert.match(cache, /no-store/);
-      assert.equal(reply.headers.get('vary'), 'Accept-Language, Cookie');
-    }
-    if (method === 'HEAD') assert.equal(body, '');
-    if (status === 200 && path.endsWith('.css')) assert.match(reply.headers.get('content-type'), /^text\/css/);
-    results[label] = { status, location, cache };
-    return { body, location, cache, hit: reply.headers.get('x-nextjs-cache') };
-  }
-
-  for (const path of ['/de/', '/de/ferry/', '/FR/', '/fr-CA/', '/france/', '/fr/en/', '/fr/removed/']) {
-    await read('missing-' + path, path, 404, { 'Accept-Language': 'fr' });
-  }
-  await read('stylesheet', '/journal.css', 200, { 'Accept-Language': 'fr' });
-  if (exporting) {
-    for (const path of ['/', '/fr', '/ferry/', '/en/ferry/', '/fr/ferry/']) await read('absent-' + path, path, 404);
-  } else {
-    // Check both hops manually. A client following redirects could hide a loop
-    // or a second decision that silently changed the requested language.
-    const query = '?trip=late&tag=a+b&tag=c%2Bd&empty=&from=%2Fguide%3Fx%3D1';
-    for (const [label, accept, choice, expected] of [
-      ['default', '', '', 'en'],
-      ['quality', 'en;q=0.5, FR;q=0.9', '', 'fr'],
-      ['explicit', 'en', 'FR', 'fr'],
-      ['unknown-cookie', 'fr', 'de', 'fr'],
-      ['unknown-header', 'de', '', 'en'],
-      ['zero', 'en;q=0, *;q=0.2', '', 'fr'],
-      ['region', 'fr-CA', '', blood ? 'fr' : 'en'],
-      ['tie', 'fr, en', '', blood ? 'fr' : 'en'],
-      ['malformed', 'fr;q=2, en;q=0.7', '', blood ? 'en' : 'fr'],
-      ['refused', '*;q=0', '', blood ? null : 'en'],
-    ]) {
-      const page = label === 'explicit' ? '/ferry/' : '/';
-      const headers = { 'Accept-Language': accept };
-      if (choice) headers.Cookie = 'NEXT_LOCALE=' + choice;
-      const { location } = await read(label, page + query, expected ? 307 : 406, headers);
-      if (!expected) continue;
-      assert.equal(location, '/' + expected + page + query);
-      const { body } = await read(label + '-target', location, 200, headers);
-      assert.ok(body.includes('<html lang="' + expected + '"'));
-      if (page === '/ferry/') assert.ok(body.includes('Traversée du soir · 18:30'));
-    }
-    assert.equal((await read('head', '/', 307, { 'Accept-Language': 'fr' }, 'HEAD')).location, '/fr/');
-    const slash = (await read('slash', '/fr' + query, 308)).location;
-    assert.equal(slash, '/fr/' + (blood ? query : query.replace('a+b', 'a%20b')));
-    assert.deepEqual([...new URL(slash, origin).searchParams], [...new URLSearchParams(query)]);
-    await read('slash-target', slash, 200);
-  }
-
-  // Alternate requests to the same two static keys with hostile hints. Vary
-  // the timetable on each pass so that a stored request result would fail.
-  for (const [i, lang] of ['en', 'fr', 'en', 'fr'].entries()) {
-    const other = lang === 'en' ? 'fr' : 'en';
-    const headers = { 'Accept-Language': other, Cookie: 'NEXT_LOCALE=' + other };
-    const path = '/' + lang + '/';
-    const guide = await read('guide-' + i, path, 200, headers);
-    const title = lang === 'fr' ? 'Le phare du Nord' : 'The North Light';
-    assert.ok(guide.body.includes('<h1>' + title + '</h1>'));
-    assert.ok(guide.body.includes('<figcaption lang="en">North Sound, looking west</figcaption>'));
-    if (exporting) continue;
-    if (!blood && mode !== 'dev') {
-      assert.equal(guide.hit, 'HIT');
-      assert.equal(guide.cache, 's-maxage=31536000');
-    } else assert.match(guide.cache, /no-store/);
-    const late = i >= 2;
-    const timetable = await read('ferry-' + i, path + 'ferry/' + (late ? '?trip=late' : ''), 200, headers);
-    assert.match(timetable.cache, /no-store/);
-    const time = lang === 'fr' ? (late ? 'Traversée du soir · 18:30' : 'Traversée du matin · 08:15')
-      : (late ? 'Evening sailing · 18:30' : 'Morning sailing · 08:15');
-    assert.ok(timetable.body.includes('<p class="section">' + time + '</p>'));
-  }
-  return results;
-}
-
 process.env.NEXT_TELEMETRY_DISABLED = '1';
 process.env.RAYON_NUM_THREADS = '2';
 process.env.JOURNAL_CACHE = mode === 'components' ? '1' : '0';
@@ -217,7 +133,7 @@ try {
     for (const name of ['redweft', 'next']) {
       stage = name + '.listen';
       const inspect = async origin => {
-        const checks = await requests(name, origin);
+        const checks = await requests(name, origin, mode, label => { stage = label; });
         stage = name + '.navigation';
         const views = await navigate({ name, mode, browser, origin, capture });
         report[name] = { requests: checks, views };

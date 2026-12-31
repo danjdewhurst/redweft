@@ -87,6 +87,9 @@ export async function navigate({ name, mode, browser, origin, capture }) {
         if (scripts) assert.ok(await page.evaluate(() => window.initialDocument === document), 'Document replaced on ' + path);
         visits.push(path);
         if (capture && scripts && save) {
+          // Astro can still be cross-fading the previous language after the
+          // new document title, body and alternates are ready.
+          await page.waitForFunction(() => !document.documentElement.matches(':active-view-transition'));
           const file = ['After-locales', mode, name, lang, ferry ? 'ferry' : 'guide', width].join('-') + '.png';
           await page.screenshot({ path: join(capture, file), fullPage: true });
         }
@@ -99,6 +102,20 @@ export async function navigate({ name, mode, browser, origin, capture }) {
         assert.equal(await page.evaluate(() => document.activeElement.getAttribute('href')), '/fr/' + carried);
         await page.keyboard.press('Enter');
         await check('fr', false, true, carried);
+        if (mode !== 'export') {
+          const mainFocused = scripts && name === 'redweft';
+          assert.equal(await page.evaluate(() => document.activeElement.tagName), mainFocused ? 'MAIN' : 'BODY');
+          const ferry = '/fr/ferry/?trip=late';
+          const links = [];
+          for (let i = 0; i < 3; i++) {
+            await page.keyboard.press('Tab');
+            const href = await page.evaluate(() => document.activeElement.getAttribute('href'));
+            if (href) links.push(href);
+            if (href === ferry) break;
+          }
+          assert.deepEqual(links, mainFocused ? [ferry] : ['/en/' + carried, ferry]);
+          if (width === 320) assert.ok(await page.evaluate(() => scrollY > 0), 'Tab did not scroll to the ferry');
+        }
         await page.goBack();
         await check('en', false, false, filters);
         await page.goForward();

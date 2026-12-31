@@ -6,20 +6,21 @@ import { createRequire } from 'node:module';
 import { extname, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 
-const next = createRequire(import.meta.url).resolve('next/dist/bin/next');
+// The Astro comparison uses the same file-only host without installing Next.
+const nextBinary = () => createRequire(import.meta.url).resolve('next/dist/bin/next');
 
 export function run(command, args, cwd, env = process.env) {
   execFileSync(command, args, { cwd, env, timeout: 180_000, stdio: ['ignore', 2, 2] });
 }
 
 export function build(project, mode) {
-  run(process.execPath, [next, 'build'], project, {
+  run(process.execPath, [nextBinary(), 'build'], project, {
     ...process.env, STUDIES_EXPORT: mode === 'export' ? '1' : '0',
   });
 }
 
 export function nextServer(project, mode, database, inspect) {
-  const args = [next, mode === 'dev' ? 'dev' : 'start', '--hostname', '127.0.0.1', '--port', '0'];
+  const args = [nextBinary(), mode === 'dev' ? 'dev' : 'start', '--hostname', '127.0.0.1', '--port', '0'];
   return serve(process.execPath, args, project, inspect, {
     STUDIES_DATABASE: database, STUDIES_ROLE: 'editor', STUDIES_EXPORT: '0',
   });
