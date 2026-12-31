@@ -1,0 +1,105 @@
+namespace redweft
+
+// Keep the validated incoming parent separate from the exchange-local ID.
+// Never use the request target (even on a routing miss) or inspect bodies.
+priv const HTTP_LOG: str = "redweft.http"
+
+priv fn elapsed_ns(meta: http.RequestMeta) -> u64 needs { std.sys.Clock } {
+    std.u64.saturating_sub(std.sys.Clock.now(), meta.start_ns)
+}
+
+priv fn trace_start(meta: http.RequestMeta, req: http.Request) needs { std.Log, std.sys.Clock } {
+    if !std.Log.enabled(.Info, HTTP_LOG) { return }
+    let method = http.method_name(req.method())
+    let route = req.route_pattern() ?? ""
+    std.Log.emit(.Info, HTTP_LOG, meta.trace, "request", [
+        .Uint("request_id", meta.request_id), .Uint("elapsed_ns", elapsed_ns(meta)),
+        .Str("method", method), .Str("route", route),
+    ])
+}
+
+/// Install last around an http.Exchange. The dispatch span covers handle only.
+/// The response and close events also cover later pulls and early head replies.
+pub layer TraceRequests: http.Exchange needs { http.Exchange, std.Log, std.sys.Clock } {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let verdict = http.Exchange.check_head(meta, req)
+        // A head reply skips handle. Proceed can still fail in the transport.
+        if verdict is .Reply(_) { trace_start(meta, req) }
+        verdict
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        trace_start(meta, req)
+        let span = std.Log.span_at(.Info, HTTP_LOG, meta.trace, "dispatch", [.Uint("request_id", meta.request_id)])
+        let outcome = http.Exchange.handle(meta, mut req, body)
+        let failed = match outcome {
+            .Reply(reply) => reply.status >= 500,
+            .Abort => true,
+            _ => false,
+        }
+        span.end_with(if failed { .Error } else { .Ok }, [.Uint("request_id", meta.request_id)])
+        if outcome is .Abort {
+            std.Log.log(.Error, HTTP_LOG, "abort", [.Uint("request_id", meta.request_id)], meta.trace)
+        }
+        outcome
+    }
+
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        http.Exchange.on_send(meta, mut head)
+        let level: std.log.Level = if head.status >= 500 { .Error } else { .Info }
+        if std.Log.enabled(level, HTTP_LOG) {
+            std.Log.emit(level, HTTP_LOG, meta.trace, "response", [
+                .Uint("request_id", meta.request_id), .Uint("elapsed_ns", elapsed_ns(meta)),
+                .Uint("status", head.status.to_u64()),
+            ])
+        }
+    }
+
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        http.Exchange.on_close(meta, reason)
+        let level: std.log.Level = match reason {
+            .Overflow | .WriteTimeout | .IoError => .Error,
+            _ => .Info,
+        }
+        if std.Log.enabled(level, HTTP_LOG) {
+            let why = "$reason"
+            std.Log.emit(level, HTTP_LOG, meta.trace, "close", [
+                .Uint("request_id", meta.request_id), .Uint("elapsed_ns", elapsed_ns(meta)),
+                .Str("reason", why), .Bool("cancelled", meta.cancelled || reason == .PeerClosed),
+            ])
+        }
+    }
+    ..
+}
+
+priv fn trace_chunk(meta: http.RequestMeta, index: u64, chunk: AppChunk) needs { std.Log, std.sys.Clock } {
+    if chunk is .Failed(_) && std.Log.enabled(.Error, HTTP_LOG) {
+        std.Log.emit(.Error, HTTP_LOG, meta.trace, "stream_error", [
+            .Uint("request_id", meta.request_id), .Uint("elapsed_ns", elapsed_ns(meta)), .Uint("region", index),
+        ])
+    }
+}
+
+/// A failed region can still finish with HTTP 200 and a clean transport close.
+pub layer TraceBoundaries: AppBoundary needs { AppBoundary, std.Log, std.sys.Clock } {
+    fn render(meta: http.RequestMeta) -> AppChunk {
+        let chunk = AppBoundary.render(meta)
+        trace_chunk(meta, 0, chunk)
+        chunk
+    }
+    fn render_region(meta: http.RequestMeta, index: u64) -> AppChunk {
+        let chunk = AppBoundary.render_region(meta, index)
+        trace_chunk(meta, index, chunk)
+        chunk
+    }
+}
+
+/// A saved body may be stale. Report exactly what the cache gave the caller.
+pub fn PageRead.trace(read: PageRead, meta: http.RequestMeta) needs { std.Log, std.sys.Clock } {
+    if std.Log.enabled(.Info, HTTP_LOG) {
+        std.Log.emit(.Info, HTTP_LOG, meta.trace, "page_cache", [
+            .Uint("request_id", meta.request_id), .Uint("elapsed_ns", elapsed_ns(meta)),
+            .Bool("saved", read.body.is_some()), .Bool("refresh", read.refresh.is_some()),
+        ])
+    }
+}
