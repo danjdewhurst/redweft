@@ -1,0 +1,15 @@
+---
+import { getCollection, render } from 'astro:content';
+import Frame from '../../Frame.astro';
+import Seal from '../../Seal.html';
+export async function getStaticPaths() {
+  const notes = await getCollection('notes', note => !note.data.draft);
+  return notes.map(note => ({ params: { id: note.id }, props: { note } }));
+}
+const { note } = Astro.props;
+const { Content } = await render(note);
+---
+<Frame title={note.data.title}>
+  <Seal />
+  <Content />
+</Frame>

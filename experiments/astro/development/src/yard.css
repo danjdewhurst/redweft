@@ -1,0 +1,49 @@
+:root {
+  --ink: #233331;
+  --accent: #ac4728;
+  background: #f8f4e9;
+  color: var(--ink);
+  font: 18px/1.5 Georgia, serif;
+}
+body { margin: 0; }
+main { width: min(88%, 48rem); margin: auto; }
+header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 0; }
+header { border-bottom: 2px solid; }
+header a:first-child { font-size: 1.5rem; font-weight: bold; text-decoration: none; letter-spacing: -.05em; }
+a { color: inherit; text-underline-offset: .25em; }
+a:hover, a:focus-visible, p a { color: var(--accent); }
+section { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; align-items: center; padding: 2rem 0; }
+.plate {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(ellipse 52% 54% at 50% 51%, transparent 84%, #fff8 84.5% 85%, transparent 85.5% 87%, #fff5 87.5% 88%, transparent 88.5% 100%),
+    radial-gradient(circle at 54% 43%, #fcf3db33 30%, transparent 59%),
+    radial-gradient(circle, #47291826 47%, #27120240 53%, transparent 56%, #fff4 58%, transparent 61%),
+    var(--accent);
+  box-shadow: inset -5px -7px 13px #4d220b55, inset 4px 4px 6px #fff6, 0 9px 12px -5px #4d220b55;
+}
+h1 { font-size: clamp(2.6rem, 7vw, 4.6rem); line-height: 1; letter-spacing: -.06em; margin: 0 0 1rem; }
+strong, footer, label { font: bold .75rem/1.4 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; }
+strong { color: var(--accent); }
+nav { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: .9rem; margin: 1.5rem 0; }
+label { display: block; padding: 1.5rem 0; border-block: 1px solid; }
+input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: .75rem;
+  padding: .7rem;
+  font: italic 1.15rem Georgia, serif;
+  border: 1px solid;
+  background: #fffdf8;
+  color: inherit;
+}
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+footer { font-size: .65rem; }
+@media (max-width: 620px) {
+  header { font-size: .85rem; }
+  header a:first-child { font-size: 1.3rem; }
+  section { grid-template-columns: 1fr; gap: 1.75rem; padding-bottom: .75rem; }
+  .plate { justify-self: center; width: min(85%, 16rem); }
+}

@@ -31,7 +31,9 @@ With the current checkout and the binary above, run `./build/press dev`. Open th
 
 The [local server](src/dev.blood) builds the public selection in memory before it prints a URL. If that first build fails, correct the error and start it again. A browser with JavaScript checks for changes about once a second. With JavaScript off, reload the page yourself. A successful [move](#move-an-edition) leaves a 404 at the old address. Keep that tab open to see it recover if you move the page back.
 
-Each check scans page names and compares the selected files, including the PNG, with the bytes used for the last build. Unchanged inputs skip rendering and image encoding. Only a change to the [planned output](../../docs/static-sites.md#inspect-a-build-in-memory) reloads the browser. Restart after recompiling Blood code. Other programs on this machine can read the local site. Keep private material out of the public selection, including the last successful build.
+Each check scans page names and compares the selected files, including the PNG, with the bytes used for the last build. Unchanged inputs skip rendering and image encoding. Change the colour of `.detail h1` in [press.css](assets/press.css). The browser replaces this stylesheet in place. A changed or removed HTML page reloads its own tab. Images, scripts, removed stylesheets and missed updates can reload all open pages. See the [shared development server and mixed example](../../experiments/astro/development/README.md) for the exact limits.
+
+Restart after recompiling Blood code. Other programs on this machine can read the local site. Keep private material out of the public selection, including the last successful build.
 
 ## What goes public
 
@@ -211,6 +213,6 @@ In a disposable copy, move [the Low Water essay](pages/editions/low-water.md) fr
 2. Run `./build/press export ./build/second --json`. It reports `missing_source`. The old selection is stale. The new directory must not exist.
 3. Change the source in [public.json](public.json) to `ebb.md`. Keep the edition ID and artwork. Repeat the export. The home page and catalogue now link to `/ebb/`. The original output is unchanged.
 
-Run `blood test --frozen press` and `make cli-press` from the repository root to check the selection and repeat the move in a temporary workspace. The [CLI test](../../tests/src/cli/press.blood) adds a conflicting index, an unlisted graphic and a draft with invalid text. It also retires the prints and checks that the new export drops their pages, links and artwork. The [server test](../../tests/src/cli/press_dev.blood) needs IPv4 loopback.
+Run `blood test --frozen examples/press` and `make cli-press` from the repository root to check the selection and repeat the move in a temporary workspace. The [CLI test](../../tests/src/cli/press.blood) adds a conflicting index, an unlisted graphic and a draft with invalid text. It also retires the prints and checks that the new export drops their pages, links and artwork. The [server test](../../tests/src/cli/press_dev.blood) needs IPv4 loopback.
 
-With the [browser prerequisites](#check-the-layout-offline), run `node tests/press-dev.cjs ./build/press` to repeat the edits in Chrome. The [test](../../tests/press-dev.cjs) copies the example into a temporary directory and starts its own loopback server. It checks automatic and manual reloads, a broken edit, a renamed page and a stylesheet change.
+With the [browser prerequisites](#check-the-layout-offline), run `node tests/press-dev.cjs ./build/press` to repeat the edits in Chrome. The [test](../../tests/press-dev.cjs) copies the example into a temporary directory and starts its own loopback server. It checks manual refresh, a renamed page, a stylesheet swap, a script reload and recovery from broken inputs.
