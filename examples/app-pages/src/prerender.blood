@@ -59,7 +59,7 @@ priv layer Details(state: std.sync.Shared<std.sync.Mutex<Shop>>): redweft.AppBou
     }
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct Counts { active: u64, renders: u64, cancelled: u64 }
 
 priv fn private_reply(move reply: http.Response) -> http.Outcome {
