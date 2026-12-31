@@ -87,6 +87,8 @@ async function run(browser) {
     board = content;
     cache = enabled;
     await page.goto(origin);
+    // A request from the previous page can reach the log after the reset.
+    records.splice(0, records.findIndex(x => x.path === '/' && x.document));
     await settle();
   }
   const attempts = () => page.evaluate(() => window.attempts.map(x => [x.path, x.signal.aborted]));
