@@ -124,6 +124,31 @@ async function run(browser) {
   await page.evaluate(() => document.dispatchEvent(new Event('redweft:suspend')));
   assert.deepEqual(await attempts(), [['/held-session/', true]]);
 
+  await open(link('/held-road/') + link('/held-rail/'));
+  await dwell();
+  await page.evaluate(() => navigator.connection.dispatchEvent(new Event('change')));
+  await dwell();
+  assert.deepEqual(await attempts(), [['/held-road/', false], ['/held-rail/', false]],
+    'An unrelated connection update should not restart the same requests');
+  await page.keyboard.press('Tab');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.connection, 'saveData', { value: true });
+    navigator.connection.dispatchEvent(new Event('change'));
+  });
+  assert.deepEqual(await attempts(), [['/held-road/', true], ['/held-rail/', true]],
+    'Also cancel the unclaimed request promoted by focus');
+  await page.keyboard.press('Enter');
+  await visible('/held-road/');
+  assert.deepEqual(records.slice(1), [{ path: '/held-road/', cookie: 'reader=fixture', document: false }]);
+
+  await open(link('/focus/'));
+  const focus = fetched('/focus/');
+  await page.keyboard.press('Tab');
+  await (await focus).finished();
+  await dwell();
+  assert.deepEqual(await page.evaluate(() => window.attempts.map(x => [x.path, x.priority, x.credentials])),
+    [['/focus/', 'auto', 'omit']], 'Focus before dwell takes priority and skips the duplicate');
+
   await open(Array.from({ length: 8 }, (_, i) => link('/held-' + i + '/')).join(''));
   await dwell();
   assert.equal((await attempts()).length, 4, 'Bound work on a dense page');

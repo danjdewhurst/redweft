@@ -93,6 +93,34 @@ policy can satisfy a speculative request on activation. Mark links to
 private or streaming routes with `data-redweft-no-prefetch`. Otherwise
 activation can require a second GET.
 
+### Prefetch a visible link
+
+For a safe public route, enable the [outlet cache](#reuse-a-public-outlet)
+and mark the link. Return `public_navigation_page` at the destination.
+
+```html
+<a href="/bay/" data-redweft-prefetch="viewport">Silver Bay</a>
+```
+
+The router observes marked links on initial load and after a swap. It waits
+250 ms after the latest visibility change. It can warm four distinct page
+URLs at low priority. Matching links share a request, including links with
+different fragments. Focus or pointer intent can start the GET earlier.
+Activation keeps a matching request and stops the other speculative work.
+
+Viewport requests omit credentials and skip queries, dialog previews,
+downloads, external URLs and links under `data-redweft-no-prefetch`.
+Use the opt-out for private URLs. A response header can prevent reuse,
+but it arrives too late to prevent a request. The router drops unfinished
+requests when their links leave view. It stops prefetching while offline,
+hidden, suspended or in data-saving mode.
+
+The speculative result expires within ten seconds or sooner if its public
+freshness runs out. Unmarked, private, varied, failed or oversized responses
+require a fresh request on activation. A browser without Intersection
+Observer can still follow the link. The [ferry example](../experiments/prefetch/README.md)
+includes a production request trace and cancellation tests.
+
 ### Refresh after a write
 
 Before changing accounts or signing out, dispatch
@@ -201,4 +229,5 @@ root with Playwright installed. They use synthetic responses and open no port.
 ```sh
 node tests/app_navigation.cjs /absolute/path/to/dist/navigation.js
 node tests/navigation_cache.cjs /absolute/path/to/dist/navigation.js
+node tests/viewport_prefetch.cjs /absolute/path/to/dist/navigation.js
 ```

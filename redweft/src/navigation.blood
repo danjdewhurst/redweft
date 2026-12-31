@@ -277,7 +277,7 @@ pub fn navigation_script() -> str {
     }
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
-      ...(prefetch?.viewport ? { credentials: 'omit', priority: 'low' } : {}),
+      ...(prefetch?.viewport ? { credentials: 'omit', priority: prefetch.priority } : {}),
       // A router miss or invalidation must reach the server.
       cache: caching() ? 'no-store' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
@@ -319,8 +319,8 @@ pub fn navigation_script() -> str {
   const viewportSelector = 'a[href][data-redweft-prefetch="viewport"]';
   let observer, dwell;
 
-  function speculate(key, intercept, viewport) {
-    const entry = { key, intercept, viewport, until: performance.now() + 10000, controller: new AbortController() };
+  function speculate(key, intercept, viewport, priority = 'auto') {
+    const entry = { key, intercept, viewport, priority, until: performance.now() + 10000, controller: new AbortController() };
     entry.result = load(key, entry.controller, entry, intercept)
       .then(value => viewport && !value ? undefined : value, () => viewport ? undefined : null)
       .finally(() => { entry.done = true; });
@@ -333,6 +333,10 @@ pub fn navigation_script() -> str {
     observer = null;
     for (const entry of nearby.values()) if (entry !== keep) entry.controller.abort();
     nearby.clear();
+    if (intent?.viewport && intent !== keep) {
+      intent.controller.abort();
+      intent = null;
+    }
   }
 
   function viewportKey(link) {
@@ -342,10 +346,14 @@ pub fn navigation_script() -> str {
     if (url && !url.search) return page(url);
   }
 
+  function canWarm() {
+    return caching() && !document.hidden && !navigator.connection?.saveData &&
+      navigator.onLine && !refreshState && rendered === page(location);
+  }
+
   function watchViewport() {
     stopViewport();
-    if (!window.IntersectionObserver || !caching() || document.hidden || navigator.connection?.saveData ||
-        !navigator.onLine || refreshState || rendered !== page(location)) return;
+    if (!window.IntersectionObserver || !canWarm()) return;
     const links = document.querySelectorAll(viewportSelector);
     if (!links.length) return;
     const visible = new Set();
@@ -375,8 +383,7 @@ pub fn navigation_script() -> str {
       // Skip links passing through during a scroll. Recheck eligibility
       // after the delay, including changed hrefs and container opt-outs.
       dwell = setTimeout(() => {
-        if (active || modal || refreshState || document.hidden || navigator.connection?.saveData ||
-            !navigator.onLine || rendered !== page(location)) return;
+        if (active || modal || !canWarm()) return;
         const keys = candidates();
         for (const key of keys) {
           if (nearby.has(key) || intent?.key === key || segments.get(key)?.until > performance.now()) continue;
@@ -385,7 +392,7 @@ pub fn navigation_script() -> str {
             nearby.get(old)?.controller.abort();
             nearby.delete(old);
           }
-          nearby.set(key, speculate(key, false, true));
+          nearby.set(key, speculate(key, false, true, 'low'));
         }
       }, 250);
     });
@@ -393,7 +400,12 @@ pub fn navigation_script() -> str {
   }
   document.addEventListener('redweft:after-swap', watchViewport);
   document.addEventListener('visibilitychange', watchViewport);
-  navigator.connection?.addEventListener?.('change', watchViewport);
+  let saving = navigator.connection?.saveData;
+  navigator.connection?.addEventListener?.('change', () => {
+    if (saving === navigator.connection.saveData) return;
+    saving = navigator.connection.saveData;
+    watchViewport();
+  });
   addEventListener('offline', watchViewport);
   addEventListener('online', watchViewport);
   addEventListener('pageshow', event => { if (event.persisted) watchViewport(); });

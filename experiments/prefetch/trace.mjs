@@ -98,6 +98,7 @@ async function trace(browser, origin, name, scripts, saveData) {
     await page.getByRole('heading', { name: 'Silver Bay' }).waitFor();
     assert.equal(page.url(), origin + '/bay/');
     assert.deepEqual(errors, []);
+    for (const request of requests) assert.equal(request.status, 200, request.step + ' ' + request.pathname);
     if (scripts) checkRequests(requests, name, saveData);
     else assert.deepEqual(requests, [{ step: 'click', pathname: '/bay/', type: 'document',
       rsc: undefined, segment: undefined, prefetch: undefined, status: 200 }]);
