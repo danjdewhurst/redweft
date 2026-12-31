@@ -66,11 +66,12 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     slow = new Promise(resolve => { release = resolve; });
     const match = resource => new URL(resource.url()).pathname === path;
     const settled = cancelled ? tab.waitForEvent('requestfailed', match) : tab.waitForResponse(match);
-    return async () => {
+    return async (frames = true) => {
       blocked = null;
       release();
       if (cancelled) assert((await settled).failure());
       else await (await settled).finished();
+      if (!frames) return;
       await tab.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
   }
@@ -439,26 +440,32 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
     return navigation.currentEntry.key;
   });
   const finishFirst = delay('/c', true);
-  const firstVisit = tab.waitForRequest(origin + '/c?x=1');
-  await tab.goBack();
-  await firstVisit;
-  let release;
-  const pending = new Promise(resolve => { release = resolve; });
-  await tab.route(origin + '/news/', async route => {
-    if (!route.request().isNavigationRequest()) return route.abort();
-    await pending;
-    await route.fulfill({ contentType: 'text/html', body: fixture('/news/') });
-  }, { times: 2 });
-  const retry = tab.waitForRequest(req => req.isNavigationRequest() && req.url() === origin + '/news/');
-  await tab.goBack();
-  await retry;
-  assert.equal(await ready.promise, 'Keep reading');
-  const cancelled = tab.waitForEvent('requestfailed', req => req.isNavigationRequest());
-  await tab.keyboard.press('Enter');
-  await tab.waitForURL(origin + '/b#two%20words');
-  await cancelled;
-  release();
-  await finishFirst();
+  let deadline;
+  const { promise: pending, resolve: release } = Promise.withResolvers();
+  try {
+    const firstVisit = tab.waitForRequest(origin + '/c?x=1');
+    await tab.goBack();
+    await firstVisit;
+    await tab.route(origin + '/news/', async route => {
+      if (!route.request().isNavigationRequest()) return route.abort();
+      await pending;
+      await route.fulfill({ contentType: 'text/html', body: fixture('/news/') });
+    }, { times: 2 });
+    const retry = tab.waitForRequest(req => req.isNavigationRequest() && req.url() === origin + '/news/');
+    await tab.goBack();
+    await retry;
+    deadline = setTimeout(() => ready.reject(new Error('No focus report from the return dialog')), 5000);
+    assert.equal(await ready.promise, 'Keep reading');
+    const cancelled = tab.waitForEvent('requestfailed', req => req.isNavigationRequest());
+    await tab.keyboard.press('Enter');
+    await tab.waitForURL(origin + '/b#two%20words');
+    await cancelled;
+  } finally {
+    clearTimeout(deadline);
+    release();
+    // A timeout can tear down the old document. Do not wait for its frames.
+    await finishFirst(false);
+  }
   assert.deepEqual(await tab.evaluate(() => [
     navigation.currentEntry.key, document.body.inert, document.title, !!document.querySelector('dialog')
   ]), [original, false, '/b', false]);
