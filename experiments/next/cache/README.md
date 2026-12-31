@@ -133,7 +133,7 @@ and sandboxed headless Chrome 159.0.8154.112. At 320 × 320 and 1280 × 800,
 Tab and Enter opened Desk from Gallery. The narrow pages scrolled to the
 link without horizontal overflow. Both rooms matched pixel for pixel with
 JavaScript. Without it, Blood still showed the card and reader. This Next.js
-fixture showed the room, a notice and the link.
+fixture showed the room, a notice and the link. Compare [Gallery](../../../tests/next/scopes-gallery-320.png), [Gallery without scripts on Next.js](../../../tests/next/scopes-next-nojs-320.png) and [Desk](../../../tests/next/scopes-desk-1280.png).
 
 ## Use the native scopes
 
@@ -159,7 +159,7 @@ arguments. Blood does not infer keys from captured variables.
   demand. Return `.None` for transient unavailability. A failed refresh
   can reuse an unexpired value and sets `failed_refresh`. No failure
   extends the original expiry. A cold failure lasts only for the request.
-  Raised errors propagate to the caller.
+  Raised errors propagate to the caller. When a parent catches one, its fallback stays in the current request. The next request can retry immediately.
 - After a write, `request.invalidate_tag` removes tagged public results
   and clears the request memo before the next read. Outside a request,
   `cache.invalidate_tag` invalidates across paths. `cache.invalidate_path`
@@ -175,7 +175,7 @@ arguments. Blood does not infer keys from captured variables.
 boundary times, failures and invalidation within a request. Two sibling
 components share one lookup even when `refresh_ms` is zero.
 [Room tests](../../../examples/app-pages/src/cache_scopes_tests.blood) use
-the real typed handlers without a listener. All 19 focused tests passed
+the real typed handlers without a listener. All 20 focused tests passed
 in development, with `--guard` and with `--release`.
 
 [SharedPageCache](../../../docs/revalidation.md#share-pages-on-one-host)
