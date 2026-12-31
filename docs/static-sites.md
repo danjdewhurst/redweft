@@ -420,6 +420,16 @@ Pointer intent or keyboard focus can start a same-origin GET. Set
 swapping. Downloads, external links and modified clicks keep their usual
 behaviour. Failed fetches and incompatible pages use native navigation.
 
+Back and Forward can change the address before the next page arrives.
+Redweft disables the old controls while their links and forms would use
+the wrong address. A document retry that returns 204 or a download can
+leave this state in place. To offer a way back, give the root element
+a localised button label, for example
+`<html data-redweft-navigation="garden-1" data-redweft-return="Return to the garden">`.
+If a traversal fetch fails, the button appears in a modal during the retry.
+Press the button or Escape to return to the mounted entry. This requires
+a valid entry in the same document. See [Motion notes](../experiments/astro/navigation/README.md#failure-and-recovery).
+
 The router replaces the body, HTML attributes and page metadata. It keeps
 stylesheets and startup scripts. It does not rerun page scripts. Run setup
 once on initial load, then listen on `document` for these events.
