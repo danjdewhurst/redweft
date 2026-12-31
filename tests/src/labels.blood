@@ -1,0 +1,251 @@
+namespace integration.labels
+
+// A single editor for the first of two synthetic prints. The second print
+// lets the comparison detect an accidental purge of the whole cache.
+@derive(std.Json, std.JsonSchema, Eq)
+priv struct Print { pub slug: str, pub caption: str, pub featured: bool, pub revision: str }
+
+@derive(std.Json)
+priv struct Snapshot { rows: Vec<Print>, writes: u64 = 0, renders: u64 = 0 }
+
+priv struct Studio { data: Snapshot, cache: redweft.PageCache }
+
+priv fn studio() -> Studio fails { redweft.Diagnostic } {
+    let rows: Vec<Print> = [
+        Print { slug: "ebb", caption: "Salt meadow", featured: false, revision: "1" },
+        Print { slug: "flood", caption: "North pier", featured: true, revision: "1" },
+    ]
+    Studio { data: Snapshot { rows }, cache: redweft.PageCache.new(2, 8192)? }
+}
+
+@derive(http.Query)
+priv struct Label { pub expected: str, pub caption: str, pub featured: Option<bool> }
+
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+priv struct Edit { pub expected: str, pub caption: str, pub featured: bool }
+
+@derive(http.Api, redweft.FormBodies, redweft.JsonBodies)
+priv service Prints {
+    @http.get(path: "/")
+    fn editor() -> http.Response
+
+    @http.get(path: "/prints/{slug}/")
+    fn proof(slug: str) -> http.Response
+
+    @http.post(path: "/label", status: 303, max_body: 1024)
+    @http.form(input)
+    @http.request(req)
+    fn submit(input: Label, req: http.Request) -> http.Response
+
+    @http.post(path: "/save", max_body: 1024)
+    @http.body(input)
+    @http.request(req)
+    fn save(input: Edit, req: http.Request) -> Print fails { http.Answered }
+
+    @http.get(path: "/state")
+    fn snapshot() -> http.Response
+
+    @http.get(path: "/studio.css")
+    fn style() -> http.Response
+
+    @http.get(path: "/editor.js")
+    fn script() -> http.Response
+}
+
+priv fn api() -> redweft.Api {
+    redweft.Api {
+        contract: Prints.Http.contract(), handler: "integration.labels.Handlers",
+        form_bodies: Prints.form_bodies(), json_bodies: Prints.json_bodies(),
+    }
+}
+
+priv struct Rejected { status: u16, code: str, message: str, field: str = "" }
+
+priv fn change(mut store: Studio, req: http.Request, input: Edit) -> Print fails { Rejected } {
+    // The harness supplies this role. A real application needs a verified session.
+    if req.header("X-Test-Role") != .Some("editor") {
+        fail Rejected { status: 403, code: "forbidden", message: "Editor access required." }
+    }
+    let caption = input.caption.trim()
+    if caption.is_empty() {
+        fail Rejected { status: 400, code: "invalid_field", field: "caption", message: "Enter a caption." }
+    }
+    if req.header("X-Test-Outage") is .Some {
+        fail Rejected { status: 503, code: "unavailable", message: "Studio unavailable. Try again." }
+    }
+    let row = store.data.rows[0]
+    if row.caption == caption && row.featured == input.featured { return row.clone() }
+    if row.revision != input.expected {
+        fail Rejected { status: 409, code: "conflict", message: "Print changed. Reload before editing." }
+    }
+    store.data.writes += 1
+    let saved = Print { slug: row.slug.clone(), caption, featured: input.featured, revision: "${store.data.writes + 1}" }
+    store.data.rows[0] = saved.clone()
+    let _ = store.cache.invalidate_tag("print-${saved.slug}")
+    saved
+}
+
+priv fn frame(title: str, content: html.Html) -> html.Html {
+    html"""
+    <!doctype html>
+    <html lang="en"><head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title · Low Water Press</title>
+      <link rel="stylesheet" href="${Prints.Http.Url {}.style()}">
+    </head><body>
+      <header><strong>Low Water Press</strong><span>Coastal series</span></header>
+      <main><div class="print" aria-hidden="true"></div><section>$content</section></main>
+    </body></html>
+    """
+}
+
+priv fn editor_page(input: Edit, status: u16 = 200, message: str = "") -> http.Response {
+    let url = Prints.Http.Url {}
+    let op = api().operation("prints.submit") ?? return http.Response.status(500)
+    let expected = op.form_name("expected") ?? return http.Response.status(500)
+    let featured = op.form_name("featured") ?? return http.Response.status(500)
+    let issue: Option<redweft.InvalidMember> = if status == 400 {
+        .Some(redweft.InvalidMember { member: "caption", message: message.clone() })
+    } else { .None }
+    let field = op.form_control("caption", "caption", issue) ?? return http.Response.status(500)
+    http.Response.html(status, frame("Edit label", html"""
+    <p class="edition">Ebb tide · 01</p>
+    <h1>Edit label</h1>
+    <form method="post" action="${url.submit()}" data-save="${url.save()}">
+      <fieldset>
+        <input type="hidden" name="$expected" value="${input.expected}">
+        <label for="${field.id}">Caption</label>
+        <input type="text" id="${field.id}" name="${field.name}" value="${input.caption}"
+          aria-invalid="${field.aria_invalid}" aria-describedby="${field.error_id}" ${html.flag("autofocus", status == 400)}>
+        <p role="alert" id="${field.error_id}">${field.message}</p>
+        <label class="feature"><input name="$featured" type="checkbox" value="true" ${html.flag("checked", input.featured)}>Feature this print</label>
+        <button type="submit" aria-describedby="save-status" ${html.flag("autofocus", status != 200 && status != 400)}>Save label</button>
+      </fieldset>
+    </form>
+    <p id="save-status" role="status">${if status == 400 { "" } else { message.clone() }}</p>
+    <a href="${url.proof("ebb")}">View print</a>
+    <script type="module" src="${url.script()}"></script>
+    """))
+}
+
+priv fn proof_page(mut store: Studio, slug: str) -> http.Response {
+    let row = store.data.rows.find({ item => item.slug == slug }) ?? return http.Response.status(404)
+    let path = Prints.Http.Url {}.proof(slug)
+    let policy = redweft.PagePolicy { fresh_ms: 600000, tags: ["print-$slug"] }
+    // Fixed fixture time. Only a mutation can evict a warm print here.
+    let read = store.cache.begin(path, policy, 0) ?? return http.Response.status(500)
+    if read.body is .Some(page) { return http.Response.html(200, move page) }
+    let token = read.refresh ?? return http.Response.status(500)
+    let edition = if slug == "ebb" { "Ebb tide · 01" } else { "Flood tide · 02" }
+    let kind = if row.featured { "Featured" } else { "Standard" }
+    let page = frame(row.caption, html"""
+    <p class="edition">$edition</p>
+    <h1>${row.caption}</h1>
+    <p class="kind">$kind</p>
+    <a href="${Prints.Http.Url {}.editor()}">${if slug == "ebb" { "Edit label" } else { "Open studio" }}</a>
+    """)
+    store.data.renders += 1
+    if !store.cache.commit(move token, page.clone(), 0) { return http.Response.status(500) }
+    http.Response.html(200, move page)
+}
+
+priv layer Handlers(state: std.sync.Shared<std.sync.Mutex<Studio>>, css: str, js: str): Prints {
+    fn editor() -> http.Response {
+        let row = std.sync.Shared.with_mutex(state, { store => store.data.rows[0].clone() })
+        editor_page(Edit { caption: row.caption, featured: row.featured, expected: row.revision })
+    }
+    fn proof(slug: str) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut store => proof_page(mut store, slug) })
+    }
+    fn submit(input: Label, req: http.Request) -> http.Response {
+        let edit = Edit { expected: input.expected.clone(), caption: input.caption.clone(), featured: input.featured ?? false }
+        let result = std.sync.Shared.with_mutex(state, { mut store => try change(mut store, req, edit) })
+        match result {
+            .Ok(row) => http.Response.status(303).with_header("Location", Prints.Http.Url {}.proof(row.slug)),
+            .Err(error) => editor_page(edit, error.status, error.message),
+        }
+    }
+    fn save(input: Edit, req: http.Request) -> Print fails { http.Answered } {
+        let result = std.sync.Shared.with_mutex(state, { mut store => try change(mut store, req, input) })
+        match result {
+            .Ok(row) => row,
+            .Err(error) => fail http.Answered { answer: http.Response.json(error.status, redweft.Problem {
+                code: error.code, message: error.message, field: error.field,
+            }) },
+        }
+    }
+    fn snapshot() -> http.Response {
+        std.sync.Shared.with_mutex(state, { store => http.Response.json(200, store.data) })
+    }
+    fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
+    fn script() -> http.Response { http.Response.text(200, js.clone()).with_content_type("text/javascript") }
+}
+
+// Apply FormActions only to the endpoint declared with @http.form. Dispatch
+// by the matched contract, never by a caller-provided media type or path.
+priv layer Requests(authority: str, checks: redweft.BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if !redweft.local_request(req, authority) { return http.Response.status(403) }
+        if checks.select(req) is .Some(body) && body.kind == .Form {
+            provide { redweft.FormActions("http://$authority", checks) } { return http.App.handle(mut req) }
+        }
+        provide { redweft.CheckedBodies(checks) } {
+            http.App.handle(mut req).with_header("Cache-Control", "no-store")
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, std.Malformed } {
+    provide { std.sys.Host } {
+        let css = std.sys.Fs.read_text("public/studio.css")?
+        let js = std.sys.Fs.read_text("src/editor.js")?
+        let checks = api().body_checks()?
+        let state = std.sync.Shared.new_mutex<Studio>(studio()?)
+        defer std.sync.Shared.release_mutex(move state)
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        provide { Handlers(state, css, js), Prints.Http.App, Requests(authority, checks) } {
+            std.sys.Stdio.write_out("http://$authority/\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
+
+test "label actions share permissions, retries and selective invalidation" {
+    let state = std.sync.Shared.new_mutex<Studio>(studio()?)
+    defer std.sync.Shared.release_mutex(move state)
+    let checks = api().body_checks()?
+    let url = Prints.Http.Url {}
+    let common = "Host: press.test\r\nOrigin: http://press.test"
+    let form = "$common\r\nContent-Type: application/x-www-form-urlencoded"
+    let json = "$common\r\nContent-Type: application/json"
+    let role = "X-Test-Role: editor"
+    let label = "expected=1&caption=Bay+%26+reed&featured=true"
+    let edit = r#"{"expected":"1","caption":"Bay & reed","featured":true}"#
+    provide { Handlers(state, "", ""), Prints.Http.App, Requests("press.test", checks) } {
+        for slug in ["ebb", "flood"] { assert http.call(.Get, url.proof(slug), common).status == 200 }
+        assert http.call(.Post, url.submit(), form, label).status == 403
+        assert http.call(.Post, url.save(), json, edit).status == 403
+        assert http.call(.Post, url.submit(), "$json\r\n$role", edit).status == 415
+        assert http.call(.Post, url.save(), "$form\r\n$role", label).status == 415
+        let accepted = "$form\r\n$role"
+        assert http.call(.Post, url.submit(), "$accepted\r\nOrigin: http://press.test", label).status == 403
+        assert http.call(.Post, url.submit(), accepted, "$label&caption=other").status == 400
+        assert std.sync.Shared.with_mutex(state, { store => store.data.writes }) == 0
+        let posted = http.call(.Post, url.submit(), accepted, label)
+        assert redweft.see_other_target(posted) == .Some(url.proof("ebb"))
+        let _ = http.call(.Get, url.proof("ebb"), common)
+        let reply = http.call(.Post, url.save(), "$json\r\n$role", edit)
+        assert reply.status == 200
+        assert std.json.decode_bytes<Print>(reply.body.as_bytes())? ==
+            Print { slug: "ebb", caption: "Bay & reed", featured: true, revision: "2" }
+        for slug in ["ebb", "flood"] { assert http.call(.Get, url.proof(slug), common).status == 200 }
+        assert std.sync.Shared.with_mutex(state, { store => store.data.writes == 1 && store.data.renders == 3 })
+    }
+}

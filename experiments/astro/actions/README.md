@@ -1,0 +1,41 @@
+# Edit a print label
+
+[Astro comparison](../README.md#capability-matrix) · [Issue #302](https://github.com/danjdewhurst/redweft/issues/302) · [Astro Actions](https://docs.astro.build/en/guides/actions/)
+
+Low Water Press edits the caption and featured flag of **Ebb tide**. **Flood tide** must stay cached. The [Astro actions](src/actions/index.ts) and [Blood service](../../../tests/src/labels.blood) each use one operation for both submissions. The browser [controls](src/editor.js) and styles are shared. All data is synthetic.
+
+## Repeat offline
+
+Follow the [isolated setup](../README.md#reproduce-the-journal). Disconnect external networking and allow only loopback. Run from the checkout root with the locked packages installed.
+
+```sh
+export BLOOD_OFFLINE=1
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+node experiments/astro/actions/check.mjs
+```
+
+Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each direct, form and client run. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
+
+Tested on Linux x86-64 with Redweft `8aad1e0451a7670b3a297031def85bc1812dd47d` plus this fixture and Blood 0.0.25. Both [Astro builds](astro.config.mjs) use server output, `@astrojs/node` 11.1.15 in standalone mode and `memoryCache()`. The tests read the locked devalue packages (5.9.4 and 6.0.4). Blood needs neither package. No feature flag is needed. Node 26.15.1, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 run the comparison.
+
+## Observed behaviour
+
+| Check | Astro 7.3.3 and 7.5.5 | Native Blood |
+| --- | --- | --- |
+| Scripts off | The [form](src/pages/index.astro) posts to `/?_action=label`. The page reads `Astro.getActionResult` and issues a 303 to `/prints/ebb/` on success. | The generated form URL is `/label`. [FormActions](../../../redweft/src/app_actions.blood) checks the submission. The handler returns the same redirect. |
+| Scripts on | The [typed caller](src/client.ts) posts JSON to `/_actions/save/`. The generated client decodes the saved row from `application/json+devalue`. | [CheckedBodies](../../../redweft/src/request_body.blood) and Blood's decoder check `POST /save`. The response is a typed row encoded as ordinary JSON. |
+| Conversion | Both trim the caption. A checked box sends `true`. Omitting the box clears it. The client sends a Boolean. Astro also accepts `on`, takes the first repeated caption and drops extra fields with this Zod schema. | Same edits with an explicit checkbox value. `on`, repeated captions and unknown form fields return 400. Extra JSON fields return 422. |
+| Field errors | Blank text returns 400 and focuses the caption. JSON `"true"` in place of a Boolean returns 400 with `fields.featured`. | Blank text returns 400 with the same focus. The JSON type error returns 422 with `field: "featured"`. |
+| Direct requests | Missing role, reader and foreign origin return 403. Oversized bodies return 413. An older revision with a different edit returns 409. | Same statuses. Both applications check the editor role inside the operation and limit bodies to 1024 bytes. |
+
+Pending controls, focus and retry policy are application code. The [Chrome checks](visit.mjs) hold a POST before delivery. The original document stays in place. The enhanced form disables its controls and announces **Saving…**. The script-free form uses document navigation. A simulated 503 keeps the draft and focuses **Save label**. The enhanced success shows the returned caption and flag. Enter on **View print** opens the same result as the redirect. Reload, a return to the editor, Back and Forward issue no further POST.
+
+The test discards a real 303 or 200 after the second edit. It checks the rows and warms the updated print before retrying the identical bytes. The client offers a retry. Without scripts the test submits a second tab's copy of the old form. Both finish with **Dusk + salt** unfeatured at revision 3, **North pier** featured at revision 1, two writes and four renders. Both caches start with two renders. Each change invalidates only `print-ebb`. Denial, validation, failure and retry add none.
+
+After captures show the editor at [320](../../../tests/astro/After-labels-320.png) and [1080 px](../../../tests/astro/After-labels-1080.png) and its result at [320](../../../tests/astro/After-labels-print-320.png) and [1080 px](../../../tests/astro/After-labels-print-1080.png). The narrow keyboard run checks scrolling and focused controls.
+
+## Porting limits
+
+Replace `defineAction`, Zod, the Astro form result and the generated proxy with Blood records, HTTP routes, typed HTML and a hand-written, type-checked `fetch` caller. Unchanged Astro source and wire compatibility remain open. The role and outage headers are test inputs anyone can send. Never deploy this fixture. Its rows and caches live in one process. A replay succeeds while the row still matches the edit. There is no durable retry key. Blood uses fixed fixture time. Crashes, concurrent edits, multipart uploads and real authentication are untested. [#291](https://github.com/danjdewhurst/redweft/issues/291) covers optimistic updates and reconciliation. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers wider cache behaviour.

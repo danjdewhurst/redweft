@@ -1,0 +1,37 @@
+* { box-sizing: border-box }
+body { margin: 0 auto; padding: 0 clamp(1.25rem, 6vw, 4rem) 3rem; max-width: 64rem; background: #fbf7ed; color: #153930; font: 1rem/1.5 system-ui, sans-serif }
+header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.5rem 0; border-bottom: 1px solid #9aa89c }
+strong { font: bold clamp(1.12rem, 3vw, 1.6rem)/1.1 Georgia, serif; letter-spacing: -.04em }
+strong::before { content: ''; display: inline-block; width: 1.1em; height: .9em; margin-right: .45em; border-radius: 1em 1em 0 0; background: linear-gradient(#c74721 48%, transparent 48%), repeating-linear-gradient(transparent 0 13%, #153930 13% 23%) }
+header span, .edition { text-transform: uppercase; letter-spacing: .13em; font-size: .75rem; font-weight: 700 }
+main { display: grid; grid-template-columns: 1.12fr 1fr; align-items: center; gap: clamp(2rem, 7vw, 5rem); padding-top: clamp(2rem, 7vw, 5rem) }
+.print { aspect-ratio: 7 / 8; position: relative; overflow: hidden; background: radial-gradient(circle at 64% 35%, #dc532b 0 15%, transparent 15.2%), linear-gradient(#eddcaa 51%, #207c76 51%) }
+.print::before, .print::after { content: ''; position: absolute; inset: 0 }
+.print::before { background: repeating-linear-gradient(176deg, #8dbca6 0 2px, transparent 3px 13px); clip-path: inset(53% 0 0) }
+.print::after { background: #133b36; clip-path: polygon(0 29%, 14% 34%, 31% 46%, 56% 52%, 0 57%, 0 100%, 100% 100%, 100% 44%, 86% 50%, 77% 56%, 69% 57%, 100% 60%, 100% 68%, 72% 76%, 55% 88%, 22% 89%, 0 95%) }
+section, fieldset { min-width: 0; overflow-wrap: anywhere }
+.edition { margin: 0; color: #914024 }
+h1 { margin: .5rem 0 1.6rem; font: normal clamp(2.7rem, 6vw, 4rem)/1 Georgia, serif; letter-spacing: -.05em }
+fieldset { padding: 0; margin: 0; border: 0 }
+label, button, a { font-weight: 650 }
+input[type=text], button { font: inherit; padding: .75rem .9rem; border-radius: .24rem; width: 100% }
+input[type=text] { margin-top: .45rem; border: 1px solid #61776e; color: inherit; background: #fffdf7 }
+input[aria-invalid=true] { border-color: #a52c13 }
+.feature { display: flex; align-items: center; gap: .65rem; margin: 1.1rem 0 1.5rem; font-weight: 500 }
+input[type=checkbox] { width: 1.2rem; height: 1.2rem; margin: 0; accent-color: #153930 }
+button { cursor: pointer; background: #153930; color: white; font-weight: 650; border: none }
+button:hover { background: #20584b }
+button:disabled { background: #52675f; cursor: wait }
+a { color: #153930; text-underline-offset: .22em }
+a:hover { color: #914024 }
+:focus-visible { outline: 3px solid #b3421c; outline-offset: 3px }
+[role=alert] { color: #992f14; margin: .5rem 0 0 }
+[role=status] { margin: 1.25rem 0 }
+[role=alert]:empty { margin: 0 }
+.kind { margin-bottom: 2rem }
+@media (max-width: 42rem) {
+  header { padding: 1.2rem 0 }
+  header span { text-align: right; font-size: .65rem; width: 5rem }
+  main { grid-template-columns: 1fr; gap: 1.75rem; padding-top: 1.5rem }
+  .print { aspect-ratio: 8 / 5 }
+}
