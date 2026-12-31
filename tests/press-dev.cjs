@@ -22,6 +22,8 @@ function save(file, text) {
 async function run(browser, baseURL, src, server) {
   const context = await browser.newContext({ baseURL });
   context.setDefaultTimeout(timeout);
+  const messages = createInterface({ input: server.stderr });
+  const nextProblem = () => once(messages, 'line', { signal: AbortSignal.timeout(timeout) });
   const home = await context.newPage();
   const detail = await context.newPage();
   const manual = await browser.newPage({ baseURL, javaScriptEnabled: false });
@@ -45,7 +47,7 @@ async function run(browser, baseURL, src, server) {
 
   // Wait for the server to reject this edit before checking fresh and open pages.
   const corrected = edit.replace('title: Low Water', 'title: Ebb Tide');
-  const diagnostic = once(createInterface({ input: server.stderr }), 'line', { signal: AbortSignal.timeout(timeout) });
+  const diagnostic = nextProblem();
   save(essay, corrected.replace('run: 35', 'run: -1'));
   const [message] = await diagnostic;
   assert.match(message, /Set run to a positive integer/);
@@ -73,19 +75,47 @@ async function run(browser, baseURL, src, server) {
   save(manifest, list);
   await visible(detail, '.detail h1', 'Ebb Tide');
   assert.equal(detail.url(), new URL(oldPath, baseURL).href);
+  await detail.setViewportSize({ width: 320, height: 480 });
+  await detail.evaluate(() => {
+    window.pressHeading = document.querySelector('.detail h1');
+    window.scrollTo(0, 110);
+  });
   fs.appendFileSync(path.join(src, 'assets/press.css'), '\n.detail h1 { color: rgb(17, 83, 129); }\n');
   await detail.waitForFunction(() =>
     getComputedStyle(document.querySelector('.detail h1')).color === 'rgb(17, 83, 129)');
+  assert(await detail.evaluate(() => window.pressHeading === document.querySelector('.detail h1') && scrollY === 110));
 
   await home.goto('/editions/');
   assert.equal(await home.locator('.ink-comparison').count(), 0);
   save(manifest, JSON.stringify({ ...JSON.parse(list), compare_inks: true }));
   await home.getByRole('button', { name: 'Compare inks' }).click();
   await visible(home, '.prints .inks', 'Yellow ochre');
+
+  // A broken asset must leave the last working comparison intact. A real
+  // script edit requires a fresh document, even when its HTML is unchanged.
+  const script = path.join(src, 'assets/compare-inks.js');
+  const source = fs.readFileSync(script, 'utf8');
+  const missingScript = nextProblem();
+  fs.unlinkSync(script);
+  assert.equal(await (await context.request.get('/compare-inks.js')).text(), source);
+  assert.match((await missingScript)[0], /compare-inks\.js/);
+  const reload = home.waitForResponse(r => r.request().isNavigationRequest() && r.url() === home.url());
+  save(script, source + '\n// Revised comparison\n');
+  assert.equal((await reload).status(), 200);
+  await home.getByRole('button', { name: 'Compare inks' }).waitFor();
+  assert.match(await (await context.request.get('/compare-inks.js')).text(), /Revised comparison/);
+
   save(essay, '---\ndraft: true\n---\nUnpublished');
   await home.waitForFunction(() => document.querySelectorAll('.prints a').length === 1);
   assert.equal(await home.locator('.ink-comparison').count(), 0);
   assert.equal(await home.locator('.prints .title').innerText(), 'Night Ferry');
+  assert.equal((await context.request.get('/compare-inks.js')).status(), 404);
+  const image = await context.request.get('/bench-384.jpg');
+  assert.equal(image.headers()['content-type'], 'image/jpeg');
+  const badImage = nextProblem();
+  save(path.join(src, 'assets/bench.png'), Buffer.from([1, 2, 3]));
+  assert.deepEqual(await (await context.request.get('/bench-384.jpg')).body(), await image.body());
+  assert.match((await badImage)[0], /bench\.png/);
 }
 
 (async () => {

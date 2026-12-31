@@ -1,0 +1,178 @@
+namespace integration.development
+
+// A mixed application. The GET handler runs on each desk request. The other
+// pages, including the shared component, come from one publication build.
+priv fn frame(title: str, content: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="yard">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$title · Clay Yard</title>
+        <link rel="stylesheet" href="/yard.css">
+        <script defer src="/navigation.js"></script>
+      </head>
+      <body><main>
+        <header><a href="/">Clay Yard</a><a href="#sample">Label a sample</a></header>
+        <section>
+          <div class="plate" aria-hidden="true"></div>
+          <div><h1>$title</h1>$content</div>
+        </section>
+        <label>Sample label<input id="sample" autocomplete="off" placeholder="Write a pencil note"></label>
+        <footer>Clay Yard <span>Workshop journal</span></footer>
+      </main></body>
+    </html>
+    """)
+}
+
+@derive(http.Api)
+priv service Yard {
+    @http.get(path: "/desk/")
+    fn desk(shift: Option<str>) -> http.Response
+}
+
+priv layer Staff: Yard {
+    fn desk(shift: Option<str>) -> http.Response {
+        let greeting = if shift == .Some("late") { "Evening shift" } else { "Morning shift" }
+        frame("Desk", html"<p>$greeting</p>")
+    }
+}
+
+priv fn text(mut inputs: redweft.DevInputs, path: str) -> str needs { std.sys.Fs } fails { redweft.Diagnostic } {
+    let invalid = redweft.Diagnostic { code: "yard_input", message: "Supply a readable UTF-8 file at $path." }
+    let bytes = inputs.read(path) ?? fail invalid
+    std.text.from_utf8_slice(bytes) ?? fail invalid
+}
+
+priv fn markdown(path: str, text: str) -> html.Html fails { redweft.Diagnostic } {
+    let result = redweft.markdown.render(text) ?? fail redweft.Diagnostic {
+        code: "yard_markdown", message: "Check the Markdown in $path.",
+    }
+    html.Html.raw_trusted(move result.html)
+}
+
+// Both builds use the same trusted, literal HTML component.
+priv fn seal(mut inputs: redweft.DevInputs) -> html.Html needs { std.sys.Fs }
+    fails { redweft.Diagnostic, redweft.content.Diagnostic } {
+    let source = "src/Seal.html"
+    let value = text(mut inputs, source)?
+    redweft.content.check_fragment(source, value, redweft.content.FragmentRules {
+        element: |name: str, closed: bool| -> bool { !closed && (name == "strong" || name == "em") },
+        attribute: |_tag: str, _key: str, _value: str, _supplied: bool| -> bool { false },
+    })?
+    html.Html.raw_trusted(move value)
+}
+
+priv layer Notes(files: Vec<redweft.content.Source>): redweft.content.Loader {
+    fn read(_name: str) -> Vec<redweft.content.Source> { files.clone() }
+}
+
+priv fn notes(mut inputs: redweft.DevInputs) -> redweft.content.Collection<str> needs { std.sys.Fs }
+    fails { redweft.PageDiagnostic, redweft.content.Diagnostic, redweft.Diagnostic } {
+    let sources: Vec<redweft.content.Source> = []
+    for page in inputs.pages("notes")? {
+        if !page.source.ends_with(".md") || page.source.contains("/") { continue }
+        let source = "notes/${page.source}"
+        let value = text(mut inputs, source)?
+        sources.push(redweft.content.Source { source, text: value })
+    }
+    provide { Notes(sources) } {
+        redweft.content.load("notes") { row =>
+            // The shared loader validates the type but permits omission.
+            // This publication requires an explicit decision on every note.
+            if !row.has("draft") {
+                fail redweft.content.Diagnostic {
+                    code: "frontmatter_required", source: row.source.clone(), field: "draft",
+                    message: "${row.source}  Add the required field 'draft'.",
+                }
+            }
+            let id = row.text("id")?
+            if row.source != "notes/$id.md" {
+                fail redweft.content.Diagnostic {
+                    code: "yard_id", source: row.source.clone(), field: "id",
+                    message: "${row.source}  Match id to the filename without .md.",
+                }
+            }
+            row.nonempty_text("title")?
+        }?
+    }
+}
+
+priv layer Kiln: redweft.DevSource needs { std.sys.Fs } {
+    fn build(mut inputs: redweft.DevInputs) -> redweft.DevSite fails { redweft.Diagnostic } {
+        try {
+            let site = redweft.StaticSite.new()
+            site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+            site.asset("/yard.css", inputs.read("src/yard.css")?)?
+            let stamp = seal(mut inputs)?
+            let collection = notes(mut inputs)?
+            let links: Vec<html.Html> = []
+            for note in collection.query({ _ => true }) {
+                let url = "/notes/${note.id}/"
+                let body = markdown(note.source, note.body)?
+                site.page(url, frame(note.data, html"$stamp$body"))?
+                links.push(html"<p><a href=\"$url\">${note.data}</a></p>")
+            }
+            let visit = html.Html.empty()
+            for page in inputs.pages("pages")? {
+                if page.source != "visit.md" { continue }
+                let path = "pages/${page.source}"
+                site.page(page.path, frame("Visit", markdown(path, text(mut inputs, path)?)?))?
+                visit = html"<a href=\"${page.path}\">Visit the studio</a>"
+            }
+            let desk = Yard.Http.Url {}.desk(.Some("late"))
+            site.page("/", frame("Kiln notes", html"""
+                $stamp$links<nav>$visit<a href="$desk">Open desk</a></nav>
+            """))?
+            redweft.DevSite { site }
+        } catch {
+            redweft.PageDiagnostic { code, message, .. } => fail redweft.Diagnostic { code, message },
+            redweft.content.Diagnostic { code, message, .. } => fail redweft.Diagnostic { code, message },
+            std.sys.IoError { path, .. } => fail redweft.Diagnostic { code: "yard_io", message: "Check $path." },
+            _ => ?,
+        }
+    }
+}
+
+// Inspection and export can only read the selected files and the generated
+// route contract. Neither path obtains a listener or invokes Yard.desk.
+priv fn plan() -> redweft.Deployment needs { redweft.DevSource } fails { redweft.Diagnostic } {
+    let inputs = redweft.DevInputs.new()
+    let build = redweft.DevSource.build(mut inputs)?
+    redweft.Deployment.new(move build.site, Yard.Http.contract())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Kiln } {
+        let args = std.os.args()
+        try {
+            if args == ["dev"] {
+                provide { Staff, Yard.Http.App } { redweft.develop()? }
+            } else if args == ["inspect"] || args == ["build"] {
+                let release = plan()?
+                if args == ["build"] { release.write("release")? }
+                std.sys.Stdio.write_out(release.manifest())?
+            } else {
+                std.sys.Stdio.eprintln("usage  Choose inspect, build or dev.")
+                return 2
+            }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("yard_io  Check the release directory or local listener."); 1 },
+            _ => { std.sys.Stdio.eprintln("yard_routes  Check the desk declaration."); 1 },
+        }
+    }
+}
+
+test "the production desk uses the query and serves no development client" {
+    provide { Staff, Yard.Http.App } {
+        for (target, text) in [("/desk/", "Morning shift"), ("/desk/?shift=late", "Evening shift")] {
+            let page = http.call(.Get, target)
+            assert page.status == 200
+            let body = std.text.from_utf8_slice(page.body.as_bytes())?
+            assert body.contains(text) && !body.contains("/__redweft/") && !body.contains("data-revision")
+        }
+    }
+}

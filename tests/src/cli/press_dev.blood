@@ -15,7 +15,8 @@ priv fn press_dev(root: str)
     std.sys.write_text(source, original)?
 
     let s = integration.server.start("$root/app", ["dev"], root)?
-    defer integration.server.stop(move s, 15, error)?
+    // The live edit loop reports the stable code once per failed refresh.
+    defer integration.server.stop(move s, 15, "edition_run  $error")?
     let poll = "/__redweft/revision"
     let detail = "/editions/low-water/"
     let (css, media) = integration.server.get_reply(s, "/press.css", 200)?

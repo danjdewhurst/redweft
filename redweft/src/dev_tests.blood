@@ -1,0 +1,217 @@
+namespace redweft
+
+@derive(http.Api)
+priv service DevCounter {
+    @http.get(path: "/desk/")
+    fn desk() -> http.Response
+
+    @http.get(path: "/status")
+    fn status() -> http.Response
+}
+
+priv layer DevDesk: DevCounter {
+    fn desk() -> http.Response {
+        http.Response.html(200, html"<body><h1>Live</h1></body>").with_header("X-Desk", "open")
+    }
+    fn status() -> http.Response { http.Response.ok("Open") }
+}
+
+priv layer DevNotes: DevSource needs { std.sys.Fs } {
+    fn build(mut inputs: DevInputs) -> DevSite fails { Diagnostic } {
+        try {
+            let site = StaticSite.new()
+            site.asset("/main.css", inputs.read("style")?)?
+            for route in inputs.pages("pages")? {
+                let bytes = inputs.read("pages/${route.source}")?
+                let title = std.text.from_utf8_slice(bytes) ?? fail Diagnostic {
+                    code: "invalid_note", message: "Use UTF-8 for ${route.source}.",
+                }
+                site.page(route.path, http.Response.html(200, html"<body><h1>$title</h1></body>"))?
+            }
+            DevSite { site }
+        } catch {
+            PageDiagnostic { code, message, .. } => fail Diagnostic { code, message },
+            std.sys.IoError { path, .. } => fail Diagnostic { code: "note_io", message: "Check $path." },
+            _ => ?,
+        }
+    }
+}
+
+priv fn notes_files() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("pages")?
+    std.sys.write_text("style", "blue")?
+    std.sys.write_text("pages/index.md", "First")?
+    std.sys.write_text("pages/visit.md", "Friday")?
+}
+
+test "development refreshes only changed outputs and reloads a restored 404" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App } {
+        notes_files()?
+        let state = start_dev()?
+        defer std.sync.Shared.release_mutex(move state)
+        provide { DevPages(state) } {
+            let page = http.call(.Get, "/?preview")
+            assert page.status == 200 && std.text.from_utf8_slice(page.body.as_bytes())?.contains(DEV_REVISION)
+            assert page.body == http.call(.Get, "/index.html").body
+            let live = http.call(.Get, "/desk/")
+            assert live.header("X-Desk") == .Some("open")
+            assert std.text.from_utf8_slice(live.body.as_bytes())?.contains(DEV_REVISION)
+            assert http.call(.Get, "/status").body == .Text("Open")
+            assert http.call(.Get, DEV_REVISION).body == .Text("1")
+            std.sys.write_text("style", "pink")?
+            assert http.call(.Get, "/main.css").body.as_bytes().eq(b"pink")
+            let css = dev_update("/desk/", 1)?
+            assert css.revision == 2 && !css.reload && css.styles == ["/main.css"]
+            std.sys.write_text("pages/visit.md", "Sunday")?
+            assert !dev_update("/", 2)?.reload
+            assert dev_update("/visit/", 2)?.reload && dev_update("/visit/index.html", 2)?.reload
+            assert http.call(.Get, DEV_REVISION).body == .Text("3")
+            std.sys.Fs.remove("pages/visit.md")?
+            assert dev_update("/visit/", 3)?.reload
+            let missing = http.call(.Get, "/visit/")
+            assert missing.status == 404 && std.text.from_utf8_slice(missing.body.as_bytes())?.contains(DEV_REVISION)
+            std.sys.write_text("pages/visit.md", "Monday")?
+            assert dev_update("/visit/", 4)?.reload
+            assert !dev_update("/desk/", 4)?.reload
+            assert http.call(.Get, "/visit/").status == 200
+            assert http.call(.Post, DEV_REVISION).status == 405
+        }
+    }
+}
+
+priv fn dev_update(path: str, revision: u64) -> DevUpdate needs { http.App } fails { std.json.Bad } {
+    let reply = http.call(.Get, DEV_REVISION, "X-Redweft-Page: $path\r\nX-Redweft-Revision: $revision")
+    std.json.decode_bytes<DevUpdate>(reply.body.as_bytes())?
+}
+
+test "development retries bad edits and rejects collisions with runtime handlers" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App } {
+        notes_files()?
+        std.sys.Fs.write("pages/index.md", [255u8])?
+        let failed = DevInputs.new()
+        assert (try DevSource.build(mut failed)) is .Err(_)
+        std.sys.write_text("pages/index.md", "First")?
+        let state = start_dev()?
+        defer std.sync.Shared.release_mutex(move state)
+        provide { DevPages(state) } {
+            let page = http.call(.Get, "/")
+            std.sys.Fs.write("pages/index.md", [255u8])?
+            assert http.call(.Get, DEV_REVISION).body == .Text("1")
+            assert http.call(.Get, "/").body == page.body
+            assert std.sys.Stdio.Capture.stderr_text()? == "invalid_note  Use UTF-8 for index.md.\n"
+            std.sys.write_text("pages/index.md", "First")?
+            assert http.call(.Get, DEV_REVISION).body == .Text("1")
+            std.sys.write_text("pages/desk.md", "Another desk")?
+            assert http.call(.Get, DEV_REVISION).body == .Text("1")
+            assert std.sys.Stdio.Capture.stderr_text()?.contains("/desk/")
+            assert http.call(.Get, "/desk/").header("X-Desk") == .Some("open")
+            std.sys.Fs.remove("pages/desk.md")?
+            std.sys.write_text("pages/index.md", "Fixed")?
+            assert dev_update("/", 1)?.reload
+            assert std.text.from_utf8_slice(http.call(.Get, "/").body.as_bytes())?.contains("Fixed")
+        }
+    }
+}
+
+priv layer DevReserved: DevSource {
+    fn build(mut _inputs: DevInputs) -> DevSite fails { Diagnostic } {
+        let site = StaticSite.new()
+        site.asset(DEV_REVISION, [])?
+        DevSite { site }
+    }
+}
+
+test "development reserves its poll URL before binding" {
+    provide { DevReserved, NoRuntime } {
+        let runtime = http.compile_app()?
+        let inputs = DevInputs.new(true)
+        let .Err(error) = try dev_build(runtime, mut inputs) else { assert false; return }
+        assert error.code == "dev_conflict" && error.message.contains(DEV_REVISION)
+    }
+}
+
+test "development reloads on removed styles, unknown assets and a changed error page" {
+    let empty = DevSite { site: StaticSite.new() }
+    let css = DevSite { site: StaticSite.new() }
+    css.site.asset("/theme.css", [1u8])?
+    assert !dev_delta(empty, css).reload && dev_delta(css, empty).reload
+    let asset = DevSite { site: StaticSite.new() }
+    asset.site.asset("/sketch.svg", [2u8])?
+    assert dev_delta(empty, asset).reload && dev_delta(asset, empty).reload
+    let changed = DevSite { site: StaticSite.new(), not_found: html"<body>Gone</body>" }
+    assert dev_delta(empty, changed).reload
+}
+
+test "development leaves fragments, encoded bodies and other responses alone" {
+    let markup = html"<body>Plain</body>"
+    for reply in [
+        fragment_response(200, markup.clone()),
+        http.Response.html(200, markup.clone()).with_header("Content-Encoding", "gzip"),
+        http.Response.html(200, markup.clone()).with_header("Content-Disposition", "attachment; filename=notes.html"),
+        http.Response.html(200, markup.clone()).with_header("ETag", "\"v3\""),
+        http.Response.html(200, markup.clone()).with_header("Last-Modified", "Thu, 31 Dec 2026 00:00:00 GMT"),
+        http.Response.html(200, markup.clone()).with_header("Content-Digest", "sample"),
+        http.Response.html(403, markup.clone()),
+        http.Response.text(200, "<body>Plain</body>"),
+        http.Response.html(200, html"<p>Plain</p>"),
+    ] {
+        assert dev_document(reply.clone(), 3).body == reply.body
+    }
+}
+
+priv layer DevPageRenderer: AppRenderer {
+    fn render(hit: AppMatch, _req: http.Request) -> PageResult {
+        .Ready(html"<body>Live at ${hit.path}</body>")
+    }
+}
+
+test "development restores retired publications behind a page tree with no error boundary" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App, DevPageRenderer } {
+        notes_files()?
+        std.sys.Fs.make_dir_all("app/prints/[id]")?
+        std.sys.write_text("app/prints/[id]/page.md", "Print")?
+        let app = discover_app("app")?
+        provide { WithPages(app) } {
+            let state = start_dev()?
+            defer std.sync.Shared.release_mutex(move state)
+            provide { DevPages(state) } {
+                assert http.call(.Get, "/visit/").status == 200
+                std.sys.Fs.remove("pages/visit.md")?
+                assert dev_update("/visit/", 1)?.reload
+                let gone = http.call(.Get, "/visit/")
+                assert gone.status == 404 && std.text.from_utf8_slice(gone.body.as_bytes())?.contains(DEV_REVISION)
+                assert gone.header("Cache-Control") == .Some("private, no-store")
+                std.sys.write_text("pages/visit.md", "Back")?
+                assert dev_update("/visit/", 2)?.reload
+                let back = http.call(.Get, "/visit/")
+                assert back.status == 200 && std.text.from_utf8_slice(back.body.as_bytes())?.contains("Back")
+            }
+        }
+    }
+}
+
+test "development passes unpublished paths to the runtime tree and preserves its own missing page" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, DevNotes, DevDesk, DevCounter.Http.App, DevPageRenderer } {
+        notes_files()?
+        std.sys.Fs.make_dir_all("app/prints/[id]")?
+        std.sys.write_text("app/prints/[id]/page.md", "Print")?
+        std.sys.write_text("app/not-found.html", "<body>No print here</body>")?
+        let app = discover_app("app")?
+        provide { WithPages(app) } {
+            let state = start_dev()?
+            defer std.sync.Shared.release_mutex(move state)
+            provide { DevPages(state) } {
+                let live = http.call(.Get, "/prints/ebb/")
+                assert live.status == 200 && std.text.from_utf8_slice(live.body.as_bytes())?.contains("Live at /prints/ebb/")
+                assert std.text.from_utf8_slice(live.body.as_bytes())?.contains(DEV_REVISION)
+                assert live.header("Cache-Control") == .Some("private, no-store")
+                assert http.call(.Post, "/prints/ebb/").status == 405
+                let missing = http.call(.Get, "/gone/")
+                assert missing.status == 404 && std.text.from_utf8_slice(missing.body.as_bytes())?.contains("No print here")
+                assert http.call(.Get, "/status").body == .Text("Open")
+                assert http.call(.Get, "/").status == 200
+                assert http.call(.Post, "/").status == 405
+            }
+        }
+    }
+}

@@ -79,13 +79,12 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 | Mounted rules (#284) | Partial. Both Astro Node previews chose the configured redirect over a file. Status, query retention, prefix and trailing-slash handling differed from Blood. | [Wire responses](middleware/README.md#redirects-and-base-paths), [redirect gap #339](https://github.com/danjdewhurst/redweft/issues/339) |
 | Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
 | Search visibility | Verified for body keywords and published paths. The Astro endpoint exports Markdown. Redweft indexes rendered articles. Ranking, stemming and the browser search interface are untested. | [Astro application code](journal/src/pages/search.json.js), [index checks](inspect.mjs) |
-| Development and source | Offline builds verified. Each renderer has its own templates. Editor diagnostics and live refresh are untested here. | [Build and edits](compare.mjs), [source compatibility](https://github.com/danjdewhurst/redweft/issues/310) |
+| Local development (#272) | Verified in this checkout on both pins. CSS kept input, focus and scroll. Astro reloaded all four tabs for a component, route or entry edit. Redweft reloaded the changed pages. Blood code changes require a rebuild and restart. | [Clay Yard, commands and limits](development/README.md), [four-tab checks](development/check.mjs), [Press](../../examples/press/README.md#refresh-while-editing) |
 
 ### Remaining coverage
 
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
-- Local updates (#272).
 - Sessions, actions and caching (#301–#303).
 - Endpoints and environment settings (#304–#305), locales (#285), fonts (#289), prefetch (#282), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
 - Journal redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.

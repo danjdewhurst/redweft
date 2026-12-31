@@ -1,0 +1,8 @@
+---
+import Frame from '../Frame.astro';
+export const prerender = false;
+const late = Astro.url.searchParams.get('shift') === 'late';
+---
+<Frame title="Desk">
+  <p>{late ? 'Evening shift' : 'Morning shift'}</p>
+</Frame>

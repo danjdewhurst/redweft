@@ -1,0 +1,15 @@
+---
+import { getCollection } from 'astro:content';
+import Frame from '../Frame.astro';
+import Seal from '../Seal.html';
+const visit = Object.keys(import.meta.glob('./visit.astro')).length > 0;
+const notes = await getCollection('notes', note => !note.data.draft);
+---
+<Frame title="Kiln notes">
+  <Seal />
+  {notes.map(note => <p><a href={`/notes/${note.id}/`}>{note.data.title}</a></p>)}
+  <nav>
+    {visit && <a href="/visit/">Visit the studio</a>}
+    <a href="/desk/?shift=late">Open desk</a>
+  </nav>
+</Frame>

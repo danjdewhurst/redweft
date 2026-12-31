@@ -18,88 +18,95 @@ priv fn session_files(compare_inks: bool = false) needs { std.sys.Fs } fails { s
 }
 
 test "dev watches only the files consumed by the selected build" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, PressSource } {
         session_files()?
-        let s = Session {}
-        refresh(mut s)
-        assert s.revision == 1 && s.problem.is_empty()
-        assert [f.path.clone() for f in s.inputs.files] == [
-            "$ROOT/public.json", "$ROOT/pages/prints/day.md", "$ROOT/pages/proof.md",
-            "$ROOT/assets/press.css", "$ROOT/assets/estuary.svg", "$ROOT/pages/index.md",
-            "$ROOT/pages/editions.md", "$ROOT/pages/studio.md", "$ROOT/assets/day.svg", "$ROOT/$BENCH",
-        ]
+        let inputs = redweft.DevInputs.new(true)
+        let initial = redweft.DevSource.build(mut inputs)?
         std.sys.write_text("$ROOT/pages/unlisted.md", "Keep private")?
-        assert !inputs_changed(s.inputs)
+        assert !inputs.changed()
+        for file in [
+            "public.json", "pages/prints/day.md", "pages/proof.md", "assets/press.css", "assets/estuary.svg",
+            "pages/index.md", "pages/editions.md", "pages/studio.md", "assets/day.svg", BENCH,
+        ] {
+            let path = "$ROOT/$file"
+            let original = std.sys.Fs.read(path)?
+            std.sys.write_text(path, "new")?
+            assert inputs.changed()
+            std.sys.Fs.write(path, original)?
+            assert !inputs.changed()
+        }
         std.sys.write_text("$ROOT/pages/proof.md", "---\ndraft: true\n---\nChanged")?
-        assert inputs_changed(s.inputs)
-        refresh(mut s)
-        assert s.revision == 1 && !inputs_changed(s.inputs)
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        let draft = redweft.DevSource.build(mut inputs)?
+        assert !inputs.changed() && initial.site.same_files(draft.site)
         std.sys.write_text("$ROOT/assets/press.css", "red")?
-        refresh(mut s)
-        assert s.revision == 2
-        assert serve_page(s, "/press.css").body.as_bytes().eq(b"red")
-        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        assert inputs.changed()
     }
 }
 
-test "dev keeps the last complete comparison and stops watching retired assets" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+test "dev watches comparison assets only while there are enough published prints" {
+    provide { std.sys.MemFs, PressSource } {
         session_files(true)?
-        let s = Session {}
-        refresh(mut s)
-        assert s.revision == 1 && s.problem.is_empty()
         let other = "$ROOT/pages/proof.md"
         let script = "$ROOT/assets/compare-inks.js"
         std.sys.write_text(other, DAY.replace("id: day", "id: dusk"))?
         std.sys.write_text("$ROOT/assets/dusk.svg", "boat")?
         std.sys.write_text("$ROOT/assets/compare-inks.css", "style")?
         std.sys.write_text(script, "old")?
-        refresh(mut s)
-        assert s.revision == 2 && serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"old")
+        let inputs = redweft.DevInputs.new(true)
+        let initial = redweft.DevSource.build(mut inputs)?
+        assert initial.site.lookup("/compare-inks.js").is_some()
         std.sys.Fs.remove(script)?
-        refresh(mut s)
-        assert s.revision == 2 && s.problem.contains("compare-inks.js")
-        assert serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"old")
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        let .Err(problem) = try redweft.DevSource.build(mut inputs) else { assert false; return }
+        assert problem.message.contains("compare-inks.js") && inputs.changed()
         std.sys.write_text(script, "new")?
-        refresh(mut s)
-        assert s.revision == 3 && serve_page(s, "/compare-inks.js").body.as_bytes().eq(b"new")
+        inputs = redweft.DevInputs.new(true)
+        let fixed = redweft.DevSource.build(mut inputs)?
+        assert !inputs.changed() && !initial.site.same_files(fixed.site)
         std.sys.write_text(other, "---\ndraft: true\n---\nPrivate")?
-        refresh(mut s)
-        assert s.revision == 4 && s.problem.is_empty()
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        let retired = redweft.DevSource.build(mut inputs)?
+        assert retired.site.lookup("/compare-inks.js").is_none()
         std.sys.Fs.remove(script)?
-        assert !inputs_changed(s.inputs)
+        assert !inputs.changed()
     }
 }
 
 test "dev retries missing files, collisions and corrected binary inputs" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs, PressSource } {
         session_files()?
-        let s = Session {}
-        refresh(mut s)
+        let inputs = redweft.DevInputs.new(true)
+        let first = redweft.DevSource.build(mut inputs)?
         let path = "$ROOT/assets/day.svg"
         std.sys.Fs.remove(path)?
-        refresh(mut s)
-        assert s.revision == 1 && !s.problem.is_empty()
-        assert serve_page(s, "/day.svg").body.as_bytes().eq(b"ink")
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        assert (try redweft.DevSource.build(mut inputs)) is .Err(_) && inputs.changed()
         std.sys.write_text(path, "sky")?
-        refresh(mut s)
-        assert s.revision == 2 && s.problem.is_empty()
+        inputs = redweft.DevInputs.new(true)
+        let _ = redweft.DevSource.build(mut inputs)?
+        assert !inputs.changed()
         std.sys.write_text("$ROOT/pages/studio.mdx", "Another")?
-        refresh(mut s)
-        assert s.problem.contains("studio.mdx")
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        let .Err(problem) = try redweft.DevSource.build(mut inputs) else { assert false; return }
+        assert problem.message.contains("studio.mdx")
         std.sys.Fs.remove("$ROOT/pages/studio.mdx")?
-        refresh(mut s)
-        assert s.revision == 2 && s.problem.is_empty()
-        let old = serve_page(s, "/bench-1.jpg")
+        assert inputs.changed()
         std.sys.Fs.write("$ROOT/$BENCH", [1, 2, 3])?
-        refresh(mut s)
-        assert s.revision == 2 && !s.problem.is_empty() && !inputs_changed(s.inputs)
+        inputs = redweft.DevInputs.new(true)
+        assert (try redweft.DevSource.build(mut inputs)) is .Err(_) && !inputs.changed()
         let pixel = image.decode("P3\n1 1\n255\n200 33 44\n", image.Caps.default())?
         std.sys.Fs.write("$ROOT/$BENCH", image.png_encode(pixel)?)?
-        refresh(mut s)
-        let next = serve_page(s, "/bench-1.jpg")
-        assert s.revision == 3 && s.problem.is_empty()
-        assert old.content_type == "image/jpeg" && next.content_type == "image/jpeg"
-        assert !std.bytes.eq(old.body.as_bytes(), next.body.as_bytes())
+        assert inputs.changed()
+        inputs = redweft.DevInputs.new(true)
+        let next = redweft.DevSource.build(mut inputs)?
+        let old = first.site.lookup("/bench-1.jpg") ?? { assert false; return }
+        let new = next.site.lookup("/bench-1.jpg") ?? { assert false; return }
+        assert !std.bytes.eq(old, new)
     }
 }

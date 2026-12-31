@@ -1,0 +1,202 @@
+namespace redweft
+
+/// The complete public output and the document to show at a retired URL.
+/// Use trusted, UTF-8 HTML documents with a closing </body> tag.
+pub struct DevSite {
+    pub site: StaticSite,
+    pub not_found: html.Html = dev_not_found(),
+}
+
+priv fn dev_not_found() -> html.Html {
+    html"<!doctype html><html lang=\"en\"><head><title>Page not found</title></head><body><h1>Page not found</h1></body></html>"
+}
+
+/// Build without starting a listener. Use the same validation, selection
+/// and rendering as the export. Return a safe local diagnostic on failure.
+pub service DevSource {
+    fn build(mut inputs: DevInputs) -> DevSite fails { Diagnostic }
+}
+
+/// Supply this instead of a request-time http.App for a publication.
+pub layer NoRuntime: http.App {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut _req: http.Request) -> http.Response { http.Response.status(404) }
+}
+
+priv const DEV_REVISION: str = "/__redweft/revision"
+
+@derive(std.Json)
+priv struct DevUpdate { revision: u64, reload: bool, styles: Vec<str> }
+
+priv struct DevDelta {
+    pages: Set<str> = Set.new<str>(),
+    styles: Vec<str> = [],
+    reload: bool = false,
+}
+
+priv struct DevSession {
+    runtime: http.Router,
+    inputs: DevInputs,
+    current: DevSite,
+    revision: u64 = 1,
+    delta: DevDelta = DevDelta {},
+    problem: str = "",
+}
+
+priv fn check_dev_path(runtime: http.Router, path: str) fails { Diagnostic } {
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    let conflict = match runtime.match_target_bytes(.Get, path, mut spans) {
+        .NotFound => return,
+        .Found { index, .. } => {
+            let pattern = runtime.route_pattern(index.to_u32()) ?? path
+            "GET $pattern"
+        },
+        .WrongMethod { allow } => "$allow $path",
+        _ => fail Diagnostic { code: "dev_path", message: "Choose a valid HTTP path for GET $path." },
+    }
+    fail Diagnostic {
+        code: "dev_conflict", message: "Use separate paths for the development GET $path and the runtime route $conflict.",
+    }
+}
+
+priv fn dev_build(runtime: http.Router, mut inputs: DevInputs) -> DevSite needs { DevSource } fails { Diagnostic } {
+    let build = DevSource.build(mut inputs)?
+    for file in build.site.files {
+        if file.path == DEV_REVISION {
+            fail Diagnostic { code: "dev_conflict", message: "Move $DEV_REVISION. The development client uses this URL." }
+        }
+        check_dev_path(runtime, file.path)?
+        if file.path.ends_with("/index.html") {
+            check_dev_path(runtime, static_public_path(file))?
+        }
+    }
+    move build
+}
+
+priv fn start_dev() -> std.sync.Shared<std.sync.Mutex<DevSession>>
+    needs { DevSource, http.App } fails { Diagnostic, http.RouteConflict } {
+    let runtime = http.compile_app()?
+    check_dev_path(runtime, DEV_REVISION)?
+    let inputs = DevInputs.new(true)
+    let current = dev_build(runtime, mut inputs)?
+    std.sync.Shared.new_mutex<DevSession>(DevSession { runtime, inputs, current })
+}
+
+// Keep only the last transition. A tab that missed more than one reloads
+// to avoid applying an incomplete set of changes.
+priv fn dev_delta(old: DevSite, next: DevSite) -> DevDelta {
+    let delta = DevDelta { reload: old.not_found != next.not_found }
+    for file in next.site.files {
+        if old.site.lookup(file.path) is .Some(bytes) && std.bytes.eq(bytes, file.bytes) { continue }
+        if file.path.ends_with(".html") { delta.pages.insert(file.path.clone()) }
+        else if file.path.ends_with(".css") { delta.styles.push(file.path.clone()) }
+        else { delta.reload = true }
+    }
+    for file in old.site.files {
+        if next.site.paths.contains(file.path) { continue }
+        if file.path.ends_with(".html") { delta.pages.insert(file.path.clone()) }
+        else { delta.reload = true }
+    }
+    delta
+}
+
+priv fn dev_refresh(mut session: DevSession) needs { DevSource, std.sys.Fs, std.sys.Stdio } {
+    if !session.inputs.changed() { return }
+    // Failed attempts may observe a different set of inputs. Retain these
+    // for recovery, but commit the output only after all checks succeed.
+    session.inputs = DevInputs.new(true)
+    let next = try { dev_build(session.runtime, mut session.inputs)? } catch {
+        Diagnostic { code, message } => {
+            let problem = "$code  $message"
+            if session.problem != problem { std.sys.Stdio.eprintln(problem) }
+            session.problem = problem
+            return
+        },
+    }
+    session.problem = ""
+    let delta = dev_delta(session.current, next)
+    if !delta.reload && delta.pages.is_empty() && delta.styles.is_empty() { return }
+    session.delta = delta
+    session.current = move next
+    session.revision += 1
+}
+
+priv fn dev_poll(session: DevSession, req: http.Request) -> http.Response {
+    let revision = session.revision
+    let path = req.header("X-Redweft-Page") ?? return http.Response.ok("$revision")
+    if req.header("X-Redweft-Revision") == .Some("$revision") { return http.Response.empty(204) }
+    let file = if path.ends_with("/") { "${path}index.html" } else { path.clone() }
+    let reload = session.delta.reload || session.delta.pages.contains(file)
+    http.Response.json(200, DevUpdate { revision, reload, styles: session.delta.styles.clone() })
+}
+
+priv fn dev_media(path: str) -> str {
+    if path.ends_with("/") || path.ends_with(".html") { return "text/html; charset=utf-8" }
+    match std.path.extension(path) ?? "" {
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
+priv fn dev_public(session: DevSession, req: http.Request) -> Option<http.Response> {
+    if req.match_status != 404 { return .None }
+    let path = std.text.from_utf8_slice(req.path()) ?? return .Some(http.Response.status(400))
+    let read = req.method() == .Get || req.method() == .Head
+    if path == DEV_REVISION {
+        if !read { return .Some(http.Response.wrong_method("GET, HEAD")) }
+        return .Some(dev_poll(session, req))
+    }
+    let bytes = session.current.site.lookup(path) ?? return .None
+    if !read { return .Some(http.Response.wrong_method("GET, HEAD")) }
+    .Some(http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(dev_media(path)))
+}
+
+priv layer DevPages(state: std.sync.Shared<std.sync.Mutex<DevSession>>): http.App
+    needs { DevSource, http.App, std.sys.Fs, std.sys.Stdio } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // A direct asset request may be the first request after a retirement.
+        let (revision, file) = std.sync.Shared.with_mutex(state, { mut session =>
+            dev_refresh(mut session)
+            (session.revision, dev_public(session, req))
+        })
+        let reply = file ?? http.App.handle(mut req)
+        if req.method() != .Get && req.method() != .Head { return move reply }
+        // Dynamic page trees handle router misses. Replace only the plain
+        // unmatched reply, never an application's own error document.
+        if req.match_status == 404 && reply.status == 404 {
+            let missing = http.Response.status(404)
+            // WithPages marks even its plain fallback private. Preserve that
+            // policy, and never replace a reply with any other metadata.
+            let plain = reply.headers.is_empty() ||
+                reply.headers == missing.clone().with_header("Cache-Control", "private, no-store").headers
+            if plain && reply.content_type == missing.content_type && reply.body == missing.body {
+                let fallback = std.sync.Shared.with_mutex(state, { mut session =>
+                    dev_document(http.Response.html(404, session.current.not_found.clone()), session.revision)
+                })
+                fallback.headers = reply.headers
+                return move fallback
+            }
+        }
+        dev_document(move reply, revision)
+    }
+}
+
+/// Run a local edit loop for a publication or a mixed app. A failed initial
+/// build returns before binding. Only this entry point installs the client.
+pub fn develop() needs {
+    DevSource, http.App, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio
+} fails { Diagnostic, std.sys.IoError, http.RouteConflict } {
+    let state = start_dev()?
+    defer std.sync.Shared.release_mutex(move state)
+    provide { DevPages(state) } { serve_local()? }
+}

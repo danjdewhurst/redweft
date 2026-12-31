@@ -1,118 +1,39 @@
 namespace press
 
-priv const REVISION: str = "/__redweft/revision"
-
-// A failed attempt can change which inputs we watch. Keep serving the last complete build.
-priv struct Session {
-    inputs: Inputs = Inputs { retry: true },
-    sources: Vec<str> = [],
-    current: Option<Build> = .None,
-    revision: u64 = 0,
-    problem: str = "",
-}
-
-priv fn refresh(mut session: Session) needs { std.sys.Fs, std.sys.Stdio } {
-    let problem = try {
-        // A temporary duplicate can disappear without changing any of the old inputs.
-        let retry = session.inputs.retry
-        session.inputs.retry = true
-        let pages = redweft.discover_pages("$ROOT/pages")?
-        session.inputs.retry = retry
-        let sources = [p.source.clone() for p in pages]
-        if sources == session.sources && !inputs_changed(session.inputs) { return }
-        session.sources = sources
-        session.inputs = Inputs { track: true }
-        let next = build_pages(mut session.inputs, pages)?
-        if session.current is .Some(old) && old.site.same_files(next.site) {
-            session.problem = ""
-            return
-        }
-        session.current = .Some(next)
-        session.revision += 1
-        ""
-    } catch {
-        redweft.PageDiagnostic { message, .. } => message,
-        redweft.content.Diagnostic { message, .. } => message,
-        redweft.Diagnostic { message, .. } => message,
-        std.sys.IoError { path, .. } => "Check the file or directory $path and its permissions.",
-    }
-    if !problem.is_empty() && session.problem != problem { std.sys.Stdio.eprintln(problem) }
-    session.problem = problem
-}
-
-// Embed the revision sent with this document, so edits before the first poll count.
-priv fn live_html(status: u16, bytes: [u8], revision: u64) -> http.Response {
-    let text = std.text.from_utf8_slice(bytes) ?? return http.Response.status(500)
-    let script = """
-    <script>
-    (function check() {
-      setTimeout(async () => {
+priv layer PressSource: redweft.DevSource needs { std.sys.Fs } {
+    fn build(mut inputs: redweft.DevInputs) -> redweft.DevSite fails { redweft.Diagnostic } {
         try {
-          const reply = await fetch('$REVISION', {cache: 'no-store'});
-          if (reply.ok && await reply.text() !== '$revision') {
-            location.reload();
-            return;
-          }
-        } catch {}
-        check();
-      }, 1000);
-    })();
-    </script>
-    </body>
-    """
-    http.Response.html(status, html.Html.raw_trusted(text.replace("</body>", script)))
-}
-
-priv fn serve_page(session: Session, path: str) -> http.Response {
-    let build = session.current ?? return http.Response.status(503)
-    if path == REVISION { return http.Response.ok("${session.revision}") }
-    if build.site.lookup(path) is .Some(bytes) {
-        if path.ends_with("/") || path.ends_with(".html") { return live_html(200, bytes, session.revision) }
-        let kind = if path.ends_with(".svg") { "image/svg+xml" }
-            else if path.ends_with(".jpg") { "image/jpeg" }
-            else if path.ends_with(".js") { "text/javascript; charset=utf-8" }
-            else { "text/css; charset=utf-8" }
-        return http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind)
-    }
-    let missing = page(build.book, "Page not found", "", html"""
-      <div class="intro welcome">
-        <h1>Page <em>not found</em></h1>
-        <p>This page isn’t in the current catalogue.
-          <a class="more" href="${build.book.catalogue}">Browse the prints →</a></p>
-      </div>
-    """)
-    live_html(404, missing.body.as_bytes(), session.revision)
-}
-
-priv layer LocalPress(state: std.sync.Shared<std.sync.Mutex<Session>>): http.App needs { std.sys.Fs, std.sys.Stdio } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(.Get, REVISION, 0)?
-    }
-
-    fn handle(mut req: http.Request) -> http.Response {
-        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
-        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
-        std.sync.Shared.with_mutex(state, { mut session =>
-            // A direct asset request may be the first request after a print is retired.
-            refresh(mut session)
-            serve_page(session, path)
-        })
+            let pages = inputs.pages("$ROOT/pages")?
+            let build = build_pages(mut inputs, pages)?
+            let missing = document(build.book, "Page not found", "", html"""
+              <div class="intro welcome">
+                <h1>Page <em>not found</em></h1>
+                <p>This page isn’t in the current catalogue.
+                  <a class="more" href="${build.book.catalogue}">Browse the prints →</a></p>
+              </div>
+            """)
+            redweft.DevSite { site: move build.site, not_found: move missing }
+        } catch {
+            redweft.PageDiagnostic { code, message, .. } => fail redweft.Diagnostic { code, message },
+            redweft.content.Diagnostic { code, message, .. } => fail redweft.Diagnostic { code, message },
+            std.sys.IoError { path, .. } => fail redweft.Diagnostic {
+                code: "site_io", message: "Check the file or directory $path and its permissions.",
+            },
+            _ => ?,
+        }
     }
 }
 
 priv fn develop() -> u8 needs {
     std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio
 } {
-    let session = Session {}
-    refresh(mut session)
-    if session.current is .None { return 1 }
-    let state = std.sync.Shared.new_mutex<Session>(move session)
-    defer std.sync.Shared.release_mutex(move state)
-    provide { LocalPress(state) } {
-        redweft.serve_local() ?? {
-            std.sys.Stdio.eprintln("Check the routes and local loopback interface.")
-            return 1
+    provide { PressSource, redweft.NoRuntime } {
+        try {
+            redweft.develop()?
+            0
+        } catch {
+            redweft.Diagnostic { message, .. } => { std.sys.Stdio.eprintln(message); 1 },
+            _ => { std.sys.Stdio.eprintln("Check the routes and local loopback interface."); 1 },
         }
     }
-    0
 }

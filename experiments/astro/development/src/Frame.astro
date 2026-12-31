@@ -1,0 +1,26 @@
+---
+import './yard.css';
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · Clay Yard</title>
+  </head>
+  <body>
+    <main>
+      <header><a href="/">Clay Yard</a><a href="#sample">Label a sample</a></header>
+      <section>
+        <div class="plate" aria-hidden="true"></div>
+        <div>
+          <h1>{title}</h1>
+          <slot />
+        </div>
+      </section>
+      <label>Sample label<input id="sample" autocomplete="off" placeholder="Write a pencil note" /></label>
+      <footer>Clay Yard <span>Workshop journal</span></footer>
+    </main>
+  </body>
+</html>

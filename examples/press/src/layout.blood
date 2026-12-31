@@ -1,6 +1,10 @@
 namespace press
 
 priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Response {
+    http.Response.html(200, document(book, title, path, content))
+}
+
+priv fn document(book: Book, title: str, path: str, content: html.Html) -> html.Html {
     let on_studio = if path == book.studio { "page" } else { "false" }
     let on_cover = if path == book.catalogue { "page" }
         else if path.is_empty() || path == book.home || path == book.studio { "false" }
@@ -12,7 +16,7 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
         <script src="/compare-inks.js" defer></script>
         """
     } else { html.Html.empty() }
-    let markup = html"""
+    html"""
     <!doctype html>
     <html lang="en">
     <head>
@@ -40,7 +44,6 @@ priv fn page(book: Book, title: str, path: str, content: html.Html) -> http.Resp
     </body>
     </html>
     """
-    http.Response.html(200, move markup)
 }
 
 @derive(Eq, Copy)
