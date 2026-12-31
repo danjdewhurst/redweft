@@ -36,7 +36,9 @@ In script-free Chrome, going Back from the saved print directly to the preceding
 
 In a second tab, a stale submit returns 409 and keeps the proposed caption for copying. **Open current label** makes a GET for the latest revision in both clients. Compare [before](../../../tests/astro/Before-labels-conflict-320.png) and [after](../../../tests/astro/After-labels-conflict-320.png). The earlier recovery message suggested reloading a POST.
 
-The direct HTTP case saves 900 ampersands as its second caption. The request fits the 1,024-byte limit. HTML escaping takes 9,000 bytes for the caption in the title and heading alone. Both reads return the saved print. The native fixture allows 16 KiB per cached render.
+The direct HTTP case saves 900 ampersands as its second caption. The JSON request fits the 1,024-byte limit. HTML escaping takes 9,000 bytes for the caption in the title and heading alone. Both reads return the saved print. The native fixture allows 16 KiB per cached render.
+
+Submitting the same caption unchanged without scripts encodes every ampersand as `%26`. The form sends revision 3 and omits the unchecked box. The body takes 2,719 bytes. Both applications return 413 and keep both rows, two writes and four renders. When porting a form, size the request limit for the encoded fields or restrict the input so it fits both transports.
 
 The test discards a real 303 or 200 after the second edit. It checks the rows and warms the updated print before retrying the identical bytes. The client offers a retry. Without scripts the test submits a second tab's copy of the old form. Both finish with **Dusk + salt** unfeatured at revision 3, **North pier** featured at revision 1, two writes and four renders. Both caches start with two renders. Each change invalidates only `print-ebb`. Denial, validation, failure and retry add none.
 

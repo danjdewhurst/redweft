@@ -109,6 +109,13 @@ async function direct(app) {
   const expected = { ...rows[2], caption: large.caption };
   assert.deepEqual(await post(json, 200, large), expected);
   await verify(app, 2, expected);
+
+  // The unchecked checkbox is absent on the wire. Each ampersand costs
+  // three bytes in a script-free form, even for an unchanged caption.
+  const unchanged = { expected: expected.revision, caption: expected.caption };
+  assert.equal(new URLSearchParams(unchanged).toString().length, 2719);
+  await post(form, 413, unchanged);
+  await verify(app, 2, expected);
 }
 
 await compare({
