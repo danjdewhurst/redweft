@@ -1,0 +1,68 @@
+namespace redweft
+
+// Only development responses get this script. A changed page, an unknown
+// dependency or a missed revision needs a fresh document. Direct local
+// stylesheets can be swapped without replacing focused or stateful nodes.
+priv const DEV_CLIENT: str = r#"
+(() => {
+  const config = document.currentScript.dataset;
+  const endpoint = new URL(config.poll, location.origin);
+  let revision = Number(config.revision);
+  function replaceStyle(link, url, next) {
+    return new Promise((resolve, reject) => {
+      const copy = link.cloneNode();
+      url.searchParams.set('__redweft', next);
+      copy.href = url;
+      copy.onload = () => {
+        copy.onload = copy.onerror = null;
+        link.remove();
+        resolve();
+      };
+      copy.onerror = () => { copy.remove(); reject(); };
+      link.after(copy);
+    });
+  }
+  async function poll() {
+    try {
+      const response = await fetch(endpoint, {
+        mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'X-Redweft-Page': location.pathname, 'X-Redweft-Revision': revision }
+      });
+      if (response.status === 200) {
+        const update = await response.json();
+        if (update.revision !== revision + 1 || update.reload) return location.reload();
+        if (update.styles.length) {
+          const swaps = [];
+          for (const link of document.querySelectorAll('link[rel~="stylesheet"][href]')) {
+            if (link.disabled) continue;
+            let url;
+            try { url = new URL(link.href); } catch { continue; }
+            if (url.origin === location.origin && update.styles.includes(url.pathname)) {
+              swaps.push(replaceStyle(link, url, update.revision));
+            }
+          }
+          try { await Promise.all(swaps); } catch { return location.reload(); }
+        }
+        revision = update.revision;
+      }
+    } catch {
+      // A failed poll leaves the current document and revision intact.
+    }
+    setTimeout(poll, 1000);
+  }
+  setTimeout(poll, 1000);
+})();
+"#
+
+priv fn dev_document(move reply: http.Response, revision: u64) -> http.Response {
+    if (reply.status != 200 && reply.status != 404) ||
+        !reply.content_type.split(";")[0].trim().eq_ignore_ascii_case("text/html") ||
+        reply.header("Content-Encoding") is .Some || reply.header("X-Redweft-Fragment") is .Some {
+        return move reply
+    }
+    let text = std.text.from_utf8_slice(reply.body.as_bytes()) ?? return move reply
+    let at = std.text.rfind(text, "</body>") ?? return move reply
+    let client = "<script data-poll=\"$DEV_REVISION\" data-revision=\"$revision\">$DEV_CLIENT</script>"
+    reply.body = .Text("${text[0..at]}$client${text[at..]}")
+    move reply
+}

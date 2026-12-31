@@ -23,13 +23,13 @@ priv fn check_metadata(bytes: [u8], caps: image.Caps) fails { image.Error } {
     }
 }
 
-priv fn studio_master(mut inputs: Inputs) -> image.Image needs { std.sys.Fs }
+priv fn studio_master(mut inputs: redweft.DevInputs) -> image.Image needs { std.sys.Fs }
     fails { std.sys.IoError, redweft.content.Diagnostic } {
     let path = "$ROOT/$BENCH"
-    let stat = input_stat(mut inputs, path)?
+    let stat = inputs.stat(path)?
     let limit = art_error("image_file", "Use a regular file of at most 6 MiB.")
     if stat.kind != .File || stat.len > MAX_BYTES { fail limit }
-    let bytes = read_input(mut inputs, path)?
+    let bytes = inputs.read(path)?
     if bytes.len() > MAX_BYTES { fail limit }
     let caps = image.Caps { max_pixels: MAX_PIXELS, max_chunks: 128 }
     let invalid = art_error("image_data", "Check the PNG data. Use at most 128 chunks.")
@@ -72,7 +72,7 @@ priv fn impression(src: image.Image, width: u32) -> Vec<u8> fails { image.Error 
     image.jpeg_encode_420(resized, quality)?
 }
 
-priv fn studio_art(mut inputs: Inputs, mut site: redweft.StaticSite, widths: Vec<u32>) -> Illustration
+priv fn studio_art(mut inputs: redweft.DevInputs, mut site: redweft.StaticSite, widths: Vec<u32>) -> Illustration
     needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic, redweft.content.Diagnostic } {
     let src = studio_master(mut inputs)?
     let fallback = fallback_width(widths, src.w)?
