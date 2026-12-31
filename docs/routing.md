@@ -1,0 +1,201 @@
+# Redirect, rewrite and hook requests
+
+Use route rules to redirect an old URL, serve a page at a second address, set a response header or run code before a route. The rules live in Blood and apply to every request that reaches the configured layer. The [rule types](../redweft/src/routing/rules.blood) and [dispatcher](../redweft/src/routing/dispatch.blood) need no browser code.
+
+These APIs are newer than beta.3. [Check your version](versions.md#unreleased-after-beta3) first.
+
+## Add rules to a service
+
+Compile the rules once, before you install the HTTP layer. Setup fails with a stable error code if a rule is invalid. This example redirects an old print URL, keeps a display URL and labels responses to the display URL.
+
+```blood
+@derive(http.Api)
+pub service Prints {
+    @http.get(path: "/prints/{slug}/")
+    fn show(slug: str) -> http.Response
+}
+
+pub layer PrintHandlers: Prints {
+    fn show(slug: str) -> http.Response { http.Response.text(200, "Print $slug") }
+}
+
+pub fn print_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/old/{slug}/", action: .Permanent("/prints/{slug}/") },
+        redweft.RouteRule { source: "/show/{slug}/", action: .BeforeFiles("/prints/{slug}/") },
+        redweft.RouteRule { source: "/show/{slug}/", action: .Header { name: "X-Show", value: "{slug}" } },
+    ], "/studio", .Add)?
+}
+
+test "an old print URL redirects and a display URL keeps its address" {
+    provide { PrintHandlers, Prints.Http.App, redweft.ConfiguredRoutes(print_rules()?) } {
+        let old = http.call(.Get, "/studio/old/ebb/?tag=ink")
+        assert old.status == 308
+        assert old.header("Location") == .Some("/studio/prints/ebb/?tag=ink")
+        let shown = http.call(.Get, "/studio/show/ebb/")
+        assert shown.status == 200 && shown.header("X-Show") == .Some("ebb")
+        let slash = http.call(.Get, "/studio/show/ebb")
+        assert slash.header("Location") == .Some("/studio/show/ebb/")
+    }
+}
+```
+
+The second argument of `compile` is the base path. An empty string mounts at the origin. The third is the [trailing slash policy](#choose-a-trailing-slash).
+
+- Use `redweft.ConfiguredRoutes(rules)` around an HTTP service.
+- Use `redweft.ConfiguredPages(rules, app)` for a service and a [page tree](app-pages.md). It replaces `WithPages`. Supply the same `AppRenderer`.
+
+Install query and body checks inside the configured layer, so that they check the destination. Check permissions inside each operation. A matching rule grants no permission. `routes` and `inspect` list declared operations. They do not list rules.
+
+## Choose an action
+
+| `RouteRule.action` | Effect |
+| --- | --- |
+| `.Temporary(destination)` | Redirect with 307. The method and body stay the same. |
+| `.Permanent(destination)` | Redirect with 308. |
+| `.Header { name, value }` | Set a response header. |
+| `.Hook(run)` | [Run a function](#run-a-request-hook) before the route. |
+| `.BeforeFiles(destination)` | Rewrite before Redweft looks for an endpoint or page. |
+| `.AfterFiles(destination)` | Rewrite unless an endpoint or page without parameters owns the path. |
+| `.Fallback(destination)` | Rewrite only when nothing else matches. |
+
+A rule matches every HTTP method. Its `source` is a Blood HTTP pattern such as `/old/{slug}/` or `/archive/*rest`. Matching is case-sensitive and uses the exact slash spelling.
+
+A destination is a local path with an optional query. Refer to a capture as `{name}` in the path, the query or a header value. A destination query replaces every incoming value of the keys it names. Other keys keep all their values. Setup rejects external URLs, dot segments and unknown captures.
+
+## Know the order
+
+1. **Base path.** A path outside the base path returns 404.
+2. **Redirects.** The slash policy runs first. Then the first matching redirect ends the request. A chain of configured redirects that loops, or that exceeds 16 steps, returns 508 with `redirect_loop`.
+3. **Headers.** Redweft selects header rules from the original path. A rewrite never selects them again.
+4. **Hook.** Only the first matching hook runs.
+5. **`.BeforeFiles`.** Every matching rule runs once in declaration order. Each sees the result of the previous rule.
+6. **Match.** An endpoint has priority over a page at the same path. An endpoint also owns its path for other methods, which return 405. A literal page or an endpoint without parameters ends rewriting.
+7. **`.AfterFiles`.** Rules run before a match with parameters. The first destination that exists ends rewriting.
+8. **`.Fallback`.** Rules run only on a route miss. A handler or renderer that returns 404 does not count as a miss.
+
+The destination runs once with the original method, headers and body. Its handler sees the destination path and query. Outer middleware keeps the original request.
+
+A rewritten request must fit the listener and the destination. Redweft returns 414 for a long target, 431 for a long request head and 413 for a body over the destination's limit. If you change the listener limits, pass the same `http.Config` as the fourth argument of `compile`.
+
+## Match a header, cookie or query
+
+Add `conditions` to a rule. All of them must match. Omit `value` to test for presence. Set `missing: true` to invert the test. A query condition uses the last decoded value.
+
+```blood
+pub fn proof_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    redweft.RouteRules.compile([
+        redweft.RouteRule {
+            source: "/prints/{slug}/", action: .Temporary("/proofs/{slug}/"),
+            conditions: [
+                redweft.RouteCondition { field: .Query("view"), value: .Some("proof") },
+                redweft.RouteCondition { field: .Cookie("skip"), missing: true },
+            ],
+        },
+    ])?
+}
+```
+
+When Redweft consults a header or cookie condition, the response gets `Cache-Control: private, no-store`. This also applies when the condition fails, because the URL alone no longer identifies the response. A query condition does not change the cache policy.
+
+## Set a response header
+
+Later rules for the same field replace earlier values and the handler's value. Setup rejects fields that control framing, redirects or cookies, such as `Content-Length`, `Location` and `Set-Cookie`.
+
+**A header rule cannot make a response public** when the handler marked it `private` or `no-store` or set a cookie. Redweft skips a matching rule for `Cache-Control`, `CDN-Cache-Control`, another field ending in `-Cache-Control` or `Surrogate-Control`, and sends `Cache-Control: private, no-store`. Choose a public policy in the handler that knows the response is the same for everyone. A rule for `Vary` replaces the handler's value, so list every field that the handler uses.
+
+`serve_local` sends `Cache-Control: no-store` on every response. Use `http.call` in a test to see the policy that the application chose.
+
+## Choose a trailing slash
+
+| `TrailingSlash` | Effect |
+| --- | --- |
+| `.Preserve` | Keep the incoming path. This is the default. |
+| `.Add` | Redirect `/print` to `/print/`. Filenames with an extension and paths under `/.well-known/` get no final slash. |
+| `.Remove` | Redirect `/print/` to `/print`. |
+
+Each redirect uses 308 and keeps the query. Only the incoming URL gets a slash redirect. Page tree paths end in a slash. With `.Remove`, rewrite the public path to that path, for example `/print` to `/print/`.
+
+## Run a request hook
+
+A hook takes the request and the path inside the base path. It returns a [`HookResult`](../redweft/src/routing/hooks.blood). This one rewrites an entry URL and tells the destination which shift is on duty.
+
+```blood
+@derive(http.Api)
+pub service Press {
+    @http.get(path: "/room/")
+    @http.request(req)
+    fn room(req: http.Request) -> http.Response
+}
+
+pub layer PressHandlers: Press {
+    fn room(req: http.Request) -> http.Response {
+        http.Response.text(200, req.header("X-Office") ?? "unknown")
+    }
+}
+
+priv fn reception(req: http.Request, path: str) -> redweft.HookResult {
+    if path == "/gate/closed/" {
+        return redweft.HookResult { action: .Reply(http.Response.text(503, "Printing paused")) }
+    }
+    let late = http.Cookie.get(req.header("Cookie") ?? "", "shift") == .Some("late")
+    let office = if late { "evening" } else { "morning" }
+    redweft.HookResult {
+        action: .Rewrite("/room/"),
+        request_headers: [("X-Office", office)],
+        response_headers: [("X-Gate", "checked")],
+    }
+}
+
+test "a hook rewrites the entry URL and labels the request" {
+    let rules = redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/gate/*rest", action: .Hook(reception) },
+    ], "", .Add)?
+    provide { PressHandlers, Press.Http.App, redweft.ConfiguredRoutes(rules) } {
+        let reply = http.call(.Get, "/gate/enter/", "Cookie: shift=late\r\nX-Office: forged")
+        assert reply.status == 200 && reply.body == .Text("evening")
+        assert reply.header("X-Gate") == .Some("checked")
+        assert reply.header("Cache-Control") == .Some("private, no-store")
+        assert http.call(.Get, "/gate/closed/").status == 503
+    }
+}
+```
+
+| `HookResult.action` | Effect |
+| --- | --- |
+| `.Continue` | Go on to the rewrites. This is the default. |
+| `.Rewrite(destination)` | Change the path that the rewrites see. Query keys stay unless replaced. |
+| `.Redirect(destination)` | Send a local 307. The hook supplies the whole query. |
+| `.Reply(response)` | Answer without running the route. |
+| `.Failed` | Return 500 with `request_hook_failed` and no detail. |
+
+- `request_headers` can set only application `X-` fields. A value replaces every incoming field with that name. Duplicates, `X-Forwarded-*` and `X-Redweft-*` fail with `request_hook_failed`.
+- `response_headers` replace matching fields. `Set-Cookie` values append. Header rules apply after the hook.
+- Every response from a matched hook gets `private, no-store`.
+- A rejected rewrite or a redirect loop drops the hook's response headers and cookies.
+
+**Keep the permission check in the operation.** A request can reach the operation without the hook. Never treat a match, an override or a cookie value as proof of identity.
+
+The loop check follows configured redirects only. When a hook redirects and sets a cookie, the check stops at the first rule that could depend on the new cookie. To redirect once to the same address, add a cookie condition that stops the hook from matching after the change.
+
+## Fix a rejected rule
+
+`RouteRules.compile` fails with a `redweft.Diagnostic`. The message names the source of the rule.
+
+| Code | What to check |
+| --- | --- |
+| `invalid_base_path` | Use an empty string or a prefix such as `/studio` with no final slash. |
+| `invalid_rule_source` | Use a Blood path pattern without a query or fragment. |
+| `invalid_rule_capture` | Use a `{name}` that the source declares. |
+| `invalid_rule_destination` | Use an absolute local path. Check dot segments and the query encoding. |
+| `invalid_rule_condition` | Check the field name and use a one-line value. |
+| `invalid_rule_header` | Choose a field that the handler does not need for framing, redirects or cookies. |
+
+## Limits
+
+- Rules need a running Redweft server. A [static export](static-sites.md) contains no redirects, rewrites or headers. Configure those on the file host.
+- Redirects use only 307 and 308 and keep the query. [#339](https://github.com/danjdewhurst/redweft/issues/339) tracks other choices.
+- A hook runs once per request. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks a reroute that enters it again.
+- Rules do not proxy to another origin and do not match regular expressions.
+
+See how [redirects and rewrites](../experiments/next/routing/README.md) and [request hooks](../experiments/next/proxy/README.md) compare with Next.js 16.5.3. The [framework tests](../redweft/src/routing/rules_tests.blood) cover the order, limits and failures above.

@@ -35,37 +35,9 @@ Next used the App Router, Node.js runtime and Turbopack. All runs set `basePath:
 
 The keyboard check focuses **Open original** under the rewritten URL. See the [320 px](../../../tests/next/routing-320.png) and [1280 px](../../../tests/next/routing-1280.png) production views.
 
-## Configure a Blood application
+To add rules to your own application, follow the [routing guide](../../../docs/routing.md). It covers the rule types, their order and the limits.
 
-Compile the [rules](../../../redweft/src/routing/rules.blood) before installing the HTTP layer. For example, the following fragment redirects an old URL, keeps a display URL and labels responses to that display URL.
-
-```blood
-let rules = redweft.RouteRules.compile([
-    redweft.RouteRule { source: "/old/{slug}/", action: .Temporary("/prints/{slug}/") },
-    redweft.RouteRule { source: "/show/{slug}/", action: .BeforeFiles("/prints/{slug}/") },
-    redweft.RouteRule { source: "/show/{slug}/", action: .Header { name: "X-Show", value: "{slug}" } },
-], "/studio", .Add)?
-```
-
-Use `redweft.ConfiguredRoutes(rules)` around a Blood `http.App`. For a combined service and page tree, use `redweft.ConfiguredPages(rules, app)` in place of `WithPages`. Supply the same `AppRenderer` and route providers as usual. Install query and body checks inside the configured layer so that they check the destination. Keep authorization inside the target service. A matching condition grants no permission.
-
-The [dispatcher](../../../redweft/src/routing/dispatch.blood) works in the following order.
-
-1. Check the base path on a segment boundary. An empty prefix mounts at the origin. Use `.Preserve` (default), `.Add` or `.Remove` for trailing slashes. Canonicalization uses 308. The add policy leaves filenames with extensions and paths under `/.well-known/` without a final slash.
-2. Match the first configured `.Temporary` (307) or `.Permanent` (308) redirect. A redirect ends the request. Otherwise select response headers on the original path. Later rules for the same field replace earlier values and the handler value. A rewrite never reselects headers on its destination.
-3. Apply every matching `.BeforeFiles` rule once, in declaration order. Each rule sees the previous destination and query. A registered endpoint keeps priority over a page at the same path. An exact endpoint, an endpoint method mismatch (405) or a literal page ends rewriting.
-4. Try `.AfterFiles` before a dynamic match. Stop on a matching destination. Only a route miss reaches `.Fallback`. Use the registered endpoints and discovered page tree for these checks. A handler or renderer that returns 404 cannot trigger another operation.
-5. Dispatch once with the original method, headers and body. Blood matches the new path and validates its parameters. The listener enforces limits on the incoming request. A rewrite also checks the destination limit after buffering and before dispatch. If you change the listener body limit, pass the same `http.Config` as the fourth argument to `RouteRules.compile` so destinations inherit it. Absolute URLs keep the original scheme and effective host. Outer middleware retains the original request.
-
-A route that checks a cookie or header returns `Cache-Control: private, no-store`. This also applies when the condition fails and a later rule, page or endpoint wins. The URL alone cannot identify the result. A query-only condition does not change cache policy.
-
-The listener mounts both root spellings with the endpoint policy when the slash form can dispatch. On a rewrite, a missing endpoint, method miss or discovered page inherits the listener limit. A spool or worker limit alone cannot widen it. This check covers the bytes delivered to `http.App`. Rewriting does not move the request to a different transport lane.
-
-Sources use Blood HTTP patterns, including `{slug}` and a terminal `*rest`. Use the exact slash spelling for each source and destination. With `.Remove`, rewrite slashless public paths to the page tree's canonical paths, for example `/print` to `/print/`. Only the incoming URL gets a slash redirect.
-
-Refer to captures as `{name}` in a local path, query or response field. A destination query replaces all incoming values of its named keys. Other keys retain repeated values. Redirects encode literal apostrophes in the query as `%27` and retain existing escapes. Declare any capture you want forwarded. All `RouteCondition` entries must match. Choose `.Header`, `.Cookie` or `.Query`. Omit the value to check presence. Set `missing: true` to invert the check. Query conditions use the last decoded value.
-
-The [native tests](../../../redweft/src/routing/rules_tests.blood) also check moved pages, optional catch-alls, private 404s, permission failures, a refused oversized POST, invalid templates and the original receive buffer. Setup rejects external destinations, dot segments, unknown captures, invalid headers and attempts to replace framing, redirect or cookie fields.
+The [native tests](../../../redweft/src/routing/rules_tests.blood) also check moved pages, optional catch-alls, private 404s, permission failures, a refused oversized POST, invalid templates and the original receive buffer.
 
 ## Observations
 

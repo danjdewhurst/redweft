@@ -46,7 +46,7 @@ Review existing exceptions when you change the code that uses them. Keep OpenSSL
 
 ## Working here
 
-Start with the smallest case that can disprove the change. For the first prototype use Blood 0.0.25. Check `blood --version` and consult `blood guide` for the installed release. Once a workspace exists, follow its toolchain pin and keep runnable setup instructions in the README.
+Start with the smallest case that can disprove the change. Follow the toolchain pin in `workspace.blood`. Check `blood --version` and consult `blood guide` for the installed release. Keep runnable setup instructions in the README.
 
 - For Blood changes, run `blood check`, `blood lint` and `blood test` in the affected package. Exercise the example when shared behaviour changes.
 - For CLI changes, run the binary from a fresh temporary project. Parse stdout and check stderr and exit status independently. Include a failing invocation.

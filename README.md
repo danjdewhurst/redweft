@@ -93,7 +93,7 @@ In the [issue tracker](docs/tracker.md#use-the-board), choose **Closed** and fol
 - [Build a greeting service](docs/start.md) or [start with HTML and JSON](starter/README.md).
 - [Install the Redweft skill](docs/workspace.md#install-the-redweft-skill) to trace routes and check page moves in your own app.
 - [Build a publication](docs/static-sites.md#build-a-publication) with Markdown, search, feeds and social cards in the development workspace.
-- [Generate two print pages](examples/app-pages/README.md) from one dynamic route with nested layouts. [Serve the same pages and handle edits](docs/app-pages.md), [stream slow regions](docs/streaming.md) or [keep a layout across visits](docs/app-navigation.md).
+- [Generate two print pages](examples/app-pages/README.md) from one dynamic route with nested layouts. [Serve the same pages and handle edits](docs/app-pages.md), [redirect old URLs](docs/routing.md), [stream slow regions](docs/streaming.md), [refresh cached pages](docs/revalidation.md) or [keep a layout across visits](docs/app-navigation.md).
 - [Edit a print in Tidemark Press](examples/press/README.md#refresh-while-editing). Watch the browser refresh, then [export a static site](docs/static-sites.md) without JavaScript.
 - [Install the catalogue without Blood](examples/press/README.md#install-a-standalone-copy) and roll back an update.
 - [Expose selected operations](docs/actions.md) through OpenAPI and the Model Context Protocol (MCP).

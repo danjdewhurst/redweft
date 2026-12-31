@@ -56,21 +56,8 @@ Next.js re-enters Proxy for matching destinations of these Proxy rewrites. The B
 
 Prefetch was off for both links. Tab and Enter made one request and set the HttpOnly, SameSite=Lax arrival cookie. With scripts off the browser scrolled to the link and loaded a [new document at 320 px](../../../tests/next/After-press-320.png). With scripts on, it fetched the page and kept the [original document at 1024 px](../../../tests/next/After-press-1024.png). Both kept the public URL, focused the return link on Tab and returned home on Back. The two frameworks produced identical screenshots at each width.
 
-## Install a Blood hook
-
-Use `RouteRule { source: "/gate/*rest", action: .Hook(reception) }` in [RouteRules.compile](../../../redweft/src/routing/rules.blood). Install `ConfiguredPages` for pages and endpoints or `ConfiguredRoutes` for endpoints. Pass the listener configuration to `RouteRules.compile` if you change its header or body limits. A hook takes `(http.Request, str)` and returns a [HookResult](../../../redweft/src/routing/hooks.blood). The second argument is the path inside the mount. The request still exposes the public URL.
-
-1. Slash redirects and configured redirects take priority. Response header rules match the original path.
-2. Only the first matching hook runs. `.Continue` proceeds to file rewrites. `.Rewrite` changes their input and keeps query keys unless replaced. `.Redirect` sends a local 307 with the query supplied by the hook. `.Reply` returns early. `.Failed` produces an opaque 500.
-3. On continuation or rewrite, request overrides replace all spellings of an application `X-` field. Duplicate overrides, `X-Forwarded-*`, `X-Redweft-*` and other field families are rejected. The inner operation checks permissions and its body limit. Response fields replace matching names except for `Set-Cookie`, which appends. Configured header rules apply last.
-4. Matches and header or cookie dependent decisions force `private, no-store`. The local listener also marks every response `no-store`. The [in-process tests](../../../redweft/src/routing/rules_tests.blood) check the layer without the listener. They exercise inspection, moving the matcher, request restoration, invalid metadata and redirects, custom header limits and the body limit on a rewritten POST.
-
-**Migration.** `RouteAction` has a new `.Hook(run)` variant. Add a branch to exhaustive matches. Existing rule definitions require no edit. Treat the callback as application code. Never infer authority from a match, an override or a cookie copied from this fixture.
+To add a hook to your own application, follow the [routing guide](../../../docs/routing.md#run-a-request-hook). The [in-process tests](../../../redweft/src/routing/rules_tests.blood) check the layer without the listener. They exercise inspection, moving the matcher, request restoration, invalid metadata and redirects, custom header limits and the body limit on a rewritten POST.
 
 ## Limits
 
 This example ports the behaviour to Blood. It does not run a JavaScript Proxy module. It uses Blood path patterns and exact conditions, local destinations and an explicit failure value. Cross-origin proxying, regex matchers, chained hooks, client prefetch, Cache Components, Edge and background work are outside these checks. A static file host cannot invoke the hook. No public host was used.
-
-The loop check follows configured redirects and detects a direct return to the source. When a hook sets a cookie, prediction stops at a cookie-dependent rule only if its other conditions match. This includes earlier redirects and hooks on the original URL. To redirect once to the same address, declare a cookie condition on the hook that stops matching after the change. The next request determines which cookies the browser sent.
-
-Rejected rewrites and redirect loops discard the hook’s response headers and cookies. The final request target must fit the listener’s byte limit, including the scheme and authority for an absolute URL. Redweft returns 414 if the method, space and request target reach that limit and 431 if only the complete request head exceeds it. It checks the destination body limit next. A longer listener limit also applies when the hook constructs a path longer than Blood’s default head size.
