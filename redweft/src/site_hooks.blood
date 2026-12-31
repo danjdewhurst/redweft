@@ -1,0 +1,69 @@
+namespace redweft
+
+/// Refresh rebuilds a fresh site from current inputs. The changed path is an
+/// application-supplied dependency name, never an instruction to read a file.
+pub enum SiteRun { Build, Dev, Refresh(str) }
+
+@derive(Copy, std.Eq, std.Json)
+pub enum SitePhase { Configure, Routes, Refresh, Complete }
+
+/// A hook sees earlier outputs and adds its own pages and assets to a fresh site.
+/// All callbacks are pure. Supply application data explicitly in T.
+pub struct SiteHook<T> {
+    pub name: str,
+    pub run: fn(SitePhase, SiteRun, T, StaticSite, mut StaticSite) -> Result<(), Diagnostic>,
+}
+
+pub struct SiteStep {
+    pub name: str,
+    pub phase: SitePhase,
+    priv index: u64,
+}
+
+/// Describe execution order without invoking an integration or opening a file.
+pub fn site_steps<T>(mode: SiteRun, hooks: [SiteHook<T>]) -> Vec<SiteStep> fails { Diagnostic } {
+    let names = Set.new<str>()
+    for hook in hooks {
+        if !valid_name(hook.name) || !names.insert(hook.name.clone()) {
+            fail Diagnostic { code: "site_hook_name", message: "Give each site integration a unique name. Check '${hook.name}'." }
+        }
+    }
+    let steps: Vec<SiteStep> = []
+    for phase in [SitePhase.Configure, .Routes, .Refresh, .Complete] {
+        if phase == .Refresh && !(mode is .Refresh) { continue }
+        if phase == .Complete && !(mode is .Build) { continue }
+        for index in 0..hooks.len {
+            steps.push(SiteStep { name: hooks[index].name.clone(), phase, index })
+        }
+    }
+    steps
+}
+
+/// Consume a fresh application site. The caller keeps the last good site
+/// until every contribution succeeds and the new site is ready to publish.
+pub fn StaticSite.integrate<T>(move site: StaticSite, mode: SiteRun, input: T, hooks: [SiteHook<T>])
+    -> StaticSite fails { Diagnostic } {
+    let owners = Map.new<str, str>()
+    let steps = site_steps(mode, hooks)?
+    for step in move steps {
+        let hook = hooks[step.index]
+        let run = hook.run
+        let delta = StaticSite.new()
+        if run(step.phase, mode, input, site, mut delta) is .Err(error) {
+            fail Diagnostic { code: error.code.clone(), message: "${step.name}: ${error.message}" }
+        }
+        for file in move delta.files {
+            if site.paths.get_cloned(file.path).is_some() {
+                let owner = owners.get_cloned(file.path) ?? "the application"
+                let path = static_public_path(file)
+                fail Diagnostic {
+                    code: "site_hook_conflict",
+                    message: "Both $owner and ${step.name} publish GET $path. Choose a different output.",
+                }
+            }
+            site.asset(file.path, move file.bytes)?
+            owners.insert(file.path.clone(), step.name.clone())
+        }
+    }
+    move site
+}

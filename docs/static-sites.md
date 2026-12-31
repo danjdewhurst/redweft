@@ -10,6 +10,13 @@ of the public directory. For a smaller example you can open from disk,
 [export a greeting card](../starter/README.md#export-a-card). The starter
 uses the same handlers for its live requests and static files.
 
+## Reuse a site integration
+
+[Add opening hours to a museum and a garden](../experiments/astro/hooks/README.md).
+Use `redweft.site_steps` to inspect the plan. Run `StaticSite.integrate` on a
+fresh site to contribute pages, assets and generated files. Keep the prior site
+until the whole build succeeds. The example also covers a development refresh.
+
 ## Build a publication
 
 These additions are available in the development workspace. The beta.3 release does not contain them. Use trusted local sources. Decide which pages are public before you generate HTML, search data, feeds or sitemaps. Each output can reveal a draft.

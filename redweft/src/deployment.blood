@@ -59,8 +59,7 @@ pub fn Deployment.new(move site: StaticSite, move runtime: http.ApiContract) -> 
     let count = runtime.endpoints.len()
     let mode = if count == 0 { "static" } else if site.files.is_empty() { "server" } else { "mixed" }
     for file in site.files {
-        let path = if file.path.ends_with("/index.html") { file.path[0..file.path.len() - 10].clone() }
-            else { file.path.clone() }
+        let path = static_public_path(file)
         runtime.endpoints.push(http.EndpointContract {
             operation: "public:$path", method: .Get, path, max_body: .Some(0),
         })

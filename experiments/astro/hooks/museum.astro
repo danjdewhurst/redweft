@@ -1,0 +1,11 @@
+---
+import { readFileSync } from 'node:fs';
+const { enabled } = JSON.parse(readFileSync('venue.json', 'utf8'));
+---
+<!doctype html>
+<html lang="en">
+  <head><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Salt Museum</title></head>
+  <body><main><h1>Salt Museum</h1><p>Stone, sea and the salt works</p>
+    {enabled && <a href="/visit/">Plan a visit</a>}
+  </main></body>
+</html>
