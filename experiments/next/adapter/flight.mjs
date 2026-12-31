@@ -47,9 +47,15 @@ export async function reading(inner) {
   assert.equal(result.props.children, 'Water level · 1.4 m');
 }
 
+export function actionIds(fixture) {
+  const file = join(fixture.project, '.next/server/server-reference-manifest.json');
+  const { node } = JSON.parse(readFileSync(file, 'utf8'));
+  return Object.fromEntries(Object.entries(node).map(([id, ref]) => [ref.exportedName, id]));
+}
+
 // The client requires global chunk loaders. Use one build at a time in the
 // comparison process and keep both live renderers in separate child processes.
-export function consumer(t, fixture) {
+export function flightClient(t, fixture) {
   const dist = join(fixture.project, '.next/server');
   const page = '/stations/[slug]/page';
   const entry = join(dist, 'app' + page);
@@ -60,8 +66,7 @@ export function consumer(t, fixture) {
   const table = context.__RSC_MANIFEST[page];
   const prefix = '[project]/' + basename(fixture.project) + '/app/stations/';
   const reference = file => table.clientModules[prefix + file].id;
-  const actionEntries = JSON.parse(readFileSync(join(dist, 'server-reference-manifest.json'), 'utf8')).node;
-  const actions = Object.fromEntries(Object.entries(actionEntries).map(([id, ref]) => [ref.exportedName, id]));
+  const actions = actionIds(fixture);
 
   require('next/dist/server/node-environment-baseline');
   const runtime = require('next/dist/compiled/next-server/app-page-turbo.runtime.prod.js');
@@ -80,19 +85,15 @@ export function consumer(t, fixture) {
     assert.equal(type, app.require(expected.id).default, file);
   }
 
-  return async (response, row, omitEditor = false) => {
+  async function decode(response, omitEditor = false) {
     const moduleMap = { ...table.ssrModuleMapping };
     if (omitEditor) delete moduleMap[reference('[slug]/editor.tsx')];
-    const payload = await ReactServerDOMTurbopackClient.createFromReadableStream(response.body, {
+    return ReactServerDOMTurbopackClient.createFromReadableStream(response.body, {
       serverConsumerManifest: { moduleMap, moduleLoading: table.moduleLoading, serverModuleMap: null },
     });
-    const deployment = response.headers.get('x-nextjs-deployment-id');
-    assert.equal(deployment ?? payload.b, fixture.buildId);
-    assert.equal(payload.b, fixture.name === 'next' ? fixture.buildId : undefined);
-    const requested = new URL(response.url);
-    requested.searchParams.delete('_rsc');
-    assert.equal(payload.q, requested.search);
+  }
 
+  async function checkDetail(payload, row) {
     const root = payload.t.t;
     const layout = root.c.get('children');
     const station = layout.c.get('children');
@@ -116,5 +117,21 @@ export function consumer(t, fixture) {
     assert.equal(await signature(saveAction, actions.save, 0), true);
     assert.equal(await signature(submitAction, actions.save, 2), false);
     return suspense(outer, 'Opening survey…');
+  }
+
+  return { actions, encodeReply: ReactServerDOMTurbopackClient.encodeReply, decode, checkDetail };
+}
+
+export function consumer(t, fixture) {
+  const { decode, checkDetail } = flightClient(t, fixture);
+  return async (response, row, omitEditor = false) => {
+    const payload = await decode(response, omitEditor);
+    const deployment = response.headers.get('x-nextjs-deployment-id');
+    assert.equal(deployment ?? payload.b, fixture.buildId);
+    assert.equal(payload.b, fixture.name === 'next' ? fixture.buildId : undefined);
+    const requested = new URL(response.url);
+    requested.searchParams.delete('_rsc');
+    assert.equal(payload.q, requested.search);
+    return checkDetail(payload, row);
   };
 }
