@@ -1,0 +1,117 @@
+# Reed Lock
+
+[Issue #304](https://github.com/danjdewhurst/redweft/issues/304) · [Astro matrix](../astro/README.md#capability-matrix) · [Next.js matrix](../next/README.md#native-behaviour)
+
+**Partial native match.** A keeper closes a synthetic lock. The live JSON changes, the opening record stays fixed and an open HTTP stream reports the change. All three references and Blood passed that sequence. They differ on unsupported methods, response headers, trailing slashes and what happens when a page and an endpoint claim the same URL.
+
+## Reproduce the comparison
+
+Run from the repository root with Blood 0.0.25 and the frozen workspace dependencies. For the JavaScript references, use the locked [Astro setup](../astro/README.md#reproduce-the-journal) and [Next.js setup](../next/README.md#reproduce-the-comparison). Each run needs only its own npm installation. Use a disposable copy without credentials or live data. Disconnect external networking and keep IPv4 loopback available. The historical pins and the test role are for local comparisons only.
+
+```sh
+export BLOOD_OFFLINE=1
+blood --version
+git rev-parse HEAD
+blood check --frozen
+blood lint --frozen
+blood test --frozen -k 'canal endpoints'
+mkdir -p build
+blood build integration.endpoints.main --release --frozen -o ./build/canal
+export CAPTURE_DIR="$(mktemp -d)"
+node experiments/endpoints/check.mjs baseline ./build/canal
+node experiments/endpoints/check.mjs upgrade ./build/canal
+node experiments/endpoints/check.mjs next ./build/canal
+```
+
+The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
+
+### Recorded environment
+
+The run used [Redweft 7c388f3](https://github.com/danjdewhurst/redweft/commit/7c388f37b37d09ae1d161008191e9025854690ed) plus this fixture, Blood 0.0.25 (store vintage `e480e909`), Ubuntu 26.04 x86-64, Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
+
+| Target | Configuration |
+| --- | --- |
+| Astro [7.3.3](../astro/baseline/package-lock.json) and [7.5.5](../astro/upgrade/package-lock.json) | [Dev](astro/dev.mjs) with the toolbar off. [Server build](astro/astro.config.mjs) with `@astrojs/node` 11.1.15 in standalone mode, default slash handling and [explicit prerendering](astro/src/pages/guide.json.js). A separate static build uses no adapter. |
+| [Next.js 16.5.3](../next/package-lock.json) | App Router, Node.js, Turbopack, `next dev`, `next build` and `next start`. [Default cache model](next/next.config.mjs), `cacheComponents: false`, automatic slash redirects, dev indicators off, two build workers and two Rayon threads. The [snapshot](next/app/guide.json/route.js) selects `force-static`. A separate build uses `output: 'export'`. React and React DOM 19.3.1 installed. The [layout](next/app/layout.jsx) reported React `19.3.0-canary-89d7b2b4-20261123`. |
+| [Native Blood](../../tests/src/endpoints.blood) | Release build. `StaticSite.asset` exports only the public opening record and [CSS](public/lock.css). `Deployment` registers files and runtime endpoints. [WithPages](../../redweft/src/app_http.blood) serves the [page](app/page.md) on a route miss. Blood's `http.Exchange` sends the stream. |
+
+## What matched
+
+Both [Astro](astro/src/pages/locks/%5Bid%5D.js) and [Next.js](next/app/locks/%5Bid%5D/route.js) pass the route parameter and request to the same [JavaScript application](lock.mjs). The Blood fixture implements the policy independently. The [HTTP checks](wire.mjs) send the listener's own Origin and disable redirect following.
+
+1. GET `/guide.json` and `/locks/7` both return `{"id":"7","gate":"open"}`. HEAD returns 200 with the corresponding media type and no body. GET `/locks/latest` selects the literal endpoint, even with a matching parameter pattern.
+2. The live endpoint returns JSON with `Cache-Control: no-store`, `X-Lock: live` and `Accept` in `Vary`. Lock 8 returns 404 with `unknown_lock`. Lock 9 returns 503 with `gate_offline` and `Retry-After: 30`.
+3. POST to lock 7 without the test role returns 403. The wrong media type gives 415. Malformed JSON and an invalid gate value give 422. A fresh GET still reports open after each rejection.
+4. A GET with `Accept: text/plain` starts a chunked UTF-8 response. The reader must receive `7 · open\n` before a second GET confirms the gate is open. Only then does the client POST `{"gate":"closed"}` as JSON with `X-Role: keeper`. The reply says `changed: true`. The pending read receives exactly `7 · closed\n` and ends. The check compares bytes across arbitrary transport chunks.
+5. Repeating the POST returns `changed: false`. JSON and a fresh text stream both report closed. The public file and its HTTP response still show open.
+
+The gate is in memory for one preview. Restarting resets it. Any local client can supply the test role. The [Blood tests](../../tests/src/endpoints.blood) also discard a successful reply before retry, reject a missing write origin and reject a stream request for a different host.
+
+## HTTP differences
+
+The table describes production builds served locally. The unsupported requests have no body. No `Allow` header was present unless listed. The page rows apply after removing the deliberately conflicting handler.
+
+| Request | Astro 7.3.3 and 7.5.5 standalone | Next.js 16.5.3 App Router | Blood with WithPages |
+| --- | --- | --- | --- |
+| GET or HEAD `/guide.json` | 200, `application/json; charset=utf-8`, public max-age 0, no `X-Lock` | 200, `application/json`, public max-age 60, `X-Lock: build` | Same as Next.js |
+| OPTIONS, POST, PUT or DELETE on that file | 200, same JSON bytes and headers as GET | 405, `Allow: GET, HEAD`, no media type | 405, `Allow: GET, HEAD`, `text/plain` |
+| GET or HEAD `/locks/7` | 200 JSON, no Content-Length | Same as Astro | 200 JSON, Content-Length 24 before the write |
+| OPTIONS on the live parameter or literal | 404 HTML | 204, `Allow: GET, HEAD, OPTIONS, POST` for the parameter. The literal omits POST. | 405, `Allow: GET, HEAD, POST` for the parameter. The literal omits POST. |
+| PUT or DELETE on either live target, POST on `/locks/latest` | 404 HTML | 405, empty body, no media type | 405, plain text with the same Allow as OPTIONS |
+| GET `/locks/7/?from=log` | 200 live JSON | 308 to `/locks/7?from=log` | 404 plain text |
+| GET `/guide.json/` | 404 HTML | 308 to `/guide.json` | 404 plain text |
+| POST then OPTIONS on the page `/` | 200 HTML for each | 200 HTML then 400 | 405 for each, `Allow: GET, HEAD` |
+
+**Development.** Astro dev kept the application's JSON type, 60-second cache lifetime and `X-Lock` on the opening record. Its OPTIONS returned 204 without Allow on the page, file and live paths. On empty POST, PUT and DELETE to the file, 7.3.3 returned a 403 cross-site form message even with the same loopback Origin. Version 7.5.5 returned 404 HTML. Next dev generated OPTIONS for the file with 204 and `Allow: GET, HEAD, OPTIONS`. Those three writes returned 405 without Allow or a body. The dev comparison used the initial routes only.
+
+## Collisions and edits
+
+The runner first adds GET `/` beside the page. Astro warns about both declarations. Both appear in the [resolved routes hook](astro/astro.config.mjs). GET returns the literal endpoint's JSON and POST returns 404. Next rejects the build and names both `/route` and `/page`. Blood selects the registered endpoint without a conflict diagnostic. Its POST returns 405 with `Allow: GET, HEAD`. Removing the endpoint restores the page in each project.
+
+The runner then renames `/guide.json` to `/chart.json`, moves the live pair from `/locks` to `/gates` and finally removes all three routes. It rebuilds the same reference project without clearing the output directory. The new paths pass the same HTTP checks. Old reads and writes return 404. The page links follow the move, then disappear.
+
+- Astro inspection checks the declared source, pattern, kind and prerender flag. The entire `dist/client` file list and bytes must match the public set.
+- Next inspection checks the App Router paths, prerender entries and JSON bytes. Both the prerender manifest and the stored response metadata must retain the public headers and omit Set-Cookie. The check rejects old handler directories and scans `.next/static` for retired links and handler error codes. The mixed page calls [`connection()`](next/app/page.jsx) while live routes exist.
+- Blood inspection reads the public input without starting a listener. Its version 1 output must equal the built manifest byte for byte. The check covers operation IDs, methods, implicit HEAD, paths, render modes, file names and hashes. `canal.show` and `canal.close` survive the move. The registered file ID follows its path. [Lookup tests](../../tests/src/endpoints.blood) reject retired routes and operations. The manifest covers registered routes. [App discovery](../../redweft/src/app_pages.blood) supplies the fallback page separately.
+- Blood refuses to overwrite an existing release or open a manifest with different runtime routes. The runner moves each prior release aside and checks a fresh destination. A deployment must switch directories. These checks do not establish in-place cleanup of old releases.
+
+**Static exports.** Separate Astro and Next builds remove the live handlers and links before generating a page and public files. The runner checks the exact JSON inventory and bytes after each edit. It scans every exported file for retired JSON paths, live links and two handler error codes. Blood publishes only the CSS and current public JSON to `release/public`. Its page stays request-time. No live response or private manifest is a public input. Bare files carry no HTTP method or header policy in this test.
+
+Two deliberate faults failed the comparison on the baseline pin. Closing the stream after its first line failed before the write. Copying the old `guide.json` into the moved Blood release failed the public file inventory.
+
+To inspect the native app alone, use the binary built above and a fresh directory. Stop the local preview with Ctrl+C.
+
+```sh
+bin="$PWD/build/canal"
+sample=$(mktemp -d)
+cp -R experiments/endpoints/app experiments/endpoints/public "$sample/"
+(
+  set -e
+  cd "$sample"
+  "$bin" inspect initial > inspected.json
+  "$bin" build initial > built.json
+  cmp inspected.json built.json
+  "$bin" serve initial
+)
+```
+
+## Browser evidence
+
+The production page passed Tab, Enter and Back for both JSON links. The narrow test checked vertical scrolling with scripting off at 320 × 260. The wide test enabled scripting at 1024 × 720. Neither viewport showed horizontal overflow or a page error. All four builds produced byte-identical captures at each width. See [After at 320 px](../../tests/endpoints/After-320.png) and [After at 1024 px](../../tests/endpoints/After-1024.png).
+
+With `CAPTURE_DIR` set above, compare the focused links against the recorded images.
+
+```sh
+for width in 320 1024; do
+  for pin in baseline upgrade next; do
+    cmp "$CAPTURE_DIR/After-$pin-$width.png" "$CAPTURE_DIR/After-$pin-redweft-$width.png"
+    cmp "$CAPTURE_DIR/After-$pin-redweft-$width.png" "tests/endpoints/After-$width.png"
+  done
+done
+```
+
+## Limits
+
+This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
+
+Untested cases include explicit HEAD and OPTIONS overrides, Astro `ALL`, other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
