@@ -38,12 +38,14 @@ The eight steps run locally with sample stock and a simulated clock. Look for `r
 **[Redweft betas](https://github.com/danjdewhurst/redweft/releases) are for local development.** Keep HTTP on loopback. The examples have no login and take no payments. [Check the limits](docs/local.md) before you run them.
 
 ```sh
-bake=$(mktemp -d)/saturday.db
+bash .agents/with-scratch.sh bash -e <<'EOF'
+bake="$TMPDIR/saturday.db"
 ./build/bakery init "$bake"
 ./build/bakery serve "$bake"
+EOF
 ```
 
-Open the printed URL. Stop the server with Ctrl+C before the next step.
+Open the printed URL. Stop the server with Ctrl+C before the next step. This removes the temporary shop database.
 
 ## From a URL to the code
 

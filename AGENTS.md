@@ -56,6 +56,10 @@ Start with the smallest case that can disprove the change. For the first prototy
 
 ## Keep the project easy to change
 
+Run disposable checks from the repository root with `bash .agents/with-scratch.sh command [args...]`. Put generated projects, test databases and build output under the command’s private `$TMPDIR`. Keep the command in the foreground and stop its servers before it exits. The helper removes that directory on exit. Send interrupts to the foreground process group. A forced kill can leave files behind. For manual runs, remove only scratch directories you created after the last comparison.
+
+Run `make test-incremental` outside the helper because its cache key includes `TMPDIR`. Reuse installed SDKs and dependency caches when the check permits it. For cold builds or isolation tests, set cache paths inside the private directory. Copy required evidence to the intended destination before exit. Preserve user files, shared caches and worktrees.
+
 Keep durable constraints here. Explain local surprises near the code. Update outdated guidance in place. Leave scratch research, generated applications, local databases and benchmark output outside the repository.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/). Keep each commit focused. For example, `feat(cli): inspect a route by ID` or `test(http): reject duplicate routes`. Mark breaking changes with `!` and explain the migration in the commit body.
