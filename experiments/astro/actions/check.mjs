@@ -36,8 +36,8 @@ async function preview({ binary, work }, native, check) {
 
 // Read the public HTML twice, then inspect the uncached rows and render count.
 // A stale entry, a no-op that purges the cache or a purge of both prints fails.
-async function verify({ origin, native }, writes) {
-  const expected = [rows[writes], other];
+async function verify({ origin, native }, writes, current = rows[writes]) {
+  const expected = [current, other];
   for (const row of expected) {
     for (let i = 0; i < 2; i++) {
       const page = await fetch(origin + '/prints/' + row.slug + '/', { signal: AbortSignal.timeout(8000) });
@@ -103,8 +103,12 @@ async function direct(app) {
   await post(form, 303);
   await post(form, 409, { ...edit, caption: 'Older draft' });
   const conflict = await post(json, 409, { ...edit, caption: 'Older draft' });
-  assert.equal(conflict.message, 'Print changed. Reload before editing.');
+  assert.equal(conflict.message, 'Print changed. Copy your draft before opening the current label.');
   await verify(app, 1);
+  const large = { expected: '2', caption: '&'.repeat(900), featured: false };
+  const expected = { ...rows[2], caption: large.caption };
+  assert.deepEqual(await post(json, 200, large), expected);
+  await verify(app, 2, expected);
 }
 
 await compare({

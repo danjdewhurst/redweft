@@ -15,7 +15,9 @@ priv fn studio() -> Studio fails { redweft.Diagnostic } {
         Print { slug: "ebb", caption: "Salt meadow", featured: false, revision: "1" },
         Print { slug: "flood", caption: "North pier", featured: true, revision: "1" },
     ]
-    Studio { data: Snapshot { rows }, cache: redweft.PageCache.new(2, 8192)? }
+    // The 1 KiB input can expand up to sixfold in each of the title and
+    // heading. Leave room for the fixed markup as well as both copies.
+    Studio { data: Snapshot { rows }, cache: redweft.PageCache.new(2, 16_384)? }
 }
 
 @derive(http.Query)
@@ -77,7 +79,7 @@ priv fn change(mut store: Studio, req: http.Request, input: Edit) -> Print fails
     let row = store.data.rows[0]
     if row.caption == caption && row.featured == input.featured { return row.clone() }
     if row.revision != input.expected {
-        fail Rejected { status: 409, code: "conflict", message: "Print changed. Reload before editing." }
+        fail Rejected { status: 409, code: "conflict", message: "Print changed. Copy your draft before opening the current label." }
     }
     store.data.writes += 1
     let saved = Print { slug: row.slug.clone(), caption, featured: input.featured, revision: "${store.data.writes + 1}" }
@@ -125,6 +127,7 @@ priv fn editor_page(input: Edit, status: u16 = 200, message: str = "") -> http.R
       </fieldset>
     </form>
     <p id="save-status" role="status">${if status == 400 { "" } else { message.clone() }}</p>
+    <p id="recovery" ${html.flag("hidden", status != 409)}><a id="current" href="${url.editor()}">Open current label</a></p>
     <a href="${url.proof("ebb")}">View print</a>
     <script type="module" src="${url.script()}"></script>
     """))
@@ -247,5 +250,16 @@ test "label actions share permissions, retries and selective invalidation" {
             Print { slug: "ebb", caption: "Bay & reed", featured: true, revision: "2" }
         for slug in ["ebb", "flood"] { assert http.call(.Get, url.proof(slug), common).status == 200 }
         assert std.sync.Shared.with_mutex(state, { store => store.data.writes == 1 && store.data.renders == 3 })
+        let large = Edit { expected: "2", caption: std.text.repeat("&", 900), featured: false }
+        let saved = http.call(.Post, url.save(), "$json\r\n$role", std.json.encode(large))
+        assert saved.status == 200
+        let expected = std.text.repeat("&amp;", 900)
+        for _ in 0..2 {
+            let result = http.call(.Get, url.proof("ebb"), common)
+            assert result.status == 200
+            assert std.text.from_utf8_slice(result.body.as_bytes())?.contains("<h1>$expected</h1>")
+        }
+        assert std.sync.Shared.with_mutex(state, { store => store.data.rows[0].caption == large.caption &&
+            store.data.writes == 2 && store.data.renders == 4 })
     }
 }

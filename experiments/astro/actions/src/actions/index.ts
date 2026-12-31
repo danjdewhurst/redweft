@@ -18,7 +18,7 @@ async function save(edit: z.infer<typeof input>, { request, url, cache }: Action
   const row = studio.rows[0];
   if (row.caption === edit.caption && row.featured === edit.featured) return row;
   if (row.revision !== edit.expected) {
-    throw new ActionError({ code: 'CONFLICT', message: 'Print changed. Reload before editing.' });
+    throw new ActionError({ code: 'CONFLICT', message: 'Print changed. Copy your draft before opening the current label.' });
   }
   studio.writes++;
   const saved = { slug: row.slug, caption: edit.caption, featured: edit.featured, revision: String(studio.writes + 1) };

@@ -102,7 +102,7 @@ async function saved(page, app, writes) {
     await focused(page, 'button');
     assert.equal(await page.locator('[name=expected]').inputValue(), row.revision);
     assert.equal(await page.locator('#caption').inputValue(), row.caption);
-    await tab(page, 'a');
+    await tab(page, 'a[href="/prints/ebb/"]');
     await page.keyboard.press('Enter');
   }
   await page.waitForURL(app.origin + '/prints/ebb/');
@@ -181,9 +181,42 @@ export async function visit({ browser, capture }, app, enhanced, verify) {
     await verify(0);
 
     await page.setExtraHTTPHeaders(app.editor);
+    const stale = await context.newPage();
+    await stale.goto(app.origin);
+    const draft = { expected: '1', caption: 'A later draft', featured: false };
+    await tab(stale, '#caption');
+    await compose(stale, draft);
     const success = enhanced ? 200 : 303;
     await submit(page, app, first, success, () => verify(0));
     await saved(page, app, 1);
+    await verify(1);
+    if (!enhanced) {
+      // Back directly into the preceding 503 history entry can reissue
+      // that POST. The outage is over. It must be an idempotent replay.
+      assert.equal(posts.length, 3);
+      const replay = await page.goBack();
+      assert.equal(posts.length, 4);
+      assert.equal(posts[3], posts[1]);
+      assert.equal(replay.request().method(), 'GET');
+      assert.equal(page.url(), app.origin + '/prints/ebb/');
+      await verify(1);
+      await page.goForward();
+      assert.equal(posts.length, 4);
+    }
+    await submit(stale, app, draft, 409);
+    await stale.getByRole('status').filter({ hasText: 'Print changed.' }).waitFor();
+    assert.equal(await stale.locator('#caption').inputValue(), draft.caption);
+    await layouts(stale, images, 'labels-conflict');
+    await tab(stale, '#current');
+    const [fresh] = await Promise.all([
+      stale.waitForResponse(response => response.request().isNavigationRequest()),
+      stale.keyboard.press('Enter'),
+    ]);
+    assert.equal(fresh.request().method(), 'GET');
+    await stale.waitForURL(app.origin + '/');
+    assert.equal(await stale.locator('#caption').inputValue(), app.rows[1].caption);
+    assert.equal(await stale.locator('[name=expected]').inputValue(), '2');
+    await stale.close();
     await verify(1);
     await layouts(page, images, 'labels-print');
     await tab(page, 'a');
@@ -212,8 +245,8 @@ export async function visit({ browser, capture }, app, enhanced, verify) {
     await submit(retry, app, second, success);
     await saved(retry, app, 2);
     await verify(2);
-    assert.equal(posts.length, 5, 'only blank, outage, first save, lost reply and retry');
-    assert.equal(posts[3], posts[4], 'retry uses the same bytes and revision');
+    assert.equal(posts.length, enhanced ? 6 : 7, 'account for the history replay without scripts');
+    assert.equal(posts.at(-2), posts.at(-1), 'retry uses the same bytes and revision');
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

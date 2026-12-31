@@ -1,7 +1,7 @@
 // Both pages use the same controls. Only the transport differs.
 /** @typedef {{ expected: string, caption: string, featured: boolean }} Edit */
 /** @typedef {{ slug: string, revision: string, caption: string, featured: boolean }} Saved */
-/** @param {(input: Edit) => Promise<{data: Saved} | {error: string, field?: string}>} save */
+/** @param {(input: Edit) => Promise<{data: Saved} | {error: string, field?: string, conflict?: boolean}>} save */
 export function connect(save) {
   const form = document.forms[0];
   const caption = /** @type {HTMLInputElement} */ (form.elements.namedItem('caption'));
@@ -11,7 +11,8 @@ export function connect(save) {
   const button = form.querySelector('button');
   const alert = document.querySelector('[role=alert]');
   const status = document.querySelector('[role=status]');
-  if (!controls || !button || !alert || !status) return;
+  const recovery = document.getElementById('recovery');
+  if (!controls || !button || !alert || !status || !recovery) return;
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -20,6 +21,7 @@ export function connect(save) {
     form.setAttribute('aria-busy', 'true');
     caption.setAttribute('aria-invalid', 'false');
     alert.textContent = '';
+    recovery.hidden = true;
     status.textContent = 'Saving…';
     try {
       const result = await save({ expected: expected.value, caption: caption.value, featured: featured.checked });
@@ -35,6 +37,7 @@ export function connect(save) {
         status.textContent = '';
       } else {
         status.textContent = result.error;
+        recovery.hidden = !result.conflict;
       }
     } catch {
       status.textContent = 'No reply. Retry the same edit.';
@@ -56,5 +59,5 @@ if (endpoint) connect(async input => {
     return { error: 'Could not save the label (HTTP ' + response.status + ').' };
   }
   const body = await response.json();
-  return response.ok ? { data: body } : { error: body.message, field: body.field };
+  return response.ok ? { data: body } : { error: body.message, field: body.field, conflict: response.status === 409 };
 });

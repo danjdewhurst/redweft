@@ -30,6 +30,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     </fieldset>
   </form>
   <p id="save-status" role="status">{!field && error?.message}</p>
+  <p id="recovery" hidden={error?.status !== 409}><a id="current" href="/">Open current label</a></p>
   <a href="/prints/ebb/">View print</a>
   <script src="../client.ts"></script>
 </Frame>
