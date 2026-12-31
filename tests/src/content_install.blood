@@ -28,7 +28,7 @@ priv fn reader_manifest(git: str, with_core: bool) -> str {
 "#.replace("CORE", core).replace("GRANTS", grants).replace("PIN", git)
 }
 
-priv fn content_install(dir: std.r#test.TempDir, url: str, pin: str, commit: str, mode: UpgradeMode)
+priv fn content_install(dir: std.r#test.TempDir, url: str, pin: str, commit: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, std.json.Bad, integration.Failure, NotFound } {
     let workspace = integration.guide.Project { path: ".", offline: true }
@@ -53,10 +53,6 @@ priv fn content_install(dir: std.r#test.TempDir, url: str, pin: str, commit: str
             }
             let version = workspace.info(name)?.get("version")?.as_str() ?? fail std.NotFound {}
             check_install(p, name, path, url, commit, version)?
-        }
-        if mode == .CheckInstall {
-            integration.require(std.sys.Fs.read_text("$app/package.lock")? == lock, "Reader install changed lock")?
-            continue
         }
         let result = std.json.Value.parse(p.run(["blood", "test", "--frozen", "--json"])?)?
         // The draft test alone can pass without exercising the core package.

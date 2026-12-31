@@ -45,15 +45,9 @@ Use [`StaticSite.from_export("dist", ["/notes/", "/notes.css"])`](../redweft/src
 
 Add native files to the returned plan before writing a fresh destination. Imports use the [same conflict checks](../redweft/src/static_import_tests.blood) as other assets. The [Astro example](../experiments/astro/static/README.md) exercises this with two independent projects.
 
-### Font test dependencies
+### Complex scripts and WOFF2 fonts
 
-The two native packages are optional for applications. Set `allow_ffi: true` only on the dependencies you use. Supply trusted font files. [redweft.woff2](../redweft-woff2/src/woff2.blood) uses FreeType with Brotli to decode compressed fonts. [redweft.shaping](../redweft-shaping/src/shaping.blood) uses HarfBuzz 11.2 or later for glyph layout, FriBidi for bidirectional text and ICU for line breaks. Colour glyphs use Cairo 1.18 or later, librsvg, zlib and libxml2. These bridges cover font formats and layout operations outside the Blood image renderer.
-
-The full workspace tests exercise both bridges with fixture fonts. On Ubuntu 26.04 x86-64, install the following packages before running the [contributor checks](../CONTRIBUTING.md#reproduce-the-change).
-
-```sh
-sudo apt-get install -y zlib1g-dev libfreetype6 libharfbuzz0b libfribidi0 libicu78 libcairo2 librsvg2-2 libxml2-16
-```
+The [Redweft fonts](https://github.com/danjdewhurst/redweft-fonts) repository holds two optional packages with native libraries. `redweft.shaping` lays out Arabic, Indic, emoji and vertical text. `redweft.woff2` decodes compressed fonts. Redweft does not depend on them.
 
 ## Find pages by filename
 
@@ -229,8 +223,6 @@ Add only the packages you use to your application's dependencies. Each accepts
 | [redweft.markdown](../redweft-markdown/README.md) | Trusted Markdown body after front matter removal | HTML and a heading outline |
 | [redweft.search](../redweft-search/README.md) | Public page paths, titles and rendered HTML | Filterable, sortable JSON or gzip index and optional browser controls |
 | [redweft.images](../redweft-images/README.md) | PNG, JPEG, trusted SVG, static or variable TrueType fonts and RGBA images | Responsive images, social cards, PNG icons and ICO favicons |
-| [redweft.woff2](../redweft-woff2/README.md) | WOFF2 with FreeType and `allow_ffi: true` | Font data for redweft.images or redweft.shaping |
-| [redweft.shaping](../redweft-shaping/README.md) | TrueType or CFF2, HarfBuzz, FriBidi, zlib, optional ICU, Cairo, librsvg and libxml2, and `allow_ffi: true` | Font fallback, colour emoji, horizontal or vertical text, locale-aware wrapping, compound hyphenation and event-triggered SVG animation |
 | [redweft.publication](../redweft-publication/README.md) | Page metadata, ordered feed items or public URLs | HTML head elements, RSS, a sitemap or a sitemap index |
 
 Select published records before building any of these outputs. Use the same

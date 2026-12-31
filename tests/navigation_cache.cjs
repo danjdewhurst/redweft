@@ -1,7 +1,7 @@
 // Feed the actual Blood asset to a browser. No network or clock sleeps.
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
 
 const script = readFileSync(process.argv[2], 'utf8');
 const origin = 'https://test.invalid';

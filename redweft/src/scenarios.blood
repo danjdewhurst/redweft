@@ -370,6 +370,16 @@ priv fn checked_step(api: Api, table: RouteTable, index: u64, step: ScenarioStep
     call
 }
 
+// A match selects the entire fixture, including setup before the first matching step.
+priv fn includes_scenario(selection: CheckSelection, item: Scenario) -> bool {
+    match selection {
+        .All => true,
+        .Named(name) => name == item.name,
+        .ByOperation(id) => item.steps.any({ step => step.operation == id }),
+        .ByHandler(ids) => item.steps.any({ step => ids.contains(step.operation) }),
+    }
+}
+
 priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection, listing: bool = false)
     -> Vec<CheckedScenario> fails { InvalidCall } {
     let names = Set.new<str>()
@@ -383,13 +393,7 @@ priv fn checked_scenarios(cli: Cli, table: RouteTable, selection: CheckSelection
         if item.steps.is_empty() {
             fail InvalidCall { message: "Add at least one step to scenario $position." }
         }
-        // A match selects the entire fixture, including setup before the first matching step.
-        let include = match selection {
-            .All => true,
-            .Named(name) => name == item.name,
-            .ByOperation(id) => item.steps.any({ step => step.operation == id }),
-            .ByHandler(ids) => item.steps.any({ step => ids.contains(step.operation) }),
-        }
+        let include = includes_scenario(selection, item)
         let steps = Set.new<str>()
         let keys = Map.new<str, u64>()
         let calls: Vec<CheckedCall> = []

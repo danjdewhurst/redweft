@@ -10,7 +10,7 @@ pub fn social_card(doc: str) -> image.Image fails { svg.Error } {
     raster(doc, 1200, 630)?
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Rect { pub x: u32, pub y: u32, pub w: u32, pub h: u32 }
 
 priv fn check_rect(img: image.Image, area: Rect) fails { std.Malformed } {

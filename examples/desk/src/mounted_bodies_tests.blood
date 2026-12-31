@@ -102,3 +102,18 @@ test "mounted records also work with a manual path projection and a scope rename
     let .Err(stale) = try api.catalog(["drafts.edit"]) else { fail std.NotFound {} }
     assert stale.code == "unpublished_action"
 }
+
+priv fn untrimmed_note(_method: http.Method, _target: str, _headers: str, _body: str) -> http.Response {
+    http.Response.json(200, Proposal { id: "7", title: " Art & design " })
+}
+
+test "both edit examples point to an untrimmed title" {
+    let cli = redweft.Cli { body_fixture: .Some(untrimmed_note), ..note_checks() }
+    for name in ["team-edit", "draft-edit"] {
+        let output = cli.execute(["verify", name.clone(), "--json"])
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("Art")
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        assert error.get("expectation")?.as_str() == .Some("trimmed-title-for-note-7")
+        assert error.get("json_difference")?.get("pointer")?.as_str() == .Some("/title")
+    }
+}

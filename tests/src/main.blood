@@ -19,7 +19,7 @@ pub fn workspace(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for name in ["workspace.blood", "package.lock"] {
         std.sys.Fs.write("$root/$name", std.sys.Fs.read(name)?)?
     }
-    for dir in ["redweft", "redweft-content", "redweft-images", "redweft-markdown", "redweft-publication", "redweft-search", "redweft-shaping", "redweft-woff2", "redweft-mcp", "site", "examples/desk", "examples/tracker", "examples/postcards", "examples/lending", "examples/bakery", "examples/press", "examples/app-pages"] {
+    for dir in ["redweft", "redweft-content", "redweft-images", "redweft-markdown", "redweft-publication", "redweft-search", "redweft-mcp", "site", "examples/desk", "examples/tracker", "examples/postcards", "examples/lending", "examples/bakery", "examples/press", "examples/app-pages"] {
         copy_tree("$dir/src", "$root/$dir/src")?
         std.sys.Fs.write("$root/$dir/package.blood", std.sys.Fs.read("$dir/package.blood")?)?
     }

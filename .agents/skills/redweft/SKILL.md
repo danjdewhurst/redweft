@@ -5,6 +5,12 @@ description: Trace a URL to a handler and its fixture checks in a Redweft Blood 
 
 # Redweft
 
+In the Redweft repository, run disposable checks from the root with
+`bash .agents/with-scratch.sh command [args...]`. Write fixtures and exports
+under the child’s `$TMPDIR`. Compare them and copy any evidence you need
+before the command exits. In another checkout, clean up only your own
+temporary files.
+
 ## Find a recipe offline
 
 For a page move, check that the old URL disappears and compare both export trees. Open [Move a page](references/pages.md#move-a-page) directly or search the bundled guides. Run these commands in the skill’s [catalogue directory](catalogue/) with Blood 0.0.25. The catalogue uses only the standard library.

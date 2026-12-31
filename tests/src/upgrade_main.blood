@@ -8,9 +8,8 @@ pub fn main() -> u8 {
             let args = std.os.args()
             let mode: integration.tracker.UpgradeMode = if args.is_empty() { .Local }
                 else if args == ["--published"] { .Published }
-                else if args == ["--check-install"] { .CheckInstall }
                 else {
-                    std.sys.Stdio.eprintln("Usage: upgrade [--published | --check-install]")
+                    std.sys.Stdio.eprintln("Usage: upgrade [--published]")
                     return 2
                 }
             integration.tracker.upgrade(mode)?

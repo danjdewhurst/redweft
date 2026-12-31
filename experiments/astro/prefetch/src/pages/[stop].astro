@@ -1,0 +1,12 @@
+---
+export function getStaticPaths() {
+  return Object.entries({
+    bay: 'Silver Bay', pier: 'West Pier', lock: 'Sea Lock',
+    ticket: 'My ticket', isle: 'Rook Island', beach: 'South Beach',
+  }).map(([stop, title]) => ({ params: { stop }, props: { title } }));
+}
+---
+<!doctype html><html lang="en"><head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{Astro.props.title}</title><link rel="stylesheet" href="/departures.css" />
+</head><body><main><header>Wick Ferry</header><h1>{Astro.props.title}</h1></main></body></html>

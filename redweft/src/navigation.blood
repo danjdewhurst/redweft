@@ -148,6 +148,7 @@ pub fn navigation_script() -> str {
   });
   function invalidate() {
     segments.clear();
+    stopViewport();
     cancelVisit();
     stopDelivery();
     // The replacement can itself be cancelled or become a download.
@@ -174,6 +175,7 @@ pub fn navigation_script() -> str {
     // Do not lose an activated link or start a second recovery attempt.
     if (pending) retryDocument(pending.url, pending.traversal);
     else if (streaming && interrupted) refresh();
+    else watchViewport();
   });
   // Stop old requests before a change of identity. Wait for a separate
   // refresh after commit so no request races the session update.
@@ -271,11 +273,12 @@ pub fn navigation_script() -> str {
   async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
     const headers = { Accept: 'text/html' };
-    if (!buffered && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
+    if (!buffered && !prefetch?.viewport && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
       headers['Redweft-Stream'] = '1';
     }
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
+      ...(prefetch?.viewport ? { credentials: 'omit', priority: prefetch.priority } : {}),
       // A router miss or invalidation must reach the server.
       cache: caching() ? 'no-store' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
@@ -293,17 +296,152 @@ pub fn navigation_script() -> str {
       // headers arrive. In a mixed shell only a public request can be claimed.
       const restricted = streaming || /private|no-store|no-cache|max-age\s*=\s*0/i.test(response.headers.get('Cache-Control')) ||
         /cookie|authorization|\*/i.test(response.headers.get('Vary'));
-      if (caching() ? !until : !prefetch.claimed && restricted) {
+      if ((prefetch.viewport || caching()) ? !until : !prefetch.claimed && restricted) {
         await response.body?.cancel();
         return;
       }
       if (until) prefetch.until = Math.min(prefetch.until, until);
     }
-    if (until && !buffered) return { html: await response.text(), until };
+    if (until && !buffered) {
+      const html = prefetch?.viewport ? await readViewport(response) : await response.text();
+      if (html === undefined) return;
+      return { html, until };
+    }
     return streaming ? response : response.text();
   }
 
-  // Keep only the latest intent. Parse only on activation, never on hover.
+  // A viewport link promises a safe public GET. Do not send cookies or
+  // parse HTML speculatively. Activation still needs an unexpired response.
+  const nearby = new Map();
+  const viewportSelector = 'a[href][data-redweft-prefetch="viewport"]';
+  let observer, dwell;
+
+  async function readViewport(response) {
+    // Content-Length can be missing or describe compressed bytes.
+    let remaining = 131072;
+    if (Number(response.headers.get('Content-Length')) > remaining) {
+      await response.body?.cancel();
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let html = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return html + decoder.decode();
+        remaining -= value.byteLength;
+        if (remaining < 0) {
+          await reader.cancel();
+          return;
+        }
+        html += decoder.decode(value, { stream: true });
+      }
+    } finally { reader.releaseLock(); }
+  }
+
+  function speculate(key, intercept, viewport, priority = 'auto') {
+    const entry = { key, intercept, viewport, priority, until: performance.now() + 10000, controller: new AbortController() };
+    entry.result = load(key, entry.controller, entry, intercept)
+      .then(value => viewport && !value ? undefined : value, () => viewport ? undefined : null)
+      .finally(() => { entry.done = true; });
+    return entry;
+  }
+
+  function stopViewport(keep) {
+    clearTimeout(dwell);
+    observer?.disconnect();
+    observer = null;
+    for (const entry of nearby.values()) if (entry !== keep) entry.controller.abort();
+    nearby.clear();
+  }
+
+  function forget(key) {
+    nearby.get(key)?.controller.abort();
+    nearby.delete(key);
+  }
+
+  function warm(key, visible) {
+    if (nearby.get(key)?.until > performance.now()) return;
+    if (nearby.has(key)) forget(key);
+    if (nearby.size >= 4) {
+      // A deliberate focus or pointer move can displace the oldest entry.
+      // A passive scan can replace only entries that have left the screen.
+      const old = [...nearby.keys()].find(k => !visible?.has(k));
+      if (!old) return;
+      forget(old);
+    }
+    nearby.set(key, speculate(key, false, true, visible ? 'low' : 'auto'));
+  }
+
+  function viewportKey(link) {
+    if (!link.isConnected || !link.matches(viewportSelector) || !caching() ||
+        link.closest('[data-redweft-no-prefetch]') || link.hasAttribute('data-redweft-intercept')) return;
+    const url = eligible({ target: link });
+    if (url && !url.search) return page(url);
+  }
+
+  function canWarm() {
+    return caching() && !document.hidden && !navigator.connection?.saveData &&
+      navigator.onLine && !refreshState && rendered === page(location);
+  }
+
+  function watchViewport() {
+    stopViewport();
+    if (!window.IntersectionObserver || !canWarm()) return;
+    const links = document.querySelectorAll(viewportSelector);
+    if (!links.length) return;
+    const visible = new Set();
+    function candidates() {
+      const keys = new Set();
+      for (const link of visible) {
+        const key = viewportKey(link);
+        if (key) keys.add(key);
+      }
+      return keys;
+    }
+    observer = new IntersectionObserver((entries, source) => {
+      if (observer !== source) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      clearTimeout(dwell);
+      const wanted = candidates();
+      for (const [key, entry] of nearby) {
+        if ((!wanted.has(key) && !entry.done) || entry.until <= performance.now()) {
+          forget(key);
+        }
+      }
+      // Skip links passing through during a scroll. Recheck eligibility
+      // after the delay, including changed hrefs and container opt-outs.
+      dwell = setTimeout(() => {
+        if (active || modal || !canWarm()) return;
+        const keys = candidates();
+        for (const key of keys) {
+          if (intent?.key === key || segments.get(key)?.until > performance.now()) continue;
+          warm(key, keys);
+        }
+      }, 250);
+    });
+    for (const link of links) observer.observe(link);
+  }
+  document.addEventListener('redweft:after-swap', watchViewport);
+  document.addEventListener('visibilitychange', watchViewport);
+  let saving = navigator.connection?.saveData;
+  navigator.connection?.addEventListener?.('change', () => {
+    if (saving === navigator.connection.saveData) return;
+    saving = navigator.connection.saveData;
+    watchViewport();
+  });
+  addEventListener('offline', watchViewport);
+  addEventListener('online', watchViewport);
+  addEventListener('pageshow', event => { if (event.persisted) watchViewport(); });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchViewport, { once: true });
+  else watchViewport();
+
+  // Keep only the latest ordinary intent. Unclaimed viewport work stays
+  // under the observer's control even when focus moves between links.
   function prefetch(event) {
     if (refreshState || rendered !== page(location)) return;
     if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
@@ -312,16 +450,23 @@ pub fn navigation_script() -> str {
     const link = event.target.closest('a[href]');
     if (link.closest('[data-redweft-no-prefetch]')) return;
     const key = page(url);
+    const viewport = link.matches(viewportSelector);
+    // Only a live observer can cancel this work when the link leaves view.
+    if (viewport && (!observer || active || modal || !viewportKey(link) || !navigator.onLine || document.hidden)) return;
     if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
+    intent = null;
     const intercept = link.hasAttribute('data-redweft-intercept');
     // Check layout compatibility on activation, not on every pointer move.
-    if (!intercept && segments.get(key)?.until > performance.now()) {
-      intent = null;
-      return;
+    if (!intercept && (segments.get(key)?.until > performance.now() || nearby.get(key)?.until > performance.now())) return;
+    if (viewport) {
+      // The link may be newer than the last scan or already out of view.
+      // Observe it afresh so a callback always reports its position.
+      observer.unobserve(link);
+      observer.observe(link);
+      warm(key);
     }
-    intent = { key, intercept, until: performance.now() + 10000, controller: new AbortController() };
-    intent.result = load(key, intent.controller, intent, intercept).catch(() => null);
+    else intent = speculate(key, intercept, false);
   }
   // Replacing a body can fire pointerover under a stationary cursor.
   for (const type of ['pointermove', 'focusin', 'pointerdown']) {
@@ -525,16 +670,19 @@ pub fn navigation_script() -> str {
     const key = page(url);
     const saved = traversal && slots.get(navigation.currentEntry);
     const cached = !preview && !saved?.size && reusable(key);
-    const pending = !cached && intent?.key === key && intent.intercept === !!preview &&
-      performance.now() < intent.until ? intent : null;
+    const candidate = intent?.key === key ? intent : !traversal && nearby.get(key);
+    const pending = !cached && candidate && candidate.intercept === !!preview &&
+      performance.now() < candidate.until ? candidate : null;
     if (pending) pending.claimed = true;
-    else intent?.controller.abort();
+    if (intent !== pending) intent?.controller.abort();
     intent = null;
+    stopViewport(pending);
     const controller = pending?.controller ?? new AbortController();
     active = { key, controller, url, traversal, preview };
     try {
       let result = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
+      if (pending?.viewport && performance.now() >= pending.until) result = undefined;
       if (!cached && result === undefined) result = await load(key, controller, null, !!preview);
       if (controller.signal.aborted) return;
       const parts = result?.body && frames(result.body, controller.signal);
@@ -683,6 +831,7 @@ pub fn navigation_script() -> str {
       const position = positions.get(entry);
       if (interrupted) return visit(url, 'traverse', position);
       if (position) scrollTo({ left: position[0], top: position[1], behavior: 'instant' });
+      watchViewport();
       return;
     }
     const saved = slots.get(entry);

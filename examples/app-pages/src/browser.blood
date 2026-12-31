@@ -13,10 +13,67 @@ priv layer Prints(turn: u64): redweft.AppBoundary {
     }
 }
 
+@derive(std.Json)
+priv struct Sheet { name: str, count: u64 }
+
+priv fn sheets(when: redweft.IslandWhen, name: str, count: u64) -> html.Html {
+    redweft.island("sheet", when, Sheet { name: name.clone(), count },
+        html"<form action=\"/order/\"><button>Add $name</button><output>$count</output></form>")
+}
+
+priv fn page(title: str, script: str, content: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>$title</title>
+      <script type="module" src="$script"></script>
+    </head>
+    <body><main><h1>$title</h1>$content</main></body>
+    </html>
+    """)
+}
+
+// A static asset has no status or headers. Record the whole reply so the
+// browser check can serve exactly what the application would send.
+@derive(std.Json)
+priv struct Reply { status: u64, content_type: str, headers: str, body: str }
+
+priv fn fragment(status: u16, move body: html.Html) -> Vec<u8> fails { redweft.Diagnostic } {
+    let reply = redweft.fragment_response(status, move body)
+    let text = std.text.from_utf8_slice(reply.body.as_bytes()) ??
+        fail redweft.Diagnostic { code: "fragment", message: "Render the fragment as UTF-8." }
+    std.bytes.of_str(std.json.encode(Reply {
+        status: reply.status.to_u64(), content_type: reply.content_type.clone(),
+        headers: reply.headers.clone(), body: text.clone(),
+    }))
+}
+
+priv fn islands(mut site: redweft.StaticSite) fails { redweft.Diagnostic } {
+    let blue = sheets(.Load, "Blue “A” & <B>", 2)
+    let rose = sheets(.Load, "Rose", 1)
+    let copper = sheets(.Visible, "Copper", 4)
+    let proof = redweft.island("proof", .Only, Sheet { name: "Proof", count: 1 }, html"<a href=\"/order/\">Order a proof</a>")
+    site.page("/islands/", page("Ink list", "/start.js",
+        html"$blue$rose$proof<div style=\"height:200vh\"></div>$copper"))?
+    site.asset("/islands.js", std.bytes.of_str(redweft.island_script()))?
+
+    let pass = redweft.server_island("/pass", html"<a href=\"/desk/\">Collect pass at desk</a>")?
+    let locker = redweft.server_island("/locker", html"<a href=\"/desk/\">Ask for a locker</a>")?
+    site.page("/crossing/", page("Your crossing", "/server-islands.js",
+        html"<section id=\"pass\">$pass</section><section id=\"locker\">$locker</section>"))?
+    site.asset("/server-islands.js", std.bytes.of_str(redweft.server_island_script()))?
+    site.asset("/pass.json", fragment(200, html"<p>Iris &amp; Flo</p>")?)?
+    site.asset("/locker.json", fragment(403, html.Html.empty())?)?
+}
+
 priv fn assets() -> redweft.StaticSite fails { redweft.Diagnostic } {
     let site = redweft.StaticSite.new()
     site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
     site.asset("/stream.js", std.bytes.of_str(redweft.stream_script()))?
+    islands(mut site)?
     let shell = html.Html.raw_trusted(r#"<!doctype html><html lang="en"><head>
 <title>Tidal studies</title><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>

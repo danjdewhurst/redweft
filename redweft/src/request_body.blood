@@ -64,15 +64,8 @@ pub fn BodyChecks.select(checks: BodyChecks, req: http.Request) -> Option<Reques
     checks.records.find({ body => applies(body, req) })
 }
 
-// Request.header() returns only the first value. Reject a second Content-Type
-// instead of letting clients disagree on how to read the same body.
 priv fn has_media(req: http.Request, expected: str) -> bool {
-    let bytes = req.rx.view_of()
-    let lines = req.head.headers
-    let first = http.header_in(bytes, lines, "Content-Type") ?? return false
-    let end = first.off + first.len
-    let rest = std.bytes.Span { off: end, len: lines.off + lines.len - end }
-    if (try http.header_in(bytes, rest, "Content-Type")) is .Ok(_) { return false }
+    if unique_header(req.rx.view_of(), req.head.headers, "Content-Type").is_none() { return false }
     let value = req.header("Content-Type") ?? return false
     !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
 }

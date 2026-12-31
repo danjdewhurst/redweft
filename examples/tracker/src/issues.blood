@@ -150,6 +150,7 @@ pub layer Handlers(role: Role): Issues needs { Store, RequestIds } {
     }
 
     fn resolve(id: str, state: Option<str>) -> http.Response {
+        if !can_edit(role) { return board_error(role, 403) }
         try {
             validate_state(state)?
             let _ = close_issue(role, id)?

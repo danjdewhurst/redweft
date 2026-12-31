@@ -1,0 +1,204 @@
+namespace redweft.images
+
+/// One policy for both HTML and requests. The application owns the source
+/// catalogue and the mapping from a width and a quality to a public URL.
+pub struct ImagePolicy {
+    pub options: ResponsiveOptions
+    pub qualities: Vec<u32> = [82]
+    pub placeholder: bool = false
+}
+
+priv fn ImagePolicy.check(policy: ImagePolicy, quality: u32) fails { ImageDiagnostic } {
+    let maximum = if policy.options.crop is .Some(crop) { std.num.min(4096u32, crop.w) } else { 4096u32 }
+    validate(policy.options, maximum)?
+    if !policy.qualities.contains(quality) || policy.qualities.any({ q => q == 0 || q > 100 }) {
+        fail ImageDiagnostic { code: "image_quality", message: "Select an allowed quality. Use values from 1 through 100." }
+    }
+}
+
+// Bound both dimensions even for very tall images. The browser interpolates
+// this small raster behind the full-size image without a client script.
+priv fn preview(source: image.Image) -> html.Style fails { ImageDiagnostic } {
+    let error = ImageDiagnostic { code: "image_placeholder", message: "Check the source or omit the placeholder." }
+    let side = std.num.max(source.w, source.h)
+    let longest = std.num.min(8u32, side)
+    let w = std.num.max(1u32, (source.w * longest + side/2) / side)
+    let h = std.num.max(1u32, (source.h * longest + side/2) / side)
+    let tiny = image.resize_with_cap(source, w, h, 64) ?? fail error
+    let png = image.png_encode(tiny) ?? fail error
+    let url = html.Url.from_data("image/png", png) ?? fail error
+    html.Style.new().set("background-image", html.Css.Value.url(url))
+        .set("background-size", html.Css.Value.keyword("cover") ?? fail error)
+}
+
+/// Validate the source and reserve its aspect ratio. No candidate is encoded.
+/// The same URL serves every negotiated format, so render just an img.
+pub fn ImagePolicy.render(policy: ImagePolicy, bytes: [u8], alt: str, quality: u32,
+    loader: (u32, u32) -> Option<html.Url>) -> html.Html fails { ImageDiagnostic } {
+    policy.check(quality)?
+    let (source, crop) = prepare(bytes, policy.options)?
+    let art = markup(policy.options, crop)
+    art.preferred = .None
+    // A permanent background must not show through transparent pixels.
+    if policy.placeholder && image.opaque_fast(source.pixels) { art.style = preview(source)? }
+    for width in policy.options.widths {
+        let error = ImageDiagnostic { code: "image_loader", message: "Supply an image URL for width $width and quality $quality." }
+        let url = loader(width, quality) ?? fail error
+        if url.is_empty() { fail error }
+        if width == art.width { art.src = url.as_str().to_owned() }
+        art.candidates = art.candidates.width(url, width)
+    }
+    art.render(alt)
+}
+
+// Accept weights are thousandths. Do not round malformed values up to one.
+priv fn weight(value: str) -> u32 {
+    if value == "1" { return 1000 }
+    if value.len() < 2 || value.len() > 5 || value.byte(1) != '.' || (value.byte(0) != '0' && value.byte(0) != '1') { return 0 }
+    let total = 0u32
+    let scale = 100u32
+    for i in 2..value.len() {
+        if value.byte(i) < '0' || value.byte(i) > '9' { return 0 }
+        total += (value.byte(i)-'0').to_u32() * scale
+        scale /= 10
+    }
+    if value.byte(0) == '0' { total } else if total == 0 { 1000 } else { 0 }
+}
+
+@derive(Copy)
+priv struct Preference { rank: u32 = 0, q: u32 = 0 }
+
+// A quoted parameter can contain separators and escaped quotes. An unclosed
+// quote keeps the rest of the field in one part.
+priv fn split_unquoted(text: str, mark: u8) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start = 0u64
+    let quoted = false
+    let escaped = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if escaped { escaped = false }
+        else if quoted && c == '\\' { escaped = true }
+        else if c == '"' { quoted = !quoted }
+        else if c == mark && !quoted {
+            parts.push(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    parts.push(text[start..].clone())
+    parts
+}
+
+// The most specific range wins, including a q=0 exclusion. Unknown media
+// parameters do not match our parameter-free representations.
+priv fn preference(accept: str, format: Format) -> Preference {
+    let mime = "image/${extension(format)}"
+    let best = Preference {}
+    for range in split_unquoted(accept, ',') {
+        let fields = split_unquoted(range, ';')
+        let kind = fields[0].trim()
+        let rank = if kind.eq_ignore_ascii_case(mime) { 3u32 }
+            else if kind.eq_ignore_ascii_case("image/*") { 2u32 }
+            else if kind == "*/*" { 1u32 } else { continue }
+        let q = 1000u32
+        if fields.len() > 1 {
+            let parameter = fields[1].split_once("=") ?? continue
+            if fields.len() != 2 || !parameter.before.trim().eq_ignore_ascii_case("q") { continue }
+            q = weight(parameter.after.trim())
+        }
+        if rank > best.rank || (rank == best.rank && q > best.q) { best = Preference { rank, q } }
+    }
+    best
+}
+
+priv fn negotiate(options: ResponsiveOptions, accept: str) -> Format fails { ImageDiagnostic } {
+    if accept.trim().is_empty() { return options.format }
+    let fallback = preference(accept, options.format)
+    if options.preferred is .Some(format) {
+        let other = preference(accept, format)
+        if other.q > fallback.q || (other.q > 0 && other.q == fallback.q && other.rank == 3) { return format }
+    }
+    if fallback.q > 0 { return options.format }
+    fail ImageDiagnostic { code: "image_accept", message: "Accept at least one configured image format." }
+}
+
+pub struct ImageResponse {
+    pub media_type: str
+    pub etag: str
+    pub bytes: Vec<u8>
+    pub reused: bool
+}
+
+@derive(Copy, Eq)
+priv struct Transform {
+    source: [u8; 32], crop: Option<Rect>, width: u32, format: Format, quality: u32
+}
+priv struct Entry { key: Transform, response: ImageResponse }
+priv struct Store {
+    entries: std.VecDeque<Entry> = std.VecDeque.new<Entry>()
+    size: u64 = 0, max_bytes: u64, capacity: u64
+}
+priv const CACHE_BYTES: u64 = 32 * 1024 * 1024
+
+/// Process-local FIFO of encoded responses. A single lock serializes fills,
+/// including unrelated keys. Source providers run before taking the lock.
+pub struct ImageCache { priv store: std.sync.Mutex<Store> }
+
+pub fn ImageCache.new(max_bytes: u64 = CACHE_BYTES, capacity: u64 = 32) -> ImageCache {
+    ImageCache { store: std.sync.Mutex.new(Store { max_bytes, capacity }) }
+}
+
+pub fn ImageCache.close(move cache: ImageCache) {
+    let ImageCache { store } = move cache
+    let _ = std.sync.Mutex.into_inner(move store)
+}
+
+/// Only the JPEG encoder is lossy. Qualities still have to be allowed for
+/// lossless formats, but changing quality does not duplicate their entries.
+pub fn ImageCache.variant(cache: ImageCache, policy: ImagePolicy, width: u32, quality: u32, accept: str,
+    read: () -> Vec<u8> from { read } fails E) -> ImageResponse fails { ImageDiagnostic, E } {
+    policy.check(quality)?
+    if !policy.options.widths.contains(width) {
+        fail ImageDiagnostic { code: "image_width", message: "Select an allowed image width." }
+    }
+    let format = negotiate(policy.options, accept)?
+    let bytes = read()?
+    check_length(bytes)?
+    let key = Transform {
+        source: std.crypto.sha256(bytes), crop: policy.options.crop, width, format,
+        quality: if format == .Jpeg { quality } else { 0u32 },
+    }
+    let result: Result<ImageResponse, ImageDiagnostic> = cache.store.with { mut store =>
+        try store.resolve(key, bytes)
+    }
+    result?
+}
+
+priv fn Store.resolve(mut store: Store, key: Transform, bytes: [u8]) -> ImageResponse fails { ImageDiagnostic } {
+    for i in 0..store.entries.len() {
+        let entry = store.entries.get(i) ?? continue
+        if entry.key == key {
+            let hit = entry.response.clone()
+            hit.reused = true
+            return hit
+        }
+    }
+    let Transform { width, crop, format, quality, .. } = key
+    let options = ResponsiveOptions { width, widths: [width], crop, format }
+    let (source, area) = prepare(bytes, options)?
+    let problem = ImageDiagnostic { code: "image_encode", message: "Check the image crop and format." }
+    if width != source.w { source = scale(source, area, width) ?? fail problem }
+    let output = encode(source, format, quality) ?? fail problem
+    let etag = "\"${std.enc.hex_str(std.crypto.sha256(output))}\""
+    let result = ImageResponse { media_type: "image/${extension(format)}", etag, bytes: move output, reused: false }
+    let size = result.bytes.len()
+    if store.capacity > 0 && size <= store.max_bytes {
+        while store.entries.len() >= store.capacity || store.size > store.max_bytes - size {
+            let old = store.entries.pop_front() ?? break
+            store.size -= old.response.bytes.len()
+        }
+        store.size += size
+        store.entries.push_back(Entry { key, response: result.clone() })
+    }
+    result
+}

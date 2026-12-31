@@ -14,15 +14,11 @@ priv fn read_see_other(reply: http.Response, keep_fragment: bool) -> Option<str>
     if reply.status != 303 || reply.headers.len() > std.u32.MAX.to_u64() || !reply.headers.ends_with("\r\n") {
         return .None
     }
-    // Response.header returns only the first value. Reject even identical duplicates.
     let lines = std.bytes.Span { off: 0, len: reply.headers.len().to_u32() }
-    let first = http.header_in(reply.headers, lines, "Location") ?? return .None
-    if first.len == 0 { return .None }
-    let end = first.off + first.len
-    let rest = std.bytes.Span { off: end, len: lines.len - end }
-    if (try http.header_in(reply.headers, rest, "Location")) is .Ok(_) { return .None }
+    let field = unique_header(reply.headers, lines, "Location") ?? return .None
+    if field.len == 0 { return .None }
 
-    let location = reply.headers[first.off.to_u64()..end.to_u64()]
+    let location = reply.headers[field.off.to_u64()..(field.off + field.len).to_u64()]
     let target = location[0..location.find("#") ?? location.len()].clone()
     if !local_destination(target) { return .None }
     if keep_fragment && location.len() != target.len() { return .Some(location.clone()) }

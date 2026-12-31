@@ -46,7 +46,7 @@ Review existing exceptions when you change the code that uses them. Keep OpenSSL
 
 ## Working here
 
-Start with the smallest case that can disprove the change. For the first prototype use Blood 0.0.25. Check `blood --version` and consult `blood guide` for the installed release. Once a workspace exists, follow its toolchain pin and keep runnable setup instructions in the README.
+Start with the smallest case that can disprove the change. Follow the toolchain pin in `workspace.blood`. Check `blood --version` and consult `blood guide` for the installed release. Keep runnable setup instructions in the README.
 
 - For Blood changes, run `blood check`, `blood lint` and `blood test` in the affected package. Exercise the example when shared behaviour changes.
 - For CLI changes, run the binary from a fresh temporary project. Parse stdout and check stderr and exit status independently. Include a failing invocation.
@@ -55,6 +55,10 @@ Start with the smallest case that can disprove the change. For the first prototy
 - For documentation changes, check links and distinguish runnable commands from proposals. Report any gaps in verification.
 
 ## Keep the project easy to change
+
+Run disposable checks from the repository root with `bash .agents/with-scratch.sh command [args...]`. Put generated projects, test databases and build output under the command’s private `$TMPDIR`. Keep the command in the foreground and stop its servers before it exits. The helper removes that directory on exit. Send interrupts to the foreground process group. A forced kill can leave files behind. For manual runs, remove only scratch directories you created after the last comparison.
+
+Run `make test-incremental` outside the helper because its cache key includes `TMPDIR`. Reuse installed SDKs and dependency caches when the check permits it. For cold builds or isolation tests, set cache paths inside the private directory. Copy required evidence to the intended destination before exit. Preserve user files, shared caches and worktrees.
 
 Keep durable constraints here. Explain local surprises near the code. Update outdated guidance in place. Leave scratch research, generated applications, local databases and benchmark output outside the repository.
 

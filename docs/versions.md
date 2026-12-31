@@ -33,8 +33,12 @@ Use these paths in the [Redweft repository](https://github.com/danjdewhurst/redw
 | `redweft` | `redweft` | beta.1 |
 | `redweft.mcp` | `redweft-mcp` | beta.1 |
 | `redweft.content` | `redweft-content` | beta.2 |
+| `redweft.images` | `redweft-images` | Not yet released |
+| `redweft.markdown` | `redweft-markdown` | Not yet released |
+| `redweft.publication` | `redweft-publication` | Not yet released |
+| `redweft.search` | `redweft-search` | Not yet released |
 
-The contract covers public types, public fields, enum cases, functions, methods, layers and the documented outputs of derives from each package’s first supported beta. Build each application from source. Rebuild after changing a package or a route.
+The contract covers public types, public fields, enum cases, functions, methods, layers and the documented outputs of derives from each package’s first supported beta. It does not cover a package that is not yet released. Build each application from source. Rebuild after changing a package or a route.
 
 | Application task | Start here |
 | --- | --- |
@@ -66,7 +70,7 @@ Keep the previous manifest, lock file and a backup of application data before an
 
 ## Find a feature
 
-These are the first 0.1.0 releases with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/tags) before changing a Git dependency. The current guides show the APIs in this checkout.
+These are the first 0.1.0 releases with each feature. Check the [published tags](https://github.com/danjdewhurst/redweft/tags) before changing a Git dependency. The current guides show the APIs in this checkout. See also what is [not yet released](#unreleased-after-beta3).
 
 | Feature | First release |
 | --- | --- |
@@ -125,6 +129,44 @@ These are the first 0.1.0 releases with each feature. Check the [published tags]
 | [Check typed YAML fields](static-sites.md#check-page-metadata) with `redweft.content` | beta.2 |
 | [Enable browser navigation](static-sites.md#enable-client-side-navigation) with `navigation_script` | beta.2 |
 | [Read and compare planned files](static-sites.md#inspect-a-build-in-memory) with `StaticSite.lookup` and `StaticSite.same_files` | beta.3 |
+
+## Unreleased, after beta.3
+
+These features are on `main`. No published tag contains them. To try them, build from a checkout. Names and behaviour can change before the next release.
+
+| Feature | Start with | Guide |
+| --- | --- | --- |
+| Pages from route parameters | `discover_app`, `AppRouter` | [Generate pages](static-sites.md#generate-pages-from-route-parameters) |
+| Request-time pages, layouts and named slots | `AppPages`, `WithPages`, `AppRenderer` | [Serve pages](app-pages.md) |
+| Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
+| Sessions and draft previews | `Session`, `SessionStore`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
+| Redirects, rewrites, header rules and request hooks | `RouteRules`, `ConfiguredRoutes`, `ConfiguredPages`, `HookResult` | [Routing](routing.md) |
+| Locale prefixes and language selection | `Locales` | [Choose a URL](../experiments/next/locales/README.md#choose-a-url) |
+| Streamed regions | `AppStream`, `AppStreams`, `stream_script` | [Streaming](streaming.md) |
+| Prerendered public shells | `AppShell` | [Public shell](../experiments/next/prerender/README.md#try-the-blood-example) |
+| Page, data and component caches | `PageCache`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
+| Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |
+| Independent widgets and private regions | `island`, `server_island` | [Widgets](static-sites.md#load-a-widget-independently), [regions](static-sites.md#personalise-a-region-of-a-static-page) |
+| Scoped styles, page modules and fingerprinted files | `AssetBundle`, `PageAssets`, `StaticSite.fingerprinted_asset` | [Page assets](static-sites.md#link-a-pages-styles-and-modules), [browser assets](static-sites.md#publish-browser-assets) |
+| Files from another build | `StaticSite.from_export` | [Import files](static-sites.md#import-selected-files-from-a-trusted-build) |
+| Ordered build steps | `SiteHook`, `StaticSite.integrate` | [Site integrations](static-sites.md#reuse-a-site-integration) |
+| Static files with request-time routes | `Deployment` | [Combine routes](static-sites.md#combine-public-files-and-request-time-routes) |
+| Local refresh for any application | `develop`, `DevSource` | [Connect an app](../experiments/astro/development/README.md#connect-another-app) |
+| Typed collections and HTML fragment checks | `redweft.content.load`, `check_fragment` | [Collections](../redweft-content/README.md), [fragments](static-sites.md#check-shared-html-fragments) |
+| Images, Markdown, feeds and search | [Four new packages](#supported-source) | [Publications](static-sites.md#build-a-publication) |
+
+### Migrate from beta.3
+
+**A static export now refuses private pages.** `StaticSite.page` fails with `private_static_response` if the response has a `Set-Cookie` header, or a `Cache-Control` header with `private` or `no-store`. Beta.3 dropped those headers and wrote the page.
+
+- **Who is affected.** You are affected if your generator passes such a response to `StaticSite.page`. This can happen when you export the reply of a request-time handler. Responses from `AppPages` and `session_response` are always private. A page from `http.Response.html` without those headers still works. `StaticSite.asset` does not check headers.
+- **What to do.** Check whether the page contains data for one visitor. If it does, remove it from the export. If it is public, render it without the session and pass a new response, for example `site.page("/about/", http.Response.html(200, move page))?`. Do not remove the header from a private response to pass the check.
+
+**`local_request` rejects repeated headers.** It returns false for a second `Host`, and for a second `Origin` on a write. Beta.3 read only the first value. Browsers send each header once, so only a custom client can need a change.
+
+**`verify` points to your scenarios.** When no named example matches but a scenario does, `no_examples` now includes `error.next_args` and a new message. The code and exit status 1 are unchanged. Match on the code, not on the message.
+
+The example applications changed too. The tracker's edit, rename and close URLs return HTTP 400 for an unknown query key. `lending-agent` exits 2 for an unexpected argument.
 
 ## Upgrade a standalone application
 
@@ -219,33 +261,7 @@ Alpha.24 adds two fields to version 1. A `locate` result has `checks` with two l
 
 **Starter links.** The [starter in alpha.28](../starter/README.md#rename-a-form-field) returns a fresh form with HTTP 400 for an unknown card key. Enter a name to rebuild the link. Updating the package alone leaves an existing application’s query policy unchanged.
 
-The [starter in alpha.29](../starter/README.md#submit-the-rendered-form-offline) pins Redweft to alpha.28. Its offline form check runs against that pin. Upgrade the dependency before you add response inspection.
-
-The [starter in alpha.30](../starter/README.md#inspect-a-json-greeting) pins Redweft to alpha.29. The JSON greeting and the tracker’s [open issue check](cli.md#check-one-operation) are application changes. A package upgrade alone leaves the routes and examples in your project unchanged.
-
-The starter and the [installation guide](start.md) in alpha.31 pin Redweft to alpha.30. That version supports [both mounted services](mounts.md). Upgrade the package before adding a scenario that follows a new ID or a static site build.
-
-The [starter in alpha.32](../starter/README.md#export-a-card) and the installation guide pin Redweft to alpha.31. That package includes the static site builder. The exporter lives in the starter. Copy the new example to try it. For `body_from` or `QueryRecords`, upgrade the dependency to alpha.32 or later.
-
-The [standalone starter](../starter/README.md#make-a-copy) and installation guide in alpha.33 pin Redweft to alpha.32. You can share a filter between an HTML page and a JSON endpoint with that version. To publish the record as a tool, upgrade both packages to alpha.33 and rebuild.
-
-The [starter](../starter/README.md#run-the-app) and [installation guide](start.md) in alpha.34 pin Redweft to alpha.33. For `read_get_form`, `read_local_link`, `expect_json` or `plan.unavailable()`, upgrade the package to alpha.34 or later and rebuild.
-
-The [starter in alpha.35](../starter/README.md#submit-the-rendered-form-offline) and installation guide pin Redweft to alpha.34. Run `./build/greet verify --scenario card-form` in this starter to check both the original form and a stale link’s recovery form. Upgrading a dependency leaves an older starter’s own examples and scenarios unchanged.
-
-The [starter](../starter/README.md#run-the-app) and [installation guide](start.md) in alpha.36 pin Redweft to alpha.35. Upgrade the package to alpha.36 and rebuild to use `routes --require-checks`, `on_invalid` or `StaticMounts` in these applications.
-
-The [starter in alpha.37](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.36. Both [inbox lessons](../starter/inbox.md) work with that lock. To use `get_form`, `follow_link` or `assert_route_checks`, upgrade to alpha.37 and rebuild.
-
-The [starter in alpha.38](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.37. The starter declares UTF-8 on plain text replies so browsers display names such as `Zoë` correctly. This fix is in the [application](../starter/src/page.blood). Updating the dependency alone leaves an older starter’s response headers unchanged.
-
-The [starter in alpha.39](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.38. To try the [seven filter checks](cli.md#check-one-operation) or [submit an older form](cli.md#check-a-competing-title-edit), build the tracker from the alpha.39 checkout. Upgrading a dependency alone leaves the application’s checks unchanged.
-
-The [starter in alpha.40](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.39. To [list checks by handler](cli.md#check-a-handler-across-routes) or use [`html_body`](cli.md#check-an-html-response) in a copy of the starter, upgrade the dependency and rebuild.
-
-The [starter in alpha.41](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.40. All three inbox lessons, including the [SQLite restart](../starter/sqlite.md), work with that version. To [preview a scenario](cli.md#preview-a-scenario) in the starter, upgrade to alpha.41, rebuild and run `./build/greet scenario card-form --plan`.
-
-The [starter in alpha.42](../starter/README.md#make-a-copy) and [installation guide](start.md) pin Redweft to alpha.41. Upgrade to alpha.42 and rebuild to use the new [form controls](cli.md#render-a-dropdown-from-a-form-field). To run the [Saturday bakery](../examples/bakery/README.md), use the alpha.42 workspace checkout.
+**Alpha starters.** An alpha source tree pins its starter to an earlier alpha. To move one, follow the [upgrade steps](#upgrade-a-standalone-application) and check [which release has each feature](#find-a-feature). An upgrade does not change the routes, examples or headers in your own application.
 
 The **beta.1 source tree** keeps the alpha.42 starter so you can practise upgrading. The attached `redweft-starter.tar.gz` for beta.1 uses the beta tag. Check `source.commit` against the lock file to tell which package you built.
 

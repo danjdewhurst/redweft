@@ -1,5 +1,7 @@
 namespace lending.agent
 
+priv const HELP: str = "lending-agent\nServe products.list as an MCP tool over standard input and output."
+
 priv fn reply(mut session: mcp.Session, visible: redweft.Catalog,
     decoder: redweft.mcp.QueryDecoder<lending.ProductFilter>, call: mcp.Tool.Call) -> mcp.ReplyStatus {
     let filter = try { decoder.decode(visible, call)? } catch {
@@ -28,8 +30,17 @@ priv fn serve() -> u8 needs { std.sys.Stdio }
     0
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host } {
+        let args = std.os.args()
+        if args == ["--help"] {
+            std.sys.Stdio.write_out("$HELP\n")?
+            return 0
+        }
+        if !args.is_empty() {
+            std.sys.Stdio.eprintln("usage  $HELP")
+            return 2
+        }
         try { serve()? } catch {
             redweft.Diagnostic { code, message } => {
                 std.sys.Stdio.eprintln("$code  $message")
