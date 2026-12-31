@@ -26,8 +26,7 @@ async function overlap(app, pause, run) {
       try {
         await run();
       } finally {
-        delayed.release();
-        await slow;
+        await Promise.all([delayed.release(), slow]);
       }
     }));
 }
@@ -76,6 +75,7 @@ async function checkExpiry(app, { read, edit }, { first, second }) {
   await read(old, 'empty');
   await read(first, 'bread');
   assert(await edit('bread', second) === second, 'saving keeps the live identifier');
+  const renewing = await edit('bread');
   await read(second, 'bread');
   await during(work, 'read-outage', async () => {
     await read(first, null, 'read', 503);
@@ -96,6 +96,16 @@ async function checkExpiry(app, { read, edit }, { first, second }) {
   await read(first, 'empty');
   // Rotation preserves the old deadline. The edit at 10 s bought a full minute.
   await read(second, 'bread');
+  clock(work, 69999);
+  await overlap(app, held => held.edit('logout', renewing, native ? 409 : 204), async () => {
+    await edit('pastry', renewing);
+    clock(work, 70000);
+  });
+  await read(renewing, native ? 'pastry' : 'empty');
+  if (native) {
+    await edit('logout', renewing);
+    await read(renewing, 'empty');
+  }
   clock(work, 70001);
   await read(second, 'empty');
   const expired = first;

@@ -60,10 +60,14 @@ pub fn Session.open<T: std.Json>(req: http.Request) -> Session<T>
         fail .Unavailable
     }
     if record.expires_ms <= session_time()? {
-        // A concurrent reader can retire this exact revision first. Never
-        // retry against a newer revision or return the expired value.
+        // Another reader can retire this revision first. Only accept the
+        // conflict as cleanup if the key is gone. A concurrent edit can
+        // extend the same ID, so an empty snapshot could falsely log out.
         try { SessionStore.commit(.Some(record), .None)? } catch {
-            SessionError.Conflict => return empty,
+            SessionError.Conflict => {
+                if SessionStore.load(key)?.is_some() { fail .Conflict }
+                return empty
+            },
             _ => ?,
         }
         return empty

@@ -63,8 +63,9 @@ test "session snapshots reject corrupt data, a foreign record and invalid deadli
             }
             let stale = Session.open<str>(req)?
             provide { PageClock(20) } {
-                // Another reader already deleted this expired revision.
-                assert Session.open<str>(req)?.value is .None
+                // The conflicting store still holds this key. A logout may
+                // not acknowledge deletion of a revision it did not remove.
+                assert (try Session.open<str>(req)) is .Err(.Conflict)
                 assert (try stale.save("loaf", 10, http.Response.status(204))) is .Err(.Conflict)
             }
             provide { PageClock(-1) } {

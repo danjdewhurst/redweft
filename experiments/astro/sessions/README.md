@@ -42,6 +42,7 @@ The runner checks the observed differences. Both Astro pins agreed except for th
 | Two overlapping edits | Both succeeded. The delayed edit replaced the newer basket. | The delayed edit got 409. The newer basket remained. |
 | Edit paused across rotation | The delayed save restored the old ID. Both the old and new IDs then read different baskets. | The delayed edit got 409. Only the new ID read a basket. |
 | Logout and replay | The cookie expired in 1970. A fresh read was empty. A subsequent save used a new ID. | Same effect with `Max-Age=0`. |
+| Logout paused while another request extended the same ID | The earlier logout cleared the basket. | The edit completed 1 ms before the old deadline. Resuming logout at that deadline returned 409 without a new cookie. The edit survived. Retrying logout emptied the basket. |
 | Edit paused across logout | The delayed save restored the basket under its previous ID. | The delayed save got 409. The previous ID stayed empty. |
 | Missing provider or failed read | Authorised requests that needed the provider returned 503 without a new cookie. Denied requests still got 403. Reconnecting the provider recovered the saved basket. | Same. A missing database was never initialized by a request. |
 | Failed creation or edit | Session finalization returned an empty 500 with no cache directive or new cookie. An existing basket retained its previous contents. | Private 503, no new cookie, previous contents unchanged. |
