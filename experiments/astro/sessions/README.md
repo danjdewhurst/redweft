@@ -25,7 +25,7 @@ The recorded run used Ubuntu 26.04.1 LTS on Linux x86-64, Blood 0.0.25 and Redwe
 - The [Astro configuration](astro.config.mjs) prerenders the price list. The page and endpoint opt out of prerendering. The action uses `defineAction` with form input. The [driver](src/driver.mjs) wraps the locked file driver to pause a real read or fail a storage operation. The [adapter process](reference.mjs) replaces `Date.now` only inside this fixture. A separate build sets `session: false` to disable the Node adapter's default store.
 - The [native fixture](../../../tests/src/session_server.blood) keeps the [SQLite store](../../../tests/src/session_store.blood) outside the static tree. Its explicit clock reads the same millisecond values. The [session API](../../../docs/app-pages.md#request-scoped-sessions) comes from this checkout. The store, access checks, outage switches, form choices and clock belong to the example. The normal bakery command is unchanged.
 - The [HTTP checks](client.mjs) visit `/basket` and `/api/basket` and call the action directly. With the listener origin and same-origin fetch metadata, Astro's direct action returns 204. The native POST to `/basket/change` uses `FormActions` and returns 303. Both [browser forms](visit.mjs) return 303 to `/basket`.
-- The [comparison](check.mjs) rebuilds the public tree while the two sessions exist. A new process reads the original store. For each race a second process pauses after reading a snapshot. The first process completes an edit, rotation or logout. The second then resumes. No wall-clock sleeps determine which request wins.
+- The [comparison](check.mjs) rebuilds the public tree while the two sessions exist. A new process reads the original store. For each race a second process pauses after reading a snapshot. The first process finishes a read at the expiry boundary, an edit, a rotation or a logout. The second then resumes. No wall-clock sleeps determine which request wins.
 
 ## Observed results
 
@@ -38,7 +38,7 @@ The runner checks the observed differences. Both Astro pins agreed except for th
 | Cookie attributes | Host only, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`. No client deadline. An edit resends the same ID. | Same attributes. An ordinary edit keeps the ID without resending it. |
 | Isolation, permissions and restart | Each basket retained its own contents across a rebuild and process restart. A cookie alone could read neither route. A read-only visitor could not save, rotate or log out. | Same. [Native checks](../../../tests/src/session_store_tests.blood) also reject publishing any of the three operations, forged origins and duplicate fields. |
 | Rotate one basket and edit another at 10 s | Rotation issued a new ID. The old ID was empty. The edited basket kept its ID, was still available at 60,001 ms and was empty at 70,001 ms. | Same. Rotation keeps the original deadline. Editing gives the basket another minute. |
-| Replay after expiry | The value remained at 60,000 ms. At 60,001 ms it was absent. Saving again reused the ID. | At 60,000 ms the record was removed. A new save issued a fresh ID. Replaying the expired one still returned empty. |
+| Replay after expiry | Both concurrent reads at 60,000 ms still returned the basket. At 60,001 ms it was absent. Saving again reused the ID. | At 60,000 ms both reads returned an empty basket. One removed the expired record. A new save issued a fresh ID. Replaying the expired one still returned empty. |
 | Two overlapping edits | Both succeeded. The delayed edit replaced the newer basket. | The delayed edit got 409. The newer basket remained. |
 | Edit paused across rotation | The delayed save restored the old ID. Both the old and new IDs then read different baskets. | The delayed edit got 409. Only the new ID read a basket. |
 | Logout and replay | The cookie expired in 1970. A fresh read was empty. A subsequent save used a new ID. | Same effect with `Max-Age=0`. |
@@ -68,5 +68,7 @@ In separate disposable copies, make one change below in this fixture. Repeat the
 | Use the same constant key in the [driver's](src/driver.mjs) calls to `disk.getItem` and `disk.setItem`. | The first visitor saw the second basket. |
 
 ## Limits
+
+Follow [#341](https://github.com/danjdewhurst/redweft/issues/341) for the cookie and expiry migration and [#342](https://github.com/danjdewhurst/redweft/issues/342) for reusable provider checks. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers cache behaviour, including early failures.
 
 This verifies a native port of one typed basket with one server-side deadline. It does not verify unchanged Astro source, several independently expiring keys, a remote or replicated store, clock rollback, browser restarts, a deployed TLS origin or an external caching proxy. The fixture tests simulated permission decisions. Real authentication and public runtime readiness remain outside this comparison. See [#302](https://github.com/danjdewhurst/redweft/issues/302) for action protocols and [#303](https://github.com/danjdewhurst/redweft/issues/303) for route caches.

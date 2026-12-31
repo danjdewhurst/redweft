@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import { stopPreview } from '../fixture.mjs';
 
 // Each launch gets a fresh process. Only the working directory survives.
 export async function serve({ work, binary }, check) {
@@ -30,8 +31,7 @@ export async function serve({ work, binary }, check) {
     });
   } finally {
     child.stdin.end();
-    child.kill('SIGTERM');
-    const [code] = await exited;
+    const code = await stopPreview(child, exited);
     if (native) assert.equal(code, 0, 'Basket server drained');
   }
 }

@@ -56,9 +56,16 @@ pub fn Session.open<T: std.Json>(req: http.Request) -> Session<T>
     let empty = Session<T> { previous: .None, value: .None }
     let key = session_key(req) ?? return empty
     let record = SessionStore.load(key)? ?? return empty
-    if record.key != key || record.revision < 1 { fail .Unavailable }
+    if record.key != key || record.revision < 1 || record.expires_ms > std.i64.MAX / 1000000 {
+        fail .Unavailable
+    }
     if record.expires_ms <= session_time()? {
-        SessionStore.commit(.Some(record), .None)?
+        // A concurrent reader can retire this exact revision first. Never
+        // retry against a newer revision or return the expired value.
+        try { SessionStore.commit(.Some(record), .None)? } catch {
+            SessionError.Conflict => return empty,
+            _ => ?,
+        }
         return empty
     }
     let value = std.json.decode<T>(record.data) ?? fail .Unavailable

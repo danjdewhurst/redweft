@@ -16,26 +16,30 @@ async function during(work, flag, check) {
   try { await check(); } finally { rmSync(path, { force: true }); }
 }
 
-async function race(app, other, cookie, change) {
-  const settled = change === 'pastry' ? 'pastry' : 'empty';
-  let winner;
-  await serve(app, async delayed => {
-    const held = client(delayed);
-    const { native } = delayed;
-    await during(app.work, 'hold-read', async () => {
+async function overlap(app, pause, run) {
+  await serve(app, delayed =>
+    during(app.work, 'hold-read', async () => {
       const snapshot = delayed.receive();
-      const slow = held.edit('bread', cookie, native ? 409 : 204);
+      const slow = pause(client(delayed));
+      const early = slow.then(() => { throw new Error('Request completed without pausing'); });
+      assert.equal(await Promise.race([snapshot, early]), 'snapshot');
       try {
-        assert.equal(await snapshot, 'snapshot');
-        winner = await other.edit(change, cookie);
-        await other.read(cookie, settled);
+        await run();
       } finally {
         delayed.release();
         await slow;
       }
-      await other.read(cookie, native ? settled : 'bread');
-    });
+    }));
+}
+
+async function race(app, other, cookie, change) {
+  const settled = change === 'pastry' ? 'pastry' : 'empty';
+  let winner;
+  await overlap(app, held => held.edit('bread', cookie, app.native ? 409 : 204), async () => {
+    winner = await other.edit(change, cookie);
+    await other.read(cookie, settled);
   });
+  await other.read(cookie, app.native ? settled : 'bread');
   return winner;
 }
 
@@ -62,7 +66,8 @@ async function createPair({ work, native, store }, server) {
   return { first, second };
 }
 
-async function checkExpiry({ work, native }, { read, edit }, { first, second }) {
+async function checkExpiry(app, { read, edit }, { first, second }) {
+  const { work, native } = app;
   await read(first, 'bread');
   await read(second, 'pastry');
   const old = first;
@@ -85,7 +90,8 @@ async function checkExpiry({ work, native }, { read, edit }, { first, second }) 
   clock(work, 59999);
   await read(first, 'bread');
   clock(work, 60000);
-  await read(first, native ? 'empty' : 'bread');
+  const expected = native ? 'empty' : 'bread';
+  await overlap(app, held => held.read(first, expected), () => read(first, expected));
   clock(work, 60001);
   await read(first, 'empty');
   // Rotation preserves the old deadline. The edit at 10 s bought a full minute.

@@ -47,6 +47,7 @@ test "session snapshots reject corrupt data, a foreign record and invalid deadli
         for broken in [
             SessionRecord { key: "other", ..valid.clone() }, SessionRecord { data: "{", ..valid.clone() },
             SessionRecord { revision: 0, ..valid.clone() },
+            SessionRecord { expires_ms: std.i64.MAX, ..valid.clone() },
         ] {
             provide { ReadSession(broken) } {
                 assert (try Session.open<str>(req)) is .Err(.Unavailable)
@@ -62,6 +63,8 @@ test "session snapshots reject corrupt data, a foreign record and invalid deadli
             }
             let stale = Session.open<str>(req)?
             provide { PageClock(20) } {
+                // Another reader already deleted this expired revision.
+                assert Session.open<str>(req)?.value is .None
                 assert (try stale.save("loaf", 10, http.Response.status(204))) is .Err(.Conflict)
             }
             provide { PageClock(-1) } {
