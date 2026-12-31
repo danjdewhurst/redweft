@@ -1,0 +1,203 @@
+namespace apppages.metadata
+
+// Run in experiments/next/metadata. Both applications select the same two
+// public records. Data may select artwork, never an arbitrary SVG or file path.
+priv const ORIGIN: str = "https://light.test"
+priv const DESCRIPTION: str = "Two views of a coastline, printed by hand in a small studio by the sea."
+
+@derive(std.Json)
+priv struct Print {
+    slug: str, title: str, description: str, alt: str, ink: str, evening: bool, absolute: bool
+}
+
+priv fn Print.path(print: Print) -> str { "/prints/${print.slug}/" }
+
+priv fn records() -> Vec<Print> needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let invalid = redweft.Diagnostic {
+        code: "print_data", message: "Supply two titled prints with distinct lowercase slugs and six hex digits for ink in app/prints.json.",
+    }
+    let prints = std.json.decode_bytes<Vec<Print>>(std.sys.Fs.read("app/prints.json")?) ?? fail invalid
+    if prints.len() != 2 || prints[0].slug == prints[1].slug { fail invalid }
+    for print in prints {
+        if print.slug.is_empty() || print.title.trim().is_empty() || print.ink.len() != 6 { fail invalid }
+        for c in print.slug.chars() { if c < 'a' || c > 'z' { fail invalid } }
+        for i in 0..print.ink.len() { if !std.text.is_ascii_hexdigit(print.ink.byte(i)) { fail invalid } }
+    }
+    move prints
+}
+
+priv fn icon(mut site: redweft.StaticSite, stem: str) -> str
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let svg = std.sys.Fs.read_text("app$stem.svg")?
+    let png = redweft.images.icon(svg, 32) ?? fail redweft.Diagnostic {
+        code: "print_icon", message: "Check the viewBox and artwork in app$stem.svg.",
+    }
+    site.fingerprinted_asset(stem, "png", png.into_vec())?
+}
+
+priv fn card(mut site: redweft.StaticSite, print: Print) -> redweft.publication.SocialImage
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let file = if print.evening { "art/blue.svg" } else { "art/amber.svg" }
+    // The only substitution in trusted SVG is the validated six-digit colour.
+    let svg = std.sys.Fs.read_text(file)?.replace("currentColor", "#${print.ink}")
+    let invalid = redweft.Diagnostic { code: "print_card", message: "Check the trusted artwork in $file." }
+    let canvas = redweft.images.social_card(svg) ?? fail invalid
+    let png = image.png_encode(canvas) ?? fail invalid
+    let path = site.fingerprinted_asset("${print.path()}opengraph-image/card", "png", move png)?
+    redweft.publication.SocialImage { path, alt: print.alt.clone(), width: canvas.w, height: canvas.h }
+}
+
+priv fn document(meta: redweft.publication.Metadata, body: html.Html) -> html.Html fails { std.Malformed } {
+    let head = meta.head(ORIGIN)?
+    html"""
+    <!doctype html>
+    <html lang="en-GB" data-redweft-navigation="light">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      $head<link rel="stylesheet" href="/index.css"><script defer src="/navigation.js"></script>
+    </head>
+    <body data-redweft-layout="light">
+      <header><a href="/">Light Index</a><a href="/prints/">Collection</a></header>
+      <main data-redweft-outlet="print">$body</main>
+    </body></html>
+    """
+}
+
+priv fn links(path: str, alternate: bool) -> redweft.publication.Alternates {
+    let links = redweft.publication.Alternates { canonical: path.clone() }
+    if alternate {
+        links.languages.push(redweft.publication.Alternate { language: "en-GB", path: path.clone() })
+    }
+    links
+}
+
+priv fn detail(series: redweft.publication.Metadata, print: Print, art: redweft.publication.SocialImage,
+    studio_icon: str) -> redweft.publication.Metadata {
+    let parent = series.open_graph.clone() ?? redweft.publication.OpenGraph {}
+    let graph = redweft.publication.OpenGraph {
+        site_name: parent.site_name.clone(), kind: "article", path: print.path(), title: print.title.clone(),
+    }
+    // For the second print an explicit proof replaces the file defaults.
+    if print.absolute {
+        let proof = art.clone()
+        proof.path.push("?proof=1")
+        proof.alt = "Proof · ${art.alt}"
+        graph.image = .Some(move proof)
+    }
+    series.child(redweft.publication.Metadata {
+        title: .Some(redweft.publication.Title { text: print.title.clone(), absolute: print.absolute }),
+        description: .Some(print.description.clone()),
+        robots: .Some(if print.absolute { "index, nofollow" } else { "index, follow" }),
+        alternates: .Some(links(print.path(), !print.absolute)),
+        icon: if print.absolute { .Some(studio_icon.clone()) } else { .None },
+        open_graph: .Some(move graph),
+    }, redweft.publication.MetadataFiles { image: .Some(art.clone()) })
+}
+
+priv fn publish(mut site: redweft.StaticSite, mut pages: Vec<redweft.publication.Entry>,
+    meta: redweft.publication.Metadata, body: html.Html) fails { redweft.Diagnostic, std.Malformed } {
+    let .Some(urls) = meta.alternates else { fail std.Malformed { at: 0 } }
+    site.page(urls.canonical, http.Response.html(200, document(meta, body)?))?
+    pages.push(redweft.publication.Entry { path: urls.canonical.clone() })
+}
+
+priv fn catalogue() -> (redweft.StaticSite, html.Html)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let prints = records()?
+    let site = redweft.StaticSite.new()
+    site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+    site.asset("/index.css", std.sys.Fs.read("app/index.css")?)?
+    let studio_icon = icon(mut site, "/icon")?
+    let nested_icon = icon(mut site, "/prints/icon")?
+    let studio = redweft.publication.Metadata {
+        title: .Some(redweft.publication.Title { text: "Light Index", template: "%s · Light Index" }),
+        description: .Some(DESCRIPTION), icon: .Some(studio_icon.clone()),
+    }
+    let series = studio.child(redweft.publication.Metadata {
+        title: .Some(redweft.publication.Title { text: "Sun studies", template: "%s · Sun studies" }),
+        open_graph: .Some(redweft.publication.OpenGraph { kind: "website", site_name: "Light Index Editions" }),
+    }, redweft.publication.MetadataFiles { icon: .Some(move nested_icon) })
+    let cards = [card(mut site, prints[0])?, card(mut site, prints[1])?]
+    let pages = Vec.new<redweft.publication.Entry>()
+    let home = studio.child(redweft.publication.Metadata {
+        robots: .Some("index, follow"), alternates: .Some(links("/", false)),
+        open_graph: .Some(redweft.publication.OpenGraph { kind: "website", site_name: "Light Index", path: "/" }),
+    })
+    publish(mut site, mut pages, home, html"""
+      <article><img src="${cards[0].path}" width="1200" height="630" alt="${cards[0].alt}">
+      <section><small>Print studio</small><h1>Light Index</h1><p>$DESCRIPTION</p>
+        <a href="/prints/">Browse the prints →</a></section></article>
+    """)?
+    let listing = series.child(redweft.publication.Metadata {
+        robots: .Some("index, follow"), alternates: .Some(links("/prints/", true)),
+    })
+    let items = Vec.new<html.Html>()
+    for i in 0..prints.len() {
+        items.push(html"""
+        <li><a href="${prints[i].path()}"><img src="${cards[i].path}" width="1200" height="630" alt="">
+          ${prints[i].title} →</a></li>
+        """)
+    }
+    publish(mut site, mut pages, listing, html"""
+        <small>Collection 01</small><h1>Sun studies</h1><ol>${html.Html.concat(items)}</ol>
+    """)?
+    for i in 0..prints.len() {
+        let print = prints[i]
+        let other = prints[1-i]
+        let meta = detail(series, print, cards[i], studio_icon)
+        publish(mut site, mut pages, meta, html"""
+          <article><img src="${cards[i].path}" width="1200" height="630" alt="${cards[i].alt}">
+          <section><small>Sun studies / 0${i+1}</small>
+            <h1>${print.title}</h1><p>${print.description}</p>
+            <a href="${other.path()}">${other.title} →</a></section></article>
+        """)?
+    }
+    site.asset("/sitemap.xml", std.bytes.of_str(redweft.publication.sitemap(ORIGIN, pages)?))?
+    site.asset("/robots.txt", std.bytes.of_str("User-Agent: *\nAllow: /\nDisallow: /drafts/\n\nSitemap: $ORIGIN/sitemap.xml\n"))?
+    let missing = series.child(redweft.publication.Metadata {
+        title: .Some(redweft.publication.Title { text: "Print not found", absolute: true }),
+        robots: .Some("noindex"), icon: .Some(move studio_icon),
+    })
+    let fallback = document(missing, html"""
+        <small>404</small><h1>Print not found</h1><a href="/prints/">Browse the prints →</a>
+    """)?
+    (move site, move fallback)
+}
+
+priv layer Gallery(site: redweft.StaticSite, missing: html.Html): http.App {
+    fn routes(mut _builder: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        let .Some(bytes) = site.lookup(path) else {
+            if path.ends_with("/") { return http.Response.html(404, missing.clone()) }
+            return http.Response.status(404)
+        }
+        let kind = match std.path.extension(path) ?? "" {
+            "png" => "image/png", "css" => "text/css", "js" => "text/javascript",
+            "txt" => "text/plain", "xml" => "application/xml", _ => "text/html; charset=utf-8",
+        }
+        http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let serve = args.len() == 1 && args[0] == "serve"
+        if !serve && (args.len() != 2 || args[0] != "export") {
+            std.sys.Stdio.eprintln("usage  metadata serve | export NEW_DIRECTORY")
+            return 2
+        }
+        try {
+            let (site, missing) = catalogue()?
+            if serve { provide { Gallery(site, missing) } { redweft.serve_local()? } }
+            else { site.write(args[1])? }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("print_metadata  Check the artwork and public URLs."); 1 },
+            _ => { std.sys.Stdio.eprintln("print_io  Check the fixture directory and output path."); 1 },
+        }
+    }
+}

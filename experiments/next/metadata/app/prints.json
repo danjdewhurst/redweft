@@ -1,0 +1,20 @@
+[
+  {
+    "slug": "amber",
+    "title": "Amber & salt",
+    "description": "A copper sun catches the last light on the headland. Two inks meet at the water’s edge.",
+    "alt": "An orange sun above the dark headland and a pale reflection on the sea",
+    "ink": "df532b",
+    "evening": false,
+    "absolute": false
+  },
+  {
+    "slug": "blue",
+    "title": "Blue hour",
+    "description": "The moon rises over a quiet bay. Small breaks in the blue mark the fishing boats on their way home.",
+    "alt": "A yellow moon over blue water and three white sails",
+    "ink": "ffdc88",
+    "evening": true,
+    "absolute": true
+  }
+]
