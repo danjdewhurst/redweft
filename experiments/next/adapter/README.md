@@ -1,6 +1,6 @@
 # Build the Estuary log application
 
-[Matrix](../README.md#source-compatibility) · [Build boundary #294](https://github.com/danjdewhurst/redweft/issues/294) · [Server Actions](actions.md) · [App Router #263](https://github.com/danjdewhurst/redweft/issues/263)
+[Matrix](../README.md#source-compatibility) · [Build boundary #294](https://github.com/danjdewhurst/redweft/issues/294) · [Server Actions](actions.md) · [Combined production workflow](journey.md)
 
 The [TypeScript application](../app-router/app) lists two synthetic field stations. The server reads the database. The client keeps notes and a draft title. Both use the same [record label](../app-router/app/shared.ts).
 
