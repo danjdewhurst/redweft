@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { stopPreview } from '../fixture.mjs';
 
 const files = new Map([['/', 'index.html'], ['/visit/', 'visit/index.html'], ['/visit.css', 'visit.css']]);
 
@@ -50,11 +51,17 @@ export async function publication({ work, browser, capture }, dir, title, phase)
 }
 
 export async function development({ work, browser }, change) {
+  // Astro prints its address just once. Finish creating the page before
+  // starting the server so no stdout line can pass an absent listener.
+  const page = await browser.newPage({ viewport: { width: 320, height: 360 } });
+  try { await watch(work, page, change); } finally { await page.close(); }
+}
+
+async function watch(work, page, change) {
   const child = spawn(process.execPath, ['dev.mjs'], { cwd: work, env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' },
     stdio: ['ignore', 'pipe', 'inherit'] });
   const exit = once(child, 'exit');
   const lines = createInterface({ input: child.stdout });
-  const page = await browser.newPage({ viewport: { width: 320, height: 360 } });
   try {
     const [url] = await Promise.race([
       once(lines, 'line', { signal: AbortSignal.timeout(15000) }),
@@ -77,9 +84,10 @@ export async function development({ work, browser }, change) {
     assert.deepEqual(events.slice(0, 3), ['configure dev', 'routes', 'server']);
     assert.ok(events.includes('refresh') && !events.includes('complete'));
   } finally {
-    await page.close();
     lines.close();
-    child.kill('SIGTERM');
-    await exit;
+    // Vite also handles SIGTERM. Its closeServerAndExit sets 128 + SIGTERM
+    // after closing the server. An unhandled signal has a null exit code.
+    const code = await stopPreview(child, exit);
+    assert.ok(code === 0 || code === 143, 'Astro did not stop cleanly');
   }
 }
