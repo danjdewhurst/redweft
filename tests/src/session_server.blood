@@ -1,0 +1,98 @@
+namespace integration.sessions
+
+// A disposable loopback process. Only the test runner can set the clock,
+// inject a storage error or suspend a read. No request supplies these values.
+priv const STORE: str = "baskets.sqlite"
+
+priv layer BasketClock: std.sys.Clock needs { std.sys.Fs, std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp {
+        let ms = std.num.parse_i64(std.sys.Fs.read_text("clock") ?? "") ?? -1
+        if ms < 0 || ms > std.i64.MAX / 1000000 { return std.time.Timestamp { ns: -1 } }
+        std.time.Timestamp { ns: ms * 1000000 }
+    }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
+priv layer ControlledStore: redweft.SessionStore needs { redweft.SessionStore, std.sys.Fs, std.sys.Stdio } {
+    fn load(key: str) -> Option<redweft.SessionRecord> fails { redweft.SessionError } {
+        if std.sys.Fs.exists("read-outage") ?? fail .Unavailable { fail .Unavailable }
+        let result = redweft.SessionStore.load(key)?
+        if std.sys.Fs.exists("hold-read") ?? fail .Unavailable {
+            std.sys.Fs.remove("hold-read") ?? fail .Unavailable
+            std.sys.Stdio.write_out("snapshot\n") ?? fail .Unavailable
+            let byte = std.bytes.Bytes.new()
+            let n = std.sys.Stdio.read_in_max(mut byte, 1) ?? fail .Unavailable
+            if n != 1 { fail .Unavailable }
+        }
+        result
+    }
+    fn commit(previous: Option<redweft.SessionRecord>, next: Option<redweft.SessionRecord>) fails { redweft.SessionError } {
+        if std.sys.Fs.exists("write-outage") ?? fail .Unavailable { fail .Unavailable }
+        redweft.SessionStore.commit(previous, next)?
+    }
+}
+
+priv fn public_asset(text: str, media: str) -> http.Response {
+    http.Response.text(200, text.clone()).with_header("Content-Type", media)
+        .with_header("Cache-Control", "public, max-age=60")
+}
+
+priv layer Bakery(authority: str, checks: redweft.BodyChecks, prices: str, css: str): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.header("Host") != .Some(authority.clone()) { return redweft.session_response(http.Response.status(403)) }
+        if req.method() == .Get || req.method() == .Head {
+            let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+            if path == "/menu.json" { return public_asset(prices, "application/json") }
+            if path == "/bakery.css" { return public_asset(css, "text/css") }
+        }
+        let reply = if req.method() == .Post {
+            provide { redweft.FormActions("http://$authority", checks) } { http.App.handle(mut req) }
+        } else { http.App.handle(mut req) }
+        redweft.session_response(move reply)
+    }
+}
+
+priv fn serve() needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Random
+} fails { std.sys.IoError, http.RouteConflict, std.Malformed, redweft.Diagnostic } {
+    let checks = basket_api().body_checks()?
+    let prices = std.sys.Fs.read_text("native/menu.json")?
+    let css = std.sys.Fs.read_text("native/bakery.css")?
+    let enabled = std.sys.Fs.exists(STORE)?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+    provide { BasketClock, DiskSessions(STORE), ControlledStore } {
+        provide { Saved(enabled), Baskets.Http.App, Bakery(authority, checks, prices, css) } {
+            std.sys.Stdio.write_out("http://$authority/\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
+
+@derive(std.Json, Copy)
+priv struct Prices { loaf: i64, croissant: i64, bun: i64 }
+
+priv fn build() needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let site = redweft.StaticSite.new()
+    let prices = Prices { loaf: bakery.LOAF_PENCE, croissant: bakery.CROISSANT_PENCE, bun: bakery.BUN_PENCE }
+    site.asset("/menu.json", std.bytes.of_str(std.json.encode(prices)))?
+    site.asset("/bakery.css", std.sys.Fs.read("public/bakery.css")?)?
+    site.write("native")?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, std.Malformed, bsqlite.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() { build()? }
+        else if args == ["init"] { create_store(STORE)? }
+        else if args == ["serve"] { serve()? }
+        else { return 2 }
+        0
+    }
+}

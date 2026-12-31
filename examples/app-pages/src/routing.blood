@@ -44,16 +44,21 @@ priv layer PrintHandlers(file: str): Prints {
 
 priv const SOURCE: str = "prints/ebb/page.md"
 
+// The export takes only the public title. Runtime page responses are private.
+priv fn print_document(title: str) -> html.Html {
+    html"""
+        <!doctype html>
+        <html lang="en"><head><title>Print routing</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1"></head>
+        <body><main><h1>$title</h1><a href="/studio/prints/ebb/">Open original</a></main></body></html>
+    """
+}
+
 priv layer PrintPage(title: str): redweft.AppRenderer {
     fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
         let _ = req
         if hit.source != SOURCE { return .Missing }
-        .Ready(html"""
-            <!doctype html>
-            <html lang="en"><head><title>Print routing</title>
-            <meta name="viewport" content="width=device-width, initial-scale=1"></head>
-            <body><main><h1>$title</h1><a href="/studio/prints/ebb/">Open original</a></main></body></html>
-        """)
+        .Ready(print_document(title))
     }
 }
 
@@ -135,18 +140,17 @@ pub fn main() -> u8 {
             let print = app.generate(SOURCE, Map.new<str,str>())?
             let title = std.sys.Fs.read_text("app/$SOURCE")?
             let cover = std.sys.Fs.read_text("public/cover.txt")?
-            provide { PrintPage(title.trim()) } {
-                if serve {
-                    let rules = print_rules()?
-                    provide { PrintHandlers(cover), Prints.Http.App, redweft.ConfiguredPages(rules, app) } {
-                        redweft.serve_local()?
-                    }
-                } else {
-                    let site = redweft.StaticSite.new()
-                    site.asset("/cover.txt", std.bytes.of_str(cover))?
-                    provide { redweft.AppPages(app) } { site.page(print.path, http.call(.Get, print.path))? }
-                    site.write(args[1])?
+            if serve {
+                let rules = print_rules()?
+                provide { PrintPage(title.trim()), PrintHandlers(cover), Prints.Http.App, redweft.ConfiguredPages(rules, app) } {
+                    redweft.serve_local()?
                 }
+            } else {
+                let site = redweft.StaticSite.new()
+                site.asset("/cover.txt", std.bytes.of_str(cover))?
+                let page = print.wrap("app", print_document(title.trim()))?
+                site.page(print.path, http.Response.html(200, move page))?
+                site.write(args[1])?
             }
             0
         } catch {

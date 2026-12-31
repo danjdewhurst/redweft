@@ -300,6 +300,12 @@ for example `site.page("/about/", fixture(.Get, "/about/"))?`. Use public
 build data. Each visitor gets the same bytes. Forms that submit data still
 need a live endpoint.
 
+In this checkout, `StaticSite.page` rejects `Set-Cookie` and the
+`Cache-Control` directives `private` and `no-store` with
+`private_static_response`. Export a separate public render. Keep
+[session data](app-pages.md#request-scoped-sessions) out of all public files.
+Assets and imported bytes carry no response headers to check.
+
 Add files before calling `write`. For example,
 `site.asset("/style.css", std.sys.Fs.read("style.css")?)?` copies a stylesheet.
 The generator holds all pages and assets in memory until you write them.

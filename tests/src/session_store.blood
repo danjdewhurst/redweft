@@ -1,0 +1,57 @@
+namespace integration.sessions
+
+// Separate from the bakery's order ledger. Only the explicit fixture setup
+// creates the table. Opening an unknown store never initializes a session.
+priv fn create_store(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if std.sys.Fs.exists(path) ?? fail .Io { fail .Constraint }
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("CREATE TABLE sessions(digest TEXT PRIMARY KEY, revision INTEGER NOT NULL, expires_ms INTEGER NOT NULL, data TEXT NOT NULL)")?
+}
+
+priv layer DiskSessions(path: str): redweft.SessionStore needs { std.sys.Fs, std.sys.Clock } {
+    fn load(key: str) -> Option<redweft.SessionRecord> fails { redweft.SessionError } {
+        let db = bsqlite.Database.open(path) ?? fail .Unavailable
+        defer bsqlite.Database.close(move db)
+        let rows = db.query_params("SELECT revision,expires_ms,data FROM sessions WHERE digest=?",
+            [bsqlite.OwnedVal.text(key)]) ?? fail .Unavailable
+        if rows.is_empty() { return .None }
+        if rows.rows.len() != 1 { fail .Unavailable }
+        let row = rows.rows[0]
+        .Some(redweft.SessionRecord {
+            key: key.clone(), revision: row.vals[0].as_i64() ?? fail .Unavailable,
+            expires_ms: row.vals[1].as_i64() ?? fail .Unavailable,
+            data: row.vals[2].as_str() ?? fail .Unavailable,
+        })
+    }
+
+    fn commit(previous: Option<redweft.SessionRecord>, next: Option<redweft.SessionRecord>) fails { redweft.SessionError } {
+        let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
+        defer bsqlite.Database.close(move db)
+        let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
+        let ns = std.time.wall_ns()
+        if ns < 0 { fail .Unavailable }
+        let now = ns / 1000000
+        if previous is .Some(old) {
+            if next is .Some(_) && old.expires_ms <= now { fail .Conflict }
+            let removed = db.exec_params("DELETE FROM sessions WHERE digest=? AND revision=?",
+                [bsqlite.OwnedVal.text(old.key), .Int(old.revision)]) ?? fail .Unavailable
+            if removed != 1 { fail .Conflict }
+        }
+        if next is .Some(record) {
+            if record.expires_ms <= now { fail .Conflict }
+            // A duplicate digest rolls back the deletion too, including during rotation.
+            try {
+                let _ = db.exec_params("INSERT INTO sessions VALUES(?,?,?,?)", [
+                    bsqlite.OwnedVal.text(record.key), .Int(record.revision), .Int(record.expires_ms),
+                    bsqlite.OwnedVal.text(record.data),
+                ])?
+            } catch {
+                bsqlite.Error.Constraint => fail .Conflict,
+                _ => fail .Unavailable,
+            }
+            let _ = db.exec_params("DELETE FROM sessions WHERE expires_ms<=?", [.Int(now)]) ?? fail .Unavailable
+        }
+        let _ = db.exec("COMMIT") ?? fail .Unavailable
+    }
+}

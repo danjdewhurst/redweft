@@ -1,0 +1,104 @@
+namespace redweft
+
+priv fn basket_request(headers: str = "") -> http.Request fails { std.Malformed } {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("GET /basket HTTP/1.1\r\nHost: localhost\r\n${headers}\r\n")
+    let scan = 0u64
+    let .Whole { req } = http.next_request(rx.view_of(), mut scan, rx.len()) else { fail std.Malformed { at: 0 } }
+    http.Request.from_wire(req, move rx)
+}
+
+priv layer NoSessions: SessionStore {
+    fn load(_key: str) -> Option<SessionRecord> fails { SessionError } { fail .Unavailable }
+    fn commit(_previous: Option<SessionRecord>, _next: Option<SessionRecord>) fails { SessionError } { fail .Unavailable }
+}
+
+priv layer ReadSession(record: SessionRecord): SessionStore {
+    fn load(_key: str) -> Option<SessionRecord> { .Some(record.clone()) }
+    fn commit(_previous: Option<SessionRecord>, _next: Option<SessionRecord>) fails { SessionError } { fail .Conflict }
+}
+
+test "session reads without a unique valid cookie are lazy and cannot create a record" {
+    let id = std.enc.hex_str(std.rand.stream_bytes(1, 32))
+    let pair = "$SESSION_COOKIE=$id"
+    provide { PageClock(10), NoPageRandom, NoSessions } {
+        for headers in [
+            "", "Cookie: other=x\r\n", "Cookie: $SESSION_COOKIE=invalid\r\n",
+            "Cookie: $pair; $pair\r\n", "Cookie: $pair\r\nCookie: $pair\r\n",
+        ] {
+            let empty = Session.open<str>(basket_request(headers)?)?
+            assert empty.value is .None
+            assert (try empty.save("bun", 10, http.Response.status(204))) is .Err(.Unavailable)
+        }
+        let req = basket_request("Cookie: other=x; $pair\r\n")?
+        assert (try Session.open<str>(req)) is .Err(.Unavailable)
+        provide { std.sys.Random.Fixed } {
+            let empty = Session.open<str>(basket_request()?)?
+            assert (try empty.save("bun", 10, http.Response.status(204))) is .Err(.Unavailable)
+        }
+    }
+}
+
+test "session snapshots reject corrupt data, a foreign record and invalid deadlines" {
+    let id = std.enc.hex_str(std.rand.stream_bytes(2, 32))
+    let req = basket_request("Cookie: $SESSION_COOKIE=$id\r\n")?
+    let valid = SessionRecord { key: std.enc.hex_str(std.crypto.sha256(id)), data: std.json.encode("bun"), revision: 1, expires_ms: 20 }
+    provide { PageClock(10), NoPageRandom } {
+        for broken in [
+            SessionRecord { key: "other", ..valid.clone() }, SessionRecord { data: "{", ..valid.clone() },
+            SessionRecord { revision: 0, ..valid.clone() },
+            SessionRecord { expires_ms: std.i64.MAX, ..valid.clone() },
+        ] {
+            provide { ReadSession(broken) } {
+                assert (try Session.open<str>(req)) is .Err(.Unavailable)
+            }
+        }
+        provide { ReadSession(valid) } {
+            let opened = Session.open<str>(req)?
+            assert opened.value == .Some("bun")
+            assert (try opened.rotate(http.Response.status(204))) is .Err(.Unavailable)
+            for ttl in [-1i64, 0i64, std.i64.MAX] {
+                let write = Session.open<str>(req)?
+                assert (try write.save("loaf", ttl, http.Response.status(204))) is .Err(.InvalidLifetime)
+            }
+            let stale = Session.open<str>(req)?
+            provide { PageClock(20) } {
+                // The conflicting store still holds this key. A logout may
+                // not acknowledge deletion of a revision it did not remove.
+                assert (try Session.open<str>(req)) is .Err(.Conflict)
+                assert (try stale.save("loaf", 10, http.Response.status(204))) is .Err(.Conflict)
+            }
+            provide { PageClock(-1) } {
+                assert (try Session.open<str>(req)) is .Err(.Unavailable)
+            }
+        }
+    }
+}
+
+test "session responses override public cache policy and cannot be exported" {
+    let reply = session_response(document().with_header("Cache-Control", "public"))
+    assert reply.header("Cache-Control") == .Some("private, no-store")
+    let headers = http.HeaderBuf.new()
+    assert headers.push("cache-control", "public")
+    assert headers.push("Cache-Control", "must-revalidate, PrIVate")
+    let site = StaticSite.new()
+    for response in [
+        move reply, document().with_headers(move headers),
+        document().with_header("Cache-Control", "NO-STORE"),
+        document().with_header("Set-Cookie", "theme=light"),
+    ] {
+        let .Err(error) = try site.page("/basket", response.clone()) else { assert false; return }
+        assert error.code == "private_static_response"
+        assert site.lookup("/basket/") is .None
+    }
+    site.page("/basket", document().with_header("Cache-Control", "public, max-age=60"))?
+}
+
+test "session logout keeps unrelated cookies and is safe to repeat" {
+    provide { NoSessions, PageClock(10) } {
+        let empty = Session.open<str>(basket_request()?)?
+        let answer = empty.destroy(http.Response.status(204).with_header("Set-Cookie", "theme=light"))?
+        assert answer.headers.contains("theme=light") && answer.headers.contains("Max-Age=0")
+        assert answer.header("Cache-Control") == .Some("private, no-store")
+    }
+}

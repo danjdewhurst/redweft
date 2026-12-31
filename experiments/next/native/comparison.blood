@@ -4,22 +4,30 @@ namespace apppages
 // parameter generator and print renderer for both export and live requests.
 priv const LIST: str = "(public)/prints/page.md"
 
-priv layer Studies(ebb: str, flood: str, title: str, copy: str): redweft.AppRenderer {
-    fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
-        if hit.source == LIST {
-            let heading = title.trim()
-            return .Ready(html"""
-                <h1>$heading</h1>
-                <ol>
-                  <li><a href="$ebb">Ebb tide</a></li>
-                  <li><a href="$flood">Flood tide</a></li>
-                </ol>
-            """)
-        }
-        if hit.source != SOURCE { return .Missing }
-        if hit.path == ebb { return .Ready(print_body(hit, copy, flood)) }
-        if hit.path == flood { return .Ready(print_body(hit, copy, ebb)) }
-        .Missing
+priv struct Edition { ebb: str, flood: str, title: str, copy: str }
+
+priv fn Edition.body(edition: Edition, hit: redweft.AppMatch) -> redweft.PageResult {
+    let ebb = edition.ebb
+    let flood = edition.flood
+    if hit.source == LIST {
+        let heading = edition.title.trim()
+        return .Ready(html"""
+            <h1>$heading</h1>
+            <ol>
+              <li><a href="$ebb">Ebb tide</a></li>
+              <li><a href="$flood">Flood tide</a></li>
+            </ol>
+        """)
+    }
+    if hit.source != SOURCE { return .Missing }
+    if hit.path == ebb { return .Ready(print_body(hit, edition.copy, flood)) }
+    if hit.path == flood { return .Ready(print_body(hit, edition.copy, ebb)) }
+    .Missing
+}
+
+priv layer Studies(edition: Edition): redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        edition.body(hit)
     }
 }
 
@@ -58,14 +66,22 @@ pub fn compare_studies(args: Vec<str>) needs {
     site.asset("/studies.css", std.sys.Fs.read("studies.css")?)?
     let title = study_text(LIST)?
     let copy = study_text(SOURCE)?
-    provide { Studies(ebb.path, flood.path, title, copy), redweft.AppPages(app) } {
-        if args[0] == "serve" {
-            provide { StudyAssets(site) } { redweft.serve_local()? }
-        } else {
-            for path in [listing.path, ebb.path.clone(), flood.path.clone()] {
-                site.page(path, http.call(.Get, path))?
-            }
-            site.write(args[1])?
+    let edition = Edition { ebb: ebb.path.clone(), flood: flood.path.clone(), title, copy }
+    if args[0] == "serve" {
+        provide { Studies(edition), redweft.AppPages(app), StudyAssets(site) } {
+            redweft.serve_local()?
         }
+    } else {
+        // Export the public inputs directly. Live AppPages replies are private.
+        for hit in [listing, ebb, flood] {
+            let .Ready(body) = edition.body(hit) else {
+                fail redweft.PageDiagnostic {
+                    code: "missing_study", source: hit.source.clone(), message: "Check the public print path.",
+                }
+            }
+            let document = hit.wrap("app", move body)?
+            site.page(hit.path, http.Response.html(200, move document))?
+        }
+        site.write(args[1])?
     }
 }

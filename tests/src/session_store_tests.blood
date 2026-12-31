@@ -1,0 +1,182 @@
+namespace integration.sessions
+
+priv const TEST_STORE: str = "/baskets.sqlite"
+
+priv fn record(seed: str, revision: i64, basket: bakery.Basket) -> redweft.SessionRecord {
+    redweft.SessionRecord {
+        key: std.enc.hex_str(std.crypto.sha256(seed)), revision, expires_ms: 9000000000000,
+        data: std.json.encode(basket),
+    }
+}
+
+test "session store never initializes itself or replaces a different visitor on a collision" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, DiskSessions(TEST_STORE) } {
+        let first = record("one", 1, BREAD)
+        let second = record("two", 1, PASTRY)
+        assert (try redweft.SessionStore.load(first.key)) is .Err(.Unavailable)
+        assert (try redweft.SessionStore.commit(.None, .Some(first.clone()))) is .Err(.Unavailable)
+        assert !std.sys.Fs.exists(TEST_STORE)?
+        create_store(TEST_STORE)?
+        redweft.SessionStore.commit(.None, .Some(first.clone()))?
+        redweft.SessionStore.commit(.None, .Some(second.clone()))?
+        let clash = record("two", 2, BREAD)
+        assert (try redweft.SessionStore.commit(.Some(first.clone()), .Some(clash))) is .Err(.Conflict)
+        assert redweft.SessionStore.load(first.key)? == .Some(first.clone())
+        assert redweft.SessionStore.load(second.key)? == .Some(second.clone())
+        let edited = record("one", 2, PASTRY)
+        redweft.SessionStore.commit(.Some(first.clone()), .Some(edited.clone()))?
+        assert (try redweft.SessionStore.commit(.Some(first.clone()), .None)) is .Err(.Conflict)
+        assert redweft.SessionStore.load(first.key)? == .Some(edited)
+        assert redweft.SessionStore.load(second.key)? == .Some(second)
+    }
+}
+
+test "session expiry blocks a late commit and a replay removes the expired record" {
+    let checks = basket_api().body_checks()?
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
+        create_store(TEST_STORE)?
+        std.sys.write_text("clock", "100")?
+        provide { BasketClock, DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "") } {
+            let id = std.enc.hex_str(std.rand.stream_bytes(4, 32))
+            let live = redweft.SessionRecord { expires_ms: 101, ..record(id, 1, BREAD) }
+            redweft.SessionStore.commit(.None, .Some(live.clone()))?
+            let previous = redweft.SessionStore.load(live.key)?
+            let edit = record(id, 2, PASTRY)
+            // The caller checked its deadline before waiting for the write lock.
+            std.sys.write_text("clock", "101")?
+            assert (try redweft.SessionStore.commit(previous, .Some(edit))) is .Err(.Conflict)
+            assert redweft.SessionStore.load(live.key)? == .Some(live.clone())
+            let headers = "X-Test-Access: read\r\nCookie: __Host-redweft=$id"
+            let reply = http.call(.Get, Baskets.Http.Url {}.page(), headers)
+            assert reply.status == 200 && reply.header("Set-Cookie") is .None
+            assert (redweft.html_body(reply) ?? "").contains("Your basket is empty")
+            assert redweft.SessionStore.load(live.key)? is .None
+        }
+    }
+}
+
+// The expected record must be complete. A rotation must also remove the
+// other key, and a destroy must leave no record at all.
+priv fn recovered(expected: Option<redweft.SessionRecord>, other: Option<redweft.SessionRecord>)
+    -> bool needs { redweft.SessionStore } {
+    if expected is .Some(record) {
+        if (redweft.SessionStore.load(record.key) ?? return false) != expected { return false }
+        if other is .Some(prior) && prior.key == record.key { return true }
+    }
+    if other is .Some(record) { return (redweft.SessionStore.load(record.key) ?? return false) is .None }
+    true
+}
+
+priv layer CommitCrash(before: Option<redweft.SessionRecord>, after: Option<redweft.SessionRecord>):
+    std.sim.CutSweepTarget needs { std.sys.Fs, redweft.SessionStore } {
+    fn setup() fails { std.sys.IoError } {
+        create_store(TEST_STORE) ?? fail std.sys.io(.Invalid, "init")
+        if before is .Some(_) {
+            redweft.SessionStore.commit(.None, before) ?? fail std.sys.io(.Invalid, "save")
+        }
+    }
+
+    fn run() fails { std.sys.IoError } {
+        redweft.SessionStore.commit(before, after) ?? fail std.sys.io(.Invalid, "commit")
+    }
+
+    fn verify() -> bool {
+        // Inspect both keys before a retry can change the recovered state.
+        if recovered(before, after) {
+            redweft.SessionStore.commit(before, after) ?? return false
+        } else if !recovered(after, before) { return false }
+        (try redweft.SessionStore.commit(before, after)) is .Err(.Conflict) && recovered(after, before)
+    }
+}
+
+test "session create, edit, rotate and destroy survive simulated power loss and retry" {
+    let empty: Option<redweft.SessionRecord> = .None
+    let saved = Option.Some(record("old", 1, BREAD))
+    for (before, after) in [
+        (empty.clone(), saved.clone()),
+        (saved.clone(), .Some(record("old", 2, PASTRY))),
+        (saved.clone(), .Some(record("new", 2, BREAD))),
+        (saved, empty),
+    ] {
+        let sweep = provide {
+            std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, DiskSessions(TEST_STORE), CommitCrash(before, after),
+        } {
+            std.sim.sim_fs_cut_sweep()?
+        }
+        assert sweep.baseline() && sweep.edges() > 1 && sweep.passed()
+    }
+}
+
+test "session discovery grants no operations and a rejected direct form leaves the basket unchanged" {
+    let api = basket_api()
+    let targets = Baskets.Http.Url {}
+    assert api.lookup(.Get, targets.page())?.id == "baskets.page"
+    assert api.lookup(.Get, targets.contents())?.id == "baskets.contents"
+    assert api.lookup(.Post, targets.change())?.id == "baskets.change"
+    for operation in api.routes()? {
+        let .Err(problem) = try api.catalog([operation.id.clone()]) else { assert false; return }
+        assert problem.code == "unpublished_action"
+    }
+    let checks = api.body_checks()?
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom,
+        DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "") } {
+        create_store(TEST_STORE)?
+        let pristine = std.sys.Fs.read(TEST_STORE)?
+        let missing = http.call(.Get, targets.page(), "X-Test-Access: read")
+        assert missing.status == 200 && missing.header("Set-Cookie") is .None
+        assert std.sys.Fs.read(TEST_STORE)? == pristine
+        let form = "Content-Type: application/x-www-form-urlencoded\r\nX-Test-Access: edit"
+        let headers = "$form\r\nOrigin: http://localhost"
+        let saved = http.call(.Post, targets.change(), headers, "change=bread")
+        assert saved.status == 303 && saved.header("Location") == .Some(targets.page())
+        let field = saved.header("Set-Cookie") ?? fail std.NotFound {}
+        let pair = field.split(";")[0].clone()
+        let cookie = "Cookie: $pair"
+        let id = (pair.split_once("=") ?? fail std.NotFound {}).after
+        assert redweft.SessionStore.load(id)? is .None
+        let record = redweft.SessionStore.load(std.enc.hex_str(std.crypto.sha256(id)))? ?? fail std.NotFound {}
+        assert record.data == std.json.encode(BREAD) && record.revision == 1
+        let data = std.sys.Fs.read(TEST_STORE)?
+        for path in [targets.page(), targets.contents()] {
+            let denied = http.call(.Get, path, cookie)
+            assert denied.status == 403 && denied.header("Cache-Control") == .Some("private, no-store")
+        }
+        for rejected in [form.clone(), "$form\r\nOrigin: https://other.invalid", headers.replace("edit", "read")] {
+            let response = http.call(.Post, targets.change(), "$rejected\r\n$cookie", "change=logout")
+            assert response.status == 403 && response.header("Set-Cookie") is .None
+        }
+        for body in ["change=pastry&change=logout", "change=other", "change=pastry&total=1"] {
+            let response = http.call(.Post, targets.change(), "$headers\r\n$cookie", body)
+            assert response.status == 400 && response.header("Cache-Control") == .Some("private, no-store")
+        }
+        assert std.sys.Fs.read(TEST_STORE)? == data
+        let reply = http.call(.Get, targets.page(), "X-Test-Access: read\r\n$cookie")
+        let page = redweft.html_body(reply) ?? fail std.NotFound {}
+        assert page.contains("Country pair · £12.45") && !page.contains(id)
+        let site = redweft.StaticSite.new()
+        let .Err(private) = try site.page(targets.page(), move reply) else { assert false; return }
+        assert private.code == "private_static_response" && site.lookup("/basket/") is .None
+    }
+}
+
+test "session HTML bypasses a shared page and cannot be published under an earlier public lease" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let cache = redweft.SharedPageCache.new(dir.path(), "saturday")?
+        let policy = redweft.PagePolicy { fresh_ms: 60000 }
+        let path = "/basket/"
+        let bypass = cache.read_through(path, policy, .Private)?
+        assert bypass.body is .None && bypass.refresh is .None && std.sys.Fs.list(dir.path())?.is_empty()
+        cache.activate(1, 65536)?
+        let token = cache.begin(path, policy, .Public)?.refresh ?? fail std.NotFound {}
+        let basket = describe(.Some(BREAD)) ?? fail std.NotFound {}
+        let private = page_html(basket)
+        assert private.as_str().contains("Country pair · £12.45")
+        assert !cache.commit(token, move private, .Private)?
+        let next = cache.begin(path, policy, .Public)?
+        assert next.body is .None && next.refresh is .Some(_)
+        assert !std.sys.Fs.exists(dir.join("page-0.html")?)?
+        assert !std.sys.Fs.read_text(dir.join("pages.json")?)?.contains("Country pair")
+    }
+}

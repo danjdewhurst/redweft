@@ -1,0 +1,15 @@
+:root { color: #3e2027; background: #fff9eb; font: 16px/1.55 system-ui, sans-serif }
+body { margin: 0 }
+main { width: min(90%, 44rem); margin: 0 auto 3rem }
+header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; padding: 1.4rem 0; border-bottom: 1px solid #dfcdb5; color: #59202b; font: bold 1.7rem Georgia, serif; letter-spacing: -.05em }
+header span { font: 650 .8rem system-ui, sans-serif; letter-spacing: .07em; text-transform: uppercase }
+h1 { margin: 2.8rem 0 1rem; font: bold clamp(2.4rem, 8vw, 4.5rem)/1 Georgia, serif; letter-spacing: -.055em }
+p { max-width: 33rem; color: #70534a; font-size: 1.1rem }
+section { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1rem; margin: 2rem 0 1rem }
+button { display: block; padding: .75rem 0; background: transparent; border: 0; color: #a43222; cursor: pointer; font: 650 1rem/1.4 system-ui, sans-serif; text-decoration: underline; text-underline-offset: .2rem }
+section button { padding: 1.5rem 1rem; background: #fbe3ae; color: inherit; border-radius: 1rem; text-decoration: none }
+section button + button { background: #f7d1bd }
+section svg { display: block; margin: 0 auto 1rem; width: 70%; max-width: 12rem }
+button:hover { text-decoration: underline }
+button:focus-visible { outline: 3px solid #175f89; outline-offset: 4px }
+output { display: block; padding: 1.4rem; border-radius: 1rem; color: #fff9eb; background: #59202b; font: bold 1.5rem/1.3 Georgia, serif }

@@ -1,0 +1,136 @@
+namespace redweft
+
+@derive(Eq, Show, Copy)
+pub enum SessionError { Unavailable, Conflict, InvalidLifetime }
+
+/// One private JSON document. The key is a digest, never the cookie itself.
+/// Use a dedicated store for each application. Keep records out of logs.
+@derive(Eq)
+pub struct SessionRecord {
+    pub key: str,
+    pub revision: i64,
+    pub expires_ms: i64,
+    pub data: str,
+}
+
+/// A missing key returns None. An absent or failed store must fail Unavailable.
+/// Commit atomically. Require the previous key and revision if supplied.
+/// Reject occupied new keys, stale revisions and expired replacements with
+/// Conflict. Rotation changes the key and removes the old one in one commit.
+pub service SessionStore {
+    fn load(key: str) -> Option<SessionRecord> fails { SessionError }
+    fn commit(previous: Option<SessionRecord>, next: Option<SessionRecord>) fails { SessionError }
+}
+
+/// Open once after checking access. Reads never extend the lifetime.
+/// Save, rotate and destroy each consume one request's snapshot.
+pub struct Session<T> {
+    priv previous: Option<SessionRecord>,
+    pub value: Option<T>,
+}
+
+priv const SESSION_COOKIE: str = "__Host-redweft"
+
+priv fn session_time() -> i64 needs { std.sys.Clock } fails { SessionError } {
+    let ns = std.time.wall_ns()
+    if ns < 0 { fail .Unavailable }
+    ns / 1000000
+}
+
+priv fn session_key(req: http.Request) -> Option<str> {
+    let header = req.header("Cookie") ?? return .None
+    if !single_header(req, "Cookie", header) { return .None }
+    let found: Option<str> = .None
+    for part in header.split(";") {
+        let id = http.Cookie.get(part, SESSION_COOKIE) ?? continue
+        if found is .Some(_) { return .None }
+        found = .Some(id)
+    }
+    let id = found ?? return .None
+    if id.len() != 64 || !std.enc.is_lower_hex(id) { return .None }
+    .Some(std.enc.hex_str(std.crypto.sha256(id)))
+}
+
+pub fn Session.open<T: std.Json>(req: http.Request) -> Session<T>
+    needs { SessionStore, std.sys.Clock } fails { SessionError } {
+    let empty = Session<T> { previous: .None, value: .None }
+    let key = session_key(req) ?? return empty
+    let record = SessionStore.load(key)? ?? return empty
+    if record.key != key || record.revision < 1 || record.expires_ms > std.i64.MAX / 1000000 {
+        fail .Unavailable
+    }
+    if record.expires_ms <= session_time()? {
+        // Another reader can retire this revision first. Only accept the
+        // conflict as cleanup if the key is gone. A concurrent edit can
+        // extend the same ID, so an empty snapshot could falsely log out.
+        try { SessionStore.commit(.Some(record), .None)? } catch {
+            SessionError.Conflict => {
+                if SessionStore.load(key)?.is_some() { fail .Conflict }
+                return empty
+            },
+            _ => ?,
+        }
+        return empty
+    }
+    let value = std.json.decode<T>(record.data) ?? fail .Unavailable
+    Session { previous: .Some(record), value: .Some(value) }
+}
+
+/// Include reads, denials and errors. Never put a session response in a shared cache.
+pub fn session_response(move reply: http.Response) -> http.Response {
+    reply.with_header("Cache-Control", "private, no-store")
+}
+
+priv fn session_cookie(move reply: http.Response, id: str) -> http.Response fails { SessionError } {
+    let options = http.CookieOptions {}
+    if id.is_empty() { options.max_age = .Some(0) }
+    let value = http.Cookie.format(SESSION_COOKIE, id, options) ?? fail .Unavailable
+    let headers = http.HeaderBuf.new()
+    if !headers.push("Set-Cookie", value) { fail .Unavailable }
+    reply.with_headers(move headers)
+}
+
+priv fn write_session(previous: Option<SessionRecord>, data: str, expires_ms: i64, rotate: bool, move reply: http.Response)
+    -> http.Response needs { SessionStore, std.sys.Clock, std.sys.Random } fails { SessionError } {
+    let key = ""
+    let revision = 1i64
+    if previous is .Some(record) {
+        if record.expires_ms <= session_time()? { fail .Conflict }
+        if record.revision == std.i64.MAX { fail .Unavailable }
+        revision = record.revision + 1
+        if !rotate { key = record.key.clone() }
+    }
+    if key.is_empty() {
+        let bytes = std.sys.Random.bytes(32) ?? fail .Unavailable
+        if bytes.len() != 32 { fail .Unavailable }
+        let id = std.enc.hex_str(bytes)
+        key = std.enc.hex_str(std.crypto.sha256(id))
+        if previous is .Some(old) && old.key == key { fail .Conflict }
+        reply = session_cookie(move reply, id)?
+    }
+    let next = SessionRecord { key, revision, expires_ms, data: data.clone() }
+    SessionStore.commit(previous, .Some(next))?
+    session_response(move reply)
+}
+
+/// Create on first write. A subsequent write refreshes the server-side deadline.
+pub fn Session.save<T: std.Json>(move session: Session<T>, value: T, ttl_ms: i64, move reply: http.Response)
+    -> http.Response needs { SessionStore, std.sys.Clock, std.sys.Random } fails { SessionError } {
+    let now = session_time()?
+    if ttl_ms <= 0 || ttl_ms > std.i64.MAX / 1000000 - now { fail .InvalidLifetime }
+    write_session(session.previous, std.json.encode(value), now + ttl_ms, false, move reply)?
+}
+
+/// Preserve the saved document and its original deadline.
+pub fn Session.rotate<T>(move session: Session<T>, move reply: http.Response)
+    -> http.Response needs { SessionStore, std.sys.Clock, std.sys.Random } fails { SessionError } {
+    let .Some(record) = session.previous else { fail .Conflict }
+    write_session(session.previous, record.data, record.expires_ms, true, move reply)?
+}
+
+pub fn Session.destroy<T>(move session: Session<T>, move reply: http.Response)
+    -> http.Response needs { SessionStore } fails { SessionError } {
+    let cleared = session_cookie(move reply, "")?
+    if session.previous is .Some(_) { SessionStore.commit(session.previous, .None)? }
+    session_response(move cleared)
+}

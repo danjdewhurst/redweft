@@ -1,6 +1,8 @@
 Package {
     name: "integration"
     deps: [
+        Dep { name: "bakery", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "redweft", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "redweft.content", caps: [] }
         Dep { name: "redweft.images", caps: [] }
