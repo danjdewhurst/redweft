@@ -48,3 +48,23 @@ test "local writes require the origin of this listener" {
         assert http.call(.Delete, "/message", allowed).status == 405
     }
 }
+
+test "local requests reject a repeated host or write origin" {
+    provide { LocalHandlers, LocalSample.Http.App, LocalOnly("127.0.0.1:8000") } {
+        let host = "Host: 127.0.0.1:8000"
+        let origin = "Origin: http://127.0.0.1:8000"
+        assert http.call(.Post, "/message", "$host\r\n$origin").status == 200
+        for other in [origin.clone(), "origin: https://other.invalid", "Origin: "] {
+            assert http.call(.Post, "/message", "$host\r\n$origin\r\nX-Between: yes\r\n$other").status == 403
+        }
+    }
+    // Blood's parser already refuses a repeated Host. Replace the parsed
+    // fields to check that the helper does not depend on that.
+    for (other, allowed) in [("X-Other: yes", true), ("Host: 127.0.0.1:8000", false), ("host: other.invalid", false)] {
+        let req = basket_request()?
+        let block = "Host: 127.0.0.1:8000\r\n$other\r\n"
+        req.head.headers = std.bytes.Span { off: req.rx.len().to_u32(), len: block.len().to_u32() }
+        req.rx.push_str(block)
+        assert local_request(req, "127.0.0.1:8000") == allowed
+    }
+}

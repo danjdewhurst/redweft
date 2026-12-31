@@ -8,8 +8,8 @@ pub fn local_request(req: http.Request, authority: str) -> bool {
         .Get | .Head | .Options => false,
         _ => true,
     }
-    req.header("Host") == .Some(authority.clone()) &&
-        (!needs_origin || req.header("Origin") == .Some("http://$authority"))
+    single_header(req, "Host", authority) &&
+        (!needs_origin || single_header(req, "Origin", "http://$authority"))
 }
 
 priv layer LocalOnly(authority: str): http.App needs { http.App } {

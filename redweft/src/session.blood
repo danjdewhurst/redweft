@@ -37,6 +37,20 @@ priv fn session_time() -> i64 needs { std.sys.Clock } fails { SessionError } {
     ns / 1000000
 }
 
+// The browser gets the token. The server stores only its digest.
+priv fn new_token() -> Option<str> needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(32) ?? return .None
+    if bytes.len() != 32 { return .None }
+    .Some(std.enc.hex_str(bytes))
+}
+
+priv fn token_key(token: str) -> str { std.enc.hex_str(std.crypto.sha256(token)) }
+
+// Append so that clearing one cookie keeps the handler's other cookies.
+priv fn clear_cookie(move reply: http.Response, name: str) -> http.Response {
+    reply.with_added_header("Set-Cookie", "$name=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly")
+}
+
 // Login and draft markers use separate host cookies. Both must have a
 // single unambiguous value before a session can use their digest.
 priv fn session_key(req: http.Request, name: str = SESSION_COOKIE) -> Option<str> {
@@ -50,7 +64,7 @@ priv fn session_key(req: http.Request, name: str = SESSION_COOKIE) -> Option<str
     }
     let id = found ?? return .None
     if id.len() != 64 || !std.enc.is_lower_hex(id) { return .None }
-    .Some(std.enc.hex_str(std.crypto.sha256(id)))
+    .Some(token_key(id))
 }
 
 pub fn Session.open<T: std.Json>(req: http.Request) -> Session<T>
@@ -83,15 +97,6 @@ pub fn session_response(move reply: http.Response) -> http.Response {
     reply.with_header("Cache-Control", "private, no-store")
 }
 
-priv fn session_cookie(move reply: http.Response, id: str) -> http.Response fails { SessionError } {
-    let options = http.CookieOptions {}
-    if id.is_empty() { options.max_age = .Some(0) }
-    let value = http.Cookie.format(SESSION_COOKIE, id, options) ?? fail .Unavailable
-    let headers = http.HeaderBuf.new()
-    if !headers.push("Set-Cookie", value) { fail .Unavailable }
-    reply.with_headers(move headers)
-}
-
 priv fn write_session(previous: Option<SessionRecord>, data: str, expires_ms: i64, rotate: bool, move reply: http.Response)
     -> http.Response needs { SessionStore, std.sys.Clock, std.sys.Random } fails { SessionError } {
     let key = ""
@@ -103,12 +108,11 @@ priv fn write_session(previous: Option<SessionRecord>, data: str, expires_ms: i6
         if !rotate { key = record.key.clone() }
     }
     if key.is_empty() {
-        let bytes = std.sys.Random.bytes(32) ?? fail .Unavailable
-        if bytes.len() != 32 { fail .Unavailable }
-        let id = std.enc.hex_str(bytes)
-        key = std.enc.hex_str(std.crypto.sha256(id))
+        let id = new_token() ?? fail .Unavailable
+        key = token_key(id)
         if previous is .Some(old) && old.key == key { fail .Conflict }
-        reply = session_cookie(move reply, id)?
+        let cookie = http.Cookie.format(SESSION_COOKIE, id, http.CookieOptions {}) ?? fail .Unavailable
+        reply = reply.with_added_header("Set-Cookie", cookie)
     }
     let next = SessionRecord { key, revision, expires_ms, data: data.clone() }
     SessionStore.commit(previous, .Some(next))?
@@ -132,7 +136,6 @@ pub fn Session.rotate<T>(move session: Session<T>, move reply: http.Response)
 
 pub fn Session.destroy<T>(move session: Session<T>, move reply: http.Response)
     -> http.Response needs { SessionStore } fails { SessionError } {
-    let cleared = session_cookie(move reply, "")?
     if session.previous is .Some(_) { SessionStore.commit(session.previous, .None)? }
-    session_response(move cleared)
+    session_response(clear_cookie(move reply, SESSION_COOKIE))
 }
