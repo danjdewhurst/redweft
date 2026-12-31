@@ -1,0 +1,71 @@
+# Build a print page and change stock at startup
+
+[Astro matrix](../README.md#capability-matrix) · [Next.js matrix](../../next/README.md#developer-experience) · [Issue #305](https://github.com/danjdewhurst/redweft/issues/305)
+
+Quay Press prints the edition title into a static page. Its browser code shows the paper and ink count. **Check stock** reads `GET /api/stock` from the running application. The response contains one Boolean. All settings and stock data are synthetic.
+
+## Repeat offline
+
+Use a disposable checkout without credentials or application configuration. Follow the [Astro setup](../README.md#reproduce-the-journal) and the [Next.js setup](../../next/README.md#reproduce-the-comparison) through dependency installation. Keep these historical pins out of deployments. Return to the repository root. Disconnect external networking and allow only IPv4 loopback.
+
+```sh
+export BLOOD_OFFLINE=1
+blood --version
+blood check --frozen
+blood lint --frozen
+blood test --frozen
+mkdir -p build
+blood build integration.environment.main --dev --frozen -o ./build/proof
+node experiments/astro/environment/check.mjs native
+node experiments/astro/environment/check.mjs baseline
+node experiments/astro/environment/check.mjs upgrade
+node experiments/astro/environment/check.mjs next
+```
+
+Each [comparison](check.mjs) exits 0 and reports the counts below. The native browser check uses Playwright from the baseline install. For a separate runner, copy the executable there and set `ENVIRONMENT_BINARY` to its absolute path. To save the two screenshots, set `CAPTURE_DIR` to an existing private directory. The runner copies named fixture files into fresh projects, gives each child an explicit environment and removes the projects on exit.
+
+To inspect the [Blood service](../../../tests/src/environment.blood) alone, use the built executable from an empty directory. This needs no frontend packages.
+
+```sh
+bin="$PWD/build/proof"
+work=$(mktemp -d)
+(cd "$work" && env -i "$bin" inspect proof.stock --json)
+rmdir "$work"
+```
+
+The command returned version 1, operation `proof.stock`, method `GET` and path `/api/stock`. The runner also passed invalid build settings and compared the output byte for byte. The missing operation exited 2 with `unknown_operation`. A request without a fixture exited 1 with `missing_fixture`. All three JSON commands kept stderr empty.
+
+## Inputs and evidence
+
+| Purpose | Astro 7.3.3 and 7.5.5 | Next.js 16.5.3 App Router | Blood 0.0.25 |
+| --- | --- | --- | --- |
+| Build a title | The [schema](astro.config.mjs) requires `PRESS_EDITION`. The [prerendered page](src/pages/index.astro) reads it from the build process. | The [build configuration](../../next/environment/next.config.mjs) checks the value. A [Server Component](../../next/environment/app/page.jsx) renders it. | The build command accepts `Ebb` or `Flood` and writes typed HTML through `StaticSite`. |
+| Publish browser settings | `import.meta.env.PUBLIC_PAPER` uses the public prefix. `INK_COUNT` is a number from `astro:env/client` without that prefix. | The [Client Component](../../next/environment/app/stock.jsx) reads `NEXT_PUBLIC_PAPER` and `NEXT_PUBLIC_INK_COUNT` by name. | The build reads `PUBLIC_PAPER` and `INK_COUNT` explicitly. Only the typed `Paper` record goes into the [browser module](proof.js). |
+| Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server`. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. |
+
+1. A missing or unknown edition and an ink count of 10 failed the build on all four runs. Both Astro pins accepted `4inks` as 4. Next.js application code and Blood required a single digit from 1 to 9. A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
+2. Importing even the public edition from `astro:env/server` in the static page caused both Astro builds to fail without `PRESS_FEED`. Keeping the server import in the endpoint lets prerendering finish without a feed. A separate browser import of that module failed with `ServerOnlyModule`. Next.js rejected a Client Component import of the stock handler marked `server-only`. The runner restores the sources before the successful builds.
+3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
+4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. Astro returned an empty 500 on the stock request. The Next.js application returned an empty 503. Both still served the static page. Blood exited 1 before listening with `missing_setting` or `invalid_setting` on stderr and empty stdout.
+
+The [output checks](inspect.mjs) search file names and bytes, decoded source maps, HTTP headers and bodies, browser responses, rendered HTML, console messages and command output for the random part of each private marker. The client probes reference the **name** `PRESS_FEED` and fail if its value is defined. The scans found no marker. A deliberately unreferenced script, an escaped source map and a child diagnostic each triggered the guard after the previews stopped.
+
+| Main build | Files checked for changes across restarts | Browser maps | Flight files |
+| --- | ---: | ---: | ---: |
+| Astro 7.3.3 | 4 | 1 | 0 |
+| Astro 7.5.5 | 4 | 1 | 0 |
+| Next.js 16.5.3 | 35 | 7 | 9 |
+| Native Blood | 3 | 0 | 0 |
+
+The file counts include the map and Flight columns. Next.js includes public files, static chunks, prerendered responses, error pages, segment data and response metadata. These builds enable browser source maps explicitly. The checks also scan server maps and Next.js diagnostics separately. Blood ships the browser module directly and generates no source maps.
+
+At 320 and 1080 px, Tab and Enter reached the button and read the stock. The narrow page scrolled to the control without horizontal overflow. With scripts disabled at 320 px, the **Stock data** link opened the same JSON. The After captures at [320 px](../../../tests/astro/After-quay-320.png) and [1080 px](../../../tests/astro/After-quay-1080.png) matched across all four runs.
+
+## Versions and limits
+
+Tested on Linux x86-64 with Redweft `d0d7b129c458f83fe3eafa25688d91a16f0ca6ba` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
+
+- Both Astro production builds used Vite 8.4.6 with source maps, server output and `@astrojs/node` 11.1.15 in standalone mode. The [loopback host](../actions/reference.mjs) starts the generated handler.
+- Next.js used Turbopack, two workers, the Node runtime, `cacheComponents: false`, `productionBrowserSourceMaps: true` and `next start`. The installed React and React DOM versions were 19.3.1. The server and hydrated browser reported React `19.3.0-canary-89d7b2b4-20261123`. Browser React DOM reported the same canary.
+
+This is a native port in the checkout. Validation and defaults are application code in Blood and Next.js. The Blood port uses no environment loader, JavaScript compiler or new runtime dependency. The feed check only validates a synthetic prefix. It provides no authentication. The experiment covers these settings and plain synthetic markers. It does not cover environment file loading or expansion, development reloads, changed settings inside a running process, Edge deployments, unchanged source compatibility or [public hosting](https://github.com/danjdewhurst/redweft/issues/262).

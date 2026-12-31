@@ -1,0 +1,32 @@
+---
+export const prerender = true;
+// Importing astro:env/server here would also validate the runtime feed.
+const edition = process.env.PRESS_EDITION;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Quay Press</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/proof.css">
+  </head>
+  <body>
+    <main>
+      <header>Quay Press <span>Print 08</span></header>
+      <div class="print" aria-hidden="true"></div>
+      <h1>{edition}</h1>
+      <p id="paper"></p>
+      <a id="stock" href="/api/stock">Stock data</a>
+      <button type="button" hidden>Check stock</button>
+      <output></output>
+    </main>
+    <script>
+      import { INK_COUNT } from 'astro:env/client';
+      import { show } from '../../proof.js';
+      if (import.meta.env.PRESS_FEED !== undefined) throw Error('Unexpected client input');
+      show({ paper: import.meta.env.PUBLIC_PAPER || 'Natural', inks: INK_COUNT });
+    </script>
+  </body>
+</html>
