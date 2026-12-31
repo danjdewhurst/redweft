@@ -3,6 +3,7 @@ const { devDependencies } = require('./package.json');
 const wanted = devDependencies['playwright-core'];
 
 (async () => {
+  if (!Promise.withResolvers) throw Error(`Found Node ${process.versions.node}. Use Node 22 or later.`);
   let installed, chromium;
   try {
     installed = require('playwright-core/package.json').version;

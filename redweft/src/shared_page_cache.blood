@@ -168,12 +168,11 @@ priv fn read_shared_page(store: SharedPageCache, path: str, policy: PagePolicy, 
         let result = PageRead { refresh: read.refresh }
         if read.body is .Some(file) {
             let name = "page-${file.slot}.html"
-            let corrupt = page_body_error(corrupt_page_store(), path, name)
             let bytes = std.sys.Fs.read_regular_bounded_nofollow("${store.directory}/$name", table.max_page_bytes) ??
                 fail page_body_error(page_store_error(), path, name)
-            if std.hash.crc32c(bytes.view_of()) != file.checksum { fail corrupt }
+            if std.hash.crc32c(bytes.view_of()) != file.checksum { fail page_body_error(corrupt_page_store(), path, name) }
             // Only typed public HTML is admitted to this application-owned directory.
-            result.body = .Some(html.Html.raw_trusted(bytes.to_str() ?? fail corrupt))
+            result.body = .Some(html.Html.raw_trusted(bytes.to_str() ?? fail page_body_error(corrupt_page_store(), path, name)))
         }
         result
     })?

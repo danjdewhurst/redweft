@@ -64,10 +64,11 @@ priv fn rule_header(name: str, value: str) -> bool {
     }
 }
 
-// Some CDNs prefer their own field, such as CDN-Cache-Control, to Cache-Control.
+// Some proxies and CDNs prefer their own field, such as CDN-Cache-Control, to Cache-Control.
 priv fn cache_policy_header(name: str) -> bool {
     let field = std.text.ascii_lower_str(name)
-    field == "cache-control" || field.ends_with("-cache-control") || field == "surrogate-control"
+    field == "cache-control" || field.ends_with("-cache-control") || field == "surrogate-control" ||
+        field == "x-accel-expires" || field == "edge-control"
 }
 
 priv fn rule_destination(text: str, target_limit: Option<u64> = .None) -> bool {

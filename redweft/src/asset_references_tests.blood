@@ -50,6 +50,8 @@ test "page assets reject leading relative re-exports" {
         "export * as names from '../x/n.js';", "export * as from from './n.js';", "export * as 'a b' from './n.js';",
         "export {\n  a, // }\n  b as 'c}',\n} from './n.js';", "// first\n/* next */ export /* all */ * from './n.js'",
         "export * from 'https://example.invalid/a.js'; export * from './n.js';",
+        "export * as names\u{2028}from './n.js';", "export * as names\u{2029}from './n.js';",
+        "export * as é\u{a0}from './n.js';", "export {\u{a0}a\u{a0}}\u{a0}from './n.js';",
     ] {
         let problem = asset_problem("x/entry.js", text)?
         assert problem.code == "asset_import"

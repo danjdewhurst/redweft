@@ -102,7 +102,7 @@ When Redweft consults a header or cookie condition, the response gets `Cache-Con
 
 Later rules for the same field replace earlier values and the handler's value. Setup rejects fields that control framing, redirects or cookies, such as `Content-Length`, `Location` and `Set-Cookie`.
 
-**A header rule cannot make a response public** when the handler marked it `private` or `no-store` or set a cookie. Redweft skips a matching rule for `Cache-Control`, `CDN-Cache-Control`, another field ending in `-Cache-Control` or `Surrogate-Control`, and sends `Cache-Control: private, no-store`. Choose a public policy in the handler that knows the response is the same for everyone. A rule for `Vary` replaces the handler's value, so list every field that the handler uses.
+**A header rule cannot make a response public** when the handler marked it `private` or `no-store` or set a cookie. Redweft skips a matching rule for `Cache-Control`, `CDN-Cache-Control`, another field ending in `-Cache-Control`, `Surrogate-Control`, `X-Accel-Expires` or `Edge-Control`, and sends `Cache-Control: private, no-store`. Choose a public policy in the handler that knows the response is the same for everyone. A rule for `Vary` replaces the handler's value, so list every field that the handler uses.
 
 `serve_local` sends `Cache-Control: no-store` on every response. Use `http.call` in a test to see the policy that the application chose.
 
@@ -194,7 +194,7 @@ The loop check follows configured redirects only. When a hook redirects and sets
 ## Limits
 
 - Rules need a running Redweft server. A [static export](static-sites.md) contains no redirects, rewrites or headers. Configure those on the file host.
-- Redirects use only 307 and 308 and keep the query. [#339](https://github.com/danjdewhurst/redweft/issues/339) tracks other choices.
+- Redirects use only 307 and 308. A redirect rule keeps the query. A hook supplies its own. [#339](https://github.com/danjdewhurst/redweft/issues/339) tracks other choices.
 - A hook runs once per request. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks a reroute that enters it again.
 - Rules do not proxy to another origin and do not match regular expressions.
 

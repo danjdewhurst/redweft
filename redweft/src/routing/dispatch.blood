@@ -309,7 +309,7 @@ priv fn configured_response(rules: RouteRules, routes: http.Router, pages: Optio
     }
     // Decide before a rule can replace the handler's policy. A shared cache
     // must not store a private or cookie-setting reply.
-    let keep_private = target.varies || private_page(reply)
+    let keep_private = target.varies || (headers.any { header => cache_policy_header(header.0) } && private_page(reply))
     let refused = false
     for (name, value) in headers {
         if keep_private && cache_policy_header(name) { refused = true; continue }

@@ -994,6 +994,8 @@ test "configured rules cannot publish a private reply but can replace a public c
             RouteRule { source: "/*rest", action: .Header { name: "cache-control", value: "public, max-age=3600" } },
             RouteRule { source: "/*rest", action: .Header { name: "CDN-Cache-Control", value: "public, max-age=3600" } },
             RouteRule { source: "/*rest", action: .Header { name: "Surrogate-Control", value: "max-age=3600" } },
+            RouteRule { source: "/*rest", action: .Header { name: "X-Accel-Expires", value: "3600" } },
+            RouteRule { source: "/*rest", action: .Header { name: "Edge-Control", value: "max-age=3600" } },
             RouteRule { source: "/*rest", action: .Header { name: "X-Site", value: "Mill" } },
         ])?
         provide { RuleReplyHandlers, RuleReplies.Http.App, RulePages, ConfiguredPages(rules, discover_app(root)?) } {
@@ -1002,6 +1004,7 @@ test "configured rules cannot publish a private reply but can replace a public c
                 assert reply.status == status
                 assert reply.header("Cache-Control") == .Some("private, no-store")
                 assert !reply.headers.contains("public") && reply.header("Surrogate-Control") is .None
+                assert reply.header("X-Accel-Expires") is .None && reply.header("Edge-Control") is .None
                 assert reply.header("X-Site") == .Some("Mill")
             }
             assert http.call(.Get, "/reply/cookie").header("Set-Cookie") == .Some("visit=yes; Path=/; HttpOnly")

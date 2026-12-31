@@ -211,7 +211,7 @@ In December 2026, checking only edited files, parallel builds and splitting the 
 
 ### Check the browser scripts
 
-`blood test` never executes the JavaScript that Redweft ships. Install Node.js, Google Chrome and the [pinned driver](../tests/package.json) to run it.
+`blood test` never executes the JavaScript that Redweft ships. Install Node.js 22 or later, Google Chrome and the [pinned driver](../tests/package.json) to run it.
 
 ```sh
 npm ci --prefix tests

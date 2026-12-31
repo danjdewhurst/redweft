@@ -68,7 +68,13 @@ priv fn module_quote(text: str, at: u64) -> bool {
 // Skip one name. A module can also use a quoted string as an export name.
 priv fn module_word_end(text: str, at: u64) -> Option<u64> {
     if module_quote(text, at) { return .Some(text_quote_end(text, at)? + 1) }
-    .Some(std.text.skip_bytes(text, at, { b => b == '_' || b == 36 || b == 92 || b >= 128 || std.text.is_ascii_alnum(b) }))
+    // A Unicode space also ends a name.
+    for (offset, c) in text[at..text.len()].char_indices() {
+        if !(c == '_' || c == 36 || c == 92 || (c >= 128 && !module_space(c)) || (c < 128 && std.text.is_ascii_alnum(c.to_u8()))) {
+            return .Some(at + offset)
+        }
+    }
+    .Some(text.len())
 }
 
 // Find the quoted module name of export * or export { ... } from.
