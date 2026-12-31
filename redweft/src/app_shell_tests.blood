@@ -1,0 +1,98 @@
+namespace redweft
+
+test "prerendered shell detects corruption and cannot be rebuilt from a response" {
+    let stream = stream_fixture()
+    let shell = stream.prerender()?
+    let file = shell.artifact()
+    assert file.contains("Loading") && !file.contains("Lake")
+    let loaded = AppShell.from_trusted_artifact(file)?
+    assert loaded.artifact() == file
+    for text in ["{}", file.replace("Loading", "Missing"), file.replace("\"version\":1", "\"version\":2")] {
+        let .Err(problem) = try AppShell.from_trusted_artifact(text) else { fail std.NotFound {} }
+        assert problem.code == "invalid_shell"
+    }
+    let visiting = loaded.stream()
+    assert visiting.add_region(html"<p>Late</p>") is .None
+    assert (try visiting.prerender()) is .Err
+    stream.cancel()
+    assert (try stream.prerender()) is .Err
+}
+
+test "prerendered shell isolates requests and a late failure across three regions" {
+    let prototype = stream_fixture()
+    assert prototype.add_region(html"<p>Second pending</p>") == .Some(1)
+    assert prototype.add_region(html"<p>Third pending</p>") == .Some(2)
+    let file = prototype.prerender()?.artifact()
+    let shell = AppShell.from_trusted_artifact(file)?
+    let first = shell.stream()
+    let second = shell.stream()
+    let one = http.RequestMeta { request_id: 7 }
+    let two = http.RequestMeta { request_id: 12 }
+    let a = std.bytes.Bytes.new()
+    let b = std.bytes.Bytes.new()
+    provide { IndependentRegions(0) } {
+        assert first.pull(one, mut a) is .More
+        assert second.pull(two, mut b) is .More
+        assert prototype.pull(one, mut b) is .More
+        let opening = a.to_str()?
+        assert b.to_str()? == "$opening$opening"
+        assert opening.contains("Third pending") && !opening.contains("Unavailable")
+        b.clear()
+        assert second.pull(two, mut b) is .Wait && b.len() == 0
+    }
+    provide { IndependentRegions(1) } {
+        first.cancel()
+        a.clear()
+        assert first.pull(one, mut a) is .Abort && a.len() == 0
+        assert second.pull(two, mut b) is .More
+        assert b.to_str()?.contains("Third</p>") && b.to_str()?.contains("data-slot=\"2\"")
+        b.clear()
+    }
+    provide { IndependentRegions(2) } {
+        assert second.pull(two, mut b) is .More
+        assert b.to_str()?.contains("Unavailable") && b.to_str()?.contains("data-slot=\"1\"")
+        b.clear()
+    }
+    provide { IndependentRegions(3) } {
+        assert second.pull(two, mut b) is .Done
+        assert b.to_str()?.contains("First</p>") && b.to_str()?.ends_with("</div></main>")
+    }
+    assert shell.artifact() == file
+}
+
+test "prerendered shell makes a complete first record on soft navigation" {
+    let shell = stream_fixture().prerender()?
+    let stream = shell.stream()
+    stream.navigation = true
+    let out = std.bytes.Bytes.new()
+    provide { StreamFixture(false) } {
+        let meta = http.RequestMeta { route_id: 2 }
+        assert stream.pull(meta, mut out) is .More
+        assert stream.pull(meta, mut out) is .Done
+    }
+    let records = out.to_str()?.lines()
+    assert records.len() == 2
+    assert std.json.Value.parse(records[0])?.as_str() ==
+        .Some("<main><div data-redweft-stream><div data-redweft-slot=\"0\" role=\"status\"><p>Loading</p></div></div></main>")
+    let result = std.json.Value.parse(records[1])?
+    assert result.get("index")?.as_u64() == .Some(0)
+    assert result.get("html")?.as_str() == .Some("<div data-redweft-error role=\"alert\"><p>Unavailable</p></div>")
+}
+
+test "prerendered shell preserves an oversized public prefix and suffix in bounded pulls" {
+    let text = std.text.repeat("🌊", 36_000)
+    let prototype = AppStream.new(html"<header>$text</header>", html"<p>Loading</p>", html"<footer>$text</footer>")
+    let shell = AppShell.from_trusted_artifact(prototype.prerender()?.artifact())?
+    let stream = shell.stream()
+    let out = std.bytes.Bytes.new()
+    let meta = http.RequestMeta {}
+    provide { StreamFixture(false) } {
+        for i in 0..6 {
+            let start = out.len()
+            let step = stream.pull(meta, mut out)
+            assert out.len() - start <= STREAM_WRITE_BYTES
+            if i < 5 { assert step is .More } else { assert step is .Done }
+        }
+    }
+    assert out.to_str()? == "<header>$text</header><div data-redweft-stream><div data-redweft-slot=\"0\" role=\"status\"><p>Loading</p></div><div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div><redweft-swap hidden data-slot=\"0\"></redweft-swap><span hidden data-redweft-end></span></div><footer>$text</footer>"
+}
