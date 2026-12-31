@@ -6,7 +6,8 @@ import published from './published.json' with { type: 'json' };
 import proof from './proof.json' with { type: 'json' };
 
 const note = published.path;
-const launch = () => chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+const launch = () => chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true,
+  ignoreDefaultArgs: ['--disable-back-forward-cache'] });
 const article = response => new URL(response.url()).pathname === note;
 const heading = (page, title) => page.getByRole('heading', { name: title, exact: true, level: 1 });
 
@@ -125,6 +126,37 @@ async function revisit(page, options, access, direction) {
   } finally { page.off('request', count); }
 }
 
+// Leave the entire document, then revoke access without touching cookies.
+// History may restore the live DOM before making any network request.
+async function restoreDocument(page, access) {
+  access(207, true, 240);
+  await page.goto(note);
+  await shown(page, proof);
+  await page.evaluate(() => {
+    sessionStorage.removeItem('restored');
+    addEventListener('pageshow', event => {
+      if (event.persisted) sessionStorage.setItem('restored', document.documentElement.hidden ? 'hidden' : 'visible');
+    }, { capture: true });
+  });
+  await page.goto('/');
+  await heading(page, 'Field notes').waitFor();
+  access(208, false, 240);
+  let requests = 0;
+  const count = req => { if (article(req) && req.isNavigationRequest()) requests++; };
+  page.on('request', count);
+  try {
+    await page.evaluate(() => history.back());
+    // A restored document does not fire a second load event.
+    await page.waitForURL(url => url.pathname === note, { waitUntil: 'commit' });
+    await page.waitForFunction(() => !document.documentElement.hidden);
+    const restored = await page.evaluate(() => sessionStorage.getItem('restored'));
+    assert.notEqual(restored, 'visible', 'The browser restored a revoked proof before checking access');
+    await shown(page, published);
+    assert.ok(requests > 0, 'A document return must recheck access');
+    return { restored, requests };
+  } finally { page.off('request', count); }
+}
+
 async function journeys(editorBrowser, readerBrowser, options, access) {
   const { origin, identities, name, report, mode, native } = options;
   const marker = report.enable.marker;
@@ -172,6 +204,7 @@ async function journeys(editorBrowser, readerBrowser, options, access) {
   for (const direction of ['link', 'back', 'forward']) {
     result.revisit[direction] = await revisit(editor, options, access, direction);
   }
+  result.document = await restoreDocument(editor, access);
   result.deniedLink = await follow(editor, options, published, () => access(210, false, 240));
   access(239, true, 240);
   await editor.goto(note);

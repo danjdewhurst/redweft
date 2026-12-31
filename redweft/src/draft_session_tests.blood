@@ -12,6 +12,47 @@ priv layer RepeatedDraftBytes: std.sys.Random {
     fn bytes(n: u64) -> Vec<u8> { std.rand.stream_bytes(42, n) }
 }
 
+priv layer DraftStore(slot: std.sync.Shared<std.sync.Mutex<Option<SessionRecord>>>): SessionStore {
+    fn load(key: str) -> Option<SessionRecord> {
+        std.sync.Shared.with_mutex(slot, { record =>
+            if record is .Some(value) && value.key == key { record.clone() } else { .None }
+        })
+    }
+    fn commit(previous: Option<SessionRecord>, next: Option<SessionRecord>) fails { SessionError } {
+        let saved = std.sync.Shared.with_mutex(slot, { mut record =>
+            if record != previous { false } else { record = next.clone(); true }
+        })
+        if !saved { fail .Conflict }
+    }
+}
+
+test "draft session grants expire and revocations survive reopening the saved session" {
+    let slot = std.sync.Shared.new_mutex<Option<SessionRecord>>(.None)
+    defer std.sync.Shared.release_mutex(move slot)
+    provide { std.sys.Host, DraftStore(slot) } {
+        let initial = Session.open<DraftSession>(basket_request()?)?
+        let login = initial.save(DraftSession.new(), 60000, http.Response.status(204))?
+        let id = login.header("Set-Cookie") ?? fail std.NotFound {}
+        let field = "Cookie: ${id.split(";")[0]}"
+        let editor = Session.open<DraftSession>(basket_request("$field\r\n")?)?
+        let grant = editor.value.clone() ?? fail std.NotFound {}
+        let enabled = grant.enable(true, 10, 20, http.Response.status(303))?
+        let saved = editor.save(grant, 60000, move enabled)?
+        let marker = saved.header("Set-Cookie") ?? fail std.NotFound {}
+        let both = "$field; ${marker.split(";")[0]}"
+        let req = basket_request("$both\r\n")?
+        let fresh = Session.open<DraftSession>(req)?
+        let current = fresh.value.clone() ?? fail std.NotFound {}
+        assert previewed(current, both, true, 19)
+        assert !previewed(current, both, true, 20)
+        let cleared = current.disable(http.Response.status(303))
+        let _ = fresh.save(current, 60000, move cleared)?
+        let replay = Session.open<DraftSession>(req)?
+        let previous = replay.value ?? fail std.NotFound {}
+        assert !previewed(previous, both, true, 19)
+    }
+}
+
 test "a repeated draft session marker cannot extend an earlier grant" {
     provide { RepeatedDraftBytes } {
         let session = DraftSession.new()

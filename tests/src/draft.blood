@@ -38,7 +38,7 @@ priv service Press {
     fn search() -> http.Response
 }
 
-priv fn page(label: str, title: str, body: str, links: html.Html) -> html.Html {
+priv fn page(label: html.Html, title: str, body: str, links: html.Html) -> html.Html {
     let url = Press.Http.Url {}
     html"""
     <!doctype html>
@@ -71,7 +71,7 @@ priv fn action(name: str, label: str) -> html.Html {
 priv fn home(live: bool) -> html.Html {
     let controls = if live { action("enable", "Preview next edition") } else { html.Html.empty() }
     let path = Press.Http.Url {}.note()
-    page("Notebook 08", "Field notes", "A monthly letter from the salt marsh, written and printed on the estuary.",
+    page(html"Notebook 08", "Field notes", "A monthly letter from the salt marsh, written and printed on the estuary.",
         html"<a href=\"$path\">Read the note</a>$controls")
 }
 
@@ -81,7 +81,7 @@ priv fn edition(note: Note, preview: bool) -> html.Html {
         let leave = action("sign-out", "Sign out")
         html"$close$leave"
     } else { html.Html.empty() }
-    let label = if preview { "Private preview" } else { "Published edition" }
+    let label = if preview { html"<span data-press-preview>Private preview</span>" } else { html"Published edition" }
     let path = Press.Http.Url {}.home()
     page(label, note.title, note.body, html"<a href=\"$path\">All field notes</a>$controls")
 }
@@ -147,11 +147,26 @@ priv fn visibility(editor: Editor, req: http.Request) -> redweft.PageVisibility 
     editor.preview.visibility(req, grant.allowed, grant.now)
 }
 
+// A browser can restore a complete document without requesting the article.
+// Check the live outlet at departure, including previews opened by client links.
+priv fn live_navigation() -> str {
+    let script = redweft.navigation_script()
+    script.push(r#"
+addEventListener('pagehide', () => {
+  if (document.querySelector('[data-press-preview]')) document.documentElement.hidden = true;
+});
+addEventListener('pageshow', event => {
+  if (event.persisted && document.querySelector('[data-press-preview]')) location.reload();
+});
+"#)
+    script
+}
+
 priv layer Notes(publication: Publication, cache: redweft.SharedPageCache,
     state: std.sync.Shared<std.sync.Mutex<Editor>>): Press needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     fn home() -> http.Response { http.Response.html(200, home(true)) }
     fn navigation() -> http.Response {
-        http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")
+        http.Response.ok(live_navigation()).with_content_type("text/javascript")
     }
     fn style() -> http.Response { http.Response.ok(publication.style.clone()).with_content_type("text/css") }
     fn feed() -> http.Response { http.Response.ok(publication.feed.clone()).with_content_type("application/rss+xml") }

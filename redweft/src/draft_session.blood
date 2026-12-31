@@ -2,6 +2,8 @@ namespace redweft
 
 /// Keep one of these in each authenticated server session. Never look up the
 /// session by the draft cookie. It selects a view, not an identity or role.
+/// Its JSON belongs only in the server's trusted session store.
+@derive(std.Json)
 pub struct DraftSession {
     priv key: str = "",
     priv issued: u64 = 0,
