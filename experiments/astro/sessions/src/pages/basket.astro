@@ -1,0 +1,39 @@
+---
+import { actions } from 'astro:actions';
+import { read, summary } from '../basket.js';
+export const prerender = false;
+const result = Astro.getActionResult(actions.change);
+if (result?.error) return new Response(null, { status: result.error.status });
+if (result) return Astro.redirect('/basket', 303);
+let basket;
+try {
+  basket = await read(Astro);
+} catch (error) {
+  return new Response(null, { status: error.status });
+}
+---
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Saved basket · Rise &amp; Fold</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/bakery.css">
+  </head>
+  <body>
+    <main>
+      <header>Rise &amp; Fold <span>Saturday bakery</span></header>
+      <h1>Saved basket</h1>
+      <p>Choose a pair with a cardamom bun. We’ll save it for one minute. Nothing is reserved.</p>
+      <form method="post" action={actions.change}>
+        <section>
+          <button name="change" value="bread">Two country sourdoughs</button>
+          <button name="change" value="pastry">Two almond croissants</button>
+        </section>
+        <output>{summary(basket)}</output>
+        <button name="change" value="logout">Clear basket and sign out</button>
+      </form>
+    </main>
+  </body>
+</html>

@@ -83,13 +83,32 @@ pub fn StaticSite.same_files(site: StaticSite, other: StaticSite) -> bool {
     true
 }
 
-/// Export a complete HTML response. Directory URLs get an index document.
+// Export discards response headers. Never turn private or cookie-setting
+// HTML into a public document. Check every line, including repeated fields.
+priv fn private_page(response: http.Response) -> bool {
+    if response.headers.is_empty() { return false }
+    for line in response.headers.split("\n") {
+        let field = line.split_once(":") ?? continue
+        if field.before.eq_ignore_ascii_case("Set-Cookie") { return true }
+        if !field.before.eq_ignore_ascii_case("Cache-Control") { continue }
+        for directive in field.after.split(",") {
+            let name = directive.split("=")[0].trim()
+            if name.eq_ignore_ascii_case("private") || name.eq_ignore_ascii_case("no-store") { return true }
+        }
+    }
+    false
+}
+
+/// Export a complete public HTML response. Directory URLs get an index document.
 pub fn StaticSite.page(mut site: StaticSite, path: str, move response: http.Response) fails { Diagnostic } {
     if path.is_empty() {
         fail Diagnostic { code: "invalid_static_path", message: "Use / for the home page." }
     }
     if response.status != 200 || !response.content_type.split(";")[0].trim().eq_ignore_ascii_case("text/html") {
         fail Diagnostic { code: "invalid_static_response", message: "Expected HTTP 200 text/html for $path. Got HTTP ${response.status}." }
+    }
+    if private_page(response) {
+        fail Diagnostic { code: "private_static_response", message: "Render $path without session data, private cache directives or cookies before export." }
     }
     let bytes = response.body.as_bytes()
     if bytes.len() != response.body.len() {

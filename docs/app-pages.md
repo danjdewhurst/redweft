@@ -39,3 +39,21 @@ Declare a POST endpoint with `@http.form`, an explicit byte limit and `redweft.F
 Supply the exact configured origin including scheme and any non-default port, without a trailing slash. The layer requires a single matching Host and Origin. It rejects undeclared, duplicate or missing required fields, invalid encoding, unsupported media and oversized forms. Independently authenticate the caller and check permissions inside every operation.
 
 The studio uses a synthetic editor role. A write compares the submitted previous caption with the current one. A retry of the current caption returns the same 303. A stale edit returns 409. A successful change invalidates the print's [cache tag](revalidation.md) in the same critical section. The sample holds one lock for tiny in-memory renders. For slow work use the cache's refresh token outside the lock. For durable writes use a transaction and a retry key as in the [tracker](tracker.md).
+
+## Request-scoped sessions
+
+In this checkout, a [session](../redweft/src/session.blood) holds one typed JSON value in an explicit server-side store. The browser gets an opaque identifier. The [saved basket](../tests/src/astro_sessions.blood) uses the bakery's quantities and price rules. Its test access header is synthetic. Do not use that header to authenticate anyone.
+
+1. Provide `redweft.SessionStore` and a reliable `std.sys.Clock`. Saving and rotating also require a secure `std.sys.Random` provider. There is no default store.
+2. Check permission inside each operation. Open the snapshot once with `redweft.Session.open<bakery.Basket>(req)?`. Read `session.value` as an `Option<bakery.Basket>`. Without one valid cookie, opening the snapshot skips storage. An unknown or expired ID gives an empty basket. A failed lookup or invalid record fails the operation.
+3. For a validated edit, call `session.save(basket, 60000, move reply)?`. The lifetime is 60,000 milliseconds from this write. A nonpositive duration or a deadline beyond the clock's range returns `.InvalidLifetime`. The basket expires at the deadline. Reading never extends it.
+4. Use `session.rotate(move reply)?` to change a live ID and keep its deadline. Use `session.destroy(move reply)?` to remove the record and clear the cookie. Saving, rotating and destroying each consume the snapshot. Send the returned response only after success.
+5. Apply `redweft.session_response(move reply)` to the entire private route group, including reads, redirects and errors. It sets `Cache-Control: private, no-store`. Bypass shared caches before reading a session. If a render becomes private, cancel its refresh or pass `.Private` to `SharedPageCache.commit`.
+
+The host-only `__Host-redweft` cookie uses `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/`. The server enforces expiry even if a caller replays the cookie. Use a dedicated host and store per application. The [SQLite fixture](../tests/src/session_store.blood) stores only the identifier's SHA-256 digest alongside the revision, deadline and JSON. Keep the store private and outside the export.
+
+A store must apply `commit(previous, next)` in one transaction. Insert only an unoccupied key. For a replacement or deletion, check the expected key and revision. Recheck expiry under the write lock before updating or rotating. A delayed request must never restore a logged-out basket.
+
+Return `.Conflict` for a stale write and ask the caller to reload. Return `.Unavailable` on provider failure. After a lost reply, read the current state before retrying. A first write whose cookie never reached the browser can leave an unreachable record until cleanup. Keep order submission and its [retry key](../examples/bakery/README.md#try-the-edge-cases) independent of the session.
+
+See the [comparison and limits](../experiments/astro/sessions/README.md) for the two Astro pins and the native checks.

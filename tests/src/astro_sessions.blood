@@ -1,0 +1,130 @@
+namespace integration.sessions
+
+@derive(http.Query)
+pub struct Choice { pub change: str }
+
+@derive(http.Api, redweft.FormBodies)
+pub service Baskets {
+    @http.get(path: "/basket")
+    @http.request(req)
+    fn page(req: http.Request) -> http.Response fails { http.Answered }
+
+    @http.get(path: "/api/basket")
+    @http.request(req)
+    fn contents(req: http.Request) -> http.Response fails { http.Answered }
+
+    @http.post(path: "/basket/change", status: 303, max_body: 128)
+    @http.form(input)
+    @http.request(req)
+    fn change(input: Choice, req: http.Request) -> http.Response fails { http.Answered }
+}
+
+priv fn basket_api() -> redweft.Api {
+    redweft.Api {
+        contract: Baskets.Http.contract(), handler: "integration.sessions.Saved",
+        form_bodies: Baskets.form_bodies(), effects: .Some(["redweft.SessionStore", "std.sys.Clock", "std.sys.Random"]),
+    }
+}
+
+priv const BREAD: bakery.Basket = bakery.Basket { loaf: 2, bun: 1 }
+priv const PASTRY: bakery.Basket = bakery.Basket { croissant: 2, bun: 1 }
+
+// Synthetic permissions for the comparison only. Check them inside every
+// operation, including direct calls without a preceding page visit.
+priv fn open_basket(req: http.Request, editing: bool, enabled: bool) -> redweft.Session<bakery.Basket>
+    needs { redweft.SessionStore, std.sys.Clock } fails { http.Answered } {
+    let access = req.header("X-Test-Access") ?? ""
+    if access != "edit" && (editing || access != "read") {
+        fail http.Answered { answer: http.Response.status(403) }
+    }
+    let busy = http.Answered { answer: http.Response.status(503) }
+    if !enabled { fail busy }
+    let session = try { redweft.Session.open<bakery.Basket>(req)? } catch {
+        redweft.SessionError.Conflict => fail http.Answered { answer: http.Response.status(409) },
+        _ => fail busy,
+    }
+    if session.value is .Some(basket) && basket != BREAD && basket != PASTRY { fail busy }
+    session
+}
+
+@derive(std.Json, Copy)
+priv struct Summary { loaf: i64, croissant: i64, bun: i64, total_pence: i64 }
+
+priv fn describe(value: Option<bakery.Basket>) -> Option<Summary> fails { http.Answered } {
+    let basket = value ?? return .None
+    .Some(Summary {
+        loaf: basket.loaf, croissant: basket.croissant, bun: basket.bun,
+        total_pence: basket.price() ?? fail http.Answered { answer: http.Response.status(503) },
+    })
+}
+
+priv fn page_html(value: Option<Summary>) -> html.Html {
+    let summary = "Your basket is empty"
+    if value is .Some(basket) {
+        let name = if basket.loaf == 2 { "Country pair" } else { "Almond pair" }
+        summary = "$name · ${bakery.price_text(basket.total_pence)}"
+    }
+    let action = Baskets.Http.Url {}.change()
+    html"""
+    <!doctype html>
+    <html lang="en-GB">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Saved basket · Rise &amp; Fold</title>
+        <link rel="icon" href="data:,">
+        <link rel="stylesheet" href="/bakery.css">
+      </head>
+      <body>
+        <main>
+          <header>Rise &amp; Fold <span>Saturday bakery</span></header>
+          <h1>Saved basket</h1>
+          <p>Choose a pair with a cardamom bun. We’ll save it for one minute. Nothing is reserved.</p>
+          <form method="post" action="$action">
+            <section>
+              <button name="change" value="bread">${bakery.illustration("loaf")}Two country sourdoughs</button>
+              <button name="change" value="pastry">${bakery.illustration("croissant")}Two almond croissants</button>
+            </section>
+            <output>$summary</output>
+            <button name="change" value="logout">Clear basket and sign out</button>
+          </form>
+        </main>
+      </body>
+    </html>
+    """
+}
+
+priv fn change_basket(move session: redweft.Session<bakery.Basket>, choice: str)
+    -> http.Response needs { redweft.SessionStore, std.sys.Clock, std.sys.Random } fails { redweft.SessionError } {
+    let redirect = http.Response.status(303).with_header("Location", Baskets.Http.Url {}.page())
+    if choice == "logout" { return session.destroy(move redirect)? }
+    if choice == "rotate" && session.value is .Some(_) { return session.rotate(move redirect)? }
+    let basket = match choice {
+        "bread" => BREAD,
+        "pastry" => PASTRY,
+        _ => return http.Response.status(400),
+    }
+    let _ = basket.price() ?? return http.Response.status(400)
+    session.save(basket, 60000, move redirect)?
+}
+
+priv layer Saved(enabled: bool): Baskets needs { redweft.SessionStore, std.sys.Clock, std.sys.Random } {
+    fn page(req: http.Request) -> http.Response fails { http.Answered } {
+        let session = open_basket(req, false, enabled)?
+        http.Response.html(200, page_html(describe(session.value)?))
+    }
+
+    fn contents(req: http.Request) -> http.Response fails { http.Answered } {
+        let session = open_basket(req, false, enabled)?
+        http.Response.json(200, describe(session.value)?)
+    }
+
+    fn change(input: Choice, req: http.Request) -> http.Response fails { http.Answered } {
+        let session = open_basket(req, true, enabled)?
+        try { change_basket(move session, input.change)? } catch {
+            redweft.SessionError.Conflict => http.Response.status(409),
+            redweft.SessionError.Unavailable => http.Response.status(503),
+            redweft.SessionError.InvalidLifetime => http.Response.status(500),
+        }
+    }
+}
