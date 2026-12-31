@@ -597,6 +597,8 @@ priv fn room_rules() -> RouteRules fails { Diagnostic } {
         RouteRule { source: "/gate/old/", action: .Temporary("/card/") },
         RouteRule { source: "/gate/*rest", action: .Hook(room_hook),
             conditions: [RouteCondition { field: .Header("X-Skip"), missing: true }] },
+        // An overlapping match must not run after the first hook wins.
+        RouteRule { source: "/gate/ink/", action: .Hook(unsafe_hook_headers) },
         RouteRule { source: "/gate/pass/", action: .BeforeFiles("/card/"),
             conditions: [RouteCondition { field: .Header("X-Office"), value: .Some("morning") }] },
         RouteRule { source: "/gate/ink/", action: .BeforeFiles("/card/") },
@@ -669,6 +671,7 @@ priv fn unsafe_hook_headers(_req: http.Request, path: str) -> HookResult {
         "/oversize/" => HookResult { request_headers: [("X-Test", std.text.repeat("a", http.MAX_HEAD))] },
         "/framing/" => HookResult { response_headers: [("Content-Length", "1")] },
         "/empty-type/" => HookResult { response_headers: [("Content-Type", "")] },
+        "/space-type/" => HookResult { response_headers: [("content-type", " \t")] },
         _ => HookResult { response_headers: [("Set-Cookie", "bad\r\nX-Inject: no")] },
     }
 }
@@ -678,7 +681,8 @@ test "request hooks reject unsafe metadata before the operation runs" {
     let calls = std.sync.Shared.new_mutex<u64>(0)
     defer std.sync.Shared.release_mutex(move calls)
     provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
-        for path in ["/forged/", "/forwarded/", "/private/", "/duplicate/", "/framing/", "/empty-type/", "/card/"] {
+        for path in ["/forged/", "/forwarded/", "/private/", "/duplicate/", "/framing/",
+            "/empty-type/", "/space-type/", "/card/"] {
             let rejected = http.call(.Get, path)
             assert rejected.status == 500
             assert rejected.header("Cache-Control") == .Some("private, no-store")
@@ -691,6 +695,65 @@ test "request hooks reject unsafe metadata before the operation runs" {
 
 priv fn change_office(_req: http.Request, _path: str) -> HookResult {
     HookResult { request_headers: [("X-Office", "morning")] }
+}
+
+test "request hooks leave cookie-dependent redirects to the next request" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+        RouteRule { source: "/card/", action: .Temporary("/gate/go/"),
+            conditions: [RouteCondition { field: .Cookie("visit"), missing: true }] },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let first = http.call(.Get, "/gate/go/", "X-Visit: test")
+        assert first.status == 307 && first.header("Location") == .Some("/card/")
+        assert first.header("Set-Cookie") == .Some("visit=yes; Path=/; HttpOnly")
+        assert rule_text(http.call(.Get, "/card/", "Cookie: visit=yes")) == "Card"
+        assert http.call(.Get, "/card/").status == 307
+    }
+    let looped = RouteRules.compile([
+        RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+        RouteRule { source: "/card/", action: .Temporary("/gate/go/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(looped) } {
+        assert http.call(.Get, "/gate/go/", "X-Visit: test").status == 508
+    }
+}
+
+test "request hooks can redirect once to the same path when setting a required cookie" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/gate/self/", action: .Hook(room_hook),
+            conditions: [RouteCondition { field: .Cookie("visit"), missing: true }] },
+        RouteRule { source: "/gate/self/", action: .BeforeFiles("/card/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let first = http.call(.Get, "/gate/self/", "X-Visit: test")
+        assert first.status == 307 && first.header("Location") == .Some("/gate/self/")
+        assert rule_text(http.call(.Get, "/gate/self/", "Cookie: visit=yes")) == "Card"
+    }
+}
+
+priv fn office_request(config: http.Config, fields: str) -> u16 fails { Diagnostic, http.RouteConflict } {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/card/", action: .Hook(change_office) },
+    ], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        http.call_raw("GET /card/ HTTP/1.1\r\nHost: site.test\r\n$fields\r\n", config).status
+    }
+}
+
+test "request hooks respect custom listener header counts" {
+    let many = std.text.repeat("X-Extra: a\r\n", 31)
+    assert office_request(http.Config { max_headers: 64 }, "${many}X-Office: initial\r\n")? == 200
+    assert office_request(http.Config { max_headers: 1 }, "")? == 431
+    assert office_request(http.Config { max_headers: 2 }, "")? == 200
+}
+
+test "request hooks count the whole request head against the listener byte limit" {
+    let head = "GET /card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n"
+    assert office_request(http.Config { max_head: head.len() - 1 }, "")? == 431
+    assert office_request(http.Config { max_head: head.len() }, "")? == 200
+    let large = std.text.repeat("a", http.MAX_HEAD)
+    assert office_request(http.Config { max_head: 9000 }, "X-Extra: $large\r\n")? == 200
 }
 
 test "request hooks restore the caller and stop matching when the rule is moved" {

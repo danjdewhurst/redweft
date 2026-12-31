@@ -41,7 +41,7 @@ priv struct RuleMatcher {
 pub struct RouteRules {
     priv base_path: str,
     priv trailing_slash: TrailingSlash,
-    priv listener_max_body: u64,
+    priv limits: http.ConnLimits,
     priv headers: Vec<(str, RuleMatcher)>,
     priv redirects: Vec<(u16, RuleMatcher)>,
     priv hooks: Vec<(RuleMatcher, fn(http.Request, str) -> HookResult)>,
@@ -132,7 +132,7 @@ priv fn compile_rule(rule: RouteRule, template: str, header: bool) -> RuleMatche
 
 /// Validate once without rendering or calling any route. Order within each
 /// phase is the order in rules. The empty base path mounts at the origin.
-/// Pass the listener config when changing its inherited body limit.
+/// Pass the listener config when changing its header or body limits.
 pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slash: TrailingSlash = .Preserve,
     listener: http.Config = http.Config {})
     -> RouteRules fails { Diagnostic } {
@@ -140,7 +140,11 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
         fail Diagnostic { code: "invalid_base_path", message: "Use an empty base path or a local prefix such as /studio." }
     }
     let result = RouteRules {
-        base_path: base_path.clone(), trailing_slash, listener_max_body: listener.max_body,
+        base_path: base_path.clone(), trailing_slash,
+        limits: http.ConnLimits {
+            max_body: listener.max_body, max_head: std.num.min<u64>(listener.max_head, std.u32.MAX.to_u64()),
+            max_headers: std.num.min<u64>(listener.max_headers, std.u16.MAX.to_u64()),
+        },
         headers: [], redirects: [], hooks: [], before_files: [], after_files: [], fallback: [],
     }
     for rule in rules {

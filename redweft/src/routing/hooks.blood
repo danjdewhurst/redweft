@@ -19,9 +19,13 @@ priv fn failed_hook() -> http.Response {
 
 // Leave the parsed authority, framing, body and trailer spans alone. The
 // replacement header block lives only until the inner dispatch returns.
-priv fn install_headers(mut req: http.Request, overrides: Vec<(str,str)>) fails { http.Answered } {
+priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
+    limits: http.ConnLimits = http.ConnLimits {}) fails { http.Answered } {
     let names = Set.new<str>()
     let block = std.bytes.Bytes.new()
+    // max_head includes the request line and the final empty line. Header
+    // spans may point past the body when multiple layers wrap an application.
+    let framing = http.method_name(req.method()).len() + req.head.target.len.to_u64() + "  HTTP/1.1\r\n\r\n".len()
     let count = 0u64
     for (name, value) in overrides {
         let key = std.text.ascii_lower_str(name)
@@ -29,7 +33,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str,str)>) fails 
             key.starts_with("x-redweft-") || !http.is_valid_header(name, value) || !names.insert(key) {
             fail http.Answered { answer: failed_hook() }
         }
-        if count >= http.MAX_HEADERS || block.len() + name.len() + value.len() + 4 > http.MAX_HEAD {
+        if count >= limits.max_headers || framing + block.len() + name.len() + value.len() + 4 > limits.max_head {
             fail http.Answered { answer: http.Response.status(431) }
         }
         block.push_str("$name: $value\r\n")
@@ -53,7 +57,7 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str,str)>) fails 
         at = end + 2
     }
     let offset = req.rx.len()
-    if count > http.MAX_HEADERS || block.len() > http.MAX_HEAD || offset + block.len() > std.u32.MAX.to_u64() {
+    if count > limits.max_headers || framing + block.len() > limits.max_head || offset + block.len() > std.u32.MAX.to_u64() {
         fail http.Answered { answer: http.Response.status(431) }
     }
     req.rx.push_bytes(block.view_of())
@@ -74,7 +78,7 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
             if name.eq_ignore_ascii_case("Set-Cookie") {
                 if !cookies.push(name, value) { return failed_hook() }
             } else if !rule_header(name, value) ||
-                (name.eq_ignore_ascii_case("Content-Type") && value.is_empty()) {
+                (name.eq_ignore_ascii_case("Content-Type") && value.trim().is_empty()) {
                 return failed_hook()
             }
         }
@@ -83,11 +87,13 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
             .Reply(response) => response.clone(),
             .Redirect(text) => {
                 if !rule_destination(text) { return failed_hook() }
-                let original = target_text(target)
+                // A new cookie can make this very matcher stop applying.
+                let changing = !cookies.is_empty()
+                let original = if changing && checks_cookies(matcher) { "" } else { target_text(target) }
                 target.query = ""
                 target.pairs = []
                 change_target(mut target, text)?
-                redirect_response(rules, mut target, req, 307, original)?
+                redirect_response(rules, mut target, req, 307, original, changing)?
             },
             .Continue | .Rewrite(_) => {
                 if result.action is .Rewrite(text) { change_target(mut target, text)? }
@@ -96,7 +102,7 @@ priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view
                 } else {
                     let head = req.head
                     let size = req.rx.len()
-                    install_headers(mut req, result.request_headers)?
+                    install_headers(mut req, result.request_headers, rules.limits)?
                     let attempt = try dispatch_after_redirects(rules, routes, pages, mut target, mut req)
                     req.head = head
                     req.rx.truncate(size)

@@ -98,11 +98,25 @@ priv fn canonical_slash(rules: RouteRules, mut target: RuleTarget) -> bool {
     true
 }
 
-priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Request)
+priv fn checks_cookies(rule: RuleMatcher) -> bool {
+    rule.conditions.any({ condition => match condition.field {
+        .Cookie(_) => true,
+        .Header(name) => name.eq_ignore_ascii_case("Cookie"),
+        .Query(_) => false,
+    } })
+}
+
+priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Request, cookies_changing: bool = false)
     -> Option<u16> fails { http.Answered } {
     if canonical_slash(rules, mut target) { return .Some(308) }
     if target.path.is_empty() { target.path = "/" }
     for (status, rule) in rules.redirects {
+        // The browser applies Set-Cookie before the next request. Its cookie
+        // scope and policy cannot be predicted from the incoming Cookie field.
+        if cookies_changing && checks_cookies(rule) {
+            let hit = http.Hit { index: 0, params: [], query: "" }
+            if rule.router.resolve(.Get, target.path, "", mut hit) is .Some { .. } { return .None }
+        }
         if rule_value(rule, mut target, req)? is .Some(text) {
             change_target(mut target, text)?
             return .Some(status)
@@ -117,7 +131,8 @@ priv fn rule_redirect(rules: RouteRules, mut target: RuleTarget, req: http.Reque
     .Some(redirect_response(rules, mut target, req, status)?)
 }
 
-priv fn redirect_response(rules: RouteRules, mut target: RuleTarget, req: http.Request, status: u16, source: str = "")
+priv fn redirect_response(rules: RouteRules, mut target: RuleTarget, req: http.Request, status: u16,
+    source: str = "", cookies_changing: bool = false)
     -> http.Response fails { http.Answered } {
     // A browser escapes literal apostrophes in HTTP(S) queries. Preserve
     // existing escapes, repeated keys and the path's original spelling.
@@ -132,7 +147,7 @@ priv fn redirect_response(rules: RouteRules, mut target: RuleTarget, req: http.R
         if seen.len() == 16 || !seen.insert(target_text(target)) {
             return http.Response.error_json(508, "redirect_loop", "Check the configured redirect chain.")
         }
-        if redirect_step(rules, mut target, req)? is .None { break }
+        if redirect_step(rules, mut target, req, cookies_changing)? is .None { break }
     }
     http.Response.status(status).with_header("Location", location)
 }
@@ -188,7 +203,7 @@ priv fn dispatch_after_redirects(rules: RouteRules, routes: http.Router, pages: 
     let length = req.rx.len()
     if text.len() > http.MAX_HEAD || length + text.len() > std.u32.MAX.to_u64() { return http.Response.status(414) }
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
-    let inherited = rules.listener_max_body
+    let inherited = rules.limits.max_body
     let limit = match routes.match_target_bytes(req.method(), text, mut spans) {
         .Found { policy, .. } => {
             // Match Blood's pre-body check. A spool or worker plan alone
