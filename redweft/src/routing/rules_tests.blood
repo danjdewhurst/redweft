@@ -663,20 +663,47 @@ test "request hooks replace every matching field and preserve unrelated header b
 priv fn unsafe_hook_headers(_req: http.Request, path: str) -> HookResult {
     match path {
         "/forged/" => HookResult { request_headers: [("Authorization", "forbidden")] },
+        "/forwarded/" => HookResult { request_headers: [("x-FORWARDED-host", "forbidden")] },
+        "/private/" => HookResult { request_headers: [("X-Redweft-Fragment", "forbidden")] },
         "/duplicate/" => HookResult { request_headers: [("X-Test", "a"), ("x-test", "b")] },
+        "/oversize/" => HookResult { request_headers: [("X-Test", std.text.repeat("a", http.MAX_HEAD))] },
         "/framing/" => HookResult { response_headers: [("Content-Length", "1")] },
+        "/empty-type/" => HookResult { response_headers: [("Content-Type", "")] },
         _ => HookResult { response_headers: [("Set-Cookie", "bad\r\nX-Inject: no")] },
     }
 }
 
 test "request hooks reject unsafe metadata before the operation runs" {
     let rules = RouteRules.compile([RouteRule { source: "/*rest", action: .Hook(unsafe_hook_headers) }])?
-    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
-        for path in ["/forged/", "/duplicate/", "/framing/", "/card/"] {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        for path in ["/forged/", "/forwarded/", "/private/", "/duplicate/", "/framing/", "/empty-type/", "/card/"] {
             let rejected = http.call(.Get, path)
             assert rejected.status == 500
             assert rejected.header("Cache-Control") == .Some("private, no-store")
             assert rejected.header("X-Inject").is_none()
+        }
+        assert http.call(.Get, "/oversize/").status == 431
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+    }
+}
+
+priv fn change_office(_req: http.Request, _path: str) -> HookResult {
+    HookResult { request_headers: [("X-Office", "morning")] }
+}
+
+test "request hooks restore the caller and stop matching when the rule is moved" {
+    for source in ["/echo/{slug}/", "/moved/{slug}/"] {
+        let rules = RouteRules.compile([
+            RouteRule { source: source.clone(), action: .Hook(change_office) },
+            RouteRule { source: "/echo/{slug}/", action: .BeforeFiles("/echo/flood/"),
+                conditions: [RouteCondition { field: .Header("X-Office"), value: .Some("morning") }] },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules), OriginalRuleRequest } {
+            let reply = http.call(.Post, "/echo/ebb/?slug=old&tag=1", "X-Role: editor\r\nX-Office: late", "expected")
+            let slug = if source.starts_with("/echo/") { "flood" } else { "ebb" }
+            assert rule_text(reply) == "POST $slug /echo/$slug/?slug=old&tag=1"
         }
     }
 }
