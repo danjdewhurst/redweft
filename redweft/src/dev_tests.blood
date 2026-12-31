@@ -98,7 +98,7 @@ test "development retries bad edits and rejects collisions with runtime handlers
             std.sys.Fs.write("pages/index.md", [255u8])?
             assert http.call(.Get, DEV_REVISION).body == .Text("1")
             assert http.call(.Get, "/").body == page.body
-            assert std.sys.Stdio.Capture.stderr_text()? == "Use UTF-8 for index.md.\n"
+            assert std.sys.Stdio.Capture.stderr_text()? == "invalid_note  Use UTF-8 for index.md.\n"
             std.sys.write_text("pages/index.md", "First")?
             assert http.call(.Get, DEV_REVISION).body == .Text("1")
             std.sys.write_text("pages/desk.md", "Another desk")?

@@ -106,9 +106,10 @@ priv fn dev_refresh(mut session: DevSession) needs { DevSource, std.sys.Fs, std.
     // for recovery, but commit the output only after all checks succeed.
     session.inputs = DevInputs.new(true)
     let next = try { dev_build(session.runtime, mut session.inputs)? } catch {
-        Diagnostic { message, .. } => {
-            if session.problem != message { std.sys.Stdio.eprintln(message) }
-            session.problem = message
+        Diagnostic { code, message } => {
+            let problem = "$code  $message"
+            if session.problem != problem { std.sys.Stdio.eprintln(problem) }
+            session.problem = problem
             return
         },
     }
