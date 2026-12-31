@@ -1,0 +1,223 @@
+namespace integration.draft
+
+// One public edition, one authenticated editor and a second browser without
+// access. The fixture clock and permission live outside the document tree.
+@derive(std.Json)
+priv struct Note { path: str, title: str, body: str }
+
+@derive(std.Json, Copy)
+priv struct Access { allowed: bool, now: u64, expires: u64 }
+
+priv struct Editor {
+    login: str,
+    preview: redweft.DraftSession = redweft.DraftSession.new(),
+}
+
+priv struct Publication { note: Note, style: str, feed: str, index: str, sitemap: str }
+
+@derive(http.Api)
+priv service Press {
+    @http.get(path: "/")
+    fn home() -> http.Response
+    @http.get(path: "/marsh/")
+    @http.request(req)
+    fn note(req: http.Request) -> http.Response
+    @http.post(path: "/preview/{action}/", status: 303, max_body: 0)
+    @http.request(req)
+    fn change(action: str, req: http.Request) -> http.Response
+
+    @http.get(path: "/navigation.js")
+    fn navigation() -> http.Response
+    @http.get(path: "/press.css")
+    fn style() -> http.Response
+    @http.get(path: "/feed.xml")
+    fn feed() -> http.Response
+    @http.get(path: "/sitemap.xml")
+    fn sitemap() -> http.Response
+    @http.get(path: "/search.json")
+    fn search() -> http.Response
+}
+
+priv fn page(label: html.Html, title: str, body: str, links: html.Html) -> html.Html {
+    let url = Press.Http.Url {}
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="field-notes">
+    <head>
+      <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Field notes · Tidemark Press</title><link rel="icon" href="data:,">
+      <link rel="stylesheet" href="${url.style()}">
+      <script defer src="${url.navigation()}"></script>
+    </head>
+    <body data-redweft-layout="press">
+      <header><strong>Tidemark Press</strong><span>Estuary series</span></header>
+      <main data-redweft-outlet="note">
+        <article>
+          <div class="plate" aria-hidden="true"></div>
+          <p class="edition">$label</p><h1>$title</h1><p>$body</p>
+        </article>
+        <nav aria-label="Field notes" data-redweft-no-prefetch="">$links</nav>
+      </main>
+    </body>
+    </html>
+    """
+}
+
+priv fn action(name: str, label: str) -> html.Html {
+    let target = Press.Http.Url {}.change(name)
+    html"<form action=\"$target\" method=\"post\"><button>$label</button></form>"
+}
+
+priv fn home(live: bool) -> html.Html {
+    let controls = if live { action("enable", "Preview next edition") } else { html.Html.empty() }
+    let path = Press.Http.Url {}.note()
+    page(html"Notebook 08", "Field notes", "A monthly letter from the salt marsh, written and printed on the estuary.",
+        html"<a href=\"$path\">Read the note</a>$controls")
+}
+
+priv fn edition(note: Note, preview: bool) -> html.Html {
+    let controls = if preview {
+        let close = action("disable", "Close preview")
+        let leave = action("sign-out", "Sign out")
+        html"$close$leave"
+    } else { html.Html.empty() }
+    let label = if preview { html"<span data-press-preview>Private preview</span>" } else { html"Published edition" }
+    let path = Press.Http.Url {}.home()
+    page(label, note.title, note.body, html"<a href=\"$path\">All field notes</a>$controls")
+}
+
+priv fn publish(move note: Note, move style: str) -> Publication fails { std.Malformed, redweft.search.Error } {
+    let origin = "https://press.example"
+    let url = Press.Http.Url {}
+    if note.path != url.note() { fail std.Malformed { at: 0 } }
+    let index = redweft.search.index_json([redweft.search.Page {
+        path: note.path.clone(), title: note.title.clone(), rendered: edition(note, false).as_str().to_owned(),
+    }])?
+    let feed = redweft.publication.rss(origin, "Field notes", "Estuary series", [redweft.publication.Item {
+        path: note.path.clone(), title: note.title.clone(), description: note.body.clone(),
+        published: "2026-08-01T06:00:00Z", tags: [], html: html"<p>${note.body}</p>".as_str().to_owned(),
+    }])?
+    let sitemap = redweft.publication.sitemap(origin, [redweft.publication.Entry { path: note.path.clone() }])?
+    Publication { note, style, feed, index, sitemap }
+}
+
+priv fn export_site(publication: Publication) -> redweft.StaticSite fails { redweft.Diagnostic } {
+    let url = Press.Http.Url {}
+    let site = redweft.StaticSite.new()
+    site.page(url.home(), http.Response.html(200, home(false)))?
+    site.page(url.note(), http.Response.html(200, edition(publication.note, false)))?
+    site.asset(url.feed(), std.bytes.of_str(publication.feed))?
+    site.asset(url.search(), std.bytes.of_str(publication.index))?
+    site.asset(url.sitemap(), std.bytes.of_str(publication.sitemap))?
+    site.asset(url.style(), std.bytes.of_str(publication.style))?
+    site.asset(url.navigation(), std.bytes.of_str(redweft.navigation_script()))?
+    site
+}
+
+priv fn authenticated(editor: Editor, req: http.Request) -> bool {
+    let id = http.cookie_str_opt(req.wire(), req.rx.view_of(), "fixture") ?? return false
+    editor.login.len() == 64 && id.len() == 64 && std.crypto.ct_eq(id, editor.login)
+}
+
+priv fn access() -> Option<Access> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("access.json") ?? return .None
+    let grant = std.json.decode<Access>(text) ?? return .None
+    if !grant.allowed || grant.now >= grant.expires { return .None }
+    .Some(move grant)
+}
+
+priv fn update(mut editor: Editor, name: str, req: http.Request) -> http.Response
+    needs { std.sys.Fs, std.sys.Random } {
+    if !authenticated(editor, req) { return http.Response.status(403) }
+    let redirect = http.Response.status(303).with_header("Location", Press.Http.Url {}.note())
+    if name == "enable" {
+        let grant = access() ?? return http.Response.status(403)
+        return editor.preview.enable(grant.allowed, grant.now, grant.expires, move redirect) ?? http.Response.status(503)
+    }
+    if name == "disable" { return editor.preview.disable(move redirect) }
+    if name != "sign-out" { return http.Response.status(404) }
+    editor.login = ""
+    let clear = "fixture=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
+    editor.preview.disable(move redirect).with_added_header("Set-Cookie", clear)
+}
+
+priv fn visibility(editor: Editor, req: http.Request) -> redweft.PageVisibility needs { std.sys.Fs } {
+    if !authenticated(editor, req) { return .Public }
+    let grant = access() ?? return .Public
+    editor.preview.visibility(req, grant.allowed, grant.now)
+}
+
+// A browser can restore a complete document without requesting the article.
+// Check the live outlet at departure, including previews opened by client links.
+priv fn live_navigation() -> str {
+    let script = redweft.navigation_script()
+    script.push(r#"
+addEventListener('pagehide', () => {
+  if (document.querySelector('[data-press-preview]')) document.documentElement.hidden = true;
+});
+addEventListener('pageshow', event => {
+  if (event.persisted && document.querySelector('[data-press-preview]')) location.reload();
+});
+"#)
+    script
+}
+
+priv layer Notes(publication: Publication, cache: redweft.SharedPageCache,
+    state: std.sync.Shared<std.sync.Mutex<Editor>>): Press needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    fn home() -> http.Response { http.Response.html(200, home(true)) }
+    fn navigation() -> http.Response {
+        http.Response.ok(live_navigation()).with_content_type("text/javascript")
+    }
+    fn style() -> http.Response { http.Response.ok(publication.style.clone()).with_content_type("text/css") }
+    fn feed() -> http.Response { http.Response.ok(publication.feed.clone()).with_content_type("application/rss+xml") }
+    fn search() -> http.Response { http.Response.ok(publication.index.clone()).with_content_type("application/json") }
+    fn sitemap() -> http.Response { http.Response.ok(publication.sitemap.clone()).with_content_type("application/xml") }
+
+    fn change(action: str, req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut editor => update(mut editor, action, req) })
+    }
+
+    fn note(req: http.Request) -> http.Response {
+        let view = std.sync.Shared.with_mutex(state, { editor => visibility(editor, req) })
+        let policy = redweft.PagePolicy { fresh_ms: 300000 }
+        let read = cache.begin(publication.note.path, policy, view) ?? return http.Response.status(503)
+        if view == .Draft {
+            let text = std.sys.Fs.read_text("proof.json") ?? return http.Response.status(503)
+            let proof = std.json.decode<Note>(text) ?? return http.Response.status(503)
+            return http.Response.html(200, edition(proof, true)).with_header("Cache-Control", "private, no-store")
+        }
+        if read.body is .Some(saved) { return http.Response.html(200, move saved) }
+        let body = edition(publication.note, false)
+        if read.refresh is .Some(token) {
+            let _ = cache.commit(move token, body.clone(), view) ?? return http.Response.status(503)
+        }
+        http.Response.html(200, move body)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args != ["serve"] && args != ["export"] {
+            std.sys.Stdio.eprintln("usage  Choose export or serve.")
+            return 2
+        }
+        try {
+            let note = std.json.decode<Note>(std.sys.Fs.read_text("published.json")?) ?? fail std.Malformed { at: 0 }
+            let publication = publish(move note, std.sys.Fs.read_text("press.css")?)?
+            if args == ["export"] {
+                export_site(publication)?.write("out")?
+            } else {
+                let cache = redweft.SharedPageCache.new("cache", "field-notes-1")?
+                cache.activate(1, 16384)?
+                let login = std.sys.Fs.read_text("session")?
+                let state = std.sync.Shared.new_mutex<Editor>(Editor { login })
+                defer std.sync.Shared.release_mutex(move state)
+                provide { Notes(publication, cache, state), Press.Http.App } { redweft.serve_local()? }
+            }
+            0
+        } catch {
+            _ => { std.sys.Stdio.eprintln("field_notes  Check the fixture files, cache and loopback listener."); 1 },
+        }
+    }
+}

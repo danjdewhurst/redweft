@@ -58,3 +58,31 @@ A store must apply `commit(previous, next)` in one transaction. Insert only an u
 Return `.Conflict` for a stale write and ask the caller to reload. Return `.Unavailable` on provider failure. After a lost reply, read the current state before retrying. A first write whose cookie never reached the browser can leave an unreachable record until cleanup. Keep order submission and its [retry key](../examples/bakery/README.md#try-the-edge-cases) independent of the session.
 
 See the [comparison and limits](../experiments/astro/sessions/README.md) for the two Astro pins and the native checks.
+
+## Preview an unpublished edition
+
+Keep a `redweft.DraftSession.new()` in each authenticated editor session.
+Use the login to find that state. Keep the draft marker separate from login
+and check permission for the requested page on every operation.
+
+1. Verify the origin and permission on an enable POST. Call
+   `preview.enable(allowed, now, expires, move reply)?` with server time
+   and an absolute deadline in **seconds**. Use a fixed local destination
+   on the 303 response. Save the updated session before sending it.
+   `Session.save` stores `DraftSession` as JSON. Keep that record on the
+   server.
+2. On each read, call `preview.visibility(req, allowed, now)` before
+   shared cache lookup. Pass the result to `SharedPageCache.begin`.
+   Only `.Draft` may read the proof. Return a private, no-store response
+   and keep the proof out of published files, search, feeds and sitemaps.
+3. On disable and sign-out call `preview.disable(move reply)`. Commit
+   the revocation even if the client disconnects. Sign-out must also
+   revoke the login. Serialize these writes with other session changes.
+
+The host-only marker lasts for the browser session. The server deadline
+can end access sooner. Disable prefetch on preview links, keep them out
+of any outlet cache and refresh on identity changes. Browsers can also
+restore a whole document from history without a request. Hide the proof on
+`pagehide` and reload when `pageshow` reports `persisted`. See the
+[two-reader example](../experiments/next/draft/README.md) for an
+end-to-end check with synthetic data.

@@ -1,0 +1,59 @@
+namespace redweft
+
+/// Keep one of these in each authenticated server session. Never look up the
+/// session by the draft cookie. It selects a view, not an identity or role.
+/// Its JSON belongs only in the server's trusted session store.
+@derive(std.Json)
+pub struct DraftSession {
+    priv key: str = "",
+    priv issued: u64 = 0,
+    priv expires: u64 = 0,
+}
+
+/// Start with preview disabled.
+pub fn DraftSession.new() -> DraftSession { DraftSession {} }
+
+priv const DRAFT_COOKIE: str = "__Host-redweft-draft"
+
+/// Call from an origin-checked write. Supply the current permission and
+/// nondecreasing server time in seconds. A new grant replaces the old one.
+/// Failure leaves the grant unchanged. The cookie lasts for the browser session.
+pub fn DraftSession.enable(mut session: DraftSession, may_preview: bool, now: u64, expires: u64,
+    move reply: http.Response) -> http.Response needs { std.sys.Random } fails { Diagnostic } {
+    if !may_preview {
+        fail Diagnostic { code: "draft_denied", message: "Sign in with permission to preview this page." }
+    }
+    if expires <= now {
+        fail Diagnostic { code: "draft_expired", message: "Choose a future end time for this preview." }
+    }
+    let unavailable = Diagnostic { code: "draft_unavailable", message: "Check the random byte provider and retry the preview." }
+    let bytes = std.sys.Random.bytes(32) ?? fail unavailable
+    if bytes.len() != 32 { fail unavailable }
+    let marker = std.enc.hex_str(bytes)
+    let cookie = http.Cookie.format(DRAFT_COOKIE, marker, http.CookieOptions {}) ?? fail unavailable
+    let key = std.enc.hex_str(std.crypto.sha256(marker))
+    if key == session.key { fail unavailable }
+    session = DraftSession { key, issued: now, expires }
+    session_response(reply.with_added_header("Set-Cookie", cookie))
+}
+
+/// Revoke at the server even if the client never receives this response.
+/// Append the deletion so sign-out can clear the separate login cookie too.
+pub fn DraftSession.disable(mut session: DraftSession, move reply: http.Response) -> http.Response {
+    session = DraftSession {}
+    let clear = "$DRAFT_COOKIE=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
+    session_response(reply.with_added_header("Set-Cookie", clear))
+}
+
+/// Decide before shared cache lookup on every GET of an otherwise public
+/// page. Only .Draft may read unpublished data. Serve it private, no-store.
+/// Disable speculative links as well. Unmarked prefetch looks like a visit.
+pub fn DraftSession.visibility(session: DraftSession, req: http.Request, may_preview: bool, now: u64) -> PageVisibility {
+    if !may_preview || now < session.issued || now >= session.expires || req.method() != .Get ||
+        req.header("Purpose").is_some() || req.header("Sec-Purpose").is_some() || req.header("X-Moz").is_some() {
+        return .Public
+    }
+    let key = session_key(req, DRAFT_COOKIE) ?? return .Public
+    if !std.crypto.ct_eq(key, session.key) { return .Public }
+    .Draft
+}
