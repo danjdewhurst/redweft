@@ -567,3 +567,400 @@ test "configured rules keep matching and missed request conditions out of shared
         assert http.call(.Get, "/other").header("Cache-Control").is_none()
     }
 }
+
+priv fn room_hook(req: http.Request, path: str) -> HookResult {
+    // A compile, an inspection, an excluded request or a configured redirect
+    // must never invoke this function.
+    assert req.header("X-Visit") == .Some("test")
+    let action: HookAction = match path {
+        "/gate/go/" => .Redirect("/card/"),
+        "/gate/reply/" => .Reply(http.Response.text(503, "Paused").with_header("Set-Cookie", "old=1")),
+        "/gate/ink/" => .Rewrite("/echo/ink/?tool=pen"),
+        "/gate/limit/" => .Rewrite("/limited/"),
+        "/gate/pass/" => .Continue,
+        "/gate/bad/" => .Failed,
+        "/gate/self/" => .Redirect("/gate/self/"),
+        "/gate/away/" => .Redirect("//other.invalid"),
+        "/gate/escape/" => .Rewrite("/a/../card/"),
+        _ => { assert false; .Failed },
+    }
+    HookResult {
+        action,
+        request_headers: [("X-Office", "morning")],
+        response_headers: [("X-Gate", "open"), ("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+priv fn room_rules() -> RouteRules fails { Diagnostic } {
+    RouteRules.compile([
+        RouteRule { source: "/gate/*rest", action: .Header { name: "X-Site", value: "Mill" } },
+        RouteRule { source: "/gate/old/", action: .Temporary("/card/") },
+        RouteRule { source: "/gate/*rest", action: .Hook(room_hook),
+            conditions: [RouteCondition { field: .Header("X-Skip"), missing: true }] },
+        // An overlapping match must not run after the first hook wins.
+        RouteRule { source: "/gate/ink/", action: .Hook(unsafe_hook_headers) },
+        RouteRule { source: "/gate/pass/", action: .BeforeFiles("/card/"),
+            conditions: [RouteCondition { field: .Header("X-Office"), value: .Some("morning") }] },
+        RouteRule { source: "/gate/ink/", action: .BeforeFiles("/card/") },
+    ], "/press", .Add, http.Config { max_body: 4 })?
+}
+
+test "request hooks run only on a live match and preserve original site headers" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(room_rules()?) } {
+        let _ = http.compile_app()?
+        assert http.call(.Get, "/press/card/").status == 200
+        assert http.call(.Get, "/press/gate/old/").status == 307
+        assert http.call(.Get, "/press/gate/pass").status == 308
+        assert http.call(.Get, "/press/gate/pass/", "X-Skip: yes").status == 404
+        let pass = http.call(.Get, "/press/gate/pass/", "X-Visit: test\r\nX-Office: first\r\nx-office: second")
+        assert rule_text(pass) == "Card"
+        assert pass.header("X-Office").is_none()
+        assert pass.header("X-Site") == .Some("Mill")
+        assert pass.header("X-Gate") == .Some("open")
+        assert pass.header("Cache-Control") == .Some("private, no-store")
+        let stop = http.call(.Post, "/press/gate/reply/", "X-Visit: test")
+        assert stop.status == 503 && stop.body == .Text("Paused")
+        assert stop.headers.contains("old=1") && stop.headers.contains("visit=yes")
+        assert stop.header("X-Site") == .Some("Mill")
+        let redirect = http.call(.Get, "/press/gate/go/?old=1", "X-Visit: test")
+        assert redirect.status == 307 && redirect.header("Location") == .Some("/press/card/")
+        assert redirect.header("X-Gate") == .Some("open")
+    }
+}
+
+test "request hooks retain downstream permissions, method, body and effective limit" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(room_rules()?) } {
+        let headers = "X-Visit: test"
+        let source = "/press/gate/ink/?tool=old&tag=x&tag=y"
+        assert http.call(.Post, source, headers, "expected").status == 403
+        let posted = http.call(.Post, source, "$headers\r\nX-Role: editor", "expected")
+        assert rule_text(posted) == "POST ink /echo/ink/?tag=x&tag=y&tool=pen"
+        assert http.call(.Post, "/press/gate/limit/", headers, "1234").status == 200
+        let too_large = http.call(.Post, "/press/gate/limit/", headers, "12345")
+        assert too_large.status == 413 && too_large.header("Set-Cookie").is_none()
+        let failure = http.call(.Get, "/press/gate/bad/", headers)
+        assert failure.status == 500 && failure.header("Cache-Control") == .Some("private, no-store")
+        assert failure.header("Set-Cookie").is_none()
+        assert http.call(.Get, "/press/gate/self/", headers).status == 508
+        assert http.call(.Get, "/press/gate/away/", headers).status == 500
+        assert http.call(.Get, "/press/gate/escape/", headers).status == 400
+    }
+}
+
+test "request hooks replace every matching field and preserve unrelated header bytes" {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("GET / HTTP/1.1\r\nHost: test\r\nX-Other: ")
+    rx.push_bytes([0xffu8])
+    rx.push_str("\r\nX-Office: old\r\nx-office: duplicate\r\n\r\n")
+    let scan = 0u64
+    let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
+    let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 0 } }
+    let req = http.Request.from_wire(wire, move rx)
+    assert install_headers(mut req, [("X-Office", "morning")])?
+    assert req.head.header_count == 3
+    assert req.header("X-Office") == .Some("morning")
+    let other = http.header(req.rx.view_of(), req.head, "X-Other")?
+    assert other.len == 1 && req.rx.view_of()[other.off.to_u64()] == 0xffu8
+}
+
+priv fn unsafe_hook_headers(_req: http.Request, path: str) -> HookResult {
+    match path {
+        "/forged/" => HookResult { request_headers: [("Authorization", "forbidden")] },
+        "/forwarded/" => HookResult { request_headers: [("x-FORWARDED-host", "forbidden")] },
+        "/private/" => HookResult { request_headers: [("X-Redweft-Fragment", "forbidden")] },
+        "/duplicate/" => HookResult { request_headers: [("X-Test", "a"), ("x-test", "b")] },
+        "/oversize/" => HookResult { request_headers: [("X-Test", std.text.repeat("a", http.MAX_HEAD))] },
+        "/framing/" => HookResult { response_headers: [("Content-Length", "1")] },
+        "/empty-type/" => HookResult { response_headers: [("Content-Type", "")] },
+        "/space-type/" => HookResult { response_headers: [("content-type", " \t")] },
+        _ => HookResult { response_headers: [("Set-Cookie", "bad\r\nX-Inject: no")] },
+    }
+}
+
+test "request hooks reject unsafe metadata before the operation runs" {
+    let rules = RouteRules.compile([RouteRule { source: "/*rest", action: .Hook(unsafe_hook_headers) }])?
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        for path in ["/forged/", "/forwarded/", "/private/", "/duplicate/", "/framing/",
+            "/empty-type/", "/space-type/", "/card/"] {
+            let rejected = http.call(.Get, path)
+            assert rejected.status == 500
+            assert rejected.header("Cache-Control") == .Some("private, no-store")
+            assert rejected.header("X-Inject").is_none()
+        }
+        assert http.call(.Get, "/oversize/").status == 431
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+    }
+}
+
+priv fn change_office(_req: http.Request, _path: str) -> HookResult {
+    HookResult { request_headers: [("X-Office", "morning")] }
+}
+
+test "request hooks leave cookie-dependent redirects to the next request" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+        RouteRule { source: "/card/", action: .Temporary("/gate/go/"),
+            conditions: [RouteCondition { field: .Cookie("visit"), missing: true }] },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let first = http.call(.Get, "/gate/go/", "X-Visit: test")
+        assert first.status == 307 && first.header("Location") == .Some("/card/")
+        assert first.header("Set-Cookie") == .Some("visit=yes; Path=/; HttpOnly")
+        assert rule_text(http.call(.Get, "/card/", "Cookie: visit=yes")) == "Card"
+        assert http.call(.Get, "/card/").status == 307
+    }
+    let looped = RouteRules.compile([
+        RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+        RouteRule { source: "/card/", action: .Temporary("/gate/go/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(looped) } {
+        assert http.call(.Get, "/gate/go/", "X-Visit: test").status == 508
+    }
+}
+
+test "request hooks can redirect once to the same path when setting a required cookie" {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/gate/self/", action: .Hook(room_hook),
+            conditions: [RouteCondition { field: .Cookie("visit"), missing: true }] },
+        RouteRule { source: "/gate/self/", action: .BeforeFiles("/card/") },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let first = http.call(.Get, "/gate/self/", "X-Visit: test")
+        assert first.status == 307 && first.header("Location") == .Some("/gate/self/")
+        assert rule_text(http.call(.Get, "/gate/self/", "Cookie: visit=yes")) == "Card"
+    }
+}
+
+test "request hooks account for earlier cookie decisions on the source path" {
+    let returning = RouteCondition { field: .Cookie("visit"), value: .Some("yes") }
+    for earlier in [RouteAction.Temporary("/card/"), .Hook(change_office)] {
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/self/", action: earlier.clone(), conditions: [returning.clone()] },
+            RouteRule { source: "/gate/self/", action: .Hook(room_hook) },
+            RouteRule { source: "/gate/self/", action: .BeforeFiles("/card/") },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let first = http.call(.Get, "/gate/self/", "X-Visit: test")
+            assert first.status == 307 && first.header("Location") == .Some("/gate/self/")
+            let second = http.call(.Get, "/gate/self/", "Cookie: visit=yes")
+            if earlier is .Temporary(_) {
+                assert second.status == 307 && second.header("Location") == .Some("/card/")
+            } else { assert rule_text(second) == "Card" }
+        }
+    }
+}
+
+test "request hooks predict loops independently of the order of unrelated conditions" {
+    let cookie = RouteCondition { field: .Cookie("visit") }
+    let query = RouteCondition { field: .Query("pass") }
+    for first in [true, false] {
+        let conditions: Vec<RouteCondition> = if first { [cookie.clone(), query.clone()] } else { [query.clone(), cookie.clone()] }
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/self/", action: .Hook(change_office), conditions: conditions.clone() },
+            RouteRule { source: "/gate/self/", action: .Hook(room_hook) },
+            RouteRule { source: "/gate/go/", action: .Hook(room_hook) },
+            RouteRule { source: "/card/", action: .Temporary("/other/"), conditions },
+            RouteRule { source: "/card/", action: .Temporary("/gate/go/") },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            for path in ["/gate/self/", "/gate/go/"] {
+                for fields in ["X-Visit: test", "X-Visit: test\r\nCookie: visit=yes"] {
+                    let rejected = http.call(.Get, path, fields)
+                    assert rejected.status == 508 && rejected.header("Set-Cookie").is_none()
+                }
+            }
+        }
+    }
+}
+
+priv fn office_request(config: http.Config, fields: str) -> u16 fails { Diagnostic, http.RouteConflict } {
+    let rules = RouteRules.compile([
+        RouteRule { source: "/card/", action: .Hook(change_office) },
+    ], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        http.call_raw("GET /card/ HTTP/1.1\r\nHost: site.test\r\n$fields\r\n", config).status
+    }
+}
+
+test "request hooks respect custom listener header counts" {
+    let many = std.text.repeat("X-Extra: a\r\n", 31)
+    assert office_request(http.Config { max_headers: 64 }, "${many}X-Office: initial\r\n")? == 200
+    assert office_request(http.Config { max_headers: 1 }, "")? == 431
+    assert office_request(http.Config { max_headers: 2 }, "")? == 200
+}
+
+test "request hooks count the whole request head against the listener byte limit" {
+    let head = "GET /card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n"
+    assert office_request(http.Config { max_head: head.len() - 1 }, "")? == 431
+    assert office_request(http.Config { max_head: head.len() }, "")? == 200
+    let large = std.text.repeat("a", http.MAX_HEAD)
+    assert office_request(http.Config { max_head: 9000 }, "X-Extra: $large\r\n")? == 200
+}
+
+priv fn shorten_path(_req: http.Request, _path: str) -> HookResult {
+    HookResult { action: .Rewrite("/card/"), request_headers: [("X-Office", "morning")] }
+}
+
+priv fn office_cookie(_req: http.Request, _path: str) -> HookResult {
+    HookResult {
+        request_headers: [("X-Office", "morning")],
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly"), ("X-Office", "selected")],
+    }
+}
+
+test "request hooks drop response changes when rejecting an oversized head" {
+    let size = "GET /card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n".len()
+    let config = http.Config { max_head: size - 1 }
+    let rules = RouteRules.compile([RouteRule { source: "/card/", action: .Hook(office_cookie) }], "", .Preserve, config)?
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        let refused = http.call_raw("GET /card/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+        assert refused.status == 431 && std.sync.Shared.with_mutex(calls, { count => count }) == 0
+        assert refused.header("Set-Cookie").is_none()
+        assert refused.header("X-Office").is_none()
+        assert refused.header("Cache-Control") == .Some("private, no-store")
+    }
+}
+
+test "request hooks distinguish a target that reaches the cap from an oversized field block" {
+    let config = http.Config { max_head: 64 }
+    for prefix in ["", "http://site.test"] {
+        for n in [59u64, 60, 64] {
+            let path = "/${std.text.repeat("a", n - 1 - prefix.len())}"
+            let rules = RouteRules.compile([
+                RouteRule { source: "/", action: .Hook(office_cookie) },
+                RouteRule { source: "/", action: .BeforeFiles(path.clone()) },
+            ], "", .Preserve, config)?
+            provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+                let direct = http.call_raw("GET $prefix$path HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                let rewritten = http.call_raw("GET $prefix/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                assert direct.status == (if n < 60 { 431 } else { 414 })
+                assert rewritten.status == direct.status
+                assert rewritten.header("Set-Cookie").is_none()
+            }
+        }
+    }
+}
+
+priv fn long_rewrite(req: http.Request, path: str) -> HookResult {
+    let size = if req.method() == .Post { 59u64 } else if path == "/larger/" { 8400 } else { 8188 }
+    HookResult {
+        action: .Rewrite("/echo/${std.text.repeat("a", size - 7)}/"),
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+test "request hooks use the listener limit for long local rewrites" {
+    for cap in [8192u64, 8200, 9000] {
+        let config = http.Config { max_head: cap }
+        let rules = RouteRules.compile([RouteRule { source: "/{name}/", action: .Hook(long_rewrite) }], "", .Preserve, config)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            for name in ["long", "larger"] {
+                let n = if name == "long" { 8188u64 } else { 8400 }
+                let path = "/echo/${std.text.repeat("a", n - 7)}/"
+                let direct = http.call_raw("GET $path HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                let rewritten = http.call_raw("GET /$name/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+                assert direct.status == (if cap == 9000 { 200 } else if cap > n + 4 { 431 } else { 414 })
+                assert rewritten.status == direct.status
+                assert rewritten.header("Set-Cookie").is_some() == (cap == 9000)
+            }
+        }
+    }
+}
+
+test "request hooks reject an oversized target before applying the destination body limit" {
+    let config = http.Config { max_head: 64 }
+    let rules = RouteRules.compile([RouteRule { source: "/", action: .Hook(long_rewrite) }], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let rest = " HTTP/1.1\r\nHost: h\r\nContent-Length: 17\r\n\r\n12345678901234567"
+        let path = "/echo/${std.text.repeat("a", 52)}/"
+        let direct = http.call_raw("POST $path$rest", config)
+        let rewritten = http.call_raw("POST /$rest", config)
+        assert direct.status == 414
+        assert rewritten.status == direct.status && rewritten.header("Set-Cookie").is_none()
+    }
+}
+
+test "expanded and direct oversized targets both return 414" {
+    let slug = std.text.repeat("a", 4100)
+    let rules = RouteRules.compile([
+        RouteRule { source: "/hooked/{slug}/", action: .Hook(office_cookie) },
+        RouteRule { source: "/hooked/{slug}/", action: .BeforeFiles("/echo/{slug}{slug}/") },
+        RouteRule { source: "/plain/{slug}/", action: .BeforeFiles("/echo/{slug}{slug}/") },
+        RouteRule { source: "/moved/{slug}/", action: .Temporary("/echo/{slug}{slug}/") },
+        RouteRule { source: "/field/{slug}/", action: .Header { name: "X-Copy", value: "{slug}{slug}" } },
+    ])?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        let direct = http.call_raw("GET /echo/$slug$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {})
+        assert direct.status == 414
+        for name in ["hooked", "plain", "moved"] {
+            let reply = http.call_raw("GET /$name/$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {})
+            assert reply.status == direct.status && reply.header("Set-Cookie").is_none()
+        }
+        // A response field is not a request target.
+        assert http.call_raw("GET /field/$slug/ HTTP/1.1\r\nHost: site.test\r\n\r\n", http.Config {}).status == 400
+    }
+}
+
+priv fn oversized_pair(_req: http.Request, path: str) -> HookResult {
+    let size = if path == "/target/" { 60u64 } else { 59 }
+    HookResult {
+        action: .Rewrite("/echo/${std.text.repeat("a", size - 7)}/"),
+        request_headers: [("X-Office", std.text.repeat("b", 64))],
+        response_headers: [("Set-Cookie", "visit=yes; Path=/; HttpOnly")],
+    }
+}
+
+test "request hooks report an oversized target before oversized overrides" {
+    let config = http.Config { max_head: 64 }
+    let rules = RouteRules.compile([RouteRule { source: "/{name}/", action: .Hook(oversized_pair) }], "", .Preserve, config)?
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(rules) } {
+        for (name, status) in [("target", 414u16), ("fields", 431)] {
+            let reply = http.call_raw("GET /$name/ HTTP/1.1\r\nHost: site.test\r\n\r\n", config)
+            assert reply.status == status && reply.header("Set-Cookie").is_none()
+        }
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+    }
+}
+
+priv fn resized_head(path: str, prefix: str, cap: u64) -> u16 fails { Diagnostic, http.RouteConflict } {
+    let config = http.Config { max_head: cap }
+    let rules = RouteRules.compile([
+        RouteRule { source: "/", action: .Hook(change_office) },
+        RouteRule { source: "/", action: .BeforeFiles("/card/") },
+        RouteRule { source: "/longer-name/", action: .Hook(shorten_path) },
+    ], "", .Preserve, config)?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        http.call_raw("GET $prefix$path HTTP/1.1\r\nHost: site.test\r\n\r\n", config).status
+    }
+}
+
+test "request hooks enforce the final target length after expanding or shortening a request" {
+    for prefix in ["", "http://site.test"] {
+        let cap = "GET ${prefix}/card/ HTTP/1.1\r\nHost: site.test\r\nX-Office: morning\r\n\r\n".len()
+        for path in ["/", "/longer-name/"] {
+            assert resized_head(path, prefix, cap - 1)? == 431
+            assert resized_head(path, prefix, cap)? == 200
+        }
+    }
+}
+
+test "request hooks restore the caller and stop matching when the rule is moved" {
+    for source in ["/echo/{slug}/", "/moved/{slug}/"] {
+        let rules = RouteRules.compile([
+            RouteRule { source: source.clone(), action: .Hook(change_office) },
+            RouteRule { source: "/echo/{slug}/", action: .BeforeFiles("/echo/flood/"),
+                conditions: [RouteCondition { field: .Header("X-Office"), value: .Some("morning") }] },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules), OriginalRuleRequest } {
+            let reply = http.call(.Post, "/echo/ebb/?slug=old&tag=1", "X-Role: editor\r\nX-Office: late", "expected")
+            let slug = if source.starts_with("/echo/") { "flood" } else { "ebb" }
+            assert rule_text(reply) == "POST $slug /echo/$slug/?slug=old&tag=1"
+        }
+    }
+}

@@ -1,0 +1,11 @@
+* { box-sizing: border-box }
+body { margin: 0; background: #faf6e9; color: #202e3e; font: 1.05rem/1.55 system-ui, sans-serif }
+main { width: min(100% - 2.5rem, 38rem); margin: clamp(1.75rem, 7vw, 5rem) auto 3rem; border-top: 5px solid }
+main > div { margin: 1rem 0 2rem; aspect-ratio: 2.1; overflow: hidden; position: relative; background: #e9d9b4 }
+main > div::before, main > div::after { content: ''; position: absolute; inset: 12% auto auto 20%; height: 78%; aspect-ratio: 1; background: repeating-linear-gradient(135deg, #137e85 0 4%, transparent 4.1% 6%); border-radius: 50% }
+main > div::after { left: 43%; background: #e55932; mix-blend-mode: multiply }
+h1 { margin: 0; font: bold clamp(2.8rem, 11vw, 6.25rem)/1.05 Georgia, serif; letter-spacing: -.06em }
+p { margin: .65rem 0 2rem }
+a { display: inline-block; background: #202e3e; color: #fff9ed; padding: .75rem 1rem; font-weight: 650; text-underline-offset: .23em }
+a:hover { background: #105b64 }
+:focus-visible { outline: 3px solid #a23515; outline-offset: 4px }
