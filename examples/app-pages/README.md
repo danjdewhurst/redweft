@@ -31,6 +31,7 @@ blood build apppages.browser.main --dev --frozen -o ./build/tides-browser
 node tests/app_stream.cjs ./build/tides-fixtures
 node tests/app_navigation.cjs ./build/tides-fixtures/navigation.js
 node tests/navigation.cjs ./build/tides-fixtures/navigation.js
+node tests/viewport_prefetch.cjs ./build/tides-fixtures/navigation.js
 ```
 
 The [stream test](../../tests/app_stream.cjs) checks that two prints load around a failed stock lookup. Notes typed during loading survive. It covers early, late and missing placement scripts. The [navigation test](../../tests/app_navigation.cjs) checks independent outlets, modal previews and history.

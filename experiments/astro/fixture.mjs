@@ -72,7 +72,8 @@ export async function compare({ source, entry, prebuilt, target = 'all' }, check
   assert(['all', ...Object.keys(versions)].includes(target), 'Choose baseline, upgrade or all');
   const scratch = mkdtempSync(join(tmpdir(), 'astro-'));
   try {
-    const binary = buildNative(scratch, entry, prebuilt);
+    // Shared comparisons may run the independent Blood target only once.
+    const binary = entry || prebuilt ? buildNative(scratch, entry, prebuilt) : undefined;
     for (const pin of target === 'all' ? Object.keys(versions) : [target]) {
       await project(source, scratch, pin, binary, check);
     }
