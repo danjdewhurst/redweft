@@ -1,0 +1,15 @@
+---
+import Frame from '../../Frame.astro';
+import { studio } from '../../store';
+
+const row = studio.rows.find(r => r.slug === Astro.params.slug);
+if (!row) return new Response(null, { status: 404 });
+Astro.cache.set({ maxAge: 600, tags: ['print-' + row.slug] });
+studio.renders++;
+---
+<Frame title={row.caption}>
+  <p class="edition">{row.slug === 'ebb' ? 'Ebb tide · 01' : 'Flood tide · 02'}</p>
+  <h1>{row.caption}</h1>
+  <p class="kind">{row.featured ? 'Featured' : 'Standard'}</p>
+  <a href="/">{row.slug === 'ebb' ? 'Edit label' : 'Open studio'}</a>
+</Frame>

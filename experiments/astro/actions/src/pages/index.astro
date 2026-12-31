@@ -1,0 +1,36 @@
+---
+import { actions, isInputError } from 'astro:actions';
+import Frame from '../Frame.astro';
+import { studio } from '../store';
+
+const result = Astro.getActionResult(actions.label);
+if (result?.data) return Astro.redirect('/prints/' + result.data.slug + '/', 303);
+const error = result?.error;
+const row = studio.rows[0];
+// Keep the submitted revision on a rejected edit. Do not re-read bodies
+// rejected by the action's size or media checks.
+const draft = error && ![413, 415].includes(error.status) ? await Astro.request.formData() : undefined;
+if (error) Astro.response.status = error.status;
+const field = isInputError(error) ? error.fields.caption?.[0] : undefined;
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<Frame title="Edit label">
+  <p class="edition">Ebb tide · 01</p>
+  <h1>Edit label</h1>
+  <form method="post" action={actions.label}>
+    <fieldset>
+      <input type="hidden" name="expected" value={draft?.get('expected') ?? row.revision} />
+      <label for="caption">Caption</label>
+      <input type="text" id="caption" name="caption" value={draft?.get('caption') ?? row.caption}
+        aria-invalid={String(!!field)} aria-describedby="caption-error" autofocus={!!field} />
+      <p role="alert" id="caption-error">{field}</p>
+      <label class="feature"><input name="featured" type="checkbox" value="true"
+        checked={draft ? draft.has('featured') && draft.get('featured') !== 'false' : row.featured} />Feature this print</label>
+      <button type="submit" aria-describedby="save-status" autofocus={!!error && !field}>Save label</button>
+    </fieldset>
+  </form>
+  <p id="save-status" role="status">{!field && error?.message}</p>
+  <p id="recovery" hidden={error?.status !== 409}><a id="current" href="/">Open current label</a></p>
+  <a href="/prints/ebb/">View print</a>
+  <script src="../client.ts"></script>
+</Frame>
