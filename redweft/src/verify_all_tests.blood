@@ -230,3 +230,37 @@ test "verify all by operation distinguishes an exact ID from a selector flag" {
         assert bad.exit == 2 && bad.stderr.contains("usage")
     }
 }
+
+test "verify without a named example leads to a scenario that covers the operation" {
+    let cli = note_cli([note_step()])
+    let cases: Vec<(Vec<str>, Vec<str>, str)> = [
+        (["verify", "--json"], ["verify", "--all", "--json"], "`verify --all`"),
+        (["verify", "--operation", "notes.add", "--json"],
+            ["verify", "--all", "--operation", "notes.add", "--json"], "`verify --all --operation notes.add`"),
+    ]
+    for (args, next, command) in cases {
+        let output = cli.execute(args)
+        assert output.exit == 1 && output.stderr.is_empty()
+        let error = std.json.decode<CliError>(std.json.Value.parse(output.stdout)?.get("error")?.encode())?
+        assert error.code == "no_examples" && error.next_args == next && error.message.contains(command)
+        let human = cli.execute([arg.clone() for arg in args if arg != "--json"])
+        assert human.exit == 1 && human.stdout.is_empty() && human.stderr == "no_examples  ${error.message}"
+        assert cli.execute(error.next_args).exit == 0
+    }
+}
+
+test "verify suggests both example lists only when no scenario matches" {
+    let cli = note_cli([note_step()])
+    let empty = Cli { api: notes() }
+    let outputs = [
+        cli.execute(["verify", "--operation", "notes.edit", "--json"]),
+        empty.execute(["verify", "--json"]),
+    ]
+    for output in outputs {
+        assert output.exit == 1 && output.stderr.is_empty() && !output.stdout.contains("next_args")
+        let error = std.json.Value.parse(output.stdout)?.get("error")?
+        let message = error.get("message")?.as_str() ?? ""
+        assert error.get("code")?.as_str() == .Some("no_examples")
+        assert message.contains("Cli.examples") && message.contains("Cli.request_examples")
+    }
+}
