@@ -40,6 +40,7 @@ priv struct ScopeFrame {
     key: ScopeKey,
     policy: CachePolicy,
     remaining: CacheLife,
+    generation: u64,
     tags: Vec<str>,
     failed_refresh: bool = false,
 }
@@ -48,7 +49,6 @@ priv struct ScopeEntry {
     frame: ScopeFrame,
     value: ScopeValue,
     written: u64,
-    generation: u64,
 }
 
 /// A bounded, process-local store. Serialize requests and invalidations.
@@ -171,7 +171,7 @@ priv fn previous_scope(mut request: CacheRequest, key: ScopeKey, policy: CachePo
     for i in 0..request.entries.len() {
         if request.entries[i].frame.key != key { continue }
         let stored = request.entries.remove(i) ?? return .None
-        if stored.frame.policy != policy || stored.generation < request.path_generation { return .None }
+        if stored.frame.policy != policy || stored.frame.generation < request.path_generation { return .None }
         let age = request.now - stored.written
         let life = stored.frame.remaining
         if age >= life.expire_ms { return .None }
@@ -187,6 +187,9 @@ priv fn inherit_scope(mut request: CacheRequest, child: ScopeFrame) fails { Diag
     if request.stack.is_empty() { return }
     let i = request.stack.len() - 1
     if request.stack[i].key.visibility != .Public { return }
+    // A card refreshed through another path can still contain data from
+    // before this path was invalidated. Preserve its oldest dependency.
+    request.stack[i].generation = std.num.min(request.stack[i].generation, child.generation)
     let parent = request.stack[i].remaining
     request.stack[i].remaining = CacheLife {
         stale_ms: std.num.min(parent.stale_ms, child.remaining.stale_ms),
@@ -239,7 +242,8 @@ priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CacheP
         remember_scope(mut request, hit, false)
         return previous
     }
-    request.stack.push(ScopeFrame { key, policy: policy.clone(), remaining: policy.life, tags: policy.tags.clone() })
+    request.stack.push(ScopeFrame { key, policy: policy.clone(), remaining: policy.life,
+        tags: policy.tags.clone(), generation: request.generation })
     let value = {
         errdefer { request.stack.truncate(request.stack.len() - 1) }
         load(mut request)?
@@ -250,7 +254,7 @@ priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CacheP
         frame.remaining.refresh_ms = 0
     }
     let entry = if value is .Some(body) {
-        ScopeEntry { frame, value: body, written: request.now, generation: request.generation }
+        ScopeEntry { frame, value: body, written: request.now }
     } else if previous is .Some(fallback) {
         fallback.frame.failed_refresh = true
         fallback.frame.remaining.stale_ms = 0
@@ -260,7 +264,7 @@ priv fn read_scope(mut request: CacheRequest, move key: ScopeKey, policy: CacheP
         // component that chose to display its own unavailable message.
         frame.failed_refresh = true
         frame.remaining = CacheLife {}
-        ScopeEntry { frame, value: .Unavailable, written: request.now, generation: request.generation }
+        ScopeEntry { frame, value: .Unavailable, written: request.now }
     }
     inherit_scope(mut request, entry.frame)?
     remember_scope(mut request, entry, policy.visibility == .Public && !entry.frame.failed_refresh)

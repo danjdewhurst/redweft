@@ -63,8 +63,8 @@ The recorded Linux x86-64 run used Blood 0.0.25 (store vintage `e480e909`),
 Node 26.15.1, npm 11.21.3, Next.js 16.5.3 and React and React DOM 19.3.1.
 The server reported bundled React and React DOM
 `19.3.0-canary-89d7b2b4-20261123`. See the [npm lock](../package-lock.json)
-and [Blood lock](../../../package.lock). The native revision was `7ec2d77`.
-The comparison was added in `b509f4f`.
+and [Blood lock](../../../package.lock). The report records the native revision supplied with the binaries.
+Run both programs from the same checkout.
 
 The two `limits` builds both exited 1 with the expected diagnostics.
 With Cache Components off, the compiler rejected both `use cache` and
@@ -163,8 +163,10 @@ arguments. Blood does not infer keys from captured variables.
 - After a write, `request.invalidate_tag` removes tagged public results
   and clears the request memo before the next read. Outside a request,
   `cache.invalidate_tag` invalidates across paths. `cache.invalidate_path`
-  makes that exact path ignore older results on its next reads. Use
-  canonical paths ending in `/` without a query.
+  makes that exact path ignore older results on its next reads. A newly
+  rendered parent inherits the oldest generation of its data, even if
+  another path refreshed that parent after invalidation. Use canonical
+  paths ending in `/` without a query.
 - Oversized values bypass storage. Invalidating more distinct paths
   than the configured capacity can clear the public table.
   Names and deployment IDs take 1–256 bytes. Encoded arguments take up to
@@ -175,7 +177,7 @@ arguments. Blood does not infer keys from captured variables.
 boundary times, failures and invalidation within a request. Two sibling
 components share one lookup even when `refresh_ms` is zero.
 [Room tests](../../../examples/app-pages/src/cache_scopes_tests.blood) use
-the real typed handlers without a listener. All 20 focused tests passed
+the real typed handlers without a listener. All 21 focused tests passed
 in development, with `--guard` and with `--release`.
 
 [SharedPageCache](../../../docs/revalidation.md#share-pages-on-one-host)

@@ -418,3 +418,27 @@ test "cache scopes keep a caught provider failure out of the public component ca
         }
     }
 }
+
+test "cache scopes reject a newer shared card with an old caption on an invalidated path" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let policy = CachePolicy { visibility: .Public, life: CacheLife { stale_ms: 1, refresh_ms: 2, expire_ms: 8 } }
+    let reads = 0u64
+    let renders = 0u64
+    for (path, now, caption) in [("/a/", 0u64, "A"), ("/b/", 2, "A"), ("/a/", 2, "B")] {
+        // The card is due for refresh at 2. Its data can still be reused
+        // until 5, unless this path has been explicitly invalidated.
+        let card = cache.request(path, now, { mut request =>
+            request.component("card", "shared", policy, { mut inner =>
+                renders += 1
+                let text = inner.data("caption", "ebb", scope_policy(), { mut _scope =>
+                    reads += 1
+                    if now == 0 { Option.Some("A") } else { Option.Some("B") }
+                })? ?? return .None
+                .Some(html"<p>${text.value}</p>")
+            })?
+        })? ?? fail std.Malformed { at: now }
+        assert card.value == html"<p>$caption</p>"
+        if now == 0 { cache.invalidate_path("/a/")? }
+    }
+    assert reads == 2 && renders == 3
+}
