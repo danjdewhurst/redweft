@@ -270,3 +270,11 @@ test "responsive images share the normal headings, table and literal rules" {
     assert !page.html.contains("alt=\"night\"")
     assert render("![A &amp; B](a.png \"<&>\")")?.html == "<p><img src=\"a.png\" alt=\"A &amp; B\" title=\"&lt;&amp;&gt;\"/></p>"
 }
+
+test "a heading without slug characters gets a usable ID and leaves existing anchors unchanged" {
+    let icons = render("## 🚀\n\n## Section\n\n### 🎉\n\n## Section\n\n# 🚀", false)?
+    let slugs = icons.headings.map { heading => heading.slug.clone() }
+    assert slugs == ["Section", "section", "Section-1", "section-1"]
+    assert icons.html.contains("<h2 id=\"Section\">🚀</h2>") && icons.html.contains("<h1 id=\"Section-2\">🚀</h1>")
+    assert !icons.html.contains("id=\"\"") && !icons.html.contains("id=\"-1\"")
+}
