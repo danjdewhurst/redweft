@@ -50,6 +50,10 @@ test "on demand negotiation honours exclusions and validates before calling a pr
         ("image/webp;q=0, image/*;q=0.1", "jpeg"), ("image/jpeg;q=0, */*", "webp"),
         ("image/webp;q=0.399,image/jpeg;q=0.4", "jpeg"), ("image/webp;q=1.01, image/jpeg", "jpeg"),
         ("image/webpfoo, image/jpeg", "jpeg"),
+        ("image/webp;q=0, text/plain;note=\"a,image/webp,b\", image/jpeg", "jpeg"),
+        ("image/webp;q=0, text/plain;note=\"a\\\",image/webp,b\", image/jpeg", "jpeg"),
+        ("text/plain;note=\"a;b,c\", image/webp, image/jpeg", "webp"),
+        ("image/jpeg, image/webp;note=\"x;q=1\"", "jpeg"),
     ] {
         let file = cache.variant(policy, 2, 82, header) { bytes.clone() }?
         assert file.media_type == "image/$expected"
@@ -60,6 +64,8 @@ test "on demand negotiation honours exclusions and validates before calling a pr
         (2, 101, "*/*", "image_quality"), (2, 70, "*/*", "image_quality"),
         (2, 82, "image/png", "image_accept"), (2, 82, "*/*;q=0", "image_accept"),
         (2, 82, "image/jpeg;q=0,image/webp;q=0,image/*", "image_accept"),
+        (2, 82, "text/plain;note=\"a,image/webp,b\"", "image_accept"),
+        (2, 82, "text/plain;note=\"a,image/webp", "image_accept"),
     ] {
         let attempt = try cache.variant(policy, width, quality, accept) { calls += 1; bytes.clone() }
         let .Err(error) = attempt else { assert false; return }

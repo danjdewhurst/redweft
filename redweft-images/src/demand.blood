@@ -68,13 +68,34 @@ priv fn weight(value: str) -> u32 {
 @derive(Copy)
 priv struct Preference { rank: u32 = 0, q: u32 = 0 }
 
+// A quoted parameter can contain separators and escaped quotes. An unclosed
+// quote keeps the rest of the field in one part.
+priv fn split_unquoted(text: str, mark: u8) -> Vec<str> {
+    let parts: Vec<str> = []
+    let start = 0u64
+    let quoted = false
+    let escaped = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if escaped { escaped = false }
+        else if quoted && c == '\\' { escaped = true }
+        else if c == '"' { quoted = !quoted }
+        else if c == mark && !quoted {
+            parts.push(text[start..i].clone())
+            start = i + 1
+        }
+    }
+    parts.push(text[start..].clone())
+    parts
+}
+
 // The most specific range wins, including a q=0 exclusion. Unknown media
 // parameters do not match our parameter-free representations.
 priv fn preference(accept: str, format: Format) -> Preference {
     let mime = "image/${extension(format)}"
     let best = Preference {}
-    for range in accept.split(",") {
-        let fields = range.split(";")
+    for range in split_unquoted(accept, ',') {
+        let fields = split_unquoted(range, ';')
         let kind = fields[0].trim()
         let rank = if kind.eq_ignore_ascii_case(mime) { 3u32 }
             else if kind.eq_ignore_ascii_case("image/*") { 2u32 }
