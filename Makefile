@@ -86,7 +86,7 @@ $(CLI): cli-driver
 # each run replaces ./build/browser.
 NAVIGATION := $(addprefix browser-,app_navigation navigation navigation_cache stream_navigation viewport_prefetch)
 PAGES := browser-app_stream browser-islands browser-server_islands
-BROWSER := browser-press browser-press-compare browser-press-dev browser-search $(NAVIGATION) $(PAGES)
+BROWSER := browser-press browser-press-compare browser-press-dev browser-search browser-page_scripts $(NAVIGATION) $(PAGES)
 
 .PHONY: browser browser-ready $(BROWSER)
 browser: $(BROWSER)
@@ -98,14 +98,17 @@ browser-fixtures: browser-ready
 	$(COMPILER) build press.main --dev --frozen -o ./build/press
 	$(COMPILER) build apppages.browser.main --dev --frozen -o ./build/tides-browser
 	$(COMPILER) build integration.search_browser.main --dev --frozen -o ./build/search-browser
+	$(COMPILER) build integration.page_scripts.main --dev --frozen -o ./build/lights
 	rm -rf ./build/browser
-	mkdir -p ./build/browser/compare/examples/press
+	mkdir -p ./build/browser/compare/examples/press ./build/browser/lights
 	./build/press export ./build/browser/prints
 	cp -R examples/press/assets examples/press/pages ./build/browser/compare/examples/press
 	sed '1s/{/{ "compare_inks": true,/' examples/press/public.json > ./build/browser/compare/examples/press/public.json
 	cd ./build/browser/compare && ../../press export ../compare-prints
 	./build/tides-browser ./build/browser/tides
 	./build/search-browser > ./build/browser/search.js
+	cp -R experiments/next/scripts/public experiments/next/scripts/init.js ./build/browser/lights
+	cd ./build/browser/lights && ../../lights
 
 $(BROWSER): browser-fixtures
 	node tests/$(CHECK).cjs $(ARGS)
@@ -117,6 +120,7 @@ browser-press-compare: CHECK = press
 browser-press-compare: ARGS = ./build/browser/compare-prints --compare
 browser-press-dev: ARGS = ./build/press
 browser-search: ARGS = < ./build/browser/search.js
+browser-page_scripts: ARGS = ./build/browser/lights/native
 $(NAVIGATION): ARGS = ./build/browser/tides/navigation.js
 $(PAGES): ARGS = ./build/browser/tides
 

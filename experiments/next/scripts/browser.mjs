@@ -80,13 +80,15 @@ function observe({ holdIdle, fallback }) {
     return handle;
   };
   window.cancelIdleCallback = id => id < 0 ? pending.delete(id) : cancel(id);
+  // Chrome can withhold idle callbacks from a page with nothing to draw.
+  // The timeout keeps this release from waiting forever.
   window.releaseIdle = () => new Promise(done => {
     holdIdle = false;
     for (const callback of pending.values()) {
-      request(deadline => { window.events.push('idle-slot'); callback(deadline); });
+      request(deadline => { window.events.push('idle-slot'); callback(deadline); }, { timeout: 1000 });
     }
     pending.clear();
-    request(() => done());
+    request(() => done(), { timeout: 1000 });
   });
 }
 
