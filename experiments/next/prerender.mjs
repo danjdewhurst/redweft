@@ -1,9 +1,10 @@
 // Use the locked comparison workspace without credentials or external networking.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { build, nextServer, serve } from './servers.mjs';
@@ -21,6 +22,23 @@ const available = count => count + ' prints available';
 const css = join(root, '../../examples/app-pages/sheet.css');
 const text = path => readFileSync(path, 'utf8');
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+function tools() {
+  const require = createRequire(import.meta.url);
+  const { engines, dependencies, devDependencies } = require('./package.json');
+  const npm = execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim();
+  assert.equal(process.versions.node, engines.node);
+  assert.equal(npm, engines.npm);
+  for (const [name, version] of Object.entries({ ...dependencies, ...devDependencies })) {
+    assert.equal(require(name + '/package.json').version, version, name);
+  }
+  const blood = text(join(dirname(binary), 'blood-version')).trim();
+  const revision = text(join(dirname(binary), 'revision')).trim();
+  assert.match(blood, /^blood 0\.0\.25\b/);
+  assert.match(revision, /^[a-f0-9]{40}$/);
+  return { node: process.versions.node, npm, ...dependencies, playwright: devDependencies.playwright,
+    blood, revision, executable: digest(binary) };
+}
 
 function verifyOpening(markup) {
   for (const copy of [heading, 'Two-colour woodcut on cotton paper', ...fallback]) assert.ok(markup.includes(copy), copy);
@@ -187,7 +205,8 @@ async function compare(browser, engine, dir) {
     for (const width of [320, 1080]) {
       for (const scripts of [false, true]) await browse(browser, origin, engine, width, scripts);
     }
-    assert.equal((await counts()).renders, 2);
+    results.stockRenders = (await counts()).renders;
+    assert.equal(results.stockRenders, 2);
     assert.equal(digest(file), hash);
   }
   if (native) await serve(binary, ['serve'], dir, inspect);
@@ -195,13 +214,42 @@ async function compare(browser, engine, dir) {
   return results;
 }
 
+// A prerendered shell always uses the grouped CSS, including a single
+// placeholder. Check the served document with no script to swap it out.
+async function stockOnly(browser, dir) {
+  const data = execFileSync(binary, ['build', '--stock-only'], { cwd: dir, encoding: 'utf8' });
+  const { body } = JSON.parse(data);
+  assert.equal(body.regions, 1);
+  assert.ok(body.opening.includes(fallback[0]) && !body.opening.includes(fallback[1]));
+  writeFileSync(join(dir, 'shell.json'), data);
+  await serve(binary, ['serve'], dir, async origin => {
+    const page = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 320, height: 360 } });
+    try {
+      const response = await page.goto(origin + '/sheet');
+      assert.equal(response.status(), 200);
+      assert.deepEqual(await page.locator('main p:visible').allTextContents(),
+        ['Field prints · No. 06', 'Two-colour woodcut on cotton paper', available(11)]);
+      assert.equal(await page.getByText(fallback[0], { exact: true }).count(), 1);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.STUDIES_CAPTURE_DIR) await page.screenshot({
+        fullPage: true, path: join(process.env.STUDIES_CAPTURE_DIR, 'After-redweft-stock-320.png'),
+      });
+    } finally { await page.close(); }
+  });
+}
+
+process.env.NEXT_TELEMETRY_DISABLED = '1';
+process.env.RAYON_NUM_THREADS = '2';
+const report = { version: 1, tools: tools(), mode: 'production', cacheComponents: true };
 const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
 try {
+  report.tools.chrome = browser.version();
   for (const engine of ['native', 'next']) {
     const dir = mkdtempSync(join(root, '.run-'));
     try {
       cpSync(css, join(dir, 'sheet.css'));
-      console.log(JSON.stringify(await compare(browser, engine, dir)));
+      report[engine] = await compare(browser, engine, dir);
+      if (engine === 'native') await stockOnly(browser, dir);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -209,3 +257,4 @@ try {
 } finally {
   await browser.close();
 }
+console.log(JSON.stringify(report));

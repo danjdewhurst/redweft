@@ -22,7 +22,7 @@ can call `AppStream.new(move prefix, move loading, move suffix)` with three
 `html.Html` values. Only use trusted markup for the shell. Use typed HTML
 interpolation for data.
 
-For a single region, include this rule in the stylesheet loaded by the shell. The browser hides
+For a single region created at request time, include this rule in the stylesheet loaded by the shell. The browser hides
 the loading message as soon as the next element arrives. This requires CSS
 `:has()`. Without the rule or browser support both messages remain visible.
 
@@ -33,6 +33,12 @@ the loading message as soon as the next element arrives. This requires CSS
 ```
 
 ## Complete regions independently
+
+An [AppShell](../redweft/src/app_shell.blood) created by `prerender()`
+always groups its placeholders, even for one region. Use the grouped CSS
+below for these shells. The single-region rule above targets different
+markup. See the [catalogue example](../experiments/next/prerender/README.md)
+for both a stock-only shell and a shell with two regions.
 
 Create the first region as above. Before the first pull, call
 `stream.add_region(html"<p>Loading reviews…</p>")` for each extra region.

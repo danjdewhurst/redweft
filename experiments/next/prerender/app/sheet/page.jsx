@@ -5,12 +5,13 @@ import { connection } from 'next/server';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 
-async function inventory() {
+async function stockParagraph() {
   'use cache';
   cacheLife({ stale: 0, revalidate: 300, expire: 3600 });
   cacheTag('stock');
   appendFileSync('observed.txt', 'stock\n');
-  return Number(readFileSync('stock.txt', 'utf8'));
+  const count = Number(readFileSync('stock.txt', 'utf8'));
+  return <p>{count + ' prints available'}</p>;
 }
 
 async function Stock() {
@@ -19,8 +20,7 @@ async function Stock() {
   await wait(450);
   try {
     if (fault) throw new Error('Fixture supplier offline');
-    const count = await inventory();
-    return <p>{count + ' prints available'}</p>;
+    return await stockParagraph();
   } catch {
     return <p role="alert">Stock unavailable</p>;
   }
