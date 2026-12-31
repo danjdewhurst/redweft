@@ -421,8 +421,8 @@ async function interrupted(app) {
   });
 }
 
-async function failed(app, status, kind) {
-  await visit(app, {}, async (page, requests) => {
+async function failed(app, status, kind, width = 320) {
+  await visit(app, { width }, async (page, requests) => {
     await start(page);
     const back = kind === 'traverse';
     if (back) {
@@ -430,6 +430,7 @@ async function failed(app, status, kind) {
       await edit(page);
     }
     await remember(page);
+    const entry = await page.evaluate(() => navigation.currentEntry.key);
     const url = app.origin + (back ? '/' : '/middle/');
     const before = requests.length;
     await page.route(url, route => {
@@ -449,8 +450,21 @@ async function failed(app, status, kind) {
       });
       assert(await page.evaluate(() => previous.video === document.querySelector('video') && !previous.video.paused));
       if (back) {
-        await resumeMiddle(page, app);
-        console.log('  failed Back, document retry 204, inert until Forward', app.native);
+        if (app.native) {
+          assert(await page.evaluate(() => document.body.inert));
+          const button = page.getByRole('button', { name: 'Return to this lesson' });
+          if (app.capture) await page.screenshot({ path: join(app.capture, 'After-return-' + width + '.png') });
+          assert(await button.evaluate(item => item === document.activeElement));
+          await page.keyboard.press(width === 320 ? 'Enter' : 'Escape');
+          await page.waitForURL(app.origin + '/middle/');
+          assert.deepEqual(await page.evaluate(() => [
+            navigation.currentEntry.key, document.body.inert, !!document.querySelector('dialog'),
+            previous.video === document.querySelector('video'), previous.video.paused,
+          ]), [entry, false, false, true, false]);
+          await page.getByRole('button', { name: 'Add one' }).press('Space');
+          assert.equal(await page.locator('#tally').inputValue(), '3');
+        } else await resumeMiddle(page, app);
+        console.log('  failed Back, document retry 204, recovery', app.native ? 'button' : 'Forward', width);
         return;
       }
       await page.getByRole('button', { name: 'Add one' }).click();
@@ -477,6 +491,7 @@ async function verify(app) {
   for (const kind of ['push', 'traverse']) {
     await failed(app, 200, kind);
     await failed(app, 204, kind);
+    if (kind === 'traverse') await failed(app, 204, kind, 1120);
   }
 }
 

@@ -13,7 +13,7 @@ priv fn lesson(number: u64, study: Study, next: Study) -> html.Html {
     // Only the lesson changes. Each lesson also works on a direct visit.
     html"""
     <!doctype html>
-    <html lang="en" data-redweft-navigation="motion-1">
+    <html lang="en" data-redweft-navigation="motion-1" data-redweft-return="Return to this lesson">
     <head>
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">

@@ -23,6 +23,8 @@ input, button { font: inherit; font-weight: 600; border-radius: .35rem; border: 
 input { width: 4.5rem; padding-left: .65rem; color: inherit; }
 button { background: #15383e; color: white; cursor: pointer; padding: 0 .9rem; }
 button:hover { background: #27575f; }
+dialog { border: 0; border-radius: .7rem; background: #faf8f1; padding: 1.25rem; }
+dialog::backdrop { background: #0b262ac2; }
 a { padding: .45rem 0; color: #155b60; text-underline-offset: .22em; }
 a:hover { color: #a23820; }
 nav a:first-child { font-weight: 650; }

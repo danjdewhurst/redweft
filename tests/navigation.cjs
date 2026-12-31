@@ -421,6 +421,47 @@ async function run(browser, reducedMotion, javaScriptEnabled = true) {
   assert.deepEqual(staleClicks, []);
   assert.equal(await tab.evaluate(() => document.body.inert), false);
   assert(!requests.some(([, path]) => path === '/news/install/'));
+  // Two rapid Back visits. The first never rendered. Return to the exact
+  // mounted entry while the second document request is still pending.
+  await link('Last').click();
+  await rendered('/c');
+  await link('Next').click();
+  await rendered('/b');
+  const ready = Promise.withResolvers();
+  await tab.exposeFunction('reportReturn', ready.resolve);
+  const original = await tab.evaluate(() => {
+    document.documentElement.dataset.redweftReturn = 'Keep reading';
+    navigation.addEventListener('navigate', event => {
+      if (event.navigationType === 'reload') {
+        requestAnimationFrame(() => window.reportReturn(document.activeElement.textContent));
+      }
+    });
+    return navigation.currentEntry.key;
+  });
+  const finishFirst = delay('/c', true);
+  const firstVisit = tab.waitForRequest(origin + '/c?x=1');
+  await tab.goBack();
+  await firstVisit;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await tab.route(origin + '/news/', async route => {
+    if (!route.request().isNavigationRequest()) return route.abort();
+    await pending;
+    await route.fulfill({ contentType: 'text/html', body: fixture('/news/') });
+  }, { times: 2 });
+  const retry = tab.waitForRequest(req => req.isNavigationRequest() && req.url() === origin + '/news/');
+  await tab.goBack();
+  await retry;
+  assert.equal(await ready.promise, 'Keep reading');
+  const cancelled = tab.waitForEvent('requestfailed', req => req.isNavigationRequest());
+  await tab.keyboard.press('Enter');
+  await tab.waitForURL(origin + '/b#two%20words');
+  await cancelled;
+  release();
+  await finishFirst();
+  assert.deepEqual(await tab.evaluate(() => [
+    navigation.currentEntry.key, document.body.inert, document.title, !!document.querySelector('dialog')
+  ]), [original, false, '/b', false]);
   await tab.goto(origin + '/plain');
   await link('Last').click();
   await rendered('/c');

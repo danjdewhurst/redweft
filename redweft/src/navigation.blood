@@ -33,8 +33,13 @@ pub fn navigation_script() -> str {
   // must stay inactive even if the fetch falls back to a slow native reload.
   // Modal dialogs escape inherited inertness. Preserve existing inert flags.
   const suspended = [];
+  let recovery;
+  let returnEntry;
   function syncInteraction() {
+    recovery?.remove();
+    recovery = null;
     if (rendered === page(location)) {
+      returnEntry = null;
       for (const node of suspended) node.inert = false;
       suspended.length = 0;
       return;
@@ -49,8 +54,33 @@ pub fn navigation_script() -> str {
   // The outgoing page can also open a modal while a traversal is pending.
   document.addEventListener('beforetoggle', event => {
     if (event.newState === 'open' && event.target instanceof HTMLDialogElement &&
-        rendered !== page(location)) event.preventDefault();
+        event.target !== recovery && rendered !== page(location)) event.preventDefault();
   }, true);
+
+  // A native retry can leave the old document in place (204 or download).
+  // Let the reader return to its exact history entry. Do not enable links
+  // or forms while their relative URLs would resolve on another page.
+  function offerReturn() {
+    const label = root.dataset.redweftReturn?.trim();
+    const from = returnEntry;
+    if (!label || !from?.sameDocument || from.index < 0 || !from.url || page(new URL(from.url)) !== rendered ||
+        rendered === page(location) || !window.HTMLDialogElement) return;
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('aria-label', label);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    const resume = event => {
+      event.preventDefault();
+      if (dialog === recovery) navigation.traverseTo(from.key).committed.catch(() => {});
+    };
+    button.addEventListener('click', resume);
+    dialog.addEventListener('cancel', resume);
+    dialog.append(button);
+    recovery = dialog;
+    document.body.append(dialog);
+    dialog.showModal();
+  }
 
   function cancelVisit() {
     active?.controller.abort();
@@ -70,7 +100,11 @@ pub fn navigation_script() -> str {
   // restore again once the incoming body can accommodate the saved offset.
   navigation.addEventListener('navigate', event => {
     // Capture even a scroll that has not yet dispatched a scroll event.
-    if (rendered === page(location)) positions.set(navigation.currentEntry, [scrollX, scrollY]);
+    if (rendered === page(location)) {
+      positions.set(navigation.currentEntry, [scrollX, scrollY]);
+      // A second traversal can start before the first has rendered.
+      if (event.navigationType === 'traverse') returnEntry = navigation.currentEntry;
+    }
     if (!event.destination.sameDocument || event.hashChange) cancelVisit();
   });
   // A filter can replace the query without replacing the current body.
@@ -477,8 +511,10 @@ pub fn navigation_script() -> str {
     } catch {
       if (controller.signal.aborted) return;
       controller.abort();
-      if (traversal || location.href === url.href) location.reload();
-      else location.assign(url);
+      if (traversal || location.href === url.href) {
+        location.reload();
+        if (traversal) offerReturn();
+      } else location.assign(url);
     } finally {
       if (active?.controller === controller) active = null;
       if (delivery?.controller === controller) delivery = null;
