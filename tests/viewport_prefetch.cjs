@@ -24,6 +24,18 @@ async function run(browser) {
       const path = new URL(url, location.href).pathname;
       const call = { path, signal, credentials, priority };
       window.attempts.push(call);
+      if (path === '/chunked/' && credentials === 'omit') {
+        return Promise.resolve(new Response(new ReadableStream({
+          start(stream) {
+            const chunk = new TextEncoder().encode('é'.repeat(32768));
+            stream.enqueue(chunk);
+            stream.enqueue(chunk);
+            stream.enqueue(new Uint8Array([33]));
+            // Leave the transfer open. Reading to EOF cannot pass this test.
+          },
+          cancel() { window.cancelled = true; },
+        }), { headers: { 'Content-Type': 'text/html', 'Cache-Control': 'public, max-age=60', 'Redweft-Cache': 'outlet' } }));
+      }
       if (path.startsWith('/held-') && priority === 'low') {
         return new Promise((resolve, reject) => {
           signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -49,13 +61,15 @@ async function run(browser) {
     if (path === '/unmarked/') headers = { 'Cache-Control': 'public, max-age=60' };
     if (path === '/stale/') headers = { ...marked, Age: '59' };
     if (path === '/failed/' && count === 1) return route.fulfill({ status: 503 });
-    const content = path === '/' ? board : path === '/next/' ? link('/second/') : '';
+    const content = path === '/' ? board : path === '/next/' ? link('/second/') :
+      path === '/preview/' ? '<template data-redweft-modal="detail"><button>Preview</button></template>' : '';
     const padding = path === '/large/' ? 'x'.repeat(140000) : '';
     await route.fulfill({ contentType: 'text/html', headers, body: `<!doctype html>
       <html data-redweft-navigation="pier" ${cache ? 'data-redweft-cache' : ''}>
       <head><title>${path} ${count}</title><script defer src="/navigation.js"></script></head>
       <body data-redweft-layout="pier"><main data-redweft-outlet="body">
-      <h1>${path} ${count}</h1>${content}${padding}</main></body></html>` });
+      <h1>${path} ${count}</h1>${content}${padding}</main>
+      <dialog data-redweft-outlet="detail"></dialog></body></html>` });
   });
   const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   async function dwell() {
@@ -116,6 +130,7 @@ async function run(browser) {
 
   await open(link('/held-outside/') + '<div style="height:300vh"></div>' + link('/island/'));
   await dwell();
+  await page.keyboard.press('Tab');
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   await dwell();
   assert.deepEqual(await attempts(), [['/held-outside/', true], ['/island/', false]]);
@@ -136,7 +151,7 @@ async function run(browser) {
     navigator.connection.dispatchEvent(new Event('change'));
   });
   assert.deepEqual(await attempts(), [['/held-road/', true], ['/held-rail/', true]],
-    'Also cancel the unclaimed request promoted by focus');
+    'Also cancel the unclaimed request under focus');
   await page.keyboard.press('Enter');
   await visible('/held-road/');
   assert.deepEqual(records.slice(1), [{ path: '/held-road/', cookie: 'reader=fixture', document: false }]);
@@ -152,11 +167,38 @@ async function run(browser) {
   await open(Array.from({ length: 8 }, (_, i) => link('/held-' + i + '/')).join(''));
   await dwell();
   assert.equal((await attempts()).length, 4, 'Bound work on a dense page');
+  await page.keyboard.press('Tab');
+  await page.locator('a').nth(6).focus();
+  assert.equal((await attempts()).filter(([, aborted]) => !aborted).length, 4, 'Focus shares the viewport budget');
   await page.evaluate(() => {
     Object.defineProperty(navigator.connection, 'saveData', { value: true });
     navigator.connection.dispatchEvent(new Event('change'));
   });
   assert.ok((await attempts()).every(([, aborted]) => aborted));
+
+  await open(link('/west/') + link('/east/'));
+  const replies = Promise.all([fetched('/west/'), fetched('/east/')]);
+  await dwell();
+  for (const reply of await replies) await reply.finished();
+  for (const i of [0, 1, 0]) await page.locator('a').nth(i).focus();
+  assert.deepEqual(await attempts(), [['/west/', false], ['/east/', false]], 'Returning to a fresh link reuses the result');
+
+  await open(link('/chunked/'));
+  await dwell();
+  assert.equal(await page.evaluate(() => window.cancelled), true, 'Stop as soon as the decoded bytes exceed 128 KiB');
+  await click('/chunked/');
+  await visible('/chunked/');
+  assert.deepEqual(records.slice(1), [{ path: '/chunked/', cookie: 'reader=fixture', document: false }]);
+
+  await open('<a href="/preview/" data-redweft-no-prefetch data-redweft-intercept="detail">Inspect</a>' +
+    '<div style="height:300vh"></div>' + link('/beyond/'));
+  await click('/preview/');
+  await page.getByRole('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForURL(origin + '/');
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await dwell();
+  assert.deepEqual(await attempts(), [['/preview/', false], ['/beyond/', false]], 'Escape resumes viewport observation');
 
   for (const path of ['/private/', '/varies/', '/unmarked/', '/large/', '/failed/', '/stale/', '/timeout/']) {
     await warm(path);

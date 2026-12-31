@@ -105,7 +105,8 @@ and mark the link. Return `public_navigation_page` at the destination.
 The router observes marked links on initial load and after a swap. It waits
 250 ms after the latest visibility change. It can warm four distinct page
 URLs at low priority. Matching links share a request, including links with
-different fragments. Focus or pointer intent can start the GET earlier.
+different fragments. Focus or pointer intent can start the GET earlier
+within the same four-entry limit. Moving focus preserves fresh results.
 Activation keeps a matching request and stops the other speculative work.
 
 Viewport requests omit credentials and skip queries, dialog previews,
@@ -115,7 +116,8 @@ but it arrives too late to prevent a request. The router drops unfinished
 requests when their links leave view. It stops prefetching while offline,
 hidden, suspended or in data-saving mode.
 
-The speculative result expires within ten seconds or sooner if its public
+The router cancels a speculative download once the decoded body exceeds
+128 KiB. The result expires within ten seconds or sooner if its public
 freshness runs out. Unmarked, private, varied, failed or oversized responses
 require a fresh request on activation. A browser without Intersection
 Observer can still follow the link. The [ferry example](../experiments/prefetch/README.md)

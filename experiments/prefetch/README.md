@@ -35,7 +35,7 @@ The run used Redweft base `c908084` plus this change, Blood 0.0.25, Ubuntu 26.04
 
 Both script-enabled runs used a 1024 px viewport. With scripts disabled at 320 px, **every implementation** made one document request to Silver Bay on activation. Every recorded stop response returned 200.
 
-| Production setting | Initial | Hover and press | Scroll to island | Return and Enter | Total with data saving |
+| Production setting | Initial | Hover and press | Scroll to island | Return, Tab and Enter | Total with data saving |
 | --- | --- | --- | --- | --- | --- |
 | Redweft | One HTML fetch for the two Bay links | 0 | One HTML fetch | 0 | 1 on activation |
 | Astro 7.3.3 | Beach and Bay | Pier and Lock | Island | One Bay document | 2, Lock and the document |
@@ -45,13 +45,15 @@ Both script-enabled runs used a 1024 px viewport. With scripts disabled at 320 p
 
 The requests carry different content. Counts alone cannot establish latency or transfer cost. All runs left the ticket alone.
 
+In a separate run with data saving off, a loopback relay sent one byte of the first Bay response and held the rest. The browser scrolled both Bay links out of view. Redweft closed the transfer within one second. Both Astro releases and both Next.js settings kept the connection open for that second and completed the response after release. Next.js requested the `/_tree` segment first. This checks cancellation at the browser connection. The origin had already sent its response to the relay.
+
 ### Redweft
 
 The [Blood fixture](../../tests/src/prefetch.blood) serves public HTML for Bay and Island. The two live routes read the request and use the same opt-out as the private ticket. The page marks the public destinations with [viewport prefetch](../../docs/app-navigation.md#prefetch-a-visible-link). The GETs omit credentials. Use that marker only when even an anonymous request is safe. The fixture keeps the application response headers on loopback because `serve_local` forces `no-store`.
 
 The [browser regression test](../../tests/viewport_prefetch.cjs) holds requests open to check cancellation, repeated links, focus, an early click and the four-entry limit. It also covers an opt-out added during the delay, unrelated connection updates, changing data-saving settings, session suspension, stale and failed responses, private or varied content and the next page after a swap. It uses synthetic responses and a controlled clock. Links inserted after the initial scan need a swap or another scan to participate in viewport prefetch. Normal navigation still works.
 
-The same timetable against the earlier client fetched only on activation. The views were byte-identical [before at 320 px](../../tests/prefetch/Before-ferry-320.png) and [after](../../tests/prefetch/After-ferry-320.png), and [before at 1024 px](../../tests/prefetch/Before-ferry-1024.png) and [after](../../tests/prefetch/After-ferry-1024.png). The generated navigation script grew from 31,976 to 36,707 bytes, or 9,573 to 10,747 bytes with `gzip -n -9`.
+The trace separates Tab from Enter by 450 ms. With the same timetable, the earlier client fetched Bay on keyboard focus. It made no request for Island. With data saving, both clients waited for Enter. The views were byte-identical [before at 320 px](../../tests/prefetch/Before-ferry-320.png) and [after](../../tests/prefetch/After-ferry-320.png), and [before at 1024 px](../../tests/prefetch/Before-ferry-1024.png) and [after](../../tests/prefetch/After-ferry-1024.png). The generated navigation script grew from 31,976 to 37,488 bytes, or 9,573 to 11,000 bytes with `gzip -n -9`.
 
 ### Next.js
 

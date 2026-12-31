@@ -302,12 +302,8 @@ pub fn navigation_script() -> str {
       if (until) prefetch.until = Math.min(prefetch.until, until);
     }
     if (until && !buffered) {
-      if (prefetch?.viewport && Number(response.headers.get('Content-Length')) > 131072) {
-        await response.body?.cancel();
-        return;
-      }
-      const html = await response.text();
-      if (prefetch?.viewport && html.length > 131072) return;
+      const html = prefetch?.viewport ? await readViewport(response) : await response.text();
+      if (html === undefined) return;
       return { html, until };
     }
     return streaming ? response : response.text();
@@ -318,6 +314,30 @@ pub fn navigation_script() -> str {
   const nearby = new Map();
   const viewportSelector = 'a[href][data-redweft-prefetch="viewport"]';
   let observer, dwell;
+
+  async function readViewport(response) {
+    // Content-Length can be missing or describe compressed bytes.
+    let remaining = 131072;
+    if (Number(response.headers.get('Content-Length')) > remaining) {
+      await response.body?.cancel();
+      return;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let html = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) return html + decoder.decode();
+        remaining -= value.byteLength;
+        if (remaining < 0) {
+          await reader.cancel();
+          return;
+        }
+        html += decoder.decode(value, { stream: true });
+      }
+    } finally { reader.releaseLock(); }
+  }
 
   function speculate(key, intercept, viewport, priority = 'auto') {
     const entry = { key, intercept, viewport, priority, until: performance.now() + 10000, controller: new AbortController() };
@@ -333,10 +353,24 @@ pub fn navigation_script() -> str {
     observer = null;
     for (const entry of nearby.values()) if (entry !== keep) entry.controller.abort();
     nearby.clear();
-    if (intent?.viewport && intent !== keep) {
-      intent.controller.abort();
-      intent = null;
+  }
+
+  function forget(key) {
+    nearby.get(key)?.controller.abort();
+    nearby.delete(key);
+  }
+
+  function warm(key, visible) {
+    if (nearby.get(key)?.until > performance.now()) return;
+    if (nearby.has(key)) forget(key);
+    if (nearby.size >= 4) {
+      // A deliberate focus or pointer move can displace the oldest entry.
+      // A passive scan can replace only entries that have left the screen.
+      const old = [...nearby.keys()].find(k => !visible?.has(k));
+      if (!old) return;
+      forget(old);
     }
+    nearby.set(key, speculate(key, false, true, visible ? 'low' : 'auto'));
   }
 
   function viewportKey(link) {
@@ -362,7 +396,6 @@ pub fn navigation_script() -> str {
       for (const link of visible) {
         const key = viewportKey(link);
         if (key) keys.add(key);
-        if (keys.size === 4) break;
       }
       return keys;
     }
@@ -376,8 +409,7 @@ pub fn navigation_script() -> str {
       const wanted = candidates();
       for (const [key, entry] of nearby) {
         if ((!wanted.has(key) && !entry.done) || entry.until <= performance.now()) {
-          entry.controller.abort();
-          nearby.delete(key);
+          forget(key);
         }
       }
       // Skip links passing through during a scroll. Recheck eligibility
@@ -386,13 +418,8 @@ pub fn navigation_script() -> str {
         if (active || modal || !canWarm()) return;
         const keys = candidates();
         for (const key of keys) {
-          if (nearby.has(key) || intent?.key === key || segments.get(key)?.until > performance.now()) continue;
-          if (nearby.size >= 4) {
-            const old = [...nearby.keys()].find(k => !keys.has(k));
-            nearby.get(old)?.controller.abort();
-            nearby.delete(old);
-          }
-          nearby.set(key, speculate(key, false, true, 'low'));
+          if (intent?.key === key || segments.get(key)?.until > performance.now()) continue;
+          warm(key, keys);
         }
       }, 250);
     });
@@ -412,7 +439,8 @@ pub fn navigation_script() -> str {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchViewport, { once: true });
   else watchViewport();
 
-  // Keep only the latest intent. Parse only on activation, never on hover.
+  // Keep only the latest ordinary intent. Unclaimed viewport work stays
+  // under the observer's control even when focus moves between links.
   function prefetch(event) {
     if (refreshState || rendered !== page(location)) return;
     if (event.type === 'pointermove' && (event.buttons || event.pointerType === 'touch')) return;
@@ -425,17 +453,12 @@ pub fn navigation_script() -> str {
     if (viewport && (!viewportKey(link) || !navigator.onLine || document.hidden)) return;
     if (active?.key === key || (intent?.key === key && performance.now() < intent.until)) return;
     intent?.controller.abort();
+    intent = null;
     const intercept = link.hasAttribute('data-redweft-intercept');
     // Check layout compatibility on activation, not on every pointer move.
-    if (!intercept && segments.get(key)?.until > performance.now()) {
-      intent = null;
-      return;
-    }
-    const warm = !intercept && nearby.get(key);
-    if (warm && performance.now() < warm.until) {
-      nearby.delete(key);
-      intent = warm;
-    } else intent = speculate(key, intercept, viewport);
+    if (!intercept && (segments.get(key)?.until > performance.now() || nearby.get(key)?.until > performance.now())) return;
+    if (viewport) warm(key);
+    else intent = speculate(key, intercept, false);
   }
   // Replacing a body can fire pointerover under a stationary cursor.
   for (const type of ['pointermove', 'focusin', 'pointerdown']) {
@@ -800,6 +823,7 @@ pub fn navigation_script() -> str {
       const position = positions.get(entry);
       if (interrupted) return visit(url, 'traverse', position);
       if (position) scrollTo({ left: position[0], top: position[1], behavior: 'instant' });
+      watchViewport();
       return;
     }
     const saved = slots.get(entry);
