@@ -59,14 +59,17 @@ priv fn local_target(target: str) -> bool {
 
 // The path matcher ignores query syntax. Let Blood check the complete target
 // with a synthetic head before looking up the path. No bytes leave the process.
-priv fn valid_target(method: http.Method, target: str) -> bool {
-    if !local_target(target) || target.len() > http.MAX_HEAD { return false }
+priv fn valid_target(method: http.Method, target: str, target_limit: Option<u64> = .None) -> bool {
+    if !local_target(target) || target.len() > (target_limit ?? http.MAX_HEAD) { return false }
     for index in 0..target.len() {
         let byte = target.byte(index)
         if byte < 33 || byte > 126 { return false }
     }
     let request = "${http.method_name(method)} $target HTTP/1.1\r\nHost: localhost\r\n\r\n"
-    (try http.parse_head(request, request.len())) is .Ok(_)
+    // A rewrite has its own bound. Only validate syntax against this
+    // synthetic host. The real method, authority and fields determine size.
+    let maximum = if target_limit.is_some() { request.len() } else { http.MAX_HEAD }
+    (try http.parse_head(request, request.len(), http.ConnLimits { max_head: maximum })) is .Ok(_)
 }
 
 priv fn missing_route() -> Diagnostic {
