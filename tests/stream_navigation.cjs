@@ -337,7 +337,9 @@ async function exercise(browser, origin) {
   // The intercepted page needs a full template, but the background is
   // still live. Escape and Forward must preserve the edited region.
   const gallery = await open('/gallery');
-  const launcher = '<a href="/detail" data-redweft-intercept="detail">Preview</a>';
+  // Escape restores keyboard focus. Keep that focus from consuming the
+  // response reserved for the subsequent Forward visit.
+  const launcher = '<a href="/detail" data-redweft-intercept="detail" data-redweft-no-prefetch>Preview</a>';
   gallery.reply.write(shell('Gallery', 2, launcher) + ready(0, '<input aria-label="Title">'));
   await heading('Gallery');
   const title = page.getByLabel('Title');
