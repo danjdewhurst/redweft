@@ -148,6 +148,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |
 | Independent widgets and private regions | `island`, `server_island` | [Widgets](static-sites.md#load-a-widget-independently), [regions](static-sites.md#personalise-a-region-of-a-static-page) |
 | Scoped styles, page modules and fingerprinted files | `AssetBundle`, `PageAssets`, `StaticSite.fingerprinted_asset` | [Page assets](static-sites.md#link-a-pages-styles-and-modules), [browser assets](static-sites.md#publish-browser-assets) |
+| Page scripts scheduled across visits | `ScriptPlan`, `ScriptWhen`, `ScriptSource` | [Scripts](static-sites.md#schedule-scripts-across-visits) |
 | Files from another build | `StaticSite.from_export` | [Import files](static-sites.md#import-selected-files-from-a-trusted-build) |
 | Ordered build steps | `SiteHook`, `StaticSite.integrate` | [Site integrations](static-sites.md#reuse-a-site-integration) |
 | Static files with request-time routes | `Deployment` | [Combine routes](static-sites.md#combine-public-files-and-request-time-routes) |
