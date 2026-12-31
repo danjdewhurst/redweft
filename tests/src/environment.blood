@@ -1,0 +1,170 @@
+namespace integration.environment
+
+// Only this record is encoded into the browser module. There is no lookup
+// by prefix and no environment provider in the renderer or in inspection.
+@derive(std.Json)
+priv struct Paper { paper: str, inks: u64 }
+priv struct Edition { title: str, browser: Paper }
+
+@derive(Copy, std.Json)
+priv struct Stock { available: bool }
+
+priv fn setting(value: Option<str>, fallback: str) -> str {
+    if value is .Some(text) && !text.is_empty() { return text.clone() }
+    fallback.clone()
+}
+
+priv fn edition(title: Option<str>, paper: Option<str>, count: Option<str>) -> Edition fails { redweft.Diagnostic } {
+    let name = setting(title, "")
+    if name.is_empty() {
+        fail redweft.Diagnostic { code: "missing_setting", message: "PRESS_EDITION is missing. Choose Ebb or Flood." }
+    }
+    if name != "Ebb" && name != "Flood" {
+        fail redweft.Diagnostic { code: "invalid_setting", message: "PRESS_EDITION must be Ebb or Flood." }
+    }
+    let digits = setting(count, "3")
+    let inks = std.num.parse_u64(digits) ?? 0
+    if digits.len() != 1 || inks < 1 || inks > 9 {
+        fail redweft.Diagnostic { code: "invalid_setting", message: "INK_COUNT must be 1 through 9." }
+    }
+    Edition { title: name, browser: Paper { paper: setting(paper, "Natural"), inks } }
+}
+
+// The synthetic feed gates the stock response. Discard the input after
+// checking it. Neither the result nor a diagnostic should contain its value.
+priv fn stock(feed: Option<str>, value: Option<str>) -> Stock fails { redweft.Diagnostic } {
+    let source = setting(feed, "")
+    if source.is_empty() {
+        fail redweft.Diagnostic { code: "missing_setting", message: "PRESS_FEED is missing. Supply a test feed." }
+    }
+    if !source.starts_with("press-") {
+        fail redweft.Diagnostic { code: "invalid_setting", message: "PRESS_FEED must start with press-." }
+    }
+    let available = match setting(value, "false") {
+        "true" => true,
+        "false" => false,
+        _ => fail redweft.Diagnostic { code: "invalid_setting", message: "PRESS_STOCK must be true or false." },
+    }
+    Stock { available }
+}
+
+@derive(http.Api)
+priv service Proof {
+    @http.get(path: "/")
+    fn index() -> http.Response
+
+    @http.get(path: "/proof.css")
+    fn style() -> http.Response
+
+    @http.get(path: "/proof.js")
+    fn script() -> http.Response
+
+    @http.get(path: "/api/stock")
+    fn stock() -> Stock
+}
+
+priv fn plan(print: Edition, move script: str, move css: Vec<u8>) -> redweft.StaticSite fails { redweft.Diagnostic } {
+    let urls = Proof.Http.Url {}
+    let site = redweft.StaticSite.new()
+    let page = html.strict"""
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Quay Press</title><link rel="icon" href="data:,">
+            <link rel="stylesheet" href="${urls.style()}">
+          </head>
+          <body>
+            <main>
+              <header>Quay Press <span>Print 08</span></header>
+              <div class="print" aria-hidden="true"></div>
+              <h1>${print.title}</h1>
+              <p id="paper"></p>
+              <a id="stock" href="${urls.stock()}">Stock data</a>
+              <button type="button" hidden>Check stock</button><output></output>
+            </main>
+            <script type="module" src="${urls.script()}"></script>
+          </body>
+        </html>
+    """ ?? fail redweft.Diagnostic { code: "proof_html", message: "Check the proof template and asset links." }
+    site.page(urls.index(), http.Response.html(200, move page))?
+    script.push("\nshow(${std.json.encode(print.browser)});\n")
+    site.asset(urls.script(), std.bytes.of_str(script))?
+    site.asset(urls.style(), move css)?
+    site
+}
+
+priv layer Prints(page: str, css: str, js: str, current: Stock): Proof {
+    fn index() -> http.Response { http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8") }
+    fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
+    fn script() -> http.Response { http.Response.text(200, js.clone()).with_content_type("text/javascript") }
+    fn stock() -> Stock { current }
+}
+
+priv fn cli() -> redweft.Cli {
+    redweft.Cli { api: redweft.Api { contract: Proof.Http.contract(), handler: "integration.environment.Prints" } }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            if args == ["build"] {
+                let print = edition(std.sys.Env.var("PRESS_EDITION"), std.sys.Env.var("PUBLIC_PAPER"), std.sys.Env.var("INK_COUNT"))?
+                let site = plan(print, std.sys.Fs.read_text("proof.js")?, std.sys.Fs.read("proof.css")?)?
+                site.write("native")?
+            } else if args == ["serve"] {
+                let current = stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))?
+                let urls = Proof.Http.Url {}
+                let page = std.sys.Fs.read_text("native/index.html")?
+                let css = std.sys.Fs.read_text("native${urls.style()}")?
+                let js = std.sys.Fs.read_text("native${urls.script()}")?
+                provide { Prints(page, css, js, current), Proof.Http.App } {
+                    redweft.serve_local()?
+                }
+            } else {
+                return cli().run()?
+            }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            _ => { std.sys.Stdio.eprintln("proof_io  Check the assets and local listener."); 1 },
+        }
+    }
+}
+
+test "environment inspection needs no application settings or files" {
+    let out = cli().execute(["inspect", "proof.stock", "--json"])
+    assert out.exit == 0 && out.stderr == ""
+    assert out.stdout.contains("/api/stock")
+    assert !out.stdout.contains("PRESS_FEED")
+}
+
+test "environment defaults and overrides stay in their own phase" {
+    let first = edition(.Some("Ebb"), .None, .None)?
+    assert first.browser.paper == "Natural" && first.browser.inks == 3
+    let site = plan(first, "export function show(){}", [])?
+    let page = std.text.from_utf8_slice(site.lookup("/") ?? { assert false; return })?
+    assert page.contains("<h1>Ebb</h1>") && page.contains("src=\"/proof.js\"")
+    let script = std.text.from_utf8_slice(site.lookup("/proof.js") ?? { assert false; return })?
+    assert script.contains(r#"show({"paper":"Natural","inks":3});"#) && !script.contains("Ebb")
+    let second = edition(.Some("Flood"), .Some("Oyster"), .Some("7"))?
+    assert second.title == "Flood" && second.browser.inks == 7
+    assert std.json.encode(second.browser) == r#"{"paper":"Oyster","inks":7}"#
+    assert !stock(.Some("press-test"), .None)?.available
+    assert stock(.Some("press-test"), .Some("true"))?.available
+}
+
+test "environment rejects incomplete numbers and keeps invalid values out of diagnostics" {
+    for bad in ["0", "10", "4inks", "1.5", "-1"] {
+        let .Err(problem) = try edition(.Some("Ebb"), .None, .Some(bad.clone())) else { assert false; return }
+        assert problem.code == "invalid_setting" && problem.message.contains("INK_COUNT")
+    }
+    let .Err(missing) = try stock(.None, .Some("true")) else { assert false; return }
+    assert missing.code == "missing_setting" && missing.message.contains("PRESS_FEED")
+    let .Err(wrong) = try stock(.Some("private-input"), .None) else { assert false; return }
+    assert wrong.code == "invalid_setting" && !std.json.encode(wrong).contains("private-input")
+    let .Err(flag) = try stock(.Some("press-test"), .Some("private-input")) else { assert false; return }
+    assert flag.code == "invalid_setting" && flag.message.contains("PRESS_STOCK")
+    assert !std.json.encode(flag).contains("private-input")
+}
