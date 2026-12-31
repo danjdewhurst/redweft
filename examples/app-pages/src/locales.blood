@@ -1,0 +1,181 @@
+namespace apppages.locales
+
+// A bilingual guide. Only the two fixed dictionary filenames are read.
+// The ferry timetable and its selected sailing never enter the export.
+priv const GUIDE: str = "/"
+priv const FERRY: str = "/ferry/"
+priv const ORIGIN: str = "https://islands.example"
+
+@derive(std.Json)
+priv struct Words {
+    pub language: str,
+    pub journal: str,
+    pub section: str,
+    pub title: str,
+    pub intro: str,
+    pub alt: str,
+    pub caption: Option<str> = .None,
+    pub ferry: str,
+    pub crossing: str,
+    pub morning: str,
+    pub evening: str,
+    pub times: str,
+    pub back: str,
+}
+
+priv struct Caption { tag: str, text: str }
+priv struct Edition { tag: str, guide: str, ferry: str, words: Words, caption: Caption }
+priv struct Journal { locales: redweft.Locales, editions: Vec<Edition>, site: redweft.StaticSite }
+
+priv enum Page { Export, Guide, Ferry { late: bool, query: str } }
+
+priv fn read_words(tag: str) -> Words needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let source = "dictionaries/$tag.json"
+    std.json.decode_bytes<Words>(std.sys.Fs.read(source)?) ?? fail redweft.Diagnostic {
+        code: "invalid_dictionary", message: "Check the required translations in $source.",
+    }
+}
+
+priv fn document(editions: [Edition], current: Edition, page: Page) -> html.Html {
+    let words = current.words
+    let tag = current.tag
+    let timetable = page is .Ferry { .. }
+    let late = page is .Ferry { late: true, .. }
+    let search = if page is .Ferry { query, .. } && !query.is_empty() { "?$query" } else { "" }
+    let name = if timetable { words.ferry } else { words.title }
+    let text = if timetable { words.crossing } else { words.intro }
+    let canonical = if timetable { current.ferry } else { current.guide }
+    let alternates: Vec<html.Html> = []
+    let switches: Vec<html.Html> = []
+    for edition in editions {
+        let path = if timetable { edition.ferry } else { edition.guide }
+        let code = edition.tag
+        alternates.push(html"<link rel=\"alternate\" hreflang=\"$code\" href=\"$ORIGIN$path\">")
+        if code == tag { continue }
+        switches.push(html"<a lang=\"$code\" hreflang=\"$code\" href=\"$path$search\">${edition.words.language}</a>")
+    }
+    let title = "$name · ${words.journal}"
+    let section = if timetable {
+        if late { "${words.evening} · 18:30" } else { "${words.morning} · 08:15" }
+    } else { "${words.section} · 07" }
+    let action = if page is .Export { html"" } else if timetable {
+        html"<a class=\"action\" href=\"${current.guide}\">${words.back}</a>"
+    } else {
+        html"<a class=\"action\" href=\"${current.ferry}?trip=late\">${words.times}</a>"
+    }
+    html"""
+        <!doctype html>
+        <html lang="$tag" data-redweft-navigation="journal">
+        <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>$title</title><meta name="description" content="$text">
+          <link rel="canonical" href="$ORIGIN$canonical">
+          $alternates
+          <link rel="icon" href="data:,"><link rel="stylesheet" href="/journal.css">
+          <script defer src="/navigation.js"></script>
+        </head>
+        <body>
+          <header><strong>${words.journal}</strong>$switches</header>
+          <main>
+            <article><p class="section">$section</p><h1>$name</h1><p>$text</p>$action</article>
+            <figure><img src="/light.svg" width="480" height="440" alt="${words.alt}">
+              <figcaption lang="${current.caption.tag}">${current.caption.text}</figcaption>
+            </figure>
+          </main>
+        </body></html>
+    """
+}
+
+priv fn journal(live: bool) -> Journal needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let tags = ["en", "fr"]
+    let locales = redweft.Locales.new(tags)?
+    let editions = Vec.new<Edition>()
+    for tag in tags {
+        let words = read_words(tag)?
+        // Resolve the one optional field at build time. Preserve its language
+        // for assistive technology without changing the document language.
+        let caption = if words.caption is .Some(text) && !text.trim().is_empty() {
+            Caption { tag: tag.clone(), text: text.clone() }
+        } else if editions.is_empty() {
+            fail redweft.Diagnostic { code: "missing_translation", message: "Supply caption in the default dictionary." }
+        } else {
+            editions[0].caption.clone()
+        }
+        editions.push(Edition { tag: tag.clone(), guide: locales.path(tag, GUIDE)?, ferry: locales.path(tag, FERRY)?, words, caption })
+    }
+    let site = redweft.StaticSite.new()
+    let page: Page = if live { .Guide } else { .Export }
+    for edition in editions {
+        site.page(edition.guide, http.Response.html(200, document(editions, edition, page)))?
+    }
+    site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
+    site.asset("/light.svg", std.sys.Fs.read("public/light.svg")?)?
+    // Static HTML cannot know the incoming query. Keep it on language links
+    // after both a direct visit and a client-side history change.
+    let navigation = redweft.navigation_script()
+    navigation.push(r#"
+function journalLinks() {
+  for (const link of document.querySelectorAll('header a[hreflang]')) {
+    link.setAttribute('href', link.pathname + location.search);
+  }
+}
+journalLinks();
+document.addEventListener('redweft:after-swap', journalLinks);
+"#)
+    site.asset("/navigation.js", std.bytes.of_str(navigation))?
+    Journal { locales, editions, site }
+}
+
+priv layer Publication(book: Journal): http.App {
+    fn routes(mut _builder: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        let choice = http.Cookie.get(req.header("Cookie") ?? "", "NEXT_LOCALE") ?? ""
+        if book.locales.redirect(req, [GUIDE, FERRY], choice) is .Some(reply) { return move reply }
+        let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+        for edition in book.editions {
+            if path != edition.ferry { continue }
+            let raw = std.text.from_utf8_slice(req.query()) ?? return http.Response.status(400)
+            let params = http.parse_query_pairs(raw) ?? return http.Response.status(400)
+            let late = false
+            for (key, value) in params {
+                if key == "trip" { late = value == "late"; break }
+            }
+            let body = document(book.editions, edition, .Ferry { late, query: raw })
+            return http.Response.html(200, move body).with_header("Cache-Control", "private, no-store")
+        }
+        let media = match path {
+            "/journal.css" => "text/css",
+            "/navigation.js" => "text/javascript",
+            "/light.svg" => "image/svg+xml",
+            _ => {
+                if !path.ends_with("/") { return http.Response.status(404) }
+                "text/html; charset=utf-8"
+            },
+        }
+        let bytes = book.site.lookup(path) ?? return http.Response.status(404)
+        http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(media)
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let serve = args.len() == 1 && args[0] == "serve"
+        if !serve && (args.len() != 2 || args[0] != "export") {
+            std.sys.Stdio.eprintln("usage  locales serve | export NEW_DIRECTORY")
+            return 2
+        }
+        try {
+            let book = journal(serve)?
+            if serve {
+                let slashes = redweft.RouteRules.compile([], "", .Add)?
+                provide { Publication(book), redweft.ConfiguredRoutes(slashes) } { redweft.serve_local()? }
+            } else { book.site.write(args[1])? }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            _ => { std.sys.Stdio.eprintln("Check the journal fixture directory and output path."); 1 },
+        }
+    }
+}

@@ -1,0 +1,84 @@
+namespace redweft.publication
+
+priv const ORIGIN: str = "https://light.test"
+
+priv fn preview(path: str) -> SocialImage {
+    SocialImage { path: path.clone(), alt: "Horizon", width: 1200, height: 630 }
+}
+
+test "metadata titles use the nearest template once and absolute titles escape it" {
+    let root = Metadata {
+        title: .Some(Title { text: "Atlas", template: "%s · Atlas" }),
+        description: .Some("Coast"), robots: .Some("index, follow"),
+    }
+    let gallery = root.child(Metadata { title: .Some(Title { text: "Prints", template: "%s | Prints" }) })
+    let detail = gallery.child(Metadata {}).child(Metadata { title: .Some(Title { text: "Dawn" }) })
+    let proof = gallery.child(Metadata {
+        title: .Some(Title { text: "Proof", absolute: true }), robots: .Some("noindex"),
+    })
+    assert root.head(ORIGIN)?.as_str().starts_with("<title>Atlas</title>")
+    assert gallery.head(ORIGIN)?.as_str().starts_with("<title>Prints · Atlas</title>")
+    assert detail.head(ORIGIN)?.as_str().starts_with("<title>Dawn | Prints</title>")
+    assert proof.head(ORIGIN)?.as_str() == "<title>Proof</title><meta name=\"description\" content=\"Coast\"><meta name=\"robots\" content=\"noindex\">"
+}
+
+test "metadata groups replace shallowly and a file replaces only inherited artwork" {
+    let parent = Metadata {
+        title: .Some(Title { text: "Coast" }), description: .Some("High tide"),
+        alternates: .Some(Alternates { canonical: "/old/", languages: [Alternate { language: "de", path: "/de/" }] }),
+        open_graph: .Some(OpenGraph { site_name: "Studio", image: .Some(preview("/old.png")) }),
+        icon: .Some("/old.ico"),
+    }
+    let files = MetadataFiles { image: .Some(preview("/new.png")), icon: .Some("/new.ico") }
+    let child = parent.child(Metadata {
+        alternates: .Some(Alternates { canonical: "/new/", languages: [
+            Alternate { language: "en-GB", path: "/new/?a=1&b=2" },
+        ] }),
+    }, files)
+    let tags = child.head(ORIGIN)?
+    assert !tags.as_str().contains("old") && !tags.as_str().contains("/de/")
+    assert tags.as_str().contains("href=\"$ORIGIN/new/?a=1&amp;b=2\"")
+    assert tags.as_str().contains("href=\"/new.ico\"")
+    assert tags.as_str().contains("content=\"$ORIGIN/new.png\"")
+    assert tags.as_str().contains("content=\"Studio\"")
+    assert tags.as_str().contains("property=\"og:title\" content=\"Coast\"")
+    assert tags.as_str().contains("property=\"og:description\" content=\"High tide\"")
+    let explicit = parent.child(Metadata {
+        open_graph: .Some(OpenGraph { image: .Some(preview("/chosen.png")) }), icon: .Some("/chosen.ico"),
+    }, files).head(ORIGIN)?
+    assert !explicit.as_str().contains("Studio") && !explicit.as_str().contains("new.")
+    assert explicit.as_str().contains("chosen.png") && explicit.as_str().contains("chosen.ico")
+    let empty = parent.child(Metadata { open_graph: .Some(OpenGraph {}) }).head(ORIGIN)?
+    assert !empty.as_str().contains("og:image") && !empty.as_str().contains("og:site_name")
+}
+
+test "metadata content is text even in titles, attributes and generated image descriptions" {
+    let bait = r#"</title><script>alert(1)</script><meta name="fake" content="&"#
+    let card = preview("/image.png")
+    card.alt = bait.clone()
+    let page = Metadata {
+        title: .Some(Title { text: bait.clone() }), description: .Some(bait.clone()),
+        open_graph: .Some(OpenGraph { title: bait.clone(), image: .Some(move card) }),
+    }
+    let tags = page.head(ORIGIN)?
+    assert !tags.as_str().contains("<script") && !tags.as_str().contains("name=\"fake\"")
+    assert tags.as_str().contains("&lt;/title&gt;")
+    assert tags.as_str().contains("&quot;fake&quot;")
+    assert tags.as_str().contains("&amp;")
+}
+
+test "metadata rejects unsafe URLs and duplicate language keys before rendering" {
+    for path in ["//foreign.test", "javascript:alert(1)", "/\\foreign", "/bad value", "/a#b", "/a\nb", ""] {
+        let links = Metadata { alternates: .Some(Alternates { canonical: path.clone() }) }
+        let social = Metadata { open_graph: .Some(OpenGraph { image: .Some(preview(path)) }) }
+        let icon = Metadata { icon: .Some(path.clone()) }
+        assert (try links.head(ORIGIN)).is_err()
+        assert (try social.head(ORIGIN)).is_err()
+        assert (try icon.head(ORIGIN)).is_err()
+    }
+    let repeated = Metadata { alternates: .Some(Alternates { canonical: "/", languages: [
+        Alternate { language: "en", path: "/" }, Alternate { language: "EN", path: "/new/" },
+    ] }) }
+    assert (try repeated.head(ORIGIN)).is_err()
+    assert (try Metadata {}.head("https://light.test/path")).is_err()
+}

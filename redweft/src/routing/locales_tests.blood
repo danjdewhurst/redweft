@@ -1,0 +1,124 @@
+namespace redweft
+
+test "locale paths keep the configured spelling and refuse to prefix twice" {
+    let locales = Locales.new(["en", "fr-CA"])?
+    assert locales.preferred("FR-ca", "en") == .Some("fr-CA")
+    assert locales.path("fr-CA", "/")? == "/fr-CA/"
+    assert locales.path("en", "/prints/ebb/")? == "/en/prints/ebb/"
+    for path in ["", "prints/", "//host/", "/en/", "/FR-ca/prints/", "/./", "/a/../", "/%2e/", "/a\\b/", "/a?x/", "/a#/", "/prints"] {
+        assert (try locales.path("en", path)) is .Err(Diagnostic { code: "invalid_locale_path", .. })
+    }
+    assert (try locales.path("fr-ca", "/")) is .Err(Diagnostic { code: "unsupported_locale", .. })
+    assert (try locales.path("de", "/")) is .Err(Diagnostic { code: "unsupported_locale", .. })
+}
+
+test "locale paths reject ambiguous or non-segment configuration" {
+    assert (try Locales.new([])) is .Err(Diagnostic { code: "missing_locale", .. })
+    assert (try Locales.new(["en-US", "EN-us"])) is .Err(Diagnostic { code: "duplicate_locale", .. })
+    for invalid in ["", "*", "f", "fr-", "de--CH", "-en", "es_419", "fr/ca", "fr?next", "en-US#x", "fr\r\n", "é", "..", "123", "en-123456789"] {
+        assert (try Locales.new(["en", invalid.clone()])) is .Err(Diagnostic { code: "invalid_locale", .. })
+    }
+    let locales = Locales.new(["es-419", "zh-Hant-TW"])?
+    assert locales.path("es-419", "/enough/")? == "/es-419/enough/"
+    assert locales.path("zh-Hant-TW", "/notes/")? == "/zh-Hant-TW/notes/"
+}
+
+test "locale preference ignores bad selections and malformed weights" {
+    let locales = Locales.new(["en", "fr"])?
+    assert locales.preferred("", "") == .Some("en")
+    assert locales.preferred("xx", "de") == .Some("en")
+    assert locales.preferred("fr", "fr;q=0,en") == .Some("fr")
+    assert locales.preferred("../", "  FR-ca ; Q=0.7, en;q=0.699") == .Some("fr")
+    assert locales.preferred("", ",,, fr, en,") == .Some("fr")
+    assert locales.preferred("", "fr;q=0.100,en;q=0.101") == .Some("en")
+    assert locales.preferred("", "fr;q=1.000,en;q=1") == .Some("fr")
+    for bad in ["x=1", "q=", "q=-1", "q=2", "q=1.001", "q=0.9999", "q=0.♡", "q=NaN", "q=1;q=0", "q=1e0", "q=.9"] {
+        assert locales.preferred("", "fr;$bad, en;q=0.1") == .Some("en")
+    }
+}
+
+test "locale preference honours exact ranges, primary tags and wildcard exclusions" {
+    let locales = Locales.new(["en-GB", "fr-CA", "fr"])?
+    assert locales.preferred("", "fr") == .Some("fr")
+    assert locales.preferred("", "fr-ca") == .Some("fr-CA")
+    assert locales.preferred("", "fr-BE") == .Some("fr")
+    assert locales.preferred("", "en, fr;q=0.5") == .Some("en-GB")
+    assert locales.preferred("", "fr;q=0.3, *;q=0.8") == .Some("en-GB")
+    assert locales.preferred("", "en;q=0, *") == .Some("fr-CA")
+    assert locales.preferred("", "en;q=0") == .Some("fr-CA")
+    assert locales.preferred("", "en;q=0,fr;q=0") is .None
+    assert locales.preferred("", "*;q=0,fr;q=0.001,fr-CA;q=0") == .Some("fr")
+    assert locales.preferred("", "*;q=0,fr;q=0,fr-CA;q=0.001") == .Some("fr-CA")
+    let chinese = Locales.new(["zh", "zh-Hant", "zh-Hans"])?
+    assert chinese.preferred("", "zh-Hant-HK") == .Some("zh-Hant")
+    assert chinese.preferred("", "zh-Hans-CN;q=0.8,zh-Hant;q=0.9") == .Some("zh-Hant")
+}
+
+priv layer TestLocales(locales: Locales): http.App {
+    fn routes(mut _routes: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response {
+        let preference = http.Cookie.get(req.header("Cookie") ?? "", "choice") ?? ""
+        locales.redirect(req, ["/", "/prints/", "/fr/"], preference) ?? http.Response.status(404)
+    }
+}
+
+test "locale redirects combine repeated language fields in client order" {
+    let locales = Locales.new(["en", "fr"])?
+    provide { TestLocales(locales) } {
+        for (first, second, expected) in [
+            ("*;q=0", "fr", "/fr/"),
+            ("en;q=0.4", "fr;q=0.8", "/fr/"),
+            ("fr;q=0.8", "en;q=0.8", "/fr/"),
+            ("en;q=0.8", "fr;q=0.8", "/en/"),
+        ] {
+            let split = http.call(.Get, "/", "Accept-Language: $first\r\nX-Other: en\r\naccept-language: $second")
+            let combined = http.call(.Get, "/", "Accept-Language: $first, $second")
+            assert split.status == 307
+            assert split.header("Location") == .Some(expected.clone())
+            assert split.header("Location") == combined.header("Location")
+        }
+        let fields = "Accept-Language:\r\nAccept-Language: *;q=0 \t\r\nAccept-Language: fr"
+        assert http.call(.Head, "/", fields).header("Location") == .Some("/fr/")
+    }
+}
+
+test "locale redirects vary privately and never chain or turn a missing prefix into a path" {
+    let locales = Locales.new(["en", "fr"])?
+    provide { TestLocales(locales) } {
+        let choice = "Cookie: choice=fr\r\nAccept-Language: en"
+        let query = "?tag=a%20b&tag=c+d&empty=&key=%2F%3F&next=//host"
+        let reply = http.call(.Get, "/prints/$query", choice)
+        assert reply.status == 307
+        assert reply.header("Location") == .Some("/fr/prints/$query")
+        assert reply.header("Cache-Control") == .Some("private, no-store")
+        assert reply.header("Vary") == .Some("Accept-Language, Cookie")
+        let head = http.call(.Head, "/", "Accept-Language: fr")
+        assert head.status == 307 && head.header("Location") == .Some("/fr/")
+        assert http.call(.Get, "/?name=l'ile").header("Location") == .Some("/en/?name=l%27ile")
+        let refused = http.call(.Get, "/", "Accept-Language: *;q=0")
+        assert refused.status == 406 && refused.header("Location") is .None
+        assert refused.header("Cache-Control") == .Some("private, no-store")
+        assert refused.header("Vary") == .Some("Accept-Language, Cookie")
+        assert http.call(.Get, "/fr/", "Accept-Language: *;q=0").status == 404
+        assert http.call(.Post, "/", choice).status == 404
+        for path in ["/fr/", "/fr/prints/", "/en/", "/de/", "/de/prints/", "/france/", "/prints/old/", "/asset.js"] {
+            assert http.call(.Get, path, choice).status == 404
+        }
+    }
+}
+
+test "locale paths separate page cache entries and invalidation" {
+    let locales = Locales.new(["en", "fr"])?
+    let en = locales.path("en", "/")?
+    let fr = locales.path("fr", "/")?
+    let cache = PageCache.new(2, 100)?
+    let policy = PagePolicy { fresh_ms: 100 }
+    let english = cache.begin(en, policy, 1)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(move english, html"<h1>Guide</h1>", 2)
+    let french = cache.begin(fr, policy, 3)?.refresh ?? fail std.Malformed { at: 1 }
+    assert cache.commit(move french, html"<h1>Carnet</h1>", 4)
+    assert cache.begin(en, policy, 5)?.body == .Some(html"<h1>Guide</h1>")
+    assert cache.invalidate_path(en) == 1
+    assert cache.begin(fr, policy, 6)?.body == .Some(html"<h1>Carnet</h1>")
+    assert cache.begin(en, policy, 7)?.body is .None
+}
