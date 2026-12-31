@@ -1,0 +1,187 @@
+namespace apppages.scopes
+
+// A local comparison fixture. The caller controls a synthetic catalogue
+// and clock. No page, account or mutation comes from a live application.
+@derive(std.Json, std.JsonSchema)
+@std.Json(deny_unknown_fields)
+pub struct Change { pub kind: str, pub ms: u64, pub caption: str }
+
+@derive(http.Api)
+pub service Prints {
+    @http.get(path: "/gallery/")
+    @http.request(req)
+    fn gallery(req: http.Request) -> http.Response
+
+    @http.get(path: "/desk/")
+    @http.request(req)
+    fn desk(req: http.Request) -> http.Response
+
+    @http.get(path: "/change/")
+    fn counts() -> http.Response
+
+    @http.post(path: "/change/", max_body: 256)
+    @http.body(input)
+    fn change(input: Change) -> http.Response
+}
+
+@derive(std.Json)
+priv struct Print { caption: str }
+
+@derive(Copy, std.Json)
+priv struct Counts { data: u64 = 0, card: u64 = 0, viewer: u64 = 0, writes: u64 = 0 }
+
+priv struct Studio {
+    cache: redweft.ScopeCache,
+    catalogue: Catalogue = Catalogue {},
+}
+
+priv struct Catalogue {
+    calls: Counts = Counts {},
+    now: u64 = 0,
+    ebb: str = "Sunrise",
+    revised: bool = false,
+}
+
+// Only the slug affects this result. The two rooms share the lookup.
+priv fn print_data(mut request: redweft.CacheRequest, slug: str, ebb: str, mut calls: Counts)
+    -> Option<redweft.Cached<Print>> fails { redweft.Diagnostic } {
+    let policy = redweft.CachePolicy { visibility: .Public, tags: ["print-$slug"],
+        life: redweft.CacheLife { stale_ms: 60000, refresh_ms: 240000, expire_ms: 600000 } }
+    request.data("prints.lookup", slug, policy, { mut _scope =>
+        calls.data += 1
+        if slug == "ebb" && ebb.is_empty() { return .None }
+        return .Some(Print { caption: if slug == "ebb" { ebb.clone() } else { "Moonrise" } })
+    })?
+}
+
+// Room-specific public HTML has a shorter life. It inherits print-$slug
+// from the data function, even when that value was already cached.
+priv fn card(mut request: redweft.CacheRequest, room: str, slug: str, ebb: str, revised: bool, mut calls: Counts)
+    -> html.Html fails { redweft.Diagnostic } {
+    let policy = redweft.CachePolicy { visibility: .Public,
+        life: redweft.CacheLife { stale_ms: 30000, refresh_ms: 120000, expire_ms: 480000 } }
+    let props: Vec<str> = [room.clone(), slug.clone()]
+    let cached = request.component("prints.card", props, policy, { mut inner =>
+        calls.card += 1
+        let print = print_data(mut inner, slug, ebb, mut calls)? ?? return .None
+        let title = if slug == "ebb" { "Ebb tide" } else { "Flood tide" }
+        let place = if room == "Gallery" { "On the wall" } else { "In the drawer" }
+        let heading = if revised { "$title, second edition" } else { title }
+        return .Some(html"<article><small>$place</small><h2>$heading</h2><p>${print.value.caption}</p></article>")
+    })? ?? return html"<p>Unavailable</p>"
+    cached.value
+}
+
+priv fn viewer(mut request: redweft.CacheRequest, req: http.Request, mut calls: Counts)
+    -> str fails { redweft.Diagnostic } {
+    let policy = redweft.CachePolicy { visibility: .Private }
+    let read = request.data("prints.viewer", "", policy, { mut _scope =>
+        calls.viewer += 1
+        // The marker chooses synthetic copy. It grants no permissions.
+        return .Some(if req.header("X-Reader") == .Some("Ada") { "Ada" } else { "Guest" })
+    })? ?? fail redweft.Diagnostic { code: "viewer", message: "Supply the fixture reader." }
+    read.value
+}
+
+priv fn visit(mut cache: redweft.ScopeCache, mut catalogue: Catalogue, room: str, req: http.Request)
+    -> http.Response fails { redweft.Diagnostic } {
+    let urls = Prints.Http.Url {}
+    let gallery = room == "Gallery"
+    let path = if gallery { urls.gallery() } else { urls.desk() }
+    let next = if gallery { urls.desk() } else { urls.gallery() }
+    let link = if gallery { "Desk" } else { "Gallery" }
+    let slug = if req.header("X-Print") == .Some("flood") { "flood" } else { "ebb" }
+    let number = req.header("X-Visit") ?? "1"
+    cache.request(path, catalogue.now, { mut request =>
+        let reader = viewer(mut request, req, mut catalogue.calls)?
+        let again = viewer(mut request, req, mut catalogue.calls)?
+        if reader != again { return http.Response.status(500) }
+        let body = card(mut request, room, slug, catalogue.ebb, catalogue.revised, mut catalogue.calls)?
+        let page = html"""
+        <!doctype html>
+        <html lang="en"><head><title>Tidal studies</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <style>
+          body { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; background: #faf7ee; color: #183f48; font: 18px/1.5 Georgia, serif }
+          article { padding: 1.5rem; background: #f3deb7; border-top: 6px solid #ab4228 }
+          h2, p { margin: .5rem 0 }
+          small, aside { font: 1rem/1.5 system-ui, sans-serif }
+          aside { margin: 1.5rem 0; overflow-wrap: anywhere }
+          a { color: #11636b; padding: .5rem 0 }
+        </style></head><body><main><h1>$room</h1>$body<aside>$reader · visit $number</aside><a href="$next">$link</a></main></body></html>
+        """
+        http.Response.html(200, move page).with_header("Cache-Control", "private, no-store")
+    })?
+}
+
+priv fn change_print(mut cache: redweft.ScopeCache, mut catalogue: Catalogue, input: Change)
+    -> http.Response fails { redweft.Diagnostic } {
+    if input.ms < catalogue.now || input.caption.len() > 48 { return http.Response.status(400) }
+    match input.kind {
+        // A changed upstream value alone must not evict a cached result.
+        "source" => catalogue.ebb = input.caption.clone(),
+        "tag" => { let _ = cache.invalidate_tag("print-ebb") },
+        "path" => cache.invalidate_path(Prints.Http.Url {}.gallery())?,
+        "deploy" => {
+            cache.activate("second")?
+            catalogue.revised = true
+        },
+        "edit" => {
+            if catalogue.ebb != "Swell" && catalogue.ebb != "Revised" { return http.Response.status(409) }
+            catalogue.now = input.ms
+            return cache.request(Prints.Http.Url {}.change(), catalogue.now, { mut request =>
+                if catalogue.ebb != "Revised" {
+                    catalogue.ebb = "Revised"
+                    catalogue.calls.writes += 1
+                }
+                // Retry invalidation even after a lost acknowledgement.
+                let _ = request.invalidate_tag("print-ebb")?
+                let read = print_data(mut request, "ebb", catalogue.ebb, mut catalogue.calls)? ?? return http.Response.status(503)
+                http.Response.json(200, read.value)
+            })?
+        },
+        _ => return http.Response.status(400),
+    }
+    catalogue.now = input.ms
+    http.Response.status(204)
+}
+
+priv layer Rooms(state: std.sync.Shared<std.sync.Mutex<Studio>>, editor: bool): Prints {
+    fn gallery(req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut studio =>
+            visit(mut studio.cache, mut studio.catalogue, "Gallery", req) ?? http.Response.status(500)
+        })
+    }
+    fn desk(req: http.Request) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut studio =>
+            visit(mut studio.cache, mut studio.catalogue, "Desk", req) ?? http.Response.status(500)
+        })
+    }
+    fn counts() -> http.Response {
+        http.Response.json(200, std.sync.Shared.with_mutex(state, { studio => studio.catalogue.calls }))
+    }
+    fn change(input: Change) -> http.Response {
+        if !editor { return http.Response.status(403) }
+        std.sync.Shared.with_mutex(state, { mut studio =>
+            change_print(mut studio.cache, mut studio.catalogue, input) ?? http.Response.status(500)
+        })
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 || args[0] != "serve" {
+            std.sys.Stdio.eprintln("Use serve to run the synthetic print rooms on loopback.")
+            return 2
+        }
+        try {
+            let state = std.sync.Shared.new_mutex(Studio { cache: redweft.ScopeCache.new("first", 32, 8192)? })
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Rooms(state, true), Prints.Http.App } { redweft.serve_local()? }
+            0
+        } catch {
+            _ => { std.sys.Stdio.eprintln("Could not start the print fixture. Check its cache and loopback."); 1 },
+        }
+    }
+}

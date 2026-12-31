@@ -1,0 +1,444 @@
+namespace redweft
+
+priv fn scope_policy() -> CachePolicy {
+    CachePolicy { visibility: .Public, life: CacheLife { stale_ms: 2, refresh_ms: 5, expire_ms: 10 }, tags: ["ink"] }
+}
+
+test "cache scopes share public values across routes and keep private reads in one request" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let data = 0u64
+    let private_reads = 0u64
+    for path in ["/gallery/", "/desk/"] {
+        cache.request(path, 0, { mut request =>
+            for _ in 0..2 {
+                let read = request.data("stock", "ebb", scope_policy(), { mut _scope =>
+                    data += 1
+                    return .Some(7u64)
+                })? ?? fail std.Malformed { at: 0 }
+                assert read.value == 7
+                let reader = request.data("reader", "", CachePolicy { visibility: .Private }, { mut _scope =>
+                    private_reads += 1
+                    return .Some(path.clone())
+                })? ?? fail std.Malformed { at: 1 }
+                assert reader.value == path
+            }
+        })?
+    }
+    assert data == 1 && private_reads == 2
+}
+
+test "cache scopes deduplicate a public lookup across sibling renders even when refresh is immediate" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let policy = scope_policy()
+    policy.life.refresh_ms = 0
+    let calls = 0u64
+    for version in [1u64, 2u64] {
+        cache.request("/", 0, { mut request =>
+            for room in ["gallery", "desk"] {
+                let card = request.component("card", room, policy, { mut inner =>
+                    let print = inner.data("version", "ebb", policy, { mut _scope =>
+                        calls += 1
+                        return .Some(calls)
+                    })? ?? return .None
+                    .Some(html"<p>$room ${print.value}</p>")
+                })? ?? fail std.Malformed { at: 0 }
+                assert card.value == html"<p>$room $version</p>"
+            }
+        })?
+        assert calls == version
+    }
+}
+
+test "cache scopes separate function, result kind and argument boundaries" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    for path in ["/gallery/", "/desk/"] {
+        cache.request(path, 0, { mut request =>
+            let inputs: Vec<Vec<str>> = [["a,b", "c"], ["a", "b,c"]]
+            for args in inputs {
+                for name in ["caption", "detail"] {
+                    let read = request.data(name, args, scope_policy(), { mut _scope =>
+                        calls += 1
+                        return .Some("$name <${args[0]}>")
+                    })? ?? fail std.Malformed { at: 0 }
+                    assert read.value == "$name <${args[0]}>"
+                    let card = request.component(name, args, scope_policy(), { mut _scope =>
+                        calls += 1
+                        return .Some(html"<p>${read.value}</p>")
+                    })? ?? fail std.Malformed { at: 1 }
+                    assert card.value.as_str() == "<p>$name &lt;${args[0]}&gt;</p>"
+                }
+            }
+        })?
+    }
+    assert calls == 8
+}
+
+priv fn scope_read(mut cache: ScopeCache, path: str, ms: u64, source: Option<str>, mut calls: u64)
+    -> Option<Cached<str>> fails { Diagnostic } {
+    cache.request(path, ms, { mut request =>
+        request.data("caption", "ebb", scope_policy(), { mut _scope =>
+            calls += 1
+            source.clone()
+        })?
+    })?
+}
+
+test "cache scopes distinguish client staleness, refresh, failure and hard expiry" {
+    let cache = ScopeCache.new("one", 2, 256)?
+    let calls = 0u64
+    let first = scope_read(mut cache, "/", 0, .Some("First"), mut calls)? ?? fail std.Malformed { at: 0 }
+    assert first.remaining == scope_policy().life
+    let stale = scope_read(mut cache, "/", 2, .Some("Unseen"), mut calls)? ?? fail std.Malformed { at: 1 }
+    assert stale.remaining == (CacheLife { stale_ms: 0, refresh_ms: 3, expire_ms: 8 })
+    assert stale.value == "First" && calls == 1
+    for ms in [5u64, 9u64] {
+        let retained = scope_read(mut cache, "/", ms, .None, mut calls)? ?? fail std.Malformed { at: 2 }
+        assert retained.failed_refresh && retained.value == "First"
+        assert retained.remaining.refresh_ms == 0 && retained.remaining.expire_ms == 10 - ms
+    }
+    assert calls == 3
+    assert scope_read(mut cache, "/", 10, .None, mut calls)? is .None
+    let retry = scope_read(mut cache, "/", 10, .Some("Next"), mut calls)? ?? fail std.Malformed { at: 3 }
+    assert !retry.failed_refresh && retry.value == "Next" && calls == 5
+    let refreshed = scope_read(mut cache, "/", 15, .Some("Last"), mut calls)? ?? fail std.Malformed { at: 4 }
+    assert refreshed.value == "Last" && calls == 6
+}
+
+priv fn scope_card(mut cache: ScopeCache, path: str, ms: u64, source: Option<str>, mut calls: u64)
+    -> Option<Cached<html.Html>> fails { Diagnostic } {
+    let policy = CachePolicy { visibility: .Public, life: CacheLife { stale_ms: 10, refresh_ms: 20, expire_ms: 30 } }
+    cache.request(path, ms, { mut request =>
+        request.component("card", path, policy, { mut inner =>
+            let caption = inner.data("caption", "ebb", scope_policy(), { mut _scope =>
+                calls += 1
+                source.clone()
+            })? ?? return .None
+            .Some(html"<p>${caption.value}</p>")
+        })?
+    })?
+}
+
+test "cache scopes inherit tags and remaining lifetimes without renewing a failed child" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/", 0, .Some("A"), mut calls)?
+    let card = scope_card(mut cache, "/a/", 4, .Some("B"), mut calls)? ?? fail std.Malformed { at: 0 }
+    assert card.value == html"<p>A</p>" && calls == 1
+    assert card.remaining == (CacheLife { stale_ms: 0, refresh_ms: 1, expire_ms: 6 })
+    let failed = scope_card(mut cache, "/a/", 5, .None, mut calls)? ?? fail std.Malformed { at: 1 }
+    assert failed.failed_refresh && failed.remaining.expire_ms == 5 && calls == 2
+    assert scope_card(mut cache, "/a/", 10, .None, mut calls)? is .None
+    assert calls == 3
+    let _ = scope_card(mut cache, "/a/", 11, .Some("B"), mut calls)?
+    let _ = scope_card(mut cache, "/b/", 11, .Some("C"), mut calls)?
+    assert calls == 4
+    assert cache.invalidate_tag("in") == 0
+    assert cache.invalidate_tag("ink") == 3
+    let next = scope_card(mut cache, "/b/", 11, .Some("C"), mut calls)? ?? fail std.Malformed { at: 2 }
+    assert next.value == html"<p>C</p>" && calls == 5
+}
+
+test "cache scopes revalidate an exact path at the same clock tick, then change deployment" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    let _ = scope_card(mut cache, "/a/", 0, .Some("A"), mut calls)?
+    let _ = scope_card(mut cache, "/b/", 0, .Some("A"), mut calls)?
+    cache.invalidate_path("/a/")?
+    let b = scope_card(mut cache, "/b/", 0, .Some("B"), mut calls)? ?? fail std.Malformed { at: 0 }
+    assert b.value == html"<p>A</p>" && calls == 1
+    let a = scope_card(mut cache, "/a/", 0, .Some("B"), mut calls)? ?? fail std.Malformed { at: 1 }
+    assert a.value == html"<p>B</p>" && calls == 2
+    cache.activate("one")?
+    let same = scope_card(mut cache, "/b/", 0, .Some("C"), mut calls)? ?? fail std.Malformed { at: 2 }
+    assert same.value == html"<p>A</p>" && calls == 2
+    cache.activate("two")?
+    let changed = scope_card(mut cache, "/b/", 0, .Some("C"), mut calls)? ?? fail std.Malformed { at: 3 }
+    assert changed.value == html"<p>C</p>" && calls == 3
+}
+
+test "cache scopes bound the path history without reviving older entries" {
+    let cache = ScopeCache.new("one", 1, 64)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/a/", 0, .Some("A"), mut calls)?
+    for _ in 0..2 { cache.invalidate_path("/a/")? }
+    let b = scope_read(mut cache, "/b/", 0, .Some("B"), mut calls)? ?? fail std.Malformed { at: 0 }
+    assert b.value == "A" && calls == 1
+    // Forgetting the first invalidation must discard the old value too.
+    cache.invalidate_path("/b/")?
+    let a = scope_read(mut cache, "/a/", 0, .Some("New"), mut calls)? ?? fail std.Malformed { at: 1 }
+    assert a.value == "New" && calls == 2
+}
+
+test "cache scopes revoke memoized dependencies before a read in the same mutation" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    cache.request("/edit/", 0, { mut request =>
+        let prior = request.data("caption", "ebb", scope_policy(), { mut _scope => Option.Some("A") })?
+        assert prior is .Some(_)
+        let card = request.component("card", "ebb", CachePolicy { visibility: .Public, life: scope_policy().life }, { mut inner =>
+            let caption = inner.data("caption", "ebb", scope_policy(), { mut _scope => Option.Some("Unexpected") })? ?? return .None
+            .Some(html"<p>${caption.value}</p>")
+        })? ?? fail std.Malformed { at: 0 }
+        assert card.value == html"<p>A</p>"
+        assert request.invalidate_tag("ink")? == 2
+        let updated = request.data("caption", "ebb", scope_policy(), { mut _scope =>
+            calls += 1
+            return .Some("B")
+        })? ?? fail std.Malformed { at: 1 }
+        assert updated.value == "B"
+    })?
+    let observed = scope_read(mut cache, "/desk/", 0, .Some("Unseen"), mut calls)? ?? fail std.Malformed { at: 2 }
+    assert observed.value == "B" && calls == 1
+}
+
+test "cache scopes reject private and draft dependencies even on memo hits" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/", 0, .Some("Public"), mut calls)?
+    for visibility in [PageVisibility.Private, PageVisibility.Draft] {
+        let policy = CachePolicy { visibility }
+        cache.request("/", 1, { mut request =>
+            let preview = request.data("caption", "ebb", policy, { mut _scope => Option.Some("Proof") })? ?? fail std.Malformed { at: 0 }
+            assert preview.value == "Proof"
+            let result = try request.component("card", "ebb", scope_policy(), { mut inner =>
+                let read = inner.data("caption", "ebb", policy, { mut _scope => Option.Some("Proof") })? ?? return .None
+                .Some(html"<p>${read.value}</p>")
+            })
+            let .Err(problem) = result else { assert false; return }
+            assert problem.code == "scope_cache_private"
+            let public = request.data("caption", "ebb", scope_policy(), { mut _scope => Option.Some("Unseen") })? ?? fail std.Malformed { at: 1 }
+            assert public.value == "Public"
+        })?
+        assert cache.entries.len() == 1
+    }
+    let page = scope_card(mut cache, "/", 1, .Some("Unseen"), mut calls)? ?? fail std.Malformed { at: 2 }
+    assert page.value == html"<p>Public</p>" && calls == 1
+}
+
+test "cache scopes propagate errors, reject recursion and keep writes out of cached code" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/", 0, .Some("Kept"), mut calls)?
+    let error = try cache.request("/", 5, { mut request =>
+        let result: Option<Cached<str>> = request.data("caption", "ebb", scope_policy(), { mut _scope =>
+            fail Diagnostic { code: "denied", message: "No permission." }
+        })?
+        result
+    })
+    let .Err(denied) = error else { assert false; return }
+    assert denied.code == "denied"
+    cache.request("/", 5, { mut request =>
+        let cycle = try request.component("same", "", scope_policy(), { mut inner =>
+            let _ = inner.component("same", "", scope_policy(), { mut _scope => Option.Some(html"unexpected") })?
+            return .Some(html"outer")
+        })
+        let .Err(recursive) = cycle else { assert false; return }
+        assert recursive.code == "scope_cache_cycle"
+        let write = try request.component("same", "", scope_policy(), { mut inner =>
+            let _ = inner.invalidate_tag("ink")?
+            return .Some(html"unexpected")
+        })
+        let .Err(problem) = write else { assert false; return }
+        assert problem.code == "scope_cache_write"
+    })?
+    assert cache.invalidate_tag("ink") == 1
+}
+
+test "cache scopes enforce bounds, reject rollback and discard a changed policy" {
+    let cache = ScopeCache.new("one", 2, 8)?
+    let calls = 0u64
+    let _ = scope_read(mut cache, "/", 1, .Some("Oversized"), mut calls)?
+    let _ = scope_read(mut cache, "/", 1, .Some("A"), mut calls)?
+    assert calls == 2
+    let .Err(clock) = try scope_read(mut cache, "/", 0, .None, mut calls) else { assert false; return }
+    assert clock.code == "scope_cache_clock"
+    let .Err(path) = try cache.invalidate_path("/?draft/") else { assert false; return }
+    assert path.code == "page_cache_path"
+    cache.request("/", 1, { mut request =>
+        let change = CachePolicy { visibility: .Public, life: CacheLife { expire_ms: 2, refresh_ms: 1 } }
+        let updated = request.data("caption", "ebb", change, { mut _scope => Option.Some("B") })? ?? fail std.Malformed { at: 0 }
+        assert updated.value == "B"
+        let result = try request.data("caption", "ebb", scope_policy(), { mut _scope => Option.Some("C") })
+        let .Err(mismatch) = result else { assert false; return }
+        assert mismatch.code == "scope_cache_policy"
+        let invalid = CachePolicy { visibility: .Public, life: CacheLife { expire_ms: 1, refresh_ms: 2 } }
+        let .Err(life) = try request.data("caption", "bad", invalid, { mut _scope => Option.Some("") }) else { assert false; return }
+        assert life.code == "scope_cache_life"
+    })?
+    assert cache.invalidate_tag("ink") == 0
+    for slug in ["a", "b", "a", "c"] {
+        cache.request("/", 1, { mut request =>
+            let _ = request.data("caption", slug, scope_policy(), { mut _scope => Option.Some(slug.clone()) })?
+        })?
+    }
+    assert cache.entries.len() == 2
+    cache.request("/", 1, { mut request =>
+        let retained = request.data("caption", "a", scope_policy(), { mut _scope => Option.Some("new") })? ?? fail std.Malformed { at: 1 }
+        let evicted = request.data("caption", "b", scope_policy(), { mut _scope => Option.Some("new") })? ?? fail std.Malformed { at: 2 }
+        assert retained.value == "a" && evicted.value == "new"
+    })?
+}
+
+test "cache scopes isolate a failed dependency and do not publish a fallback component" {
+    let cache = ScopeCache.new("one", 4, 256)?
+    let calls = 0u64
+    for available in [false, true] {
+        let read = cache.request("/", 0, { mut request =>
+            request.component("stock", "", scope_policy(), { mut inner =>
+                let result = inner.data("count", "", scope_policy(), { mut _scope =>
+                    calls += 1
+                    if available { return Option.Some(10u64) }
+                    return .None
+                })?
+                if result is .Some(count) { return .Some(html"<p>${count.value}</p>") }
+                return .Some(html"<p>Unavailable</p>")
+            })?
+        })? ?? fail std.Malformed { at: 0 }
+        assert read.failed_refresh != available
+        if available { assert read.value == html"<p>10</p>" }
+        else {
+            assert read.value == html"<p>Unavailable</p>"
+            assert read.remaining.stale_ms == 0 && read.remaining.refresh_ms == 0
+        }
+    }
+    assert calls == 2
+}
+
+test "cache scopes start cold on a worker restart while the shared public page survives" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let pages = SharedPageCache.new(dir.path(), "first")?
+        let policy = PagePolicy { fresh_ms: 5, stale_ms: 5, tags: ["ink"] }
+        let calls = 0u64
+        provide { PageClock(1), std.sys.Random.Fixed } {
+            pages.activate(2, 256)?
+            let cache = ScopeCache.new("first", 4, 256)?
+            let token = pages.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 0 }
+            let card = scope_card(mut cache, "/", 1, .Some("Print"), mut calls)? ?? fail std.Malformed { at: 1 }
+            assert pages.commit(token, card.value, .Public)?
+            let restarted = ScopeCache.new("first", 4, 256)?
+            let peer = SharedPageCache.new(dir.path(), "first")?
+            peer.activate(2, 256)?
+            let hit = peer.begin("/", policy, .Public)?
+            assert hit.body == .Some(html"<p>Print</p>") && calls == 1
+            let _ = scope_card(mut restarted, "/desk/", 1, .Some("Print"), mut calls)?
+            assert calls == 2
+            // Explicit fan-out to each live worker and the durable page index.
+            assert peer.invalidate_tag("ink")? == 1
+            assert restarted.invalidate_tag("ink") == 2
+            assert cache.invalidate_tag("ink") == 2
+            let pending = pages.begin("/", policy, .Public)?.refresh ?? fail std.Malformed { at: 2 }
+            let next = SharedPageCache.new(dir.path(), "second")?
+            next.activate(2, 256)?
+            restarted.activate("second")?
+            assert !next.commit(pending, html"Old", .Public)?
+            assert next.begin("/", policy, .Public)?.body is .None
+        }
+    }
+}
+
+test "cache scopes refuse ambiguous inputs before invoking a loader" {
+    let .Err(config) = try ScopeCache.new("", 1, 32) else { assert false; return }
+    assert config.code == "scope_cache_config"
+    let cache = ScopeCache.new("one", 2, 256)?
+    let calls = 0u64
+    cache.request("/", 0, { mut request =>
+        let argument = "oversized"
+        while argument.len() < 2048 { argument.push("x") }
+        let bad_key = try request.data("caption", argument, scope_policy(), { mut _scope =>
+            calls += 1
+            return .Some("Unexpected")
+        })
+        let .Err(key) = bad_key else { assert false; return }
+        assert key.code == "scope_cache_key" && !key.message.contains("oversized")
+        let private = CachePolicy { visibility: .Private, tags: ["ink"] }
+        let bad_policy = try request.data("reader", "", private, { mut _scope =>
+            calls += 1
+            return .Some("Unexpected")
+        })
+        let .Err(visibility) = bad_policy else { assert false; return }
+        assert visibility.code == "scope_cache_private"
+    })?
+    assert calls == 0 && cache.entries.is_empty()
+}
+
+test "cache scopes memoize a failed cold lookup only for the current request" {
+    let cache = ScopeCache.new("one", 4, 128)?
+    let calls = 0u64
+    for available in [false, true] {
+        cache.request("/", 0, { mut request =>
+            for _ in 0..2 {
+                let read = request.data("caption", "ebb", scope_policy(), { mut _scope =>
+                    calls += 1
+                    if available { return Option.Some("Recovered") }
+                    return .None
+                })?
+                assert read.is_some() == available
+            }
+        })?
+        if !available { assert calls == 1 && cache.entries.is_empty() }
+    }
+    assert calls == 2
+}
+
+test "cache scopes reject oversized inherited tag sets even if the component catches the error" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let child = scope_policy()
+    child.tags = ["tag-$i" for i in 0..128]
+    let fallback = cache.request("/", 0, { mut request =>
+        request.component("card", "", scope_policy(), { mut inner =>
+            let result = try inner.data("stock", "ebb", child, { mut _scope => Option.Some(1u64) })
+            let .Err(problem) = result else { return .None }
+            if problem.code != "page_cache_tags" { return .None }
+            return .Some(html"<p>Unavailable</p>")
+        })?
+    })? ?? fail std.Malformed { at: 0 }
+    assert fallback.failed_refresh && cache.entries.is_empty()
+}
+
+test "cache scopes keep a caught provider failure out of the public component cache" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    for available in [false, true] {
+        let card = cache.request("/gallery/", 0, { mut request =>
+            request.component("card", "ebb", scope_policy(), { mut inner =>
+                let data = try inner.data("source", "ebb", scope_policy(), { mut _scope =>
+                    if !available { fail Diagnostic { code: "offline", message: "Try the provider again." } }
+                    return Option.Some("Sunrise")
+                })
+                if data is .Ok(.Some(caption)) { return .Some(html"<p>${caption.value}</p>") }
+                return .Some(html"<p>Unavailable</p>")
+            })?
+        })? ?? fail std.NotFound {}
+        if available {
+            assert !card.failed_refresh && card.value == html"<p>Sunrise</p>"
+        } else {
+            assert card.failed_refresh && cache.entries.is_empty()
+        }
+    }
+}
+
+test "cache scopes reject a newer shared card with an old caption on an invalidated path" {
+    let cache = ScopeCache.new("one", 8, 256)?
+    let policy = CachePolicy { visibility: .Public, life: CacheLife { stale_ms: 1, refresh_ms: 2, expire_ms: 8 } }
+    let reads = 0u64
+    let renders = 0u64
+    for (path, now, caption) in [("/a/", 0u64, "A"), ("/b/", 2, "A"), ("/a/", 2, "B")] {
+        // The card is due for refresh at 2. Its data can still be reused
+        // until 5, unless this path has been explicitly invalidated.
+        let card = cache.request(path, now, { mut request =>
+            request.component("card", "shared", policy, { mut inner =>
+                renders += 1
+                let text = inner.data("caption", "ebb", scope_policy(), { mut _scope =>
+                    reads += 1
+                    if now == 0 { Option.Some("A") } else { Option.Some("B") }
+                })? ?? return .None
+                .Some(html"<p>${text.value}</p>")
+            })?
+        })? ?? fail std.Malformed { at: now }
+        assert card.value == html"<p>$caption</p>"
+        if now == 0 { cache.invalidate_path("/a/")? }
+    }
+    assert reads == 2 && renders == 3
+}
