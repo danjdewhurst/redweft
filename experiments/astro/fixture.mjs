@@ -11,6 +11,20 @@ const versions = { baseline: '7.3.3', upgrade: '7.5.5' };
 const env = { ...process.env, BLOOD_OFFLINE: '1', ASTRO_TELEMETRY_DISABLED: '1', TZ: 'UTC' };
 const run = (program, args, cwd) => execFileSync(program, args, { cwd, env, encoding: 'utf8', stdio: 'pipe' });
 
+// Allow both the application's five-second grace period and transport drain.
+// A wedged preview must fail the comparison and release its listener.
+export async function stopPreview(child, exit, limit = 12000) {
+  if (child.pid && !child.killed && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  const timer = setTimeout(() => child.kill('SIGKILL'), limit);
+  try {
+    const [code, signal] = await exit;
+    assert.notEqual(signal, 'SIGKILL', 'Preview did not stop in time');
+    return code;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function buildNative(scratch, entry, prebuilt) {
   if (prebuilt) return resolve(prebuilt);
   const version = run('blood', ['--version'], root).trim();

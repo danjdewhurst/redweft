@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises';
 import { measure } from './board.mjs';
 import { compare } from '../fixture.mjs';
 import { build, east, mismatches, preview, unchanged, west } from './release.mjs';
@@ -17,6 +18,21 @@ async function board(origin, stop) {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'private, no-store');
   return measure(res.body.pipeThrough(new TextDecoderStream()), start, stop);
+}
+
+async function shutdown(origin, stop) {
+  await request(origin, '/', 200);
+  return board(origin, async () => {
+    stop();
+    const signal = AbortSignal.timeout(2000);
+    for (;;) {
+      const probe = await fetch(origin + '/', { signal, redirect: 'manual' });
+      await probe.text();
+      if (probe.status === 503) return;
+      assert.equal(probe.status, 200);
+      await delay(10, undefined, { signal });
+    }
+  });
 }
 
 async function routes(origin, engine, release, pin) {
@@ -112,6 +128,8 @@ async function keyboard({ browser, capture }, origin, engine, release) {
 }
 
 await assert.rejects(measure(['<p>Checking platform…</p><p>Platform 2 confirmed</p></html>'], 0), /separate reads/);
+await assert.rejects(measure(['<p>Checking platform…</p>', '<p>Platform 2 confirmed</p></html>'], 0,
+  () => turn()), /503 during drain/);
 await compare({
   source: 'platform', entry: 'integration.platform.main',
   prebuilt: process.env.PLATFORM_BINARY, target: process.argv[2],
@@ -132,6 +150,6 @@ await compare({
     console.log('  ' + engine + ' · static, east, west, rollback · board loading/ready (ms) ' + timings.join(', '));
   }
   // Signal the host after the opening chunk, with the platform still pending.
-  await preview(context, first, 'native', (origin, stop) => board(origin, stop));
+  await preview(context, first, 'native', shutdown);
   for (const release of [printed, first, second]) unchanged(context, release);
 });

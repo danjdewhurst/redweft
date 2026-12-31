@@ -1,5 +1,6 @@
 // Same two Bramble Line editions as the Astro and Blood comparison.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -9,7 +10,8 @@ import { east, west } from '../astro/platform/release.mjs';
 import { build, serve, staticServer } from './servers.mjs';
 
 const root = import.meta.dirname;
-const next = createRequire(import.meta.url).resolve('next/dist/bin/next');
+const require = createRequire(import.meta.url);
+const next = require.resolve('next/dist/bin/next');
 const source = join(root, 'platform');
 const sheet = join(root, '../astro/platform/public/line.css');
 const read = file => readFileSync(file, 'utf8');
@@ -128,6 +130,17 @@ async function inspect(origin, release, browser) {
     } finally { await page.close(); }
   }
 }
+
+const { engines, dependencies, devDependencies } = require('./package.json');
+assert.equal(process.versions.node, engines.node);
+assert.equal(execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim(), engines.npm);
+for (const [name, version] of Object.entries({ ...dependencies, ...devDependencies })) {
+  assert.equal(require(name + '/package.json').version, version, name);
+}
+process.env.NEXT_TELEMETRY_DISABLED = '1';
+process.env.RAYON_NUM_THREADS = '2';
+process.env.STUDIES_EXPORT = '0';
+process.env.LINE_LABEL = '';
 
 const directories = [];
 const create = (...args) => {

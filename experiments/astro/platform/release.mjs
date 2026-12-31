@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { cpSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { stopPreview } from '../fixture.mjs';
 
 export const east = { station: 'Beck Mill', stop: 'beck', service: 'trains' };
 export const west = { station: 'The Vale', stop: 'vale', service: 'services' };
@@ -128,8 +129,7 @@ export async function preview({ binary, work }, release, engine, check) {
     await check(origin, () => assert.ok(child.kill('SIGTERM')));
   } finally {
     lines.close();
-    if (!child.killed) child.kill('SIGTERM');
-    const [code] = await exited;
+    const code = await stopPreview(child, exited);
     if (listening) assert.equal(code, 0, engine + ' did not drain');
   }
 }
