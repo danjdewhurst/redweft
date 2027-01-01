@@ -137,7 +137,7 @@ The [interrupted visit checks](interrupted.mjs) hold each reply for one page, al
 | Press Forward before that reply | Flood tide stays at its position. | Same. Redweft cancels the request. |
 | Focus after each visit | `body` | `main` |
 
-Notes kept its text, and no step loaded a new document. The checks fail if the router does not cancel a visit that the reader left. They do not cover a page that fails to load, a link to a fragment, touch input, or a second window.
+Notes kept its text, and no step loaded a new document. The checks require each result in the table. They run a second time for Redweft with a `fetch` that ignores cancellation, so the old reply does arrive. Redweft ignores it. They do not cover a page that fails to load, a link to a fragment, touch input, or a second window.
 
 To show a page at once on Back in Redweft, [mark it as a public outlet](../../docs/app-navigation.md#reuse-a-public-outlet). Redweft always reads a private page again.
 

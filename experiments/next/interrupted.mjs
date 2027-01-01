@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 
 const [listing, ebb, flood] = ['/prints/', '/prints/ebb/', '/prints/flood/'];
 const titles = { [listing]: 'Tidal studies', [ebb]: 'Ebb tide', [flood]: 'Flood tide' };
@@ -19,9 +20,23 @@ async function holder(page) {
     }
     await route.continue();
   });
-  return path => {
+  const free = () => { gate?.release(); gate = undefined; };
+  // What became of a held request. Any other failure is a fault of the test.
+  async function outcome(request) {
+    const reply = await request.response();
+    if (reply) {
+      assert.equal(reply.status(), 200, request.url());
+      await reply.finished();
+    }
+    const failure = request.failure();
+    if (!failure) return 'received';
+    assert.equal(failure.errorText, 'net::ERR_ABORTED', request.url());
+    return 'cancelled';
+  }
+  const hold = path => {
+    free();
     const { promise, resolve } = Promise.withResolvers();
-    const own = gate = { path, requests: [], open: promise };
+    const own = gate = { path, requests: [], open: promise, release: resolve };
     return {
       requests: own.requests,
       async waiting() {
@@ -30,14 +45,16 @@ async function holder(page) {
       },
       // A late reply gets time to arrive, render and paint.
       async release() {
-        gate = undefined;
-        resolve();
-        for (const request of own.requests) await request.response().then(reply => reply?.finished(), () => {});
+        assert.equal(gate, own, 'Another page is held');
+        free();
+        const late = Promise.all(own.requests.map(outcome));
+        const outcomes = await Promise.race([late, page.waitForTimeout(10000).then(() => assert.fail('A reply for ' + path + ' did not finish'))]);
         await page.waitForTimeout(500);
-        return own.requests.some(request => request.failure()) ? 'cancelled' : own.requests.length ? 'received' : 'not sent';
+        return [...new Set(outcomes)].join(' and ') || 'not sent';
       },
     };
   };
+  return { hold, free };
 }
 
 const view = page => page.evaluate(() => ({
@@ -48,51 +65,78 @@ const view = page => page.evaluate(() => ({
 
 // Delay a page, leave it for another one, and then let the old reply arrive.
 export async function checkInterrupted({ browser, origin, name, check }) {
-  const focus = name === 'redweft' ? 'main' : 'body';
+  const redweft = name === 'redweft';
+  await scenarios({ browser, origin, check, redweft, label: name, expected: redweft ? 'cancelled' : 'received' });
+  // Redweft must also ignore a reply that arrives after its visit was cancelled.
+  if (redweft) await scenarios({ browser, origin, check, redweft, label: 'redweft.late', expected: 'received' });
+}
+
+async function scenarios({ browser, origin, check, redweft, label, expected }) {
+  const focus = redweft ? 'main' : 'body';
   // Start with empty caches and hold Ebb tide from the first request.
   async function session(run) {
     const context = await browser.newContext({ baseURL: origin, viewport: { width: 320, height: 200 } });
-    const page = await context.newPage();
-    page.setDefaultTimeout(15000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', msg => { if (['error', 'warning'].includes(msg.type())) errors.push(msg.text()); });
-    async function sees(path, expected, moment) {
-      await page.getByRole('heading', { name: titles[path], exact: true, level: 1 }).waitFor()
-        .catch(() => assert.fail(moment + ': expected ' + titles[path]));
-      await page.evaluate(async () => { await document.activeViewTransition?.finished; });
-      await page.waitForTimeout(100);
-      const actual = await view(page);
-      assert.deepEqual(actual, { ...actual, path, title: titles[path], notes: 'Unsaved note', sameDocument: true, ...expected }, moment);
-      return actual;
-    }
-    const press = async path => {
-      await page.locator(`main a[href="${path}"]`).focus();
-      await page.keyboard.press('Enter');
-    };
+    let free = () => {};
     try {
-      const hold = await holder(page);
-      const held = hold(ebb);
+      const page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', msg => { if (['error', 'warning'].includes(msg.type())) errors.push(msg.text()); });
+      if (redweft && expected === 'received') await page.addInitScript(() => {
+        const send = window.fetch;
+        window.fetch = async (input, { signal, ...options } = {}) => {
+          const reply = await send(input, options);
+          await reply.clone().arrayBuffer(); // Redweft does not read a reply that it ignores.
+          return reply;
+        };
+      });
+      // Wait for the expected view. Report the actual one if it never comes.
+      async function sees(path, expected, moment) {
+        const wanted = { path, title: titles[path], notes: 'Unsaved note', sameDocument: true, ...expected };
+        let actual;
+        for (let i = 0; i < 250; i++) {
+          actual = await view(page);
+          if (isDeepStrictEqual(actual, { ...actual, ...wanted })) break;
+          await page.waitForTimeout(20);
+        }
+        assert.deepEqual(actual, { ...actual, ...wanted }, moment);
+        await page.evaluate(async () => { await document.activeViewTransition?.finished; });
+      }
+      // Returns the position that the reader leaves.
+      const press = async path => {
+        await page.locator(`main a[href="${path}"]`).focus();
+        const { scroll } = await view(page);
+        assert.ok(scroll > 0, 'The page did not scroll to ' + path);
+        await page.keyboard.press('Enter');
+        return scroll;
+      };
+      const gate = await holder(page);
+      free = gate.free;
+      const held = gate.hold(ebb);
       await page.goto(listing);
+      // Before hydration a link of Next.js loads a new document.
+      if (!redweft) await page.locator('input[data-client-dom]').waitFor();
       await page.evaluate(() => { window.sameDocument = true; });
       await page.getByRole('textbox', { name: 'Notes' }).fill('Unsaved note');
-      const result = await run({ page, hold, held, sees, press, entries: await page.evaluate(() => history.length) });
+      const result = await run({ page, hold: gate.hold, held, sees, press, entries: await page.evaluate(() => history.length) });
       assert.deepEqual(errors, []);
       return result;
     } finally {
+      free();
       await context.close();
     }
   }
 
-  await check(name + '.interrupted-visit', () => session(async ({ page, held, sees, press, entries }) => {
+  await check(label + '.interrupted-visit', () => session(async ({ page, held, sees, press, entries }) => {
     await press(ebb);
     await held.waiting();
-    const { scroll } = await sees(listing, { entries, focus: ebb }, 'waiting');
-    assert.ok(scroll > 0, 'The listing did not scroll');
-    await press(flood);
+    await sees(listing, { entries, focus: ebb }, 'waiting');
+    const scroll = await press(flood);
     const newer = { entries: entries + 1, focus, scroll: 0 };
     await sees(flood, newer, 'newer visit');
     const reply = await held.release();
+    assert.equal(reply, expected, 'The older visit');
     await sees(flood, newer, 'late reply');
     await page.keyboard.press('Tab');
     await sees(flood, { focus: ebb }, 'Tab');
@@ -101,37 +145,36 @@ export async function checkInterrupted({ browser, origin, name, check }) {
     return { reply, focus };
   }));
 
-  await check(name + '.interrupted-history', () => session(async ({ page, hold, held, sees, press, entries }) => {
-    await press(flood);
+  await check(label + '.interrupted-history', () => session(async ({ page, hold, held, sees, press, entries }) => {
+    const scroll = await press(flood);
     entries += 1;
     await sees(flood, { entries, focus, scroll: 0 }, 'Flood tide');
-    await press(ebb);
+    const below = await press(ebb);
     await held.waiting();
-    const { scroll: below } = await sees(flood, { entries, focus: ebb }, 'waiting');
-    assert.ok(below > 0, 'The print did not scroll');
+    await sees(flood, { entries, focus: ebb, scroll: below }, 'waiting');
     await page.goBack();
-    const { scroll } = await sees(listing, { entries, focus }, 'Back');
-    assert.ok(scroll > 0, 'Back did not restore the position');
+    await sees(listing, { entries, focus, scroll }, 'Back');
     const visit = await held.release();
+    assert.equal(visit, expected, 'The visit before Back');
     await sees(listing, { entries, focus, scroll }, 'late reply after Back');
 
     await page.evaluate(() => scrollTo({ top: 40, behavior: 'instant' }));
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(150); // The browser stores a position shortly after the scroll.
     await page.goForward();
     await sees(flood, { entries, focus, scroll: below }, 'Forward');
-    // Forward leaves a Back that still waits.
+    // Forward leaves a Back whose page has not arrived. Next.js has the page already.
     const back = hold(listing);
     await page.evaluate(() => history.back());
-    await page.waitForURL(origin + listing);
-    await page.waitForTimeout(400);
-    const { title: duringBack } = await view(page);
+    if (redweft) await back.waiting();
+    const duringBack = redweft ? flood : listing;
+    await sees(listing, { entries, title: titles[duringBack] }, 'during Back');
     await page.evaluate(() => history.forward());
-    await page.waitForURL(origin + flood);
     await sees(flood, { entries, focus, scroll: below }, 'Forward again');
     const traversal = await back.release();
+    assert.equal(traversal, redweft ? expected : 'not sent', 'The Back before Forward');
     await sees(flood, { entries, focus, scroll: below }, 'late reply after Forward');
     await page.goBack();
     await sees(listing, { entries, focus, scroll: 40 }, 'last Back');
-    return { visit, traversal, duringBack, focus };
+    return { visit, traversal, duringBack: titles[duringBack], focus };
   }));
 }
