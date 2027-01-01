@@ -12,7 +12,7 @@ Fetch dependencies once from the repository root. Only this step needs network a
 
 ```sh
 blood --version
-blood pkg fetch --frozen
+blood pkg fetch
 cd experiments/next
 node --version
 npm --version
@@ -108,7 +108,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Environment settings [#305](https://github.com/danjdewhurst/redweft/issues/305) | Partial | [Quay Press](../astro/environment/README.md) verified prerendering, `NEXT_PUBLIC_` substitution, defaults and server overrides with Next.js 16.5.3 App Router and Blood 0.0.25. The [checks](../astro/environment/check.mjs) found no private marker in HTML, Flight, browser files, maps or diagnostics. The [Next.js handler](environment/app/api/stock/route.js) returned 503 for a missing feed. An error in `instrumentation.js` turned every page into a 500, so use a [check before the start](../astro/environment/README.md#decide-what-a-missing-setting-stops) instead (#360). A [small reader](environment/app/settings.js) stops a page that reads a server setting during the build (#361). Next.js and Blood refuse a count such as `4inks` or `04` during the build, like the strict [Astro recipe](../astro/environment/README.md#check-a-whole-number). The Blood port refused to start, or served the pages without stock. |
 | Request tracing [#292](https://github.com/danjdewhurst/redweft/issues/292) | Partial, App Router on Node.js | [Bell Weir](instrumentation/README.md) traced a page, a cached page, an endpoint, a form, streams and a reader who leaves. One parent and one ID matched all events of a request on both sides, also with 24 requests at the same time. Redweft has no error text and no automatic render span. See the [checks](instrumentation/compare.mjs). |
 | Work after a response [#307](https://github.com/danjdewhurst/redweft/issues/307) | Partial, App Router on Node.js | [Night bells](after/README.md) ran work after a page, an endpoint, a form, a redirect, an error, a stream and a reader who leaves. Saved data stayed when the work failed. Both sides lose work after `SIGKILL`. Redweft runs one job at a time with a limit for each job and for the stop. Next.js runs callbacks together, let one of 2.5 s finish under `next start`, and runs the callbacks of static pages in the build. See the [checks](after/compare.mjs). |
-| Cold builds and warm request timings | Untested | No performance comparison was made. |
+| Clean builds and warm request timings [#376](https://github.com/danjdewhurst/redweft/issues/376) | Partial, App Router on one busy virtual machine | [Tide tables](../speed/README.md) built 301 pages and served built pages, live pages and JSON. All replies were checked. The clean build took 13.8 s with Redweft and 5.8 s with Next.js, because the Blood compiler is slow from an empty cache. Redweft sent more replies each second in every round. Builds with caches, memory and several processes are untested. |
 
 ## Source compatibility
 

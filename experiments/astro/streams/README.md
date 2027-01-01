@@ -15,7 +15,7 @@ Use a disposable checkout without credentials or private data. The [Astro pins](
 Start at the repository root with [Blood 0.0.25 and the workspace prerequisites](../../../README.md#quick-start), Node 26.15.1, npm 11.21.3 and Chrome.
 
 ```sh
-blood pkg fetch --frozen
+blood pkg fetch
 npm ci --prefix experiments/astro/baseline --ignore-scripts --no-audit --no-fund
 npm ci --prefix experiments/astro/upgrade --ignore-scripts --no-audit --no-fund
 mkdir -p build

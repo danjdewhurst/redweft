@@ -1,0 +1,8 @@
+---
+import Table from '../../layouts/Table.astro';
+import { ports } from '../../../ports.js';
+
+export const getStaticPaths = () => ports.map(port => ({ params: { id: port.id }, props: { port } }));
+const { port } = Astro.props;
+---
+<Table port={port} tides={port.tides} />

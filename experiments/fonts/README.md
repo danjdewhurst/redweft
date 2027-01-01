@@ -4,7 +4,7 @@ For [#289](https://github.com/danjdewhurst/redweft/issues/289), open the schedul
 
 ## Build the example
 
-Start at the repository root with [Blood 0.0.25 and the workspace prerequisites](../../docs/workspace.md#run-the-issue-tracker). Run `blood pkg fetch --frozen` once if the locked packages are missing. The installed build and the [generator](../../tests/src/web_fonts.blood) run offline. Neither requires Node, Python or a font service.
+Start at the repository root with [Blood 0.0.25 and the workspace prerequisites](../../docs/workspace.md#run-the-issue-tracker). Run `blood pkg fetch` once if the locked packages are missing. The installed build and the [generator](../../tests/src/web_fonts.blood) run offline. Neither requires Node, Python or a font service.
 
 ```sh
 export BLOOD_OFFLINE=1

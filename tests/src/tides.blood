@@ -1,0 +1,114 @@
+namespace integration.tides
+
+// One synthetic tide table for 300 ports, for a comparison of build and reply
+// times with Next.js and Astro. Every page comes from tides.json, which the
+// comparison writes beside each of the applications.
+@derive(std.Json)
+priv struct Tide { day: u64, time: str, kind: str, height: u64 }
+
+@derive(std.Json)
+priv struct Port { id: str, name: str, area: str, tides: Vec<Tide> }
+
+@derive(std.Json)
+priv struct Forecast { id: str, name: str, day: u64, tides: Vec<Tide> }
+
+priv fn ports() -> Vec<Port> needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    std.json.decode_bytes<Vec<Port>>(std.sys.Fs.read("tides.json")?) ??
+        fail redweft.Diagnostic { code: "tides_data", message: "Write tides.json with the comparison first." }
+}
+
+priv fn runtime() -> http.ApiContract {
+    http.ApiContract { name: "Tides", endpoints: [
+        http.EndpointContract { method: .Get, operation: "live", path: "/live/{port}/" },
+        http.EndpointContract { method: .Get, operation: "forecast", path: "/api/ports/{port}/" },
+    ] }
+}
+
+priv fn layout(title: str, body: html.Html) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>$title</title></head>
+    <body><main><h1>$title</h1>$body</main></body></html>
+    """)
+}
+
+priv fn table(port: Port, tides: [Tide]) -> http.Response {
+    let rows = [html"<tr><td>Day ${tide.day}</td><td>${tide.time}</td><td>${tide.kind}</td><td>${tide.height} cm</td></tr>" for tide in tides]
+    layout(port.name, html"<p>${port.area}</p><table><tbody>$rows</tbody></table>")
+}
+
+priv fn build() needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let all = ports()?
+    let site = redweft.StaticSite.new()
+    let links = [html"<li><a href=\"/ports/${port.id}/\">${port.name}</a></li>" for port in all]
+    site.page("/", layout("Tide tables", html"<ul>$links</ul>"))?
+    for port in all { site.page("/ports/${port.id}/", table(port, port.tides))? }
+    redweft.Deployment.new(move site, runtime())?.write("release")?
+}
+
+// The day comes from the query on every request. Nothing here is stored.
+priv fn day(req: http.Request) -> Option<u64> {
+    let query = std.text.from_utf8_slice(req.query()) ?? return .None
+    let pairs = http.parse_query_pairs(query) ?? return .None
+    if pairs.len() != 1 || pairs[0].0 != "day" { return .None }
+    let day = std.num.parse_u64(pairs[0].1) ?? return .None
+    if day < 1 || day > 28 { return .None }
+    .Some(day)
+}
+
+priv layer Tables(authority: str, plan: redweft.Deployment, all: Map<str, Port>): http.Exchange needs {} {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { plan.routes(mut builder)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !redweft.local_request(req, authority) { return .Reply(http.Response.status(403)) }
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let row = plan.route(meta.route_id) ?? return .Reply(http.Response.status(500))
+        if row.file.is_some() {
+            let bytes = plan.bytes(meta.route_id) ?? return .Reply(http.Response.status(500))
+            return .Reply(http.Response.bytes(200, std.slice.to_vec(bytes))
+                .with_content_type("text/html; charset=utf-8"))
+        }
+        let port = all.get(req.param(0) ?? "") ?? return .Reply(http.Response.status(404))
+        let day = day(req) ?? return .Reply(http.Response.status(404))
+        let tides = [tide.clone() for tide in port.tides if tide.day == day]
+        let reply = if row.id == "tides.live" { table(port, tides) } else {
+            http.Response.json(200, Forecast { id: port.id.clone(), name: port.name.clone(), day, tides })
+        }
+        .Reply(move reply.with_header("Cache-Control", "private, no-store"))
+    }
+}
+
+priv fn serve() needs {
+    std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio
+} fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict } {
+    let plan = redweft.Deployment.open("release", runtime())?
+    let all: Map<str, Port> = Map.new()
+    for port in ports()? { let _ = all.put(port.id.clone(), port.clone()) }
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig {})?
+    defer http.ServerHandle.release(move handle)
+    let authority = "127.0.0.1:${server.port()}"
+    provide { Tables(authority, plan, all), http.Ticker.None, http.SseHub.None, http.WorkerLane.None, http.PipeLane.None } {
+        try { std.sys.Stdio.write_out("http://$authority/\n")? } catch {
+            error => { http.BoundServer.close(move server); fail error },
+        }
+        http.BoundServer.run(move server)?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 || (args[0] != "build" && args[0] != "serve") {
+            std.sys.Stdio.eprintln("usage  Choose build or serve.")
+            return 2
+        }
+        try {
+            if args[0] == "build" { build()? } else { serve()? }
+            0
+        } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("tides_io  Check tides.json, the release and the local listener."); 1 },
+            _ => { std.sys.Stdio.eprintln("tides_routes  Check the route declarations."); 1 },
+        }
+    }
+}

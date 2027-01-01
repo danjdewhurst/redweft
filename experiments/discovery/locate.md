@@ -41,7 +41,7 @@ sed -e 's/"greet"/"desk"/g' -e '/    entry: /d' -e '/name: "html"/d' \
 (
   cd app
   blood pkg lock
-  blood pkg fetch --frozen
+  blood pkg fetch
   export BLOOD_OFFLINE=1
   blood check --frozen
   blood lint --frozen

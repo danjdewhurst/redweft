@@ -6,7 +6,7 @@ The synthetic field guide at `/atlas/` renders two plant notes and a key. Each c
 
 ## Run the Blood example
 
-Use Blood 0.0.25 on Linux x86-64 with the workspace packages installed. Run `blood pkg fetch --frozen` once if needed. Start at the repository root. The [generator](../../tests/src/page_assets.blood) runs offline and needs no Node installation.
+Use Blood 0.0.25 on Linux x86-64 with the workspace packages installed. Run `blood pkg fetch` once if needed. Start at the repository root. The [generator](../../tests/src/page_assets.blood) runs offline and needs no Node installation.
 
 ```sh
 export BLOOD_OFFLINE=1
