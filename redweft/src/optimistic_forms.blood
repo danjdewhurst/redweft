@@ -1,0 +1,95 @@
+namespace redweft
+
+/// Mark a complete, trusted HTML reply to an enhanced form. A plain browser
+/// renders the same document, including any field errors and the user's draft.
+pub fn form_response(status: u16, move body: html.Html) -> http.Response {
+    http.Response.html(status, move body)
+        .with_header("Cache-Control", "private, no-store")
+        .with_header("X-Redweft-Form", "1")
+}
+
+/// Serve once as a module. Opt in a same-origin URL-encoded POST with an ID,
+/// a fieldset, a live status and pending and uncertain messages. A matching
+/// form in the response owns the final values, field errors and focus target.
+pub fn form_script() -> str {
+    r#"const active = new Map();
+
+async function submit(event) {
+  const form = event.target;
+  if (event.defaultPrevented || !form.matches('form[data-redweft-form][id]')) return;
+  if (active.has(form)) {
+    event.preventDefault();
+    return;
+  }
+  const { id, action } = form;
+  const button = event.submitter;
+  if (!id || document.getElementById(id) !== form || form.method !== 'post' ||
+      form.enctype !== 'application/x-www-form-urlencoded' || form.target || document.querySelector('base') ||
+      button?.matches('[formaction],[formmethod],[formenctype],[formtarget],input[type=image]') ||
+      typeof action !== 'string' || new URL(action).origin !== location.origin) return;
+
+  const fields = form.querySelector('fieldset');
+  const status = form.querySelector('[role=status]');
+  const output = form.querySelector('[data-redweft-optimistic]');
+  const pending = form.dataset.redweftForm;
+  const uncertain = form.dataset.redweftUncertain;
+  if (!fields || fields.disabled || !status || !pending || !uncertain) return;
+  // Disabled controls are absent from FormData. Capture the comparison
+  // value and the draft before locking the fieldset.
+  const data = new FormData(form, button);
+  for (const value of data.values()) if (typeof value !== 'string') return;
+  const draft = output && data.get(output.dataset.redweftOptimistic);
+  if (output && draft === null) return;
+  event.preventDefault();
+
+  const previous = output?.textContent;
+  const restoreFocus = () => document.activeElement === document.body || form.contains(document.activeElement);
+  function rollback() {
+    if (output) output.textContent = previous;
+    fields.disabled = false;
+    fields.setAttribute('aria-busy', 'false');
+    status.textContent = uncertain;
+    if (restoreFocus()) (button ?? fields.querySelector('button'))?.focus();
+  }
+  active.set(form, rollback);
+  fields.disabled = true;
+  fields.setAttribute('aria-busy', 'true');
+  for (const field of fields.querySelectorAll('[aria-invalid=true]')) field.setAttribute('aria-invalid', 'false');
+  for (const error of fields.querySelectorAll('[role=alert]')) error.textContent = '';
+  if (output) output.textContent = draft;
+  status.textContent = pending;
+
+  try {
+    const response = await fetch(action, {
+      method: 'POST', body: new URLSearchParams(data), mode: 'same-origin', redirect: 'error',
+      cache: 'no-store', signal: AbortSignal.timeout(15000), headers: { Accept: 'text/html' }
+    });
+    if (response.status >= 500 || response.headers.get('X-Redweft-Form') !== '1' ||
+        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') throw new Error();
+    const html = await response.text();
+    // A visit can replace this form, and leaving the page rolls it back.
+    if (active.get(form) !== rollback || !form.isConnected) return;
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const next = page.getElementById(id);
+    if (!next?.matches('form[data-redweft-form]') || next.method !== 'post' ||
+        next.action !== action || !next.querySelector('fieldset') || !next.querySelector('[role=status]')) throw new Error();
+    const focus = next.querySelector('[autofocus]');
+    focus?.removeAttribute('autofocus');
+    const restore = restoreFocus();
+    form.replaceWith(next);
+    if (restore) focus?.focus();
+  } catch {
+    // A missing reply does not prove that the write failed. Never repost.
+    if (active.get(form) === rollback && form.isConnected) rollback();
+  } finally {
+    if (active.get(form) === rollback) active.delete(form);
+  }
+}
+
+if (window.AbortSignal?.timeout) document.addEventListener('submit', submit);
+window.addEventListener('pagehide', () => {
+  for (const [form, rollback] of active) if (form.isConnected) rollback();
+  active.clear();
+});
+"#
+}

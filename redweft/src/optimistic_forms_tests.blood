@@ -1,0 +1,12 @@
+namespace redweft
+
+test "opted in form replies preserve the HTML status and forbid caching" {
+    for status in [200u16, 400u16, 403u16, 409u16] {
+        let page = form_response(status, html"<form id=\"edit\"></form>")
+        assert page.status == status && page.content_type.starts_with("text/html")
+        assert page.header("Cache-Control") == .Some("private, no-store")
+        assert page.header("X-Redweft-Form") == .Some("1")
+        assert std.text.from_utf8_slice(page.body.as_bytes())? == "<form id=\"edit\"></form>"
+    }
+    assert http.Response.html(200, html"<form></form>").header("X-Redweft-Form").is_none()
+}

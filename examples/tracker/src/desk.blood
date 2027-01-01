@@ -1,0 +1,163 @@
+namespace tracker
+
+// A separate loopback example for the optimistic form comparison. All
+// visitors can read these two synthetic issues. Only the editor may write.
+@derive(http.Api, redweft.FormBodies)
+pub service Desk {
+    @http.get(path: "/")
+    fn editor() -> http.Response
+
+    @http.post(path: "/", max_body: 8192)
+    @http.form(input)
+    fn save(input: EditIssue) -> http.Response
+
+    @http.get(path: "/issues/")
+    fn list() -> http.Response
+
+    @http.get(path: "/desk.css")
+    fn style() -> http.Response
+
+    @http.get(path: "/forms.js")
+    fn forms() -> http.Response
+
+    @http.get(path: "/navigation.js")
+    fn navigation() -> http.Response
+}
+
+priv fn desk_api() -> redweft.Api {
+    redweft.Api { contract: Desk.Http.contract(), handler: "tracker.DeskHandlers", form_bodies: Desk.form_bodies() }
+}
+
+priv fn desk_document(content: html.Html) -> html.Html {
+    let url = Desk.Http.Url {}
+    html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="desk-1">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Issue desk</title>
+      <link rel="icon" href="data:,">
+      <link rel="stylesheet" href="${url.style()}">
+      <script defer src="${url.navigation()}"></script>
+      <script type="module" src="${url.forms()}"></script>
+    </head>
+    <body data-redweft-layout="desk">
+      <header><strong>Issue desk</strong><span>Fieldwork</span></header>
+      <main data-redweft-outlet="page">$content</main>
+    </body>
+    </html>
+    """
+}
+
+priv fn desk_editor(message: str = "", status: u16 = 200, draft: Option<EditIssue> = .None,
+    problem: Option<redweft.InvalidMember> = .None) -> http.Response needs { Store } {
+    let row = Store.get(1) ?? return http.Response.status(503)
+    // A conflict shows the winning title but keeps the original comparison
+    // value. Repeating the failed form must not overwrite another editor.
+    let input = draft ?? EditIssue { title: row.title.clone(), expected_title: row.title.clone() }
+    let save = desk_api().operation("desk.save") ?? return http.Response.status(500)
+    let expected = save.form_name("expected_title") ?? return http.Response.status(500)
+    let title = save.form_control("title", "title", problem) ?? return http.Response.status(500)
+    let url = Desk.Http.Url {}
+    let page = desk_document(html"""
+    <form id="edit" action="${url.save()}" method="post" data-redweft-form="Saving…"
+      data-redweft-uncertain="No reply. Check the saved title before retrying.">
+      <p class="number">Issue #1 · Open</p>
+      <h1 data-redweft-optimistic="${title.name}">${row.title}</h1>
+      <fieldset aria-busy="false">
+        <input type="hidden" name="$expected" value="${input.expected_title}">
+        <label for="${title.id}">Issue title</label>
+        <input id="${title.id}" name="${title.name}" value="${input.title}"
+          aria-invalid="${title.aria_invalid}" aria-describedby="${title.error_id}" ${html.flag("autofocus", problem is .Some)}>
+        <p id="${title.error_id}" role="alert">${title.message}</p>
+        <button type="submit" aria-describedby="status" ${html.flag("autofocus", !message.is_empty())}>Save title</button>
+      </fieldset>
+      <p id="status" role="status">$message</p>
+    </form>
+    <nav data-redweft-no-prefetch=""><a href="${url.editor()}">Review saved title</a><a href="${url.list()}">All issues</a></nav>
+    """)
+    redweft.form_response(status, move page)
+}
+
+priv struct IssueList { cache: redweft.PageCache, renders: u64 = 0 }
+
+priv fn desk_list(mut list: IssueList) -> http.Response needs { Store } {
+    let url = Desk.Http.Url {}
+    // Fixed time. The tagged public list must stay warm until a change.
+    let policy = redweft.PagePolicy { fresh_ms: 60000, tags: ["issues"] }
+    let read = list.cache.begin(url.list(), policy, 0) ?? return http.Response.status(500)
+    if read.body is .Some(page) { return http.Response.html(200, move page) }
+    let token = read.refresh ?? return http.Response.status(500)
+    let rows = Store.list() ?? {
+        let _ = list.cache.cancel(token)
+        return http.Response.status(503)
+    }
+    list.renders += 1
+    let items = [html"<li>${row.title}</li>" for row in rows]
+    let page = desk_document(html"""
+    <h1>Issues</h1>
+    <ol data-render="${list.renders}">$items</ol>
+    <a data-redweft-no-prefetch="" href="${url.editor()}">Edit issue #1</a>
+    """)
+    if !list.cache.commit(token, page.clone(), 0) { return http.Response.status(500) }
+    http.Response.html(200, move page)
+}
+
+priv fn desk_save(mut list: IssueList, role: Role, input: EditIssue) -> http.Response needs { Store } {
+    try {
+        // The board and API already use this permission check, validator
+        // and transactional compare-and-set. Both form paths call it once.
+        let edited = save_title(role, "1", input)?
+        if edited.changed { let _ = list.cache.invalidate_tag("issues") }
+        desk_editor(if edited.changed { "Title saved." } else { "This title is already saved." })
+    } catch {
+        http.Answered { answer } => match answer.status {
+            403 => desk_editor("Only editors can change this title.", 403, .Some(input.clone())),
+            409 => desk_editor("Another editor changed the title. Copy your draft before you review the saved title.", 409, .Some(input.clone())),
+            _ => answer,
+        },
+        error => desk_editor("", 400, .Some(input.clone()), .Some(error)),
+    }
+}
+
+priv layer DeskHandlers(role: Role, css: str, state: std.sync.Shared<std.sync.Mutex<IssueList>>): Desk needs { Store } {
+    fn editor() -> http.Response { desk_editor() }
+    fn save(input: EditIssue) -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut list => desk_save(mut list, role, input) })
+    }
+    fn list() -> http.Response {
+        std.sync.Shared.with_mutex(state, { mut list => desk_list(mut list) })
+    }
+    fn style() -> http.Response { http.Response.ok(css.clone()).with_content_type("text/css") }
+    fn forms() -> http.Response { http.Response.ok(redweft.form_script()).with_content_type("text/javascript") }
+    fn navigation() -> http.Response { http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript") }
+}
+
+priv layer DeskRequests(authority: str, checks: redweft.BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if !redweft.local_request(req, authority) { return http.Response.status(403) }
+        if req.method() == .Post {
+            provide { redweft.FormActions("http://$authority", checks) } { return http.App.handle(mut req) }
+        }
+        http.App.handle(mut req).with_header("Cache-Control", "no-store")
+    }
+}
+
+pub fn serve_desk(role: Role, css: str) needs {
+    Store, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio
+} fails { redweft.Diagnostic, std.sys.IoError, http.RouteConflict } {
+    let checks = desk_api().body_checks()?
+    let state = std.sync.Shared.new_mutex<IssueList>(IssueList { cache: redweft.PageCache.new(1, 8192)? })
+    defer std.sync.Shared.release_mutex(move state)
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let listener = http.listen(0)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+    provide { DeskHandlers(role, css, state), Desk.Http.App, DeskRequests(authority, checks) } {
+        std.sys.Stdio.write_out("http://$authority/\n")?
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+    }
+}

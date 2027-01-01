@@ -140,6 +140,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Request-time pages, layouts and named slots | `AppPages`, `WithPages`, `AppRenderer` | [Serve pages](app-pages.md) |
 | A check for pages hidden by an endpoint | `Api.check_pages`, `Api.page_collisions` | [Find a hidden page](app-pages.md#find-a-page-that-an-endpoint-hides) |
 | Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
+| Pending and optimistic forms | `form_script`, `form_response` | [Show an edit early](app-pages.md#show-an-edit-before-the-server-answers) |
 | Forms that another framework converted | `BodyChecks.port_form`, `FormPort`, `RequestBody.form_issue`, `RequestBody.forward` | [Accept older forms](request-checks.md#accept-forms-from-an-older-application) |
 | Sessions and draft previews | `Session`, `SessionStore`, `check_session_store`, `OldCookie`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
 | Redirects, rewrites, header rules and request hooks | `RouteRules`, `ConfiguredRoutes`, `ConfiguredPages`, `HookResult`, `HookEntry` | [Routing](routing.md) |

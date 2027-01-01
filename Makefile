@@ -86,7 +86,7 @@ $(CLI): cli-driver
 # each run replaces ./build/browser.
 NAVIGATION := $(addprefix browser-,app_navigation navigation navigation_cache stream_navigation viewport_prefetch)
 PAGES := browser-app_stream browser-islands browser-server_islands
-BROWSER := browser-press browser-press-compare browser-press-dev browser-search browser-page_scripts $(NAVIGATION) $(PAGES)
+BROWSER := browser-press browser-press-compare browser-press-dev browser-search browser-page_scripts browser-optimistic_forms $(NAVIGATION) $(PAGES)
 
 .PHONY: browser browser-ready $(BROWSER)
 browser: $(BROWSER)
@@ -99,6 +99,7 @@ browser-fixtures: browser-ready
 	$(COMPILER) build apppages.browser.main --dev --frozen -o ./build/tides-browser
 	$(COMPILER) build integration.search_browser.main --dev --frozen -o ./build/search-browser
 	$(COMPILER) build integration.page_scripts.main --dev --frozen -o ./build/lights
+	$(COMPILER) build tracker.desk.main --dev --frozen -o ./build/desk
 	rm -rf ./build/browser
 	mkdir -p ./build/browser/compare/examples/press ./build/browser/lights
 	./build/press export ./build/browser/prints
@@ -121,6 +122,7 @@ browser-press-compare: ARGS = ./build/browser/compare-prints --compare
 browser-press-dev: ARGS = ./build/press
 browser-search: ARGS = < ./build/browser/search.js
 browser-page_scripts: ARGS = ./build/browser/lights/native
+browser-optimistic_forms: ARGS = ./build/desk
 $(NAVIGATION): ARGS = ./build/browser/tides/navigation.js
 $(PAGES): ARGS = ./build/browser/tides
 

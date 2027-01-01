@@ -1,0 +1,67 @@
+namespace tracker
+
+test "one typed desk form checks permissions, drafts and conflicts without poisoning the cached list" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let file = dir.join("issues.sqlite")?
+        migrate(file)?
+        seed(file)?
+        let state = std.sync.Shared.new_mutex<IssueList>(IssueList { cache: redweft.PageCache.new(1, 8192)? })
+        defer std.sync.Shared.release_mutex(move state)
+        let checks = desk_api().body_checks()?
+        let url = Desk.Http.Url {}
+        let host = "Host: desk.test"
+        let origin = "Origin: http://desk.test"
+        let headers = "$host\r\n$origin\r\nContent-Type: application/x-www-form-urlencoded"
+        let input = EditIssue { expected_title: fixtures()[0].title.clone(), title: "  Fix <keys> & focus  " }
+        let body = http.format_query(input)
+        provide { Persistent(file), DeskHandlers(.Reader, "", state), Desk.Http.App, DeskRequests("desk.test", checks) } {
+            let list = http.call(.Get, url.list(), host)
+            assert std.text.from_utf8_slice(list.body.as_bytes())?.contains(input.expected_title)
+            assert Desk.save(input).status == 403
+            assert http.call(.Post, url.save(), "$headers\r\nX-Role: editor", body).status == 403
+            assert Store.list()? == fixtures()
+        }
+        provide { Persistent(file), DeskHandlers(.Editor, "", state), Desk.Http.App, DeskRequests("desk.test", checks) } {
+            let editor = http.call(.Get, url.editor(), host)
+            let page = std.text.from_utf8_slice(editor.body.as_bytes())?
+            assert page.contains("name=\"expected-title\"") && page.contains("data-redweft-optimistic=\"title\"")
+            assert http.call(.Post, url.save(), host, body).status == 403
+            assert http.call(.Post, url.save(), "$headers\r\n$origin", body).status == 403
+            assert http.call(.Post, url.save(), headers, "$body&title=extra").status == 400
+            assert http.call(.Post, url.save(), headers, "$body&role=editor").status == 400
+            let rejected = http.call(.Post, url.save(), headers, http.format_query(EditIssue { title: "   ", ..input.clone() }))
+            assert rejected.status == 400 && rejected.header("X-Redweft-Form") == .Some("1")
+            let invalid = std.text.from_utf8_slice(rejected.body.as_bytes())?
+            assert invalid.contains("aria-invalid=\"true\"") && invalid.contains("aria-describedby=\"title-error\"")
+            assert invalid.contains("Use 1 to 160 UTF-8 bytes") && invalid.contains("value=\"   \"")
+            assert Store.list()? == fixtures()
+            assert http.call(.Get, url.list(), host).status == 200
+            assert std.sync.Shared.with_mutex(state, { list => list.renders }) == 1
+            for message in ["Title saved.", "This title is already saved."] {
+                let reply = http.call(.Post, url.save(), headers, body)
+                assert reply.status == 200 && reply.header("X-Redweft-Form") == .Some("1")
+                let saved = std.text.from_utf8_slice(reply.body.as_bytes())?
+                assert saved.contains(message) && !saved.contains(input.title)
+                let warm = http.call(.Get, url.list(), host)
+                assert std.text.from_utf8_slice(warm.body.as_bytes())?.contains("Fix &lt;keys&gt; &amp; focus")
+            }
+            let stale = EditIssue { title: "Old <draft>", ..input.clone() }
+            for _ in 0..2 {
+                let reply = http.call(.Post, url.save(), headers, http.format_query(stale))
+                assert reply.status == 409
+                let conflict = std.text.from_utf8_slice(reply.body.as_bytes())?
+                assert conflict.contains("Old &lt;draft&gt;") && conflict.contains(input.expected_title)
+                assert conflict.contains("Fix &lt;keys&gt; &amp; focus")
+            }
+            assert http.call(.Get, url.list(), host).status == 200
+            assert std.sync.Shared.with_mutex(state, { list => list.renders }) == 2
+        }
+        provide { Persistent(file) } {
+            let expected = fixtures()
+            expected[0].title = input.title.trim()
+            assert Store.list()? == expected
+        }
+    }
+}
