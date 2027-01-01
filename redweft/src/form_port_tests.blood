@@ -1,0 +1,133 @@
+namespace redweft
+
+@derive(http.Query)
+priv struct Caption {
+    pub caption: str,
+    @http.Query(name: "show-first") pub featured: Option<bool>,
+}
+
+@derive(http.Api, FormBodies)
+priv service Captions {
+    @http.post(path: "/caption", max_body: 64)
+    @http.form(input)
+    fn change(input: Caption) -> str
+
+    @http.post(path: "/strict", max_body: 64)
+    @http.form(input)
+    fn strict(input: Caption) -> str
+}
+
+priv fn shown_flag(flag: Option<bool>) -> str {
+    match flag { .None => "unset", .Some(true) => "yes", .Some(false) => "no" }
+}
+
+priv layer CaptionHandlers: Captions {
+    fn change(input: Caption) -> str { "${input.caption}|${shown_flag(input.featured)}" }
+    fn strict(input: Caption) -> str { "${input.caption}|${shown_flag(input.featured)}" }
+}
+
+priv fn caption_checks() -> BodyChecks fails { Diagnostic } {
+    Api { contract: Captions.Http.contract(), handler: "redweft.CaptionHandlers", form_bodies: Captions.form_bodies() }.body_checks()?
+}
+
+priv fn studio_port() -> FormPort { FormPort { checkboxes: ["show-first"], first: ["caption"], ignore: ["utm"] } }
+
+priv fn posted(path: str, form: str) -> str needs { http.App } {
+    let reply = http.call(.Post, path, "Host: shop.test\r\nOrigin: http://shop.test\r\nContent-Type: application/x-www-form-urlencoded", form)
+    let body = std.text.from_utf8_slice(reply.body.as_bytes()) ?? "?"
+    if reply.status == 200 { body } else { "${reply.status}" }
+}
+
+test "a form port converts only the fields that it names" {
+    let checks = caption_checks()?.port_form("captions.change", studio_port())?
+    for (form, ported, strict) in [
+        ("caption=Bay+%26+reed&show-first=true", "Bay & reed|yes", "Bay & reed|yes"),
+        ("caption=Bay", "Bay|unset", "Bay|unset"),
+        ("caption=Bay&show-first=false", "Bay|no", "Bay|no"),
+        ("caption=Bay&show-first=on", "Bay|yes", "400"),
+        ("caption=Bay&caption=Other", "Bay|unset", "400"),
+        // The name and the value are decoded before a rule applies.
+        ("caption=a%3Db%26&%63aption=Other&show%2Dfirst=o%6E&utm=1&utm=2", "a=b&|yes", "400"),
+        ("caption=Bay&utm=mail", "Bay|unset", "400"),
+        ("caption=Bay&extra=1", "400", "400"),
+        // Blood reads these values as Booleans. An unknown field after one still fails.
+        ("caption=Bay&show-first=1", "Bay|yes", "Bay|yes"), ("show-first=FALSE&caption=Bay", "Bay|no", "Bay|no"),
+        ("caption=Bay&show-first=1&extra=1", "400", "400"), ("caption=Bay&show-first=TRUE&extra=1", "400", "400"),
+        ("caption=Bay&show-first=no&extra=1", "400", "400"),
+        ("caption=Bay&show-first=yes", "400", "400"),
+        ("caption=Bay&show-first=ON", "400", "400"),
+        ("caption=Bay&show-first=true&show-first=on", "400", "400"),
+        ("show-first=on", "400", "400"),
+        ("utm=1", "400", "400"),
+        ("caption=%FF", "400", "400"),
+        ("caption=Bay&utm=${"x".repeat(64)}", "413", "413"),
+        ("caption=${"%26".repeat(15)}&utm=1", "${"&".repeat(15)}|unset", "400"),
+        // The limit applies to the bytes that the caller sent, not to our encoding.
+        ("caption=${"!".repeat(50)}&utm=1", "${"!".repeat(50)}|unset", "400"),
+    ] {
+        provide { CaptionHandlers, Captions.Http.App } {
+            for guarded in [true, false] {
+                let (first, second) = if guarded {
+                    provide { FormActions("http://shop.test", checks) } { (posted("/caption", form), posted("/strict", form)) }
+                } else {
+                    provide { CheckedBodies(checks) } { (posted("/caption", form), posted("/strict", form)) }
+                }
+                assert first == ported && second == strict
+            }
+        }
+    }
+}
+
+test "a form port must match the declared form" {
+    let checks = caption_checks()?
+    for (operation, port) in [
+        ("captions.missing", studio_port()), ("captions.change", FormPort { checkboxes: ["featured"] }),
+        ("captions.change", FormPort { checkboxes: ["caption"] }), ("captions.change", FormPort { first: ["title"] }),
+        ("captions.change", FormPort { ignore: ["caption"] }),
+    ] {
+        let .Err(error) = try checks.port_form(operation, port) else { assert false; return }
+        assert error.code == "invalid_form_port"
+    }
+}
+
+priv layer IssueProbe(checks: BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let body = checks.select(req) ?? return http.Response.status(404)
+        let issue = body.form_issue(req) ?? return http.Response.text(200, "ok")
+        http.Response.text(200, ("${issue.rule} ${issue.field}").replace("FormRule.", ""))
+    }
+}
+
+test "a form issue names the first wrong field" {
+    let checks = caption_checks()?.port_form("captions.change", studio_port())?
+    provide { CaptionHandlers, Captions.Http.App, IssueProbe(checks) } {
+        for (form, ported, strict) in [
+            ("caption=Bay&show-first=on", "ok", "InvalidValue show-first"), ("caption=Bay&caption=B", "ok", "Repeated caption"),
+            ("caption=Bay&utm=1", "ok", "Unknown utm"), ("caption=Bay&show-first=1", "ok", "ok"),
+            ("caption=Bay&show-first=no&extra=1", "Unknown extra", "Unknown extra"), ("show-first=true", "Missing caption", "Missing caption"),
+            ("caption=%F", "Malformed ", "Malformed "), ("caption=Bay&show-first=yes", "InvalidValue show-first", "InvalidValue show-first"),
+        ] {
+            assert posted("/caption", form) == ported && posted("/strict", form) == strict
+        }
+    }
+}
+
+// Stand in for the server, which keeps the buffer for the next request.
+priv layer BufferProbe: http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let sent = req.rx.view_of().to_vec()
+        let form = req.body_bytes().to_vec()
+        let reply = http.App.handle(mut req)
+        if req.rx.view_of() == sent && req.body_bytes() == form { reply } else { http.Response.status(500) }
+    }
+}
+
+test "a form port leaves the server buffer as it was" {
+    let checks = caption_checks()?.port_form("captions.change", studio_port())?
+    provide { CaptionHandlers, Captions.Http.App, CheckedBodies(checks), BufferProbe } {
+        assert posted("/caption", "caption=Bay&caption=B&show-first=on&utm=1") == "Bay|yes"
+        assert posted("/caption", "caption=Bay&extra=1") == "400"
+    }
+}

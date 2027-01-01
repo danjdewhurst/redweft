@@ -106,3 +106,18 @@ test "Blood decodes integer form fields and refuses invalid values before the ha
         }
     }
 }
+
+test "a form issue names an integer field that Blood refuses" {
+    provide { PackingHandler, Packing.Http.App, IssueProbe(packing_api().body_checks()?) } {
+        for (form, issue) in [
+            ("loaf-count=-1&bun-count=255", "ok"), ("loaf-count=1&bun-count=256", "InvalidValue bun-count"),
+            ("loaf-count=1.5", "InvalidValue loaf-count"), ("loaf-count=x&other=1", "Unknown other"),
+        ] { assert posted("/pack", form) == issue }
+        let fields = packing_api().operation("packing.widths")?.inputs[0].fields
+        for wrong in fields {
+            let pairs: Vec<str> = []
+            for field in fields { pairs.push("${field.name}=${if field.name == wrong.name { "x" } else { "1" }}") }
+            assert posted("/widths", std.text.join(pairs, "&")) == "InvalidValue ${wrong.name}"
+        }
+    }
+}

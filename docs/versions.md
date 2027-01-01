@@ -140,6 +140,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Request-time pages, layouts and named slots | `AppPages`, `WithPages`, `AppRenderer` | [Serve pages](app-pages.md) |
 | A check for pages hidden by an endpoint | `Api.check_pages`, `Api.page_collisions` | [Find a hidden page](app-pages.md#find-a-page-that-an-endpoint-hides) |
 | Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
+| Forms that another framework converted | `BodyChecks.port_form`, `FormPort`, `RequestBody.form_issue`, `RequestBody.forward` | [Accept older forms](request-checks.md#accept-forms-from-an-older-application) |
 | Sessions and draft previews | `Session`, `SessionStore`, `check_session_store`, `OldCookie`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
 | Redirects, rewrites, header rules and request hooks | `RouteRules`, `ConfiguredRoutes`, `ConfiguredPages`, `HookResult`, `HookEntry` | [Routing](routing.md) |
 | 204 and Allow for OPTIONS | `AnswerOptions`, `AppRouter.answer_options` | [Routing](routing.md#answer-options) |
@@ -252,7 +253,7 @@ Expect HTTP 200 with `Hello, Ada!`, then HTTP 400. Both requests exit 0. Commit 
 | A scenario reports `fixture_unavailable` | Inspect the [fixture setup](cli.md#share-a-fixture-across-steps) for the named scenario. No step ran. Use `scenarios --json` to list the steps without running the fixture. |
 | A body input has no `max_bytes` | Check the version and the route declaration. Alpha.16 and later report explicit limits. Check server and fixture settings separately. |
 | A body derive rejects `Option<str>` or `Option<bool>` | Check for alpha.20 or later. Declare public fields without defaults. |
-| A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. |
+| A checked box fails to decode | Set `value="true"` on the [checkbox](cli.md#read-a-checkbox). Browsers send `on` by default. For a form that you cannot change, use a [`FormPort`](request-checks.md#accept-forms-from-an-older-application). |
 | A JSON tool call omits a field from `Invocation.arguments` | An omitted optional field and an explicit `null` both decode to [`.None`](actions.md#omit-a-json-field). An empty string and `false` keep their entries. |
 
 ## What else has a version?

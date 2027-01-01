@@ -14,6 +14,7 @@ pub struct RequestBody {
     pub fields: Vec<JsonField>,
     methods: http.MethodSet,
     pattern: str,
+    port: Option<FormPort> = .None,
 }
 
 /// Build once per service. Each body parameter needs a buffered record binding.
@@ -70,20 +71,9 @@ priv fn has_media(req: http.Request, expected: str) -> bool {
     !value.is_empty() && !value.contains(",") && value.split(";")[0].trim().eq_ignore_ascii_case(expected)
 }
 
-priv fn valid_form(body: RequestBody, req: http.Request) -> bool {
-    let raw = std.bytes.to_str(req.body_bytes()) ?? return false
-    let pairs = http.parse_query_pairs(raw) ?? return false
-    if pairs.len() > body.fields.len() { return false }
-    let names = Set.new<str>()
-    for field in body.fields { names.insert(field.name.clone()) }
-    for (name, _) in pairs {
-        if !names.remove(name) { return false }
-    }
-    names.is_empty() || !(body.fields.any { field => field.required && names.contains(field.name) })
-}
-
 /// Enforce the declared byte cap, one matching media type and the declared form keys.
-/// The application controls authorization. Blood still decodes the record.
+/// The application controls authorization. Blood still decodes the record. With a
+/// FormPort, this checks the converted form. Use `forward` to send that form on.
 pub fn RequestBody.check(body: RequestBody, req: http.Request) fails { BodyProblem } {
     if !applies(body, req) { fail BodyProblem.WrongRoute }
     if body.max_bytes is .Some(limit) && req.body_bytes().len() > limit { fail BodyProblem.TooLarge }
@@ -129,7 +119,7 @@ pub layer CheckedBodies(checks: BodyChecks): http.App needs { http.App } {
             if (try body.check(req)) is .Err(problem) {
                 return body_problem_response(problem)
             }
-        }
-        http.App.handle(mut req)
+            body.forward(mut req)
+        } else { http.App.handle(mut req) }
     }
 }

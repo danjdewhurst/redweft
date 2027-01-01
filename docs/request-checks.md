@@ -8,7 +8,7 @@ Use [alpha.16 or later](versions.md#find-a-feature) for this example. The [form]
 
 In the [greeting application](start.md), create `src/checks.blood` with `namespace greet.checks` on the first line. Keep `src/main.blood` unchanged.
 
-Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the two blocks in this guide to the same file.
+Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the first two blocks in this guide to the same file.
 
 ```blood
 priv layer Handlers: Submissions {
@@ -76,4 +76,63 @@ test "check both encodings without a listener" {
 }
 ```
 
-Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged.
+Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged. Change `claim` back to `ticket` before you continue.
+
+## Accept forms from an older application
+
+Some frameworks convert a form before they check it. Astro Actions reads a checkbox value of `on` as true, takes the first of two values and drops a field that the schema does not list. Redweft refuses all three with status 400.
+
+Change the form if you can. Set `value="true"` on the checkbox, send each field once and remove fields that the handler does not read. The handler stays the same.
+
+If you cannot change every form yet, list the exceptions for that one operation. This is not yet in a [published release](versions.md#unreleased-after-beta3). Append this block and the next one to `src/checks.blood`.
+
+```blood
+priv fn prepare_old_form() -> redweft.BodyChecks fails { redweft.Diagnostic } {
+    prepare()?.port_form("submissions.submit", redweft.FormPort {
+        first: ["title"], ignore: ["utm_source"],
+    })?
+}
+```
+
+| `FormPort` member | Effect on the fields that you list |
+| --- | --- |
+| `checkboxes` | Reads `on` as `true`. Use it for a checkbox without a `value`. Declare an [optional Boolean](cli.md#read-a-checkbox), because an unchecked box sends nothing. |
+| `first` | Keeps the first value and drops later ones. |
+| `ignore` | Drops the field. The handler cannot read it. |
+
+Fields that you do not list keep the strict rules. The byte limit applies to the form that the caller sent. A port does not change the handler, the JSON route or any permission check. A name that does not fit the operation fails with `invalid_form_port` when you prepare the checks.
+
+Pass the result to `CheckedBodies` or [`FormActions`](app-pages.md#mutations). In your own layer, call `body.forward(mut req)` after `body.check(req)`. If you call `http.App.handle(mut req)`, the decoder reads the original form.
+
+### Find the field to correct
+
+For a form, `body.form_issue(req)` returns a broken rule and its field. It checks all names first, and then the Boolean and integer values. It does not check your own rules, such as a length. Use it in a test or a local error page.
+
+```blood
+priv layer FormReport(checks: redweft.BodyChecks): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let body = checks.select(req) ?? return http.App.handle(mut req)
+        let issue = body.form_issue(req) ?? return body.forward(mut req)
+        http.Response.text(400, "${issue.rule} ${issue.field}")
+    }
+}
+
+test "find the field that an old form repeats" {
+    let form = "Content-Type: application/x-www-form-urlencoded"
+    let data = "ticket=42&title=New&title=Old&utm_source=mail"
+    provide { Handlers, Submissions.Http.App } {
+        provide { FormReport(prepare()?) } {
+            let reply = http.call(.Post, "/submit", form, data)
+            assert std.text.from_utf8_slice(reply.body.as_bytes())? == "FormRule.Repeated title"
+        }
+        provide { redweft.CheckedBodies(prepare_old_form()?) } {
+            assert http.call(.Post, "/submit", form, data).status == 200
+        }
+    }
+}
+```
+
+The rules are `Malformed`, `Missing`, `Repeated`, `Unknown` and `InvalidValue`. An `Unknown` field has the name that the caller sent. Keep it out of public replies and logs. `FormReport` does not check the size, the media type or the origin, so use it only in tests.
+
+There is no port for JSON. Blood’s 422 reply names the extra field or the field of the wrong type in `field`. Correct the typed caller. Remove the extra member, and send `true`, not `"true"`.
