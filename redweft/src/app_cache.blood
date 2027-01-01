@@ -16,7 +16,11 @@ pub fn PagePolicy.from_max_age(max_age: u64, swr: u64 = 0, tags: Vec<str> = []) 
         fail Diagnostic { code: "page_cache_lifetime", message: "Run the handler without the cache for maxAge 0." }
     }
     let most = (std.u64.MAX - 1) / 1000
-    PagePolicy { fresh_ms: std.num.min<u64>(max_age, most) * 1000 + 1, stale_ms: std.num.min<u64>(swr, most) * 1000, tags: tags.clone() }
+    PagePolicy {
+        fresh_ms: if max_age > most { std.u64.MAX } else { max_age * 1000 + 1 },
+        stale_ms: if swr > most { std.u64.MAX } else { swr * 1000 },
+        tags: tags.clone(),
+    }
 }
 
 /// The caller that receives a refresh owns the next render for up to 30 seconds.
@@ -225,10 +229,7 @@ pub fn PageCache.commit(mut cache: PageCache, move token: PageRefresh, move body
 
 priv fn publish_page<T>(mut cache: PageTable<T>, token: PageRefresh, move body: T, size: u64, now_ms: u64) -> bool {
     if token.scope != cache.scope { return false }
-    if now_ms < cache.clock || size > cache.max_page_bytes {
-        let _ = cancel_refresh(mut cache, token)
-        return false
-    }
+    if now_ms < cache.clock || size > cache.max_page_bytes { return refuse_refresh(mut cache, token, now_ms) }
     for i in 0..cache.pages.len() {
         if cache.pages[i].owner == .Some(token.id) {
             cache.clock = now_ms
@@ -244,6 +245,13 @@ priv fn publish_page<T>(mut cache: PageTable<T>, token: PageRefresh, move body: 
             return true
         }
     }
+    false
+}
+
+// Keep the time of a refused commit. A clock that goes back afterwards must
+// not revive a body that expired during the render. Ignore a foreign token.
+priv fn refuse_refresh<T>(mut cache: PageTable<T>, token: PageRefresh, now_ms: u64) -> bool {
+    if cancel_refresh(mut cache, token) { cache.clock = std.num.max<u64>(cache.clock, now_ms) }
     false
 }
 

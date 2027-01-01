@@ -67,10 +67,7 @@ priv fn public_reply(reply: http.Response, max_bytes: u64) -> bool {
 /// can have 128 bytes. Anything else releases the token and returns false.
 /// Add headers after the lookup.
 pub fn ReplyCache.commit(mut cache: ReplyCache, move token: PageRefresh, reply: http.Response, now_ms: u64) -> bool {
-    if !public_reply(reply, cache.table.max_page_bytes) {
-        let _ = cancel_refresh(mut cache.table, token)
-        return false
-    }
+    if !public_reply(reply, cache.table.max_page_bytes) { return refuse_refresh(mut cache.table, token, now_ms) }
     let size = reply.body.as_bytes().len
     let saved = SavedReply { content_type: reply.content_type.clone(), body: reply.body.clone() }
     publish_page(mut cache.table, token, move saved, size, now_ms)

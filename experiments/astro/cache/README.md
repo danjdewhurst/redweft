@@ -41,7 +41,7 @@ Each case starts a [fresh process](server.mjs). The [client](client.mjs) checks 
 | Case | Astro 7.3.3 and 7.5.5 | Native Blood |
 | --- | --- | --- |
 | Freshness | Old content at 1,999 and 2,000 ms. Stale at 2,001 ms. | Same. The fixture uses `PagePolicy.from_max_age(2, 1)`. |
-| Two stale reads at 2,001 ms with refresh held | 7.3.3 started two refreshes per route. 7.5.5 started one each. Releasing the renders made South bank a hit. | One refresh per route remained in progress across all three stale reads. The next hit showed South bank. |
+| Two stale reads at 2,001 ms with refresh held | 7.3.3 started two refreshes per route. 7.5.5 started one each. Releasing the renders made South bank a hit. | One refresh per route remained in progress across both stale reads. The next hit showed South bank. |
 | Failed refresh | The handler disabled storage for its 503. Both routes still served the original through 3,000 ms and returned 503 at 3,001 ms. | Same. Each cancelled refresh left the original expiry in place. |
 | Retry | Repair after expiry gave a miss then a hit. Repair inside a second stale window served the old value once and refreshed it to Towpath. | Same. |
 | Zero and one year | `maxAge: 0` stored nothing. A year was a hit at 31,536,000,000 ms and a miss one millisecond later. | Same. |
@@ -70,6 +70,16 @@ Each pair is **HTML / JSON**. The table gives render attempts, including failure
 | Repeated parameters | 6 | 3 / 3 | 3 / 3 | 2 / 2 |
 | Cookies and private views | 22 | 13 / 13 | 13 / 13 | 17 / 17 |
 | Edit during refresh | 7 | 4 / 4 | 4 / 4 | 4 / 4 |
+
+These are the decisions in the four cases about time. HTML and JSON had the same counts.
+
+| Scenario | Provider | Hit | Stale | Miss | Unmarked |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Freshness and overlap | Both pins and Blood | 4 | 2 | 1 | 0 |
+| Failure and retry | Both pins and Blood | 2 | 5 | 2 | 1 |
+| Zero and one year | Both pins and Blood | 1 | 0 | 2 | 2 |
+| Clock goes back | Both pins | 1 | 0 | 2 | 1 |
+| Clock goes back | Blood | 0 | 0 | 2 | 2 |
 
 ## HTTP policy and controls
 

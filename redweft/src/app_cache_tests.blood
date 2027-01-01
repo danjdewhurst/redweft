@@ -189,15 +189,42 @@ test "a ported max age handles zero and very large lifetimes" {
     let only = PagePolicy.from_max_age(1)?
     assert only.fresh_ms == 1001 && only.stale_ms == 0
     let most = (std.u64.MAX - 1) / 1000
-    assert PagePolicy.from_max_age(most, most)? == PagePolicy.from_max_age(std.u64.MAX, std.u64.MAX)?
+    let exact = PagePolicy.from_max_age(most, most)?
+    assert exact.fresh_ms == most * 1000 + 1 && exact.stale_ms == most * 1000
+    for seconds in [most + 1, std.u64.MAX] {
+        let limit = PagePolicy.from_max_age(seconds, seconds)?
+        assert limit.fresh_ms == std.u64.MAX && limit.stale_ms == std.u64.MAX
+    }
     let year = PagePolicy.from_max_age(31536000)?
-    for policy in [year.clone(), PagePolicy.from_max_age(std.u64.MAX, std.u64.MAX)?] {
+    for policy in [year.clone(), PagePolicy.from_max_age(std.u64.MAX)?] {
         let cache = PageCache.new(1, 100)?
         let token = cache.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
         assert cache.commit(token, html"Old", 0)
         assert cache.begin("/", policy, 31536000000)?.refresh is .None
         let after = cache.begin("/", policy, 31536000001)?
         assert after.body.is_some() != (policy == year)
-        assert policy == year || cache.begin("/", policy, std.u64.MAX)?.body is .Some(_)
+        assert policy == year || cache.begin("/", policy, std.u64.MAX - 1)?.refresh is .None
     }
+}
+
+test "a refused commit keeps its time when the clock goes back" {
+    let policy = PagePolicy.from_max_age(2, 1)?
+    let large = std.text.repeat("a", 101)
+    let pages = PageCache.new(2, 100)?
+    assert pages.commit(pages.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }, html"Old", 0)
+    let page = pages.begin("/", policy, 2001)?.refresh ?? fail std.Malformed { at: 1 }
+    assert !pages.commit(page, html.Html.raw_trusted(large.clone()), 3001)
+    // A token that no longer owns the page has no effect on the clock.
+    assert !pages.commit(page, html.Html.raw_trusted(large), 9000)
+    let replies = ReplyCache.new(2, 100)?
+    assert replies.commit(replies.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 2 }, saved_json("{}"), 0)
+    let reply = replies.begin("/", policy, 2001)?.refresh ?? fail std.Malformed { at: 3 }
+    assert !replies.commit(reply, http.Response.status(503), 3001)
+    for now in [2500u64, 3000] {
+        let .Err(page_clock) = try pages.begin("/", policy, now) else { assert false; return }
+        let .Err(reply_clock) = try replies.begin("/", policy, now) else { assert false; return }
+        assert page_clock.code == "page_cache_clock" && reply_clock.code == "page_cache_clock"
+    }
+    assert pages.begin("/", policy, 3001)?.body is .None
+    assert replies.begin("/", policy, 3001)?.reply is .None
 }

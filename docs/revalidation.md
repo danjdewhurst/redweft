@@ -273,8 +273,10 @@ test "port an Astro route rule" {
   fails with `page_cache_lifetime`. Run that route without the cache.
 - **Very large values** stop at the limit of the millisecond counter.
 - **A clock that goes back.** Redweft refuses the lookup with
-  `page_cache_clock`. Render without the cache. Astro reads the wall clock and
-  can serve an expired reply again.
+  `page_cache_clock`. Render without the cache. This includes the time of a
+  commit that the cache refused. `cancel` takes no time, so the cache learns
+  nothing from it. Astro reads the wall clock and can serve an expired reply
+  again.
 
 Policies that you write in milliseconds keep their boundaries.
 
