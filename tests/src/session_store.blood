@@ -9,9 +9,26 @@ priv fn create_store(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = db.exec("CREATE TABLE sessions(digest TEXT PRIMARY KEY, revision INTEGER NOT NULL, expires_ms INTEGER NOT NULL, data TEXT NOT NULL)")?
 }
 
+// Wait up to five seconds for another writer, so that a stale revision is a
+// conflict and not an outage. Opening takes a lock before a timeout can apply.
+priv fn open_store(path: str, write: bool) -> bsqlite.Database needs { std.sys.Fs, std.sys.Clock } fails { redweft.SessionError } {
+    for _ in 0..500 {
+        let opened = if write { try bsqlite.Database.open_writer(path, "") } else { try bsqlite.Database.open(path) }
+        match move opened {
+            .Ok(db) => {
+                db.set_busy_timeout(std.time.seconds(5))
+                return move db
+            }
+            .Err(.Busy) => std.time.sleep(std.time.millis(10)),
+            .Err(_) => fail .Unavailable,
+        }
+    }
+    fail .Unavailable
+}
+
 priv layer DiskSessions(path: str): redweft.SessionStore needs { std.sys.Fs, std.sys.Clock } {
     fn load(key: str) -> Option<redweft.SessionRecord> fails { redweft.SessionError } {
-        let db = bsqlite.Database.open(path) ?? fail .Unavailable
+        let db = open_store(path, false)?
         defer bsqlite.Database.close(move db)
         let rows = db.query_params("SELECT revision,expires_ms,data FROM sessions WHERE digest=?",
             [bsqlite.OwnedVal.text(key)]) ?? fail .Unavailable
@@ -26,7 +43,7 @@ priv layer DiskSessions(path: str): redweft.SessionStore needs { std.sys.Fs, std
     }
 
     fn commit(previous: Option<redweft.SessionRecord>, next: Option<redweft.SessionRecord>) fails { redweft.SessionError } {
-        let db = bsqlite.Database.open_writer(path, "") ?? fail .Unavailable
+        let db = open_store(path, true)?
         defer bsqlite.Database.close(move db)
         let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Unavailable
         let ns = std.time.wall_ns()

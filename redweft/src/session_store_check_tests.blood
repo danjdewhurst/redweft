@@ -1,0 +1,64 @@
+namespace redweft
+
+@derive(Eq, Copy)
+priv enum StoreFlaw { None, Revision, Occupied, Rotation, Restore, Expiry, Deadline, Data, Lease, Silent }
+
+priv struct StoreRows { rows: Map<str, SessionRecord>, now: i64 }
+
+// A correct store in memory, with one optional flaw that a real one can have.
+priv layer TestRows(state: std.sync.Shared<std.sync.Mutex<StoreRows>>, flaw: StoreFlaw): SessionStore {
+    fn load(key: str) -> Option<SessionRecord> {
+        std.sync.Shared.with_mutex(state, { table => table.rows.get_cloned(key) })
+    }
+    fn commit(previous: Option<SessionRecord>, next: Option<SessionRecord>) fails { SessionError } {
+        let refused = std.sync.Shared.with_mutex(state, { mut table =>
+            if previous is .Some(old) {
+                let same = match table.rows.get_cloned(old.key) {
+                    .Some(row) => if flaw == .Deadline { row.expires_ms == old.expires_ms } else if flaw == .Data { row.data == old.data } else { row.revision == old.revision || flaw == .Revision },
+                    .None => flaw == .Restore && next.is_some(),
+                }
+                if !same || (next.is_some() && old.expires_ms <= table.now && flaw != .Expiry) { return flaw != .Silent }
+            }
+            if next is .Some(record) {
+                let replaces = previous is .Some(old) && old.key == record.key
+                if !replaces && table.rows.contains(record.key) && flaw != .Occupied { return true }
+            }
+            if previous is .Some(old) && (flaw != .Rotation || next.is_none()) { let _ = table.rows.remove(old.key) }
+            if next is .Some(record) {
+                let expires_ms = if flaw == .Lease && previous is .Some(old) { old.expires_ms } else { record.expires_ms }
+                let _ = table.rows.put(record.key.clone(), SessionRecord { expires_ms, ..record.clone() })
+            }
+            false
+        })
+        if refused { fail .Conflict }
+    }
+}
+
+priv layer RowClock(state: std.sync.Shared<std.sync.Mutex<StoreRows>>): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: std.sync.Shared.with_mutex(state, { table => table.now }) * 1000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) { () }
+}
+
+test "the session store check accepts a correct store and names each broken rule" {
+    for (flaw, rule) in [
+        (StoreFlaw.None, ""), (.Revision, "Refuse an edit of an older revision"), (.Occupied, "Refuse a new record at an occupied key"),
+        (.Rotation, "Rotate in one step"), (.Restore, "Refuse a late edit after a rotation"), (.Expiry, "Refuse an edit or a rotation of an expired"),
+        (.Deadline, "Refuse an edit of an older revision"),
+        (.Data, "Refuse an edit of an older revision"), (.Lease, "Replace a record when its key and revision match"), (.Silent, "Refuse an edit of an older revision"),
+    ] {
+        let state = std.sync.Shared.new_mutex(StoreRows { rows: Map.new(), now: 1000 })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { TestRows(state, flaw), RowClock(state) } {
+            let result = try check_session_store({ => std.sync.Shared.with_mutex(state, { mut table => table.now += 1000 }) })
+            if flaw == .None {
+                assert result is .Ok(_)
+                assert std.sync.Shared.with_mutex(state, { table => table.rows.len() }) == 0
+            } else {
+                let .Err(error) = result else { assert false; return }
+                assert error.code == "session_store_contract" && error.message.starts_with(rule)
+            }
+        }
+    }
+}

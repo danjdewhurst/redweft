@@ -3,6 +3,7 @@ import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compare } from '../fixture.mjs';
 import { checkExport, client } from './client.mjs';
+import { checkContention } from './contend.mjs';
 import { checkCutover } from './cutover.mjs';
 import { checkErrors, checkPolicy } from './errors.mjs';
 import { serve } from './server.mjs';
@@ -222,6 +223,7 @@ async function compareBaskets({ binary, work, astro, native: run, browser, captu
   });
   for (const guarded of native ? [false] : [false, true]) await checkErrors(app, pin, guarded);
   await checkDisconnectedStore(app, astro, saved);
+  await checkContention(app, ms => clock(work, ms));
   // This moves the clock past the saved basket, so it comes last.
   if (native) await checkCutover(app, ms => clock(work, ms));
   console.log(native ? '  Blood' : '  Astro', 'separation, restart, expiry, concurrent edits, logout, error policy and provider checks passed');

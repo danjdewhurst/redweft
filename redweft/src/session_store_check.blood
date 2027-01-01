@@ -1,0 +1,105 @@
+namespace redweft
+
+// Each record has the shape that a session writes. Revisions start at 1 and
+// grow by one. A rotation keeps the document and the deadline.
+priv fn check_record(name: str, revision: i64, expires_ms: i64, text: str) -> SessionRecord {
+    // Quotes, a backslash and non-ASCII text show a store that rewrites JSON.
+    SessionRecord {
+        key: std.enc.hex_str(std.crypto.sha256("redweft session store check: $name")), revision, expires_ms,
+        data: std.json.encode("$text ' \\ \" £ 🥐"),
+    }
+}
+
+priv fn store_fault(rule: str) -> Diagnostic { Diagnostic { code: "session_store_contract", message: rule.clone() } }
+
+// Both keys must hold exactly these records after the attempt.
+priv fn expect_records(rule: str, records: Vec<(SessionRecord, bool)>) needs { SessionStore } fails { Diagnostic } {
+    for (record, present) in records {
+        let found = SessionStore.load(record.key) ?? fail store_fault("$rule The store could not read the record afterwards.")
+        if found != (if present { Option.Some(record.clone()) } else { Option.None }) { fail store_fault(rule) }
+    }
+}
+
+priv fn accept_commit(rule: str, previous: Option<SessionRecord>, next: Option<SessionRecord>, records: Vec<(SessionRecord, bool)>)
+    needs { SessionStore } fails { Diagnostic } {
+    SessionStore.commit(previous, next) ?? fail store_fault(rule)
+    expect_records(rule, records)?
+}
+
+priv fn refuse_commit(rule: str, previous: Option<SessionRecord>, next: Option<SessionRecord>, records: Vec<(SessionRecord, bool)>)
+    needs { SessionStore } fails { Diagnostic } {
+    if !((try SessionStore.commit(previous, next)) is .Err(.Conflict)) { fail store_fault(rule) }
+    expect_records(rule, records)?
+}
+
+/// Check a SessionStore in one process, before you trust it with a session.
+/// Use an empty, disposable store. The records are synthetic. The first
+/// broken rule fails with session_store_contract.
+///
+/// Redweft calls pass_second once. Move the clock that the store reads
+/// forward by at least one second, or sleep.
+/// This cannot show what happens when two processes write at the same time or
+/// when the machine stops. Test those separately.
+pub fn check_session_store(pass_second: () -> ()) needs { SessionStore, std.sys.Clock } fails { Diagnostic } {
+    let now = session_time() ?? fail store_fault("Use a clock at or after 1970.")
+    let later = now + 600000
+    // Somebody can save the same data again in the same millisecond. Then only
+    // the revision tells the two records apart.
+    let saved = check_record("one", 1, later, "bread")
+    let edited = check_record("one", 2, later, "bread")
+    let renewed = check_record("one", 3, later + 1000, "pastry")
+    let rotated = check_record("three", 4, later + 1000, "pastry")
+    let other = check_record("two", 1, later, "buns")
+    let unknown: Vec<SessionRecord> = [saved.clone(), other.clone(), rotated.clone(), check_record("four", 1, later, "bread")]
+    let absent = [(r.clone(), false) for r in unknown]
+    expect_records("Use an empty, disposable store. An unknown key must return None.", absent)?
+
+    accept_commit("Save a new record and return it unchanged.", .None, .Some(saved.clone()), [(saved.clone(), true), (other.clone(), false)])?
+    accept_commit("Keep two visitors apart.", .None, .Some(other.clone()), [(saved.clone(), true), (other.clone(), true)])?
+    refuse_commit("Refuse a new record at an occupied key with Conflict, and keep the first one.",
+        .None, .Some(check_record("one", 1, later, "cake")), [(saved.clone(), true)])?
+    let replace = "Replace a record when its key and revision match. Keep the new data, revision and deadline."
+    accept_commit(replace, .Some(saved.clone()), .Some(edited.clone()), [(edited.clone(), true), (other.clone(), true)])?
+
+    let kept: Vec<(SessionRecord, bool)> = [(edited.clone(), true), (rotated.clone(), false)]
+    refuse_commit("Refuse an edit of an older revision with Conflict.",
+        .Some(saved.clone()), .Some(check_record("one", 2, later, "cake")), kept)?
+    refuse_commit("Refuse a rotation of an older revision with Conflict.",
+        .Some(saved.clone()), .Some(check_record("three", 2, later, "bread")), kept)?
+    refuse_commit("Refuse a deletion of an older revision with Conflict.", .Some(saved.clone()), .None, kept)?
+    accept_commit(replace, .Some(edited.clone()), .Some(renewed.clone()), [(renewed.clone(), true), (other.clone(), true)])?
+
+    accept_commit("Rotate in one step. Add the new key and remove the old one.",
+        .Some(renewed.clone()), .Some(rotated.clone()), [(renewed.clone(), false), (rotated.clone(), true)])?
+    refuse_commit("Refuse a late edit after a rotation. It must not restore the old key.",
+        .Some(renewed.clone()), .Some(check_record("one", 4, later, "cake")), [(renewed.clone(), false), (rotated.clone(), true)])?
+    refuse_commit("Refuse a rotation onto an occupied key. Keep both records.",
+        .Some(rotated.clone()), .Some(check_record("two", 5, later + 1000, "pastry")), [(rotated.clone(), true), (other.clone(), true)])?
+
+    accept_commit("Delete a record when its key and revision match.", .Some(rotated.clone()), .None, [(rotated.clone(), false), (other.clone(), true)])?
+    refuse_commit("Refuse a late edit after a deletion. It must not restore a logged-out session.",
+        .Some(rotated.clone()), .Some(check_record("three", 5, later, "cake")), [(rotated.clone(), false)])?
+    refuse_commit("Refuse to delete a record that is gone with Conflict.", .Some(rotated.clone()), .None, [(rotated.clone(), false)])?
+
+    // Read the clock again, because a slow store can need a second for the calls above.
+    let soon = (session_time() ?? fail store_fault("Use a clock at or after 1970.")) + 1000
+    let short = check_record("four", 1, soon, "bread")
+    let moved = check_record("five", 2, soon, "bread")
+    accept_commit("Save a record that expires in one second.", .None, .Some(short.clone()), [(short.clone(), true)])?
+    pass_second()
+    let after = session_time() ?? fail store_fault("Use a clock at or after 1970.")
+    if after < short.expires_ms { fail store_fault("Move the clock of the store by at least one second in pass_second.") }
+    for next in [check_record("four", 2, later, "cake"), moved.clone()] {
+        let late = "Refuse an edit or a rotation of an expired record with Conflict. Read the clock inside the transaction."
+        if !((try SessionStore.commit(.Some(short.clone()), .Some(next.clone()))) is .Err(.Conflict)) { fail store_fault(late) }
+        if (SessionStore.load(next.key) ?? fail store_fault(late)) == .Some(next.clone()) { fail store_fault(late) }
+    }
+    // A store can remove an expired record before Redweft asks for it.
+    let cleanup = "Let Redweft delete an expired record."
+    match (try SessionStore.commit(.Some(short.clone()), .None)) {
+        .Ok(_) | .Err(.Conflict) => {},
+        _ => fail store_fault(cleanup),
+    }
+    expect_records(cleanup, [(short.clone(), false), (other.clone(), true)])?
+    accept_commit("Delete a record when its key and revision match.", .Some(other.clone()), .None, [(other.clone(), false)])?
+}
