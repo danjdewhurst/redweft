@@ -11,6 +11,12 @@ priv struct Receipt { id: str = "7", gate: str = "closed", changed: bool }
 @derive(std.Json)
 priv struct Problem { code: str }
 @derive(std.Json)
+priv struct Horn { horn: str = "ready" }
+@derive(std.Json)
+priv struct Sounded { handler: str = "fallback", method: str, sounded: u64 }
+@derive(Copy, std.Json)
+priv struct Tally { sounded: u64 }
+@derive(std.Json)
 priv struct Selector { id: str = "latest" }
 
 priv struct Edition {
@@ -20,6 +26,8 @@ priv struct Edition {
     extra: Option<(http.Method, str, str)> = .None,
     /// Add endpoints that declare HEAD and OPTIONS themselves.
     signals: bool = false,
+    /// Add /horn with one handler for several methods, beside GET or instead of it.
+    horn: Option<bool> = .None,
 }
 
 priv fn edition(name: str) -> Option<Edition> {
@@ -27,6 +35,8 @@ priv fn edition(name: str) -> Option<Edition> {
         "initial" => .Some(Edition {}),
         "moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json" }),
         "removed" => .Some(Edition { group: "", snapshot: "" }),
+        "horn" => .Some(Edition { horn: .Some(true) }),
+        "horn-fallback" => .Some(Edition { horn: .Some(false) }),
         "signals" => .Some(Edition { signals: true }),
         "signals-moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json", signals: true }),
         "collision" => .Some(Edition { extra: .Some((.Get, "/", "cover")) }),
@@ -45,6 +55,16 @@ priv fn endpoints(book: Edition) -> http.ApiContract {
         http.EndpointContract { operation: "close", method: .Post, path, max_body: .Some(256) },
         http.EndpointContract { operation: "latest", method: .Get, path: "${book.group}/latest" },
     ]
+    if book.horn is .Some(beside_get) {
+        contract.endpoints.push(http.EndpointContract { operation: "tally", method: .Get, path: "/tally" })
+        contract.endpoints.push(http.EndpointContract {
+            operation: if beside_get { "horn" } else { "horn_fallback_get" }, method: .Get, path: "/horn",
+        })
+        // Blood has no ALL. Name each method. Leave out HEAD, so that it reads through GET.
+        for (method, name) in [(http.Method.Post, "post"), (.Put, "put"), (.Patch, "patch"), (.Delete, "delete"), (.Options, "options")] {
+            contract.endpoints.push(http.EndpointContract { operation: "horn_fallback_$name", method, path: "/horn" })
+        }
+    }
     if book.signals {
         for (name, url) in [("signal", "${book.group}/signal"), ("lamp", "${book.group}/{id}/signal")] {
             contract.endpoints.push(http.EndpointContract { operation: name.clone(), method: .Get, path: url.clone() })
@@ -85,6 +105,7 @@ priv layer Guide(book: Edition, title: str): redweft.AppRenderer {
 
 priv struct Gate {
     closed: bool = false,
+    sounded: u64 = 0,
     first: Map<u64, str> = Map.new(),
 }
 
@@ -141,6 +162,18 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
         if row.path.ends_with("/signal") { return signal(row.id) }
+        if row.id == "canal.tally" {
+            let sounded = std.sync.Shared.with_mutex(state, { gate => gate.sounded })
+            return http.Response.json(200, Tally { sounded }).with_header("Cache-Control", "no-store")
+        }
+        if row.id == "canal.horn" {
+            return http.Response.json(200, Horn {}).with_header("X-Lock", "get").with_header("Cache-Control", "no-store")
+        }
+        if row.path == "/horn" {
+            let sounded = std.sync.Shared.with_mutex(state, { mut gate => gate.sounded += 1; gate.sounded })
+            return http.Response.json(200, Sounded { method: http.method_name(req.method()).clone(), sounded })
+                .with_header("X-Lock", "fallback").with_header("Cache-Control", "no-store")
+        }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
         // Return the query that arrived, so a check can see what a redirect or rewrite passed on.
         let query = std.text.from_utf8_slice(req.query()) ?? ""
@@ -428,6 +461,26 @@ test "canal slash policies reach the same handler, keep the query and still chec
                     assert http.call(.Get, "$base/gates/7/").status == (if name == "moved" { 200 } else { 404 })
                 }
             }
+        }
+    }
+}
+
+test "canal horn reads HEAD through GET and counts each fallback" {
+    for name in ["horn", "horn-fallback"] {
+        let book = edition(name) ?? { assert false; return }
+        let state = std.sync.Shared.new_mutex<Gate>(Gate {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Locks(publication(book, [])?, state) } {
+            for method in [http.Method.Get, .Head] {
+                assert http.call(method, "/horn").header("X-Lock") == .Some(if name == "horn" { "get" } else { "fallback" })
+            }
+            let read = if name == "horn" { 0u64 } else { 2u64 }
+            assert std.sync.Shared.with_mutex(state, { gate => gate.sounded }) == read
+            for method in [http.Method.Post, .Put, .Patch, .Delete, .Options] {
+                assert http.call(method, "/horn").header("X-Lock") == .Some("fallback")
+            }
+            assert http.call(.Query, "/horn").status == 405
+            assert std.sync.Shared.with_mutex(state, { gate => gate.sounded }) == read + 5
         }
     }
 }
