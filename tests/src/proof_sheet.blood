@@ -17,6 +17,9 @@ priv service Workshop {
     @http.get(path: "/poster/")
     fn poster() -> str
 
+    @http.get(path: "/notice/")
+    fn notice() -> str
+
     @http.get(path: "/prints/{slug}/")
     @http.request(req)
     fn sheet(slug: str, req: http.Request) -> http.Response
@@ -52,6 +55,7 @@ priv layer Sheets(visit: Visit): Workshop {
         document(visit, ink == .Some("blue"), from == .Some("register"))
     }
     fn poster() -> str { "Original poster" }
+    fn notice() -> str { "Original notice" }
     fn sheet(slug: str, req: http.Request) -> http.Response {
         let trail = "${visit.trail},endpoint"
         let reply = if slug != "weir" { http.Response.text(404, "Unknown print") }
@@ -104,6 +108,7 @@ priv layer Stamp(build: bool): http.App {
           <body><h1>Print unavailable</h1></body></html>
         """)
         let stamped = leave(move reply, "out").with_header("X-Sample", id)
+            .with_header("X-Method", http.method_name(req.method()))
         if build { return move stamped }
         stamped.with_header("Cache-Control", "private, no-store")
     }
@@ -114,6 +119,10 @@ priv fn rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
         redweft.RouteRule { source: "/archive/{slug}/", action: .Permanent("/prints/{slug}/") },
         redweft.RouteRule { source: "/moved/", action: .Temporary("/page/") },
         redweft.RouteRule { source: "/poster/", action: .Permanent("/prints/weir/") },
+        // Ports of Astro redirects. A form can send a POST, so keep its method with 308.
+        redweft.RouteRule { source: "/late/{slug}/", action: .Redirect { to: "/prints/{slug}/", status: 301, keep_query: false } },
+        redweft.RouteRule { source: "/notice/", action: .Redirect { to: "/page/?ink=blue", status: 301, keep_query: false } },
+        redweft.RouteRule { source: "/form/", action: .Redirect { to: "/page/", status: 308, keep_query: false } },
         redweft.RouteRule { source: "/loop/", action: .Permanent("/loop/") },
         redweft.RouteRule { source: "/pass/", action: .BeforeFiles("/page/?ink=blue") },
         redweft.RouteRule { source: "/route/", action: .BeforeFiles("/page/?ink=blue") },

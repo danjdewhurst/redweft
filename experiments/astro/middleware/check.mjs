@@ -101,12 +101,41 @@ async function routing(origin, native) {
       assert.doesNotMatch(reply.body, /Original poster/);
     }
   }
+  // The same URLs with an explicit status and no source query. Astro picks its status by method.
+  const query = '?from=register&from=desk&ink=red';
+  for (const [source, target, status] of [
+    ['/late/weir/', '/prints/weir/', 301],
+    ['/late/a+b%26c/', '/prints/a+b%26c/', 301],
+    ['/notice/', '/page/?ink=blue', 301],
+    ['/form/', '/page/', 308],
+  ]) {
+    for (const method of ['GET', 'POST']) {
+      const expected = native ? status : method === 'GET' ? 301 : 308;
+      const reply = await visit(origin, '/press' + source + query, expected, { method });
+      // Astro escapes the percent sign of an encoded capture again.
+      assert.equal(reply.location, native ? '/press' + target : target.replace('%26', '%2526'), method + ' ' + source);
+      assert.equal(reply.trail, null);
+      assert.doesNotMatch(reply.body, /Original notice/);
+      // Fetch changes a POST to GET after 301. It repeats the POST after 308.
+      const next = await fetch(origin + '/press' + source + query, {
+        method, headers: { Origin: origin, 'X-Sample': sample, Cookie: 'ticket=print' }, signal: AbortSignal.timeout(10000),
+      });
+      await next.text();
+      const kept = method === 'POST' && expected === 308;
+      assert.equal(next.headers.get('X-Method'), kept ? 'POST' : 'GET');
+      // The print endpoint has no POST. Only Astro renders a page for a POST.
+      const missing = source === '/late/weir/' ? kept : source.startsWith('/late/');
+      assert.equal(next.status, missing ? 404 : kept && native ? 405 : 200, method + ' ' + source);
+    }
+  }
+  const outsideTarget = await visit(origin, '/press/late//example.test/', native ? 400 : 404);
+  assert.equal(outsideTarget.location, null);
   for (const path of ['/page/', '/press/page']) {
     const outside = await visit(origin, path, native ? 404 : 200);
     if (!native) assert(outside.body.includes('<h1>Weir</h1>'));
   }
   await visit(origin, '/press/unknown/more/', 404);
-  console.log('  %s · configured redirects, route collision, mount and slashes', native ? 'native' : 'astro');
+  console.log('  %s · default and explicit redirects, route collision, mount and slashes', native ? 'native' : 'astro');
 }
 
 async function browserVisit({ browser, capture }, origin, native, width, scripts) {

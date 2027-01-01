@@ -84,6 +84,123 @@ test "configured rules redirect POST before rewriting and retain captures and re
     }
 }
 
+test "a redirect rule chooses its status and whether to forward the query" {
+    let conditions: Vec<RouteCondition> = [RouteCondition { field: .Query("view"), value: .Some("proof") }]
+    let rules = RouteRules.compile([
+        RouteRule { source: "/old/{slug}/", action: .Redirect { to: "/echo/{slug}/", status: 301, keep_query: false } },
+        RouteRule { source: "/found/{slug}/", action: .Redirect { to: "/card/?from={slug}&from=old", status: 302, keep_query: false } },
+        RouteRule { source: "/sent/", action: .Redirect { to: "/card/?via=form", status: 303 } },
+        RouteRule { source: "/again/", action: .Redirect { to: "/card/", status: 307, keep_query: false } },
+        RouteRule { source: "/gone/", action: .Redirect { to: "/card/", status: 308 } },
+        // An existing endpoint does not stop a configured redirect.
+        RouteRule { source: "/card/", action: .Redirect { to: "/echo/proof/", status: 302, keep_query: false }, conditions },
+    ], "/studio")?
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+        for (path, status, location) in [
+            ("/old/ebb/?tag=a&tag=b%26c", 301u16, "/studio/echo/ebb/"),
+            ("/old/a+b%26c/?tag=a", 301, "/studio/echo/a+b%26c/"),
+            ("/found/a+b%26c/?tag=a&from=new", 302, "/studio/card/?from=a%2Bb%26c&from=old"),
+            ("/sent/?tag=a&via=old&tag=b", 303, "/studio/card/?tag=a&tag=b&via=form"),
+            ("/again/?tag=a", 307, "/studio/card/"),
+            ("/gone/?tag=a&tag=b", 308, "/studio/card/?tag=a&tag=b"),
+            ("/card/?view=proof", 302, "/studio/echo/proof/"),
+        ] {
+            for method in [http.Method.Get, .Post] {
+                let reply = http.call(method, "/studio$path")
+                assert reply.status == status && reply.header("Location") == .Some(location.clone())
+            }
+        }
+        assert http.call(.Get, "/old/ebb/").status == 404
+        for path in ["/old/%2e%2e/", "/old/../", "/old//evil.test/"] {
+            let reply = http.call(.Get, "/studio$path")
+            assert reply.status >= 400 && reply.header("Location").is_none()
+        }
+    }
+}
+
+test "a dropped query can end a redirect cycle that a kept query continues" {
+    for (keep_query, status) in [(false, 302u16), (true, 508)] {
+        let rules = RouteRules.compile([
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status: 302, keep_query },
+                conditions: [RouteCondition { field: .Query("session") }] },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let reply = http.call(.Get, "/card/?session=old")
+            assert reply.status == status
+            if !keep_query { assert reply.header("Location") == .Some("/card/") }
+            assert rule_text(http.call(.Get, "/card/")) == "Card"
+        }
+    }
+}
+
+test "a redirect that turns a POST into a GET can match once on a body header" {
+    for (status, post, patch) in [
+        (301u16, 301u16, 508u16), (302, 302, 508), (303, 303, 303), (307, 508, 508), (308, 508, 508),
+    ] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header("Content-Type") }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status }, conditions },
+        ], "", .Add)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let form = "Content-Type: application/x-www-form-urlencoded"
+            let reply = http.call(.Post, "/card/", form, "a=1")
+            assert reply.status == post && reply.header("Cache-Control") == .Some("private, no-store")
+            assert http.call(.Patch, "/card/", form, "a=1").status == patch
+            // A GET keeps its fields, so this is still a cycle.
+            assert http.call(.Get, "/card/", form).status == 508
+            // The slash redirect keeps the POST. The rule then ends it.
+            assert http.call(.Post, "/card", form, "a=1").status == (if post == 508 { 508 } else { 308 })
+        }
+    }
+}
+
+test "a redirected POST keeps its own headers but loses Origin in the loop check" {
+    for (header, missing, status) in [
+        ("Origin", false, 303u16), ("Content-Length", false, 303), ("Content-Variant", false, 508), ("X-Draft", false, 508),
+        // Absent on the POST, so the rule matches both times or not at all.
+        ("X-Other", true, 508), ("X-Draft", true, 405),
+    ] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header(header.clone()), missing }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status: 303 }, conditions },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let headers = "Origin: http://127.0.0.1\r\nContent-Variant: blue\r\nX-Draft: yes"
+            assert http.call(.Post, "/card/", headers, "a=1").status == status
+        }
+    }
+}
+
+priv fn post_gate(_req: http.Request, _path: str) -> HookResult { HookResult { action: .Redirect("/card/") } }
+
+test "a hook redirect keeps the POST until a later rule turns it into a GET" {
+    for (status, expected) in [(303u16, 307u16), (308, 508)] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header("Content-Type") }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/", action: .Hook(post_gate) },
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status }, conditions },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            assert http.call(.Post, "/gate/", "Content-Type: text/plain", "a=1").status == expected
+        }
+    }
+}
+
+test "a redirect rule rejects an unsupported status or a target outside the mount" {
+    for status in [200u16, 300, 304, 305, 306, 309, 399] {
+        let .Err(problem) = try RouteRules.compile([
+            RouteRule { source: "/old/", action: .Redirect { to: "/card/", status } },
+        ]) else { assert false; return }
+        assert problem.code == "invalid_rule_status" && problem.message.contains("/old/")
+    }
+    for to in ["https://example.test/", "//example.test/", "card/", "/../card/", "/%2e%2e/card/", "/card/#top"] {
+        let .Err(problem) = try RouteRules.compile([
+            RouteRule { source: "/old/", action: .Redirect { to: to.clone(), status: 301, keep_query: false } },
+        ], "/studio") else { assert false; return }
+        assert problem.code == "invalid_rule_destination"
+    }
+}
+
 test "configured rules run target query checks and decode typed parameters after a rewrite" {
     let rules = RouteRules.compile([
         RouteRule { source: "/s/{id}/{name}", action: .BeforeFiles("/sheets/{id}?label={name}") },

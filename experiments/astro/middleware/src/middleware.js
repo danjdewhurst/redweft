@@ -23,6 +23,7 @@ const stamp = defineMiddleware(async (context, next) => {
   locals.trail.push('out');
   reply.headers.set('X-Trail', locals.trail.join(','));
   reply.headers.set('X-Sample', locals.id);
+  reply.headers.set('X-Method', request.method);
   if (!context.isPrerendered) reply.headers.set('Cache-Control', 'private, no-store');
   return reply;
 });
