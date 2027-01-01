@@ -8,20 +8,24 @@ import { compare, stopPreview } from './fixture.mjs';
 import { audit } from './accessibility.mjs';
 
 const [target, fault] = process.argv.slice(2);
-// Each fault names the check that must find it.
+// Each fault names the page and the check that must find it.
+const article = '/posts/marsh/rushes/', front = '/';
 const faults = {
-  '--contrast': ['journal.css', /$/, '\nfooter a { color: #9aa79f }', / contrast/],
-  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }', / focus .*"ring":false/],
-  '--ring': ['journal.css', /$/, '\n:focus-visible { outline-color: transparent }', / focus .*"ring":false/],
-  '--reflow': ['journal.css', /$/, '\nh1 { min-width: 30rem }', / scrolls sideways/],
-  '--scroll': ['journal.css', /$/, '\npre { overflow: clip }', / code does not scroll/],
-  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, '', / image ""/],
-  '--code': ['posts/marsh/rushes/index.html', / tabindex="0"/, '', / code block needs a mouse/],
-  '--hidden': ['posts/marsh/rushes/index.html', /<p>(?=The reeds)/, '<p aria-hidden="true">', / hides text/],
-  '--landmark': ['index.html', /<(\/?)main>/g, '<$1div>', / main\b/],
-  '--heading': ['index.html', /<(\/?)h2>/g, '<$1h3>', / skips a heading level/],
-  '--name': ['index.html', /(<a href="\/posts\/ferry\/">)[^<]*/, '$1', / has no name/],
-  '--order': ['index.html', /<a href="\/feed.xml"/, '<a tabindex="1" href="/feed.xml"', /Tab does not follow the page/],
+  '--contrast': ['journal.css', /$/, '\nfooter a { color: #9aa79f }', front, 'contrast'],
+  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }', front, 'focus {'],
+  '--ring': ['journal.css', /$/, '\n:focus-visible { outline-color: transparent }', front, 'focus {'],
+  '--faded': ['journal.css', /$/, '\n:focus-visible { opacity: 0 }', front, 'focus {'],
+  '--reflow': ['journal.css', /$/, '\nh1 { min-width: 30rem }', front, 'scrolls sideways'],
+  '--scroll': ['journal.css', /$/, '\npre { overflow: clip }', article, 'code does not scroll'],
+  '--wrap': ['journal.css', /$/, '\npre code { white-space: pre-wrap; overflow-wrap: anywhere }', article, 'code does not overflow'],
+  '--picture': ['journal.css', /$/, '\narticle img { display: none }', article, 'image "'],
+  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, '', article, 'image ""'],
+  '--code': ['posts/marsh/rushes/index.html', / tabindex="0"/, '', article, 'code block needs a mouse'],
+  '--hidden': ['posts/marsh/rushes/index.html', /<p>(?=The reeds)/, '<p aria-hidden="true">', article, 'hides text'],
+  '--landmark': ['index.html', /<(\/?)main>/g, '<$1div>', front, 'main'],
+  '--heading': ['index.html', /<(\/?)h2>/g, '<$1h3>', front, 'skips a heading level'],
+  '--name': ['index.html', /<h2>(<a href="\/posts\/ferry\/">)[^<]*/, '<h2 aria-label="The old ferry">$1', front, 'link has no name'],
+  '--order': ['index.html', /<a href="\/feed.xml"/, '<a tabindex="1" href="/feed.xml"', front, 'Tab does not follow the page'],
 };
 if ((fault && !faults[fault]) || process.argv.length > 4) {
   console.error(`Use preview.mjs [baseline|upgrade|all] [${Object.keys(faults).join('|')}]`);
@@ -84,7 +88,7 @@ async function replies(origin, side) {
 // The Blood preview must refuse other methods and another Host, as the README says.
 async function refusals(origin) {
   const send = async options => {
-    const [reply] = await once(request(origin + '/', options).end(), 'response');
+    const [reply] = await once(request(origin + '/', { ...options, signal: AbortSignal.timeout(8000) }).end(), 'response');
     reply.resume();
     return [reply.statusCode, reply.headers.allow];
   };
@@ -175,9 +179,10 @@ const run = compare({
   console.log(`  ${pin} · 2 widths, scripts on and off · 5 pages, 1 moved and 1 missing address · matched`);
 });
 if (fault) {
-  // Exit 1 when the right check finds the fault. Another failure exits 3.
+  // Exit 1 when the right check finds the fault on the right page of the Blood build. Another failure exits 3.
   const error = await run.then(() => undefined, caught => caught);
-  const found = error && faults[fault][3].test(error.message);
+  const expected = `Blood 320 px, scripts on ${faults[fault][3]} ${faults[fault][4]}`;
+  const found = error?.message.startsWith(expected);
   console.error(!error ? 'No check found the fault' : found ? 'Found: ' + error.message.split('\n')[0] : error);
   process.exit(!error ? 0 : found ? 1 : 3);
 }

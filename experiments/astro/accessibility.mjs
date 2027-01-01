@@ -61,7 +61,7 @@ const colours = () => {
   return { background, ratio };
 };
 
-export async function contrast(page) {
+async function contrast(page) {
   return page.evaluate(source => {
     const { background, ratio } = eval(`(${source})`)();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), low = [];
@@ -82,12 +82,12 @@ export async function contrast(page) {
 
 // Press Tab until the first stop comes again. A new page must start at its first stop.
 // After Back, Chrome can start in the middle, so only then begin the list at the top.
-export async function keyboard(page, restored) {
+async function keyboard(page, label, restored) {
   const stops = [];
   await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
   for (let i = 0; i < 30; i++) {
     await page.keyboard.press('Tab');
-    const stop = await page.evaluate(source => {
+    const look = () => page.evaluate(source => {
       const { background, ratio } = eval(`(${source})`)();
       const element = document.activeElement;
       if (element === document.body) return null;
@@ -98,20 +98,26 @@ export async function keyboard(page, restored) {
         place, name: element.textContent.trim().slice(0, 30), tag: element.localName,
         ring: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 && contrast >= 3,
         contrast: contrast.toFixed(2),
-        seen: box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth,
+        seen: element.checkVisibility({ visibilityProperty: true }) && style.opacity === '1' && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth,
       };
     }, colours.toString());
+    let stop = await look();
+    // After the last stop the focus goes through the browser window, which takes some time.
+    for (let wait = 0; !stop && wait < 10; wait++) {
+      await page.waitForTimeout(30);
+      stop = await look();
+    }
     if (!stop) continue;
     if (stops.some(({ place }) => place === stop.place)) {
-      assert.equal(stop.place, stops[0].place, 'Tab does not leave ' + stop.name);
+      assert.equal(stop.place, stops[0].place, `${label} Tab does not leave ${stop.name}: ${[...stops, stop].map(({ place }) => place)}`);
       const first = restored ? stops.reduce((low, { place }, i) => place < stops[low].place ? i : low, 0) : 0;
       const order = [...stops.slice(first), ...stops.slice(0, first)];
-      order.forEach(({ place }, i) => assert(i === 0 || place > order[i - 1].place, 'Tab does not follow the page'));
+      order.forEach(({ place }, i) => assert(i === 0 || place > order[i - 1].place, label + ' Tab does not follow the page'));
       return order;
     }
     stops.push(stop);
   }
-  return assert.fail('The focus never came back to the first stop');
+  return assert.fail(label + ' focus never came back to the first stop');
 }
 
 // Go to the code block with Tab and read to the end of its longest line with the arrow key.
@@ -119,19 +125,21 @@ async function scrollCode(page, label) {
   const at = () => page.evaluate(() => {
     const pre = document.querySelector('pre');
     return {
-      focused: document.activeElement === pre, left: pre.scrollLeft, page: scrollX,
+      focused: document.activeElement === pre, left: pre.scrollLeft, page: scrollX, narrow: innerWidth === 320,
       hidden: pre.scrollWidth - pre.clientWidth, rest: pre.scrollWidth - pre.clientWidth - pre.scrollLeft,
     };
   });
   for (let i = 0; i < 30 && !(await at()).focused; i++) await page.keyboard.press('Tab');
   const start = await at();
-  assert(start.focused, label + ' code block has no focus');
+  assert(start.focused && start.left === 0, label + ' code block has no focus');
+  // The sample has lines that are longer than a narrow page.
+  assert(start.hidden > 1 || !start.narrow, label + ' code does not overflow');
   for (let i = 0; i < 60 && (await at()).rest > 1; i++) {
     await page.keyboard.press('ArrowRight');
     await page.waitForTimeout(30);
   }
   const end = await at();
-  assert(end.rest <= 1 && end.page === 0, `${label} code does not scroll ${JSON.stringify(end)}`);
+  assert(end.rest <= 1 && end.page === 0 && (end.left > 0 || start.hidden <= 1), `${label} code does not scroll ${JSON.stringify(end)}`);
   return start.hidden > 1;
 }
 
@@ -140,7 +148,11 @@ export async function audit(page, label, { restored, pictures, code }) {
   const facts = await page.evaluate(() => ({
     lang: document.documentElement.lang, title: document.title,
     wide: document.documentElement.scrollWidth > innerWidth,
-    images: Array.from(document.images, image => [image.alt, image.complete && image.naturalWidth > 0, image.getBoundingClientRect().right <= innerWidth]),
+    images: Array.from(document.images, image => {
+      const box = image.getBoundingClientRect();
+      const shown = image.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && box.width > 0 && box.height > 0;
+      return [image.alt, image.complete && image.naturalWidth > 0, shown && box.left >= 0 && box.right <= innerWidth];
+    }),
     pinned: /user-scalable\s*=\s*no|maximum-scale/.test(document.querySelector('meta[name=viewport]')?.content ?? ''),
   }));
   assert.equal(facts.lang, 'en', label);
@@ -152,6 +164,7 @@ export async function audit(page, label, { restored, pictures, code }) {
 
   const nodes = await tree(page), all = flat(nodes), named = role => all.filter(node => node.role === role);
   for (const landmark of ['banner', 'main', 'contentinfo']) assert.equal(named(landmark).length, 1, `${label} ${landmark}`);
+  assert.equal(named('image').length, pictures, label + ' picture is hidden from a screen reader');
   const levels = named('heading').map(({ level }) => level);
   assert.equal(levels[0], 1, label + ' first heading');
   assert.equal(levels.filter(level => level === 1).length, 1, label + ' h1');
@@ -159,14 +172,15 @@ export async function audit(page, label, { restored, pictures, code }) {
   for (const { role, name } of all) {
     if (['link', 'image', 'heading', 'button', 'textbox'].includes(role)) assert(name.trim(), `${label} ${role} has no name`);
   }
-  // Everything that a person can see in the page must also reach a screen reader.
+  // Everything that a person can see in the page must also reach a screen reader. Spaces do not count,
+  // because blocks have none between them in the tree.
   const squeeze = text => text.replace(/\s+/g, '');
   assert.equal(squeeze(words(named('main')[0].inner)), squeeze(await page.locator('main').innerText()), label + ' hides text');
 
   const text = await contrast(page);
   assert(text.count > 5, label + ' has no text');
   assert.deepEqual(text.low, [], label + ' contrast');
-  const stops = await keyboard(page);
+  const stops = await keyboard(page, label, restored);
   for (const stop of stops) {
     assert(stop.ring && stop.seen, `${label} focus ${JSON.stringify(stop)}`);
   }

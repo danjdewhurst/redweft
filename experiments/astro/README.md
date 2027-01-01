@@ -110,8 +110,8 @@ The script also checks that the Blood preview refuses `POST` and another `Host`,
 | --- | --- | --- |
 | Structure | One `banner`, `main` and `contentinfo`. One `h1`, which comes first. No skipped heading level. | Passed |
 | Names | Each link, image and heading has a name in Chrome's accessibility tree. | Passed |
-| Content | The text that Chrome gives to a screen reader is the visible text of `main`. Both sides have the same landmarks, headings, lists, paragraphs, links, pictures, code and text, in the same order and nesting. Other parts of the tree are not compared. | Passed |
-| Pictures | The article picture loads, fits and has the text from `social_alt`. | Passed |
+| Content | Chrome gives all visible text of `main` to a screen reader. This check ignores spaces. Both sides have the same landmarks, headings, lists, paragraphs, links, pictures, code and text, in the same order and nesting. Other parts of the tree are not compared. | Passed |
+| Pictures | The article picture loads, shows, fits and has a text for a screen reader. The export comparison checks that text against `social_alt`. | Passed |
 | Contrast | 4.5 for text, or 3 for large text. 3 for the focus ring. A transparent colour counts as what it shows. | Passed after one fix |
 | Keyboard | On a new page, Tab starts at the first link. It reaches every link and code block in page order, with a visible ring, and nothing traps the focus. The arrow key scrolls the code to the end of its longest line. | Passed after one fix |
 | Reflow | No sideways scroll at 320 px, which equals 400% zoom at 1280 px. Code scrolls in its own block. Zoom is allowed. | Passed |
@@ -127,7 +127,7 @@ Article at [320](../../tests/astro/After-journal-article-320.png) and [1024 px](
 
 Not covered: screen readers, Safari and Firefox, forced colours, text spacing, touch, the redirect page itself when a browser does not follow it, and text quality such as link purpose. The checks do not prove conformance to WCAG.
 
-Twelve controls each damage the Blood build: `--contrast`, `--focus`, `--ring`, `--reflow`, `--scroll`, `--alt`, `--code`, `--hidden`, `--landmark`, `--heading`, `--name` and `--order`. Each one names the check that must find it. The command then exits 1. It exits 3 if something else fails first. All twelve exited 1 on both pins.
+Fifteen controls each damage the Blood build: `--contrast`, `--focus`, `--ring`, `--faded`, `--reflow`, `--scroll`, `--wrap`, `--picture`, `--alt`, `--code`, `--hidden`, `--landmark`, `--heading`, `--name` and `--order`. Each one names the page and the check that must find it. The command then exits 1. It exits 3 if something else fails first. All fifteen exited 1 on both pins.
 
 ```sh
 node experiments/astro/preview.mjs baseline --contrast
