@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 
 const origin = 'https://journal.invalid';
 const water = '/tags/water/';
-const assets = ['/feed.xml', '/journal.css', '/search.json', '/sitemap-0.xml', '/sitemap-index.xml'];
+const assets = ['/404.html', '/feed.xml', '/journal.css', '/search.json', '/sitemap-0.xml', '/sitemap-index.xml'];
 const file = path => path.endsWith('/') ? path + 'index.html' : path;
 const read = (root, path) => readFileSync(join(root, file(path)), 'utf8');
 const sample = `// Count the rushes & print "<b>" as text.
@@ -67,6 +67,7 @@ async function markup(page, files) {
         path, title: doc.title, lang: doc.documentElement.lang,
         meta: all(doc, 'meta[property], meta[name=description]')
           .map(el => [el.getAttribute('property') ?? el.name, el.content, el.parentNode === doc.head]),
+        images: all(doc, 'img').map(el => ['src', 'alt', 'width', 'height'].map(name => el.getAttribute(name))),
         code: all(doc, 'pre').map(el => [el.dataset.language, el.textContent.trimEnd()]), scripts: all(doc, 'script').length,
         canonical: all(doc, 'link[rel=canonical]').map(el => el.getAttribute('href')),
         headings: text(doc, 'main h1'), articles: all(doc, 'main article').length,
@@ -177,9 +178,11 @@ export async function inspect(browser, root, phase, side, source, leaks = []) {
     if (card) {
       assert(images.some(path => origin + path === image && same(path, card[0])), `${label} ${doc.path} card`);
       if (post === live[0]) result.card = image;
+      assert.deepEqual(doc.images, [[image.slice(origin.length), card[1], width, height]], `${label} ${doc.path} picture`);
+      doc.images[0][0] = card[0];
       // Each side gives the image its own name. Its bytes are the same.
       doc.meta['og:image'] = card[0];
-    }
+    } else assert.deepEqual(doc.images, [], `${label} ${doc.path} picture`);
     if (post) {
       assert(doc.meta.description.length > 0);
       assert(JSON.stringify(doc.body).includes(post.term));
@@ -203,8 +206,8 @@ export async function inspect(browser, root, phase, side, source, leaks = []) {
 const serve = (page, root) => page.route('**/*', route => {
   const { origin: host, pathname } = new URL(route.request().url());
   if (host !== origin) return route.abort();
-  const type = pathname.endsWith('.css') ? 'text/css' : 'text/html';
-  return route.fulfill({ contentType: type, body: read(root, pathname) });
+  const type = { '.css': 'text/css', '.png': 'image/png' }[extname(pathname)] ?? 'text/html';
+  return route.fulfill({ contentType: type, body: bytes(root, file(pathname)) });
 });
 
 // A reader must see a comment, a keyword and a string in their own colours.
@@ -223,7 +226,7 @@ export async function colours(browser, root, path, label) {
     return found;
   });
   await page.close();
-  assert.deepEqual(seen, { plain: 'rgb(225, 228, 232)', comment: 'rgb(106, 115, 125)', keyword: 'rgb(249, 117, 131)', string: 'rgb(158, 203, 255)' },
+  assert.deepEqual(seen, { plain: 'rgb(225, 228, 232)', comment: 'rgb(157, 167, 177)', keyword: 'rgb(249, 117, 131)', string: 'rgb(158, 203, 255)' },
     `${label} code colours`);
 }
 

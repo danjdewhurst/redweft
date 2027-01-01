@@ -8,11 +8,13 @@ export async function getStaticPaths() {
 }
 const { post } = Astro.props;
 const { Content } = await render(post);
+const card = post.data.social;
 ---
 <Layout title={post.data.title} post={post}>
   <article>
     <time datetime={post.data.published}>{post.data.published.slice(0, 10)}</time>
     <h1>{post.data.title}</h1>
+    {card && <img src={card.src} alt={post.data.social_alt} width={card.width} height={card.height} />}
     <Content />
   </article>
 </Layout>
