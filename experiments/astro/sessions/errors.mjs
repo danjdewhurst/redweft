@@ -75,15 +75,19 @@ export async function checkErrors(app, pin, guarded) {
       check(await visit('/api/vist'), 404, lost);
       check(await visit('/api/vist'), 404, lost, { hit: !guarded });
     }
-    assert.equal(await visitor.edit('pastry', first), first);
+    // Save again. Swap the baskets, so that a mix-up cannot go unseen.
+    for (const [cookie, change] of [[first, 'pastry'], [second, 'bread']]) {
+      assert(await visitor.edit(change, cookie) === cookie, 'a retry keeps the identifier');
+    }
     await visitor.read(first, 'pastry');
-    await visitor.read(second, 'pastry');
+    await visitor.read(second, 'bread');
 
     // Each visitor gets a private page. Both share the published files.
     for (const path of ['/basket', '/api/basket']) {
       const pages = [await visit(path, { cookie: first }), await visit(path, { cookie: second }), await visit(path)];
       for (const page of pages) check(page, 200, secret);
-      assert(!/Almond pair|total_pence/.test(pages[2].text));
+      const shown = pages.map(({ text }) => text.match(/Country pair|Almond pair|"total_pence":\d+/)?.[0]);
+      assert.deepEqual(shown, path === '/basket' ? ['Almond pair', 'Country pair', undefined] : ['"total_pence":935', '"total_pence":1245', undefined]);
     }
     for (const path of ['/menu.json', '/bakery.css']) {
       check(await visit(path, { cookie: first }), 200, 'public, max-age=60');
@@ -96,17 +100,23 @@ export async function checkErrors(app, pin, guarded) {
 // Check the policy alone, including replies that the adapter never makes here.
 export async function checkPolicy() {
   const open = 'public, max-age=60';
+  const overrides = Object.fromEntries(['CDN-Cache-Control', 'Vercel-CDN-Cache-Control', 'Fastly-Cache-Control',
+    'Surrogate-Control', 'X-Accel-Expires', 'Edge-Control', 'Expires'].map(name => [name, '60']));
   const cases = {
-    '/asset': [open, res => res.writeHead(200, { 'Cache-Control': open, 'CDN-Cache-Control': 'max-age=9' })],
+    '/asset': [open, res => res.writeHead(200, { 'Cache-Control': open, ...overrides })],
+    '/case': ['Max-Age=60, PUBLIC', res => res.writeHead(200, { 'Cache-Control': 'Max-Age=60, PUBLIC' })],
     '/moved': [open, res => res.writeHead(308, 'Moved', { 'cache-control': open, Location: '/asset' })],
     '/set': [open, res => res.setHeader('Cache-Control', open)],
     '/plain': [secret, () => {}],
     '/status': [secret, res => { res.statusCode = 500; }],
     '/reason': [secret, res => res.writeHead(500, 'Server error')],
-    '/outage': [secret, res => res.writeHead(503, { 'Cache-Control': open, Expires: 'later', 'Vercel-CDN-Cache-Control': 'max-age=9' })],
+    '/outage': [secret, res => res.writeHead(503, { 'Cache-Control': open, ...overrides })],
+    '/spare': [secret, res => res.writeHead(503, { 'Cache-Control': open }, undefined)],
+    '/late': [secret, res => res.writeHead(503, undefined, { 'Cache-Control': open })],
+    '/quoted': [secret, res => res.writeHead(200, { 'Cache-Control': 'max-age=60, extension="one, public, two"' })],
     '/cookie': [secret, res => res.writeHead(200, { 'Cache-Control': open, 'Set-Cookie': ['a=1', 'b=2'] })],
     '/mixed': [secret, res => res.writeHead(200, { 'Cache-Control': 'public, no-store' })],
-    '/default': [secret, res => res.writeHead(200, { 'Cache-Control': 'max-age=60', 'Surrogate-Control': 'max-age=9' })],
+    '/default': [secret, res => res.writeHead(200, { 'Cache-Control': 'max-age=60', ...overrides })],
   };
   const server = createServer(privateByDefault((req, res) => { cases[req.url][1](res); res.end('body'); }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -115,10 +125,10 @@ export async function checkPolicy() {
     for (const method of ['GET', 'HEAD', 'POST']) {
       for (const [path, [want]] of Object.entries(cases)) {
         const { headers } = await fetch(origin + path, { method, redirect: 'manual' });
-        const shared = method !== 'POST' && want === open;
-        assert.equal(headers.get('Cache-Control'), shared ? open : secret, method + ' ' + path);
-        assert.equal(headers.has('CDN-Cache-Control'), shared && path === '/asset', method + ' ' + path);
-        for (const name of ['Expires', 'Vercel-CDN-Cache-Control', 'Surrogate-Control']) assert(!headers.has(name), path);
+        assert.equal(headers.get('Cache-Control'), method === 'POST' ? secret : want, method + ' ' + path);
+        for (const name of Object.keys(overrides)) {
+          assert.equal(headers.has(name), method !== 'POST' && path === '/asset', method + ' ' + path + ' ' + name);
+        }
         assert.equal(headers.getSetCookie().length, path === '/cookie' ? 2 : 0);
       }
     }
