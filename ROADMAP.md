@@ -31,7 +31,8 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
+| Source compatibility | [`pages/` in the Next.js adapter](https://github.com/danjdewhurst/redweft/issues/421) |
+| Page metadata | [a title for each page in a page tree](https://github.com/danjdewhurst/redweft/issues/420) |
 
 One unchanged App Router application [runs through an optional Node.js adapter](experiments/next/adapter/journey.md). The adapter uses private Next.js APIs. Compatibility with other applications is unproven.
 
