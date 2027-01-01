@@ -16,7 +16,7 @@ blood test --frozen
 node experiments/astro/actions/check.mjs
 ```
 
-Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each direct, form and client run. Blood has a second direct run with `ported` as its argument. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
+Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each run. The conversions run sends one distinct edit for each case in [Port a form](#port-a-form). Blood repeats it with `ported` as its argument. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
 
 Tested on Linux x86-64 with Redweft `8aad1e0451a7670b3a297031def85bc1812dd47d` plus this fixture and Blood 0.0.25. Both [Astro builds](astro.config.mjs) use server output, `@astrojs/node` 11.1.15 in standalone mode and `memoryCache()`. The tests read the locked devalue packages (5.9.4 and 6.0.4). Blood needs neither package. No feature flag is needed. Node 26.15.1, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 run the comparison.
 
@@ -41,11 +41,12 @@ Astro converts some input before the handler runs. Blood refuses it by default. 
 | Two captions | Saves the first | 400 | Saves the first | Send one |
 | Field `unused` | Drops it | 400 | Drops it | Remove it |
 | Another extra field | Drops it | 400 | 400 | Remove it |
-| `featured=yes` | Saves true | 400 | 400 | Send `true` |
+| `featured=no` | Saves true | 400 | 400 | Send `false` or omit it |
+| `featured=1` | Saves true | Saves true | Saves true | None |
 | Extra JSON field | Drops it | 422, names the field | 422, names the field | Remove it from the caller |
 | JSON `"true"` for a Boolean | 400, names the field | 422, names the field | 422, names the field | Send `true` |
 
-The [direct check](check.mjs) sends these requests to both Astro pins and to Blood in both modes. With the port, denied requests return 403 and leave both rows, and oversized forms return 413. The stored rows, writes and render counts match Astro.
+The [check](check.mjs) sends each form as a reader and then as an editor, to both Astro pins and to Blood in both modes. A reader gets 403 for every form that an editor can send, and nothing changes. After each request the check reads the stored rows, the writes and the render counts.
 
 Pending controls, focus and retry policy are application code. The [Chrome checks](visit.mjs) hold a POST before delivery. The original document stays in place. The enhanced form disables its controls and announces **Saving…**. The script-free form uses document navigation. A simulated 503 keeps the draft and focuses **Save label**. The enhanced success shows the returned caption and flag. Enter on **View print** opens the same result as the redirect. Reloading the saved print and going Back and Forward between GET pages issue no further POST.
 

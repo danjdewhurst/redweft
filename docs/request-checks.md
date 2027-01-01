@@ -8,7 +8,7 @@ Use [alpha.16 or later](versions.md#find-a-feature) for this example. The [form]
 
 In the [greeting application](start.md), create `src/checks.blood` with `namespace greet.checks` on the first line. Keep `src/main.blood` unchanged.
 
-Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the two blocks in this guide to the same file.
+Start with the `Submission` and `Submissions` declarations in [Inspect a POST form](cli.md#inspect-a-post-form). Copy the first code block from that section into `src/checks.blood` after the namespace. Append the first two blocks in this guide to the same file.
 
 ```blood
 priv layer Handlers: Submissions {
@@ -55,13 +55,36 @@ With alpha.42 or later, a custom layer can call `body.json_problem_field(reply)`
 
 The helper accepts a Blood `http.JsonBodyProblem` with media type `application/problem+json` and status 422 in both the response and the problem. It returns `.None` for an unknown key, a form record or a different response shape. Send a generic message in those cases. Keep the original detail private. A handler can produce the same response shape, so the field alone cannot tell you where the error came from.
 
+## Test both encodings offline
+
+Add this test to the same file and run `blood test --frozen`. The extra key would pass Blood’s ordinary form decoder. The last request reaches the JSON decoder and fails because the record lacks a title.
+
+```blood
+test "check both encodings without a listener" {
+    let checks = prepare()?
+    provide { Handlers, Submissions.Http.App, redweft.CheckedBodies(checks) } {
+        let form = "Content-Type: application/x-www-form-urlencoded"
+        let json = "Content-Type: application/json"
+        let data = r#"{"request-id":"42","title":"New"}"#
+        assert http.call(.Post, "/submit", form, "ticket=42&title=New").status == 200
+        assert http.call(.Post, "/submit", form, "ticket=42&title=New&extra=x").status == 400
+        assert http.call(.Post, "/submit", form, "request-id=42&title=New").status == 400
+        assert http.call(.Post, "/api", form, data).status == 415
+        assert http.call(.Post, "/api", json, data).status == 200
+        assert http.call(.Post, "/api", json, r#"{"request-id":"42"}"#).status == 422
+    }
+}
+```
+
+Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged.
+
 ## Accept forms from an older application
 
 Some frameworks convert a form before they check it. Astro Actions reads a checkbox value of `on` as true, takes the first of two values and drops a field that the schema does not list. Redweft refuses all three with status 400.
 
 Change the form if you can. Set `value="true"` on the checkbox, send each field once and remove fields that the handler does not read. The handler stays the same.
 
-If you cannot change every form yet, list the exceptions for that one operation. This is not yet in a [published release](versions.md#unreleased-after-beta3).
+If you cannot change every form yet, list the exceptions for that one operation. This is not yet in a [published release](versions.md#unreleased-after-beta3). Append this block and the next one to `src/checks.blood`.
 
 ```blood
 priv fn prepare_old_form() -> redweft.BodyChecks fails { redweft.Diagnostic } {
@@ -83,7 +106,7 @@ Pass the result to `CheckedBodies` or [`FormActions`](app-pages.md#mutations). I
 
 ### Find the field to correct
 
-For a form, `body.form_issue(req)` returns the first broken rule and its field. Use it in a test or a local error page.
+For a form, `body.form_issue(req)` returns a broken rule and its field. It checks all names first, and then the Boolean and integer values. It does not check your own rules, such as a length. Use it in a test or a local error page.
 
 ```blood
 priv layer FormReport(checks: redweft.BodyChecks): http.App needs { http.App } {
@@ -110,29 +133,6 @@ test "find the field that an old form repeats" {
 }
 ```
 
-The rules are `Malformed`, `Missing`, `Repeated`, `Unknown` and `NotBoolean`. An `Unknown` field has the name that the caller sent. Keep it out of public replies and logs. `FormReport` does not check the size, the media type or the origin, so use it only in tests.
+The rules are `Malformed`, `Missing`, `Repeated`, `Unknown` and `InvalidValue`. An `Unknown` field has the name that the caller sent. Keep it out of public replies and logs. `FormReport` does not check the size, the media type or the origin, so use it only in tests.
 
 There is no port for JSON. Blood’s 422 reply names the extra field or the field of the wrong type in `field`. Correct the typed caller. Remove the extra member, and send `true`, not `"true"`.
-
-## Test both encodings offline
-
-Add this test to the same file and run `blood test --frozen`. The extra key would pass Blood’s ordinary form decoder. The last request reaches the JSON decoder and fails because the record lacks a title.
-
-```blood
-test "check both encodings without a listener" {
-    let checks = prepare()?
-    provide { Handlers, Submissions.Http.App, redweft.CheckedBodies(checks) } {
-        let form = "Content-Type: application/x-www-form-urlencoded"
-        let json = "Content-Type: application/json"
-        let data = r#"{"request-id":"42","title":"New"}"#
-        assert http.call(.Post, "/submit", form, "ticket=42&title=New").status == 200
-        assert http.call(.Post, "/submit", form, "ticket=42&title=New&extra=x").status == 400
-        assert http.call(.Post, "/submit", form, "request-id=42&title=New").status == 400
-        assert http.call(.Post, "/api", form, data).status == 415
-        assert http.call(.Post, "/api", json, data).status == 200
-        assert http.call(.Post, "/api", json, r#"{"request-id":"42"}"#).status == 422
-    }
-}
-```
-
-Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged.

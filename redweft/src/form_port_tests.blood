@@ -50,6 +50,10 @@ test "a form port converts only the fields that it names" {
         ("caption=a%3Db%26&%63aption=Other&show%2Dfirst=o%6E&utm=1&utm=2", "a=b&|yes", "400"),
         ("caption=Bay&utm=mail", "Bay|unset", "400"),
         ("caption=Bay&extra=1", "400", "400"),
+        // Blood reads these values as Booleans. An unknown field after one still fails.
+        ("caption=Bay&show-first=1", "Bay|yes", "Bay|yes"), ("show-first=FALSE&caption=Bay", "Bay|no", "Bay|no"),
+        ("caption=Bay&show-first=1&extra=1", "400", "400"), ("caption=Bay&show-first=TRUE&extra=1", "400", "400"),
+        ("caption=Bay&show-first=no&extra=1", "400", "400"),
         ("caption=Bay&show-first=yes", "400", "400"),
         ("caption=Bay&show-first=ON", "400", "400"),
         ("caption=Bay&show-first=true&show-first=on", "400", "400"),
@@ -99,9 +103,10 @@ test "a form issue names the first wrong field" {
     let checks = caption_checks()?.port_form("captions.change", studio_port())?
     provide { CaptionHandlers, Captions.Http.App, IssueProbe(checks) } {
         for (form, ported, strict) in [
-            ("caption=Bay&show-first=on", "ok", "NotBoolean show-first"), ("caption=Bay&caption=B", "ok", "Repeated caption"),
-            ("caption=Bay&utm=1", "ok", "Unknown utm"), ("show-first=true", "Missing caption", "Missing caption"),
-            ("caption=%F", "Malformed ", "Malformed "), ("caption=Bay&show-first=yes", "NotBoolean show-first", "NotBoolean show-first"),
+            ("caption=Bay&show-first=on", "ok", "InvalidValue show-first"), ("caption=Bay&caption=B", "ok", "Repeated caption"),
+            ("caption=Bay&utm=1", "ok", "Unknown utm"), ("caption=Bay&show-first=1", "ok", "ok"),
+            ("caption=Bay&show-first=no&extra=1", "Unknown extra", "Unknown extra"), ("show-first=true", "Missing caption", "Missing caption"),
+            ("caption=%F", "Malformed ", "Malformed "), ("caption=Bay&show-first=yes", "InvalidValue show-first", "InvalidValue show-first"),
         ] {
             assert posted("/caption", form) == ported && posted("/strict", form) == strict
         }

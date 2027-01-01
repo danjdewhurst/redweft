@@ -13,7 +13,7 @@ pub struct FormPort {
 }
 
 @derive(Copy, Eq, Show)
-pub enum FormRule { Malformed, Missing, Repeated, Unknown, NotBoolean }
+pub enum FormRule { Malformed, Missing, Repeated, Unknown, InvalidValue }
 
 /// The first rule that a form breaks. An Unknown field has the name that the
 /// caller sent, so keep it out of replies and logs. Malformed has no field.
@@ -64,21 +64,50 @@ priv fn ported_pairs(body: RequestBody, req: http.Request) -> Option<Vec<(str, s
     .Some(kept)
 }
 
-/// Say which field of a form is wrong, for a test or your own error page.
-/// Missing, Repeated and NotBoolean have a declared name.
-pub fn RequestBody.form_issue(body: RequestBody, req: http.Request) -> Option<FormIssue> {
-    if body.kind != .Form { return .None }
-    let pairs = ported_pairs(body, req) ?? return .Some(FormIssue { rule: .Malformed, field: "" })
+// Check the names alone. Every field is checked, whatever its value.
+priv fn form_shape(body: RequestBody, pairs: [(str, str)]) -> Option<FormIssue> {
     let seen = Set.new<str>()
-    for (name, value) in pairs {
-        let field = body.fields.find({ field => field.name == name }) ?? return .Some(FormIssue { rule: .Unknown, field: name.clone() })
+    for (name, _) in pairs {
+        if !body.fields.any({ field => field.name == name }) { return .Some(FormIssue { rule: .Unknown, field: name.clone() }) }
         if !seen.insert(name.clone()) { return .Some(FormIssue { rule: .Repeated, field: name.clone() }) }
-        if is_boolean(field) && value != "true" && value != "false" { return .Some(FormIssue { rule: .NotBoolean, field: name.clone() }) }
     }
     for field in body.fields {
         if field.required && !seen.contains(field.name) { return .Some(FormIssue { rule: .Missing, field: field.name.clone() }) }
     }
     .None
+}
+
+priv fn parses<T: http.ParamValue>(value: str) -> bool { (try T.from_param(value)) is .Ok(_) }
+
+// Use the parser that Blood's decoder uses. Unknown types are its business.
+priv fn valid_value(type_name: str, value: str) -> bool {
+    match type_name.replace("Option<", "").replace(">", "") {
+        "bool" => parses<bool>(value),
+        "i8" => parses<i8>(value), "i16" => parses<i16>(value), "i32" => parses<i32>(value), "i64" => parses<i64>(value),
+        "u8" => parses<u8>(value), "u16" => parses<u16>(value), "u32" => parses<u32>(value), "u64" => parses<u64>(value),
+        _ => true,
+    }
+}
+
+/// Say which field of a form is wrong, for a test or your own error page. This
+/// finds a wrong name first, and then a value that the decoder refuses. It does
+/// not check your own rules, such as a length. Every rule except Malformed and
+/// Unknown gives a declared name.
+pub fn RequestBody.form_issue(body: RequestBody, req: http.Request) -> Option<FormIssue> {
+    if body.kind != .Form { return .None }
+    let pairs = ported_pairs(body, req) ?? return .Some(FormIssue { rule: .Malformed, field: "" })
+    if form_shape(body, pairs) is .Some(issue) { return .Some(issue) }
+    for (name, value) in pairs {
+        let field = body.fields.find({ field => field.name == name }) ?? continue
+        if !valid_value(field.type_name, value) { return .Some(FormIssue { rule: .InvalidValue, field: name.clone() }) }
+    }
+    .None
+}
+
+// The decoder reports a wrong value, so `check` needs only the names.
+priv fn valid_form(body: RequestBody, req: http.Request) -> bool {
+    let pairs = ported_pairs(body, req) ?? return false
+    form_shape(body, pairs) is .None
 }
 
 /// Send a request to the application after `check` accepts it. With a FormPort,

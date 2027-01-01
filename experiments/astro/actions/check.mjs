@@ -56,8 +56,7 @@ async function verify({ origin, native }, writes, current = rows[writes]) {
 }
 
 async function direct(app) {
-  const { origin, native, ported, form, json } = app;
-  const strict = native && !ported;
+  const { origin, native, form, json } = app;
   const edit = { expected: '1', caption: '  Bay & reed  ', featured: true };
   async function post(path, status, data = edit, headers = editor) {
     const isForm = path === form;
@@ -90,15 +89,10 @@ async function direct(app) {
   else assert.ok(wrong.fields.featured.length);
   await verify(app, 0);
 
-  // Probe the default checkbox spelling, duplicate and surplus fields with
-  // the same target value. Astro takes the first scalar. Redweft fails closed,
-  // unless the application lists the field in a FormPort.
-  const repeated = [...Object.entries(edit), ['caption', 'Other']];
-  for (const data of [{ ...edit, featured: 'on' }, repeated, { ...edit, unused: 'extra' }]) await post(form, strict ? 400 : 303, data);
-  // The port names its fields. Astro takes any text in the box as checked.
-  for (const data of [{ ...edit, featured: 'yes' }, { ...edit, surplus: 'extra' }]) await post(form, native ? 400 : 303, data);
-  await post(json, native ? 422 : 200, { ...edit, unused: 'extra' });
-  await verify(app, strict ? 0 : 1);
+  // Astro drops an extra JSON field. Redweft names it, so the caller can be corrected.
+  const extra = await post(json, native ? 422 : 200, { ...edit, unused: 'extra' });
+  if (native) assert.equal(extra.field, 'unused');
+  await verify(app, native ? 0 : 1);
   assert.deepEqual(await post(json, 200), rows[1]);
   await verify(app, 1);
   // An exact replay must still check permission before returning the row.
@@ -121,6 +115,39 @@ async function direct(app) {
   await verify(app, 2, expected);
 }
 
+// Send one distinct edit for each kind of input that Astro converts. Redweft
+// refuses it, unless the application lists the field in a FormPort.
+async function conversions(app) {
+  const { origin, native, ported } = app;
+  let writes = 0, edition = 0, current = rows[0];
+  const astro = !native, listed = astro || ported;
+  for (const [fields, featured, accepted] of [
+    [[], false, true], // An unchecked box sends nothing.
+    [[['featured', 'on']], true, listed],
+    [[['caption', 'Second caption']], false, listed],
+    [[['unused', 'extra'], ['featured', 'true']], true, listed],
+    [[['featured', 'false']], false, true],
+    [[['featured', '1']], true, true],
+    // The port does not name these. Astro takes any text in the box as checked.
+    [[['featured', 'no']], true, astro],
+    [[['surplus', 'extra']], false, astro],
+    [[['featured', '1'], ['surplus', 'extra']], true, astro],
+  ]) {
+    const caption = 'Edition ' + ++edition;
+    const body = new URLSearchParams([['expected', current.revision], ['caption', caption], ...fields]);
+    const send = headers => fetch(origin + app.form, {
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { origin, ...headers }, body,
+    });
+    for (const role of ['reader', 'editor']) {
+      const response = await send({ 'x-test-role': role });
+      await response.arrayBuffer();
+      assert.equal(response.status, !accepted ? 400 : role === 'reader' ? 403 : 303, role + ' sent ' + body);
+      if (role === 'editor' && accepted) current = { slug: 'ebb', caption, featured, revision: String(++writes + 1) };
+      await verify(app, writes, current);
+    }
+  }
+}
+
 await compare({
   source: 'actions', entry: 'integration.labels.main',
   prebuilt: process.env.LABELS_BINARY, target: process.argv[2],
@@ -136,15 +163,16 @@ await compare({
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: context.work, stdio: 'inherit' });
   const parse = createRequire(join(context.work, 'package.json'))('devalue').parse;
   for (const native of [false, true]) {
-    for (const mode of native ? ['direct', 'ported', 'form', 'client'] : ['direct', 'form', 'client']) {
-      const ported = mode === 'ported';
+    for (const mode of ['direct', 'conversions', ...(native ? ['ported conversions'] : []), 'form', 'client']) {
+      const ported = mode === 'ported conversions';
       await preview(context, native, ported ? ['ported'] : [], async origin => {
         const app = {
           origin, native, ported, editor, rows, form: native ? '/label' : '/?_action=label',
           json: native ? '/save' : '/_actions/save/', decode: native ? JSON.parse : parse,
         };
         await verify(app, 0);
-        if (mode === 'direct' || ported) await direct(app);
+        if (mode === 'direct') await direct(app);
+        else if (mode.endsWith('conversions')) await conversions(app);
         else await visit(context, app, mode === 'client', writes => verify(app, writes));
         console.log('  ' + (native ? 'Blood' : 'Astro') + ' · ' + mode + ' · rows and cache verified');
       });

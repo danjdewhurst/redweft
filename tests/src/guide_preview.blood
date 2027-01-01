@@ -189,7 +189,8 @@ priv fn body_guide(p: Project) needs { std.sys.Fs, std.sys.Process, std.sys.Env 
     let section = std.sys.Fs.read_text("docs/cli.md")?.split_once("### Inspect a POST form\n")?.after
     let declaration = blocks(section, "blood")?[0]
     let snippets = blocks(std.sys.Fs.read_text("docs/request-checks.md")?, "blood")?
-    assert snippets.len() == 2
+    // The last two need the checkout. This project uses the published release.
+    assert snippets.len() == 4
     let source = "namespace greet.checks\n\n$declaration\n${snippets[0]}\n${snippets[1]}"
     let path = "${p.path}/src/checks.blood"
     let args: Vec<str> = ["blood", "test", "--frozen"]

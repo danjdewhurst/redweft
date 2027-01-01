@@ -79,8 +79,7 @@ pub fn RequestBody.check(body: RequestBody, req: http.Request) fails { BodyProbl
     if body.max_bytes is .Some(limit) && req.body_bytes().len() > limit { fail BodyProblem.TooLarge }
     let media = if body.kind == .Form { "application/x-www-form-urlencoded" } else { "application/json" }
     if !has_media(req, media) { fail BodyProblem.UnsupportedMedia }
-    // The decoder reports a value that is not a Boolean.
-    if body.form_issue(req) is .Some(issue) && issue.rule != .NotBoolean { fail BodyProblem.InvalidForm }
+    if body.kind == .Form && !valid_form(body, req) { fail BodyProblem.InvalidForm }
 }
 
 /// Return a declared wire name from a 422 JSON body problem. A handler
