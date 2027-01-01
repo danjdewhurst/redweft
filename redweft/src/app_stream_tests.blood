@@ -189,6 +189,19 @@ test "streamed layout chain opens before loading and closes after the result" {
         assert std.text.from_utf8_slice(out.view_of())? == "<div data-redweft-ready><p>Lake &amp; &lt;River&gt;</p></div></section></main>"
         std.sys.write_text("$root/layout.html", "<main>Missing slot</main>")?
         assert (try hit.stream(root, html"<p>Loading</p>")) is .Err(_)
+        // The title of the page is in the first bytes, before its loading fragment.
+        std.sys.write_text("$root/layout.html", "<head><!--title--><title>Shop</title></head><main><!--children--></main>")?
+        let named = hit.stream(root, html"<title>Lake &amp; prints</title><p>Loading</p>")?
+        out.clear()
+        assert named.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<head><title>Lake &amp; prints</title></head><main><section><div data-redweft-loading role=\"status\"><p>Loading</p></div>"
+        // A page without a layout is the whole document.
+        let bare = AppMatch { layouts: [], ..hit }
+        let alone = bare.stream(root, html"<title>Prints</title><p>Loading</p>")?
+        out.clear()
+        assert alone.pull(meta, mut out) is .More
+        assert std.text.from_utf8_slice(out.view_of())? == "<title>Prints</title><div data-redweft-loading role=\"status\"><p>Loading</p></div>"
+        assert bare.wrap(root, html"<title>Prints</title><p>1</p>")?.as_str() == "<title>Prints</title><p>1</p>"
     }
 }
 

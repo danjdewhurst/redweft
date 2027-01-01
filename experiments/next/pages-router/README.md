@@ -2,7 +2,7 @@
 
 Older Next.js sites keep their pages in `pages/`, not in `app/`. The fern house is such a site. It has static pages, pages that Next.js makes later, pages for one request, API routes and its own `_app`, `_document`, 404 and 500 files. The driver runs the [source](source) in `next start`, then sends the same requests and makes the same visits to a [Blood port](../../../tests/src/ferns.blood). All data is synthetic. See [issue #293](https://github.com/danjdewhurst/redweft/issues/293).
 
-**Result.** You can port this site, but Redweft does not run its source. Paths, saved pages, refreshes, API replies and visits match in most rows. The port has no loading page for a new record, no title for each page and a different answer to some methods. Check your 404 page if you add `app/` to an existing site: Next.js then stops using `pages/404`.
+**Result.** You can port this site, but Redweft does not run its source. Paths, saved pages, refreshes, API replies and visits match in most rows. The port has no loading page for a new record and a different answer to some methods. Check your 404 page if you add `app/` to an existing site: Next.js then stops using `pages/404`.
 
 | Next.js after a link to a missing fern | Redweft after the same link |
 | --- | --- |
@@ -61,7 +61,7 @@ The page of one fern has `revalidate: 2`. The port uses a [page cache](../../../
 | --- | --- | --- |
 | Follow a link | `_app` and the notes in it stay. The router gets JSON, two times for a saved page | The layout and the notes stay. The router gets HTML once |
 | Focus after a visit | On `body`, or on the link if it is still there | On `main` |
-| Title | One for each page, with `next/head` | **The same for all pages.** It comes from the layout. See [#420](https://github.com/danjdewhurst/redweft/issues/420) |
+| Title | One for each page, with `next/head`. Back and Forward restore it | Same, with a [`<title>` at the start of the page and a marker in the layout](../../../docs/app-pages.md#give-a-page-its-own-title) |
 | Shallow link | The address changes, no request | Same, with a [short script](shallow.js) |
 | Back from a shallow link | **The server function runs again** | Same |
 | Another link from a shallow address | The notes stay | Same, because the script adds an entry and then replaces its address. Redweft's router follows a replaced address. After a plain `pushState`, the next link loads a new document |

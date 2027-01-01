@@ -138,6 +138,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | --- | --- | --- |
 | Pages from route parameters | `discover_app`, `AppRouter` | [Generate pages](static-sites.md#generate-pages-from-route-parameters) |
 | Request-time pages, layouts and named slots | `AppPages`, `WithPages`, `AppRenderer` | [Serve pages](app-pages.md) |
+| A title for each page of a tree | `<!--title-->` in a layout | [Page titles](app-pages.md#give-a-page-its-own-title) |
 | A check for pages hidden by an endpoint | `Api.check_pages`, `Api.page_collisions` | [Find a hidden page](app-pages.md#find-a-page-that-an-endpoint-hides) |
 | Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
 | Pending and optimistic forms | `form_script`, `form_response` | [Show an edit early](app-pages.md#show-an-edit-before-the-server-answers) |
