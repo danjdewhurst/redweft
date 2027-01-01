@@ -2,7 +2,7 @@
 
 [Issue #304](https://github.com/danjdewhurst/redweft/issues/304) · [Astro matrix](../astro/README.md#capability-matrix) · [Next.js matrix](../next/README.md#native-behaviour)
 
-**Partial native match.** A keeper closes a synthetic lock. The live JSON changes, the opening record stays fixed and an open HTTP stream reports the change. All three references and Blood passed that sequence. They differ on unsupported methods, response headers, trailing slashes and how they report a page and an endpoint that claim the same URL.
+**Partial native match.** A keeper closes a synthetic lock. The live JSON changes, the opening record stays fixed and an open HTTP stream reports the change. All three references and Blood passed that sequence. They differ on unsupported methods, response headers, default trailing slashes and how they report a page and an endpoint that claim the same URL.
 
 ## Reproduce the comparison
 
@@ -21,6 +21,9 @@ export CAPTURE_DIR="$(mktemp -d)"
 node experiments/endpoints/check.mjs baseline ./build/canal
 node experiments/endpoints/check.mjs upgrade ./build/canal
 node experiments/endpoints/check.mjs next ./build/canal
+for pin in baseline upgrade next; do
+  node experiments/endpoints/slashes.mjs "$pin" ./build/canal || break
+done
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -31,7 +34,7 @@ The run used [Redweft 993744e](https://github.com/danjdewhurst/redweft/commit/99
 
 | Target | Configuration |
 | --- | --- |
-| Astro [7.3.3](../astro/baseline/package-lock.json) and [7.5.5](../astro/upgrade/package-lock.json) | [Dev](astro/dev.mjs) with the toolbar off. [Server build](astro/astro.config.mjs) with `@astrojs/node` 11.1.15 in standalone mode, default slash handling and [explicit prerendering](astro/src/pages/guide.json.js). A separate static build uses no adapter. |
+| Astro [7.3.3](../astro/baseline/package-lock.json) and [7.5.5](../astro/upgrade/package-lock.json) | [Dev](astro/dev.mjs) with the toolbar off. [Server build](astro/astro.config.mjs) with `@astrojs/node` 11.1.15 in standalone mode, default slash handling in the main run and [explicit prerendering](astro/src/pages/guide.json.js). A separate static build uses no adapter. |
 | [Next.js 16.5.3](../next/package-lock.json) | App Router, Node.js, Turbopack, `next dev`, `next build` and `next start`. [Default cache model](next/next.config.mjs), `cacheComponents: false`, automatic slash redirects, dev indicators off, two build workers and two Rayon threads. The [snapshot](next/app/guide.json/route.js) selects `force-static`. A separate build uses `output: 'export'`. React and React DOM 19.3.1 installed. The [layout](next/app/layout.jsx) reported React `19.3.0-canary-89d7b2b4-20261123`. |
 | [Native Blood](../../tests/src/endpoints.blood) | Release build. `StaticSite.asset` exports only the public opening record and [CSS](public/lock.css). `Deployment` registers files and runtime endpoints. [WithPages](../../redweft/src/app_http.blood) serves the [page](app/page.md) on a route miss. Blood's `http.Exchange` sends the stream. |
 
@@ -63,6 +66,46 @@ The table describes production builds served locally. The unsupported requests h
 | POST then OPTIONS on the page `/` | 200 HTML for each | 200 HTML then 400 | 405 for each, `Allow: GET, HEAD` |
 
 **Development.** Astro dev kept the application's JSON type, 60-second cache lifetime and `X-Lock` on the opening record. Its OPTIONS returned 204 without Allow on the page, file and live paths. On empty POST, PUT and DELETE to the file, 7.3.3 returned a 403 cross-site form message even with the same loopback Origin. Version 7.5.5 returned 404 HTML. Next dev generated OPTIONS for the file with 204 and `Allow: GET, HEAD, OPTIONS`. Those three writes returned 405 without Allow or a body. The dev comparison used the initial routes only.
+
+## Choose a trailing slash
+
+The slash rows above show the defaults. The [slash runner](slashes.mjs) sets the same policy in each product, at the origin and under `/canal`. It sends each request with and without a final slash, and with and without `?from=log&tag=a&tag=b%26c`. It follows redirects by hand, as a browser would.
+
+| Public spelling | Astro `trailingSlash` | Next.js | Blood |
+| --- | --- | --- | --- |
+| No final slash | `'never'` | Default | `.Remove`. Rewrite `/log/{day}` and `/diary/{day}` to the declared path with a slash. |
+| Final slash | `'always'` | `trailingSlash: true` | `.Add`. Rewrite `/locks/{id}/` to `/locks/{id}`. |
+| Both, no redirect | `'ignore'` (default) | `skipTrailingSlashRedirect: true` | `.Preserve` with all three rewrites. |
+| As declared, otherwise 404 | No equivalent | No equivalent | `.Preserve` (default) |
+
+These results were the same in every product.
+
+- Each redirect kept the query byte for byte, including the repeated key and `%26`, and added the base path once. No request needed more than one redirect.
+- A POST without the role to the published spelling returned 403 and the gate stayed open.
+- `/gates/7` and `/locks/7/8` returned 404 in both spellings. After a rename to `/gates`, reads and writes to both old spellings returned 404.
+- With a final slash as the policy, `/guide.json` and `/lock.css` kept their plain names.
+
+These results differed.
+
+| Request | Astro 7.3.3 and 7.5.5 | Next.js 16.5.3 | Blood |
+| --- | --- | --- | --- |
+| GET the other spelling | 301 | 308 | 308 |
+| POST `/locks/7/`, policy is no final slash | 308, then the write runs | Same | Same |
+| POST `/locks/7`, policy is a final slash | **301. The client sends a GET, gets 200 and the gate stays open.** | 308, then the write runs | Same as Next.js |
+| `/guide.json/`, policy is a final slash | 404 | 308 to `/guide.json` | Same as Next.js |
+| `/guide.json/`, both accepted | 404 | 200 | 404 |
+| `/locks/7` outside the `/canal` mount | 200 from the live endpoint | 404 | 404 |
+
+**Migrate the policy.**
+
+1. Find the setting above that your project uses. Choose the same public spelling in Blood.
+2. Add the rewrites. Build each rule and endpoint from one path value, as [`slash_rules`](../../tests/src/endpoints.blood) does, so a rename moves both.
+3. Write links and form actions in the published spelling with the base path. The fixture's own page links do not include a base path.
+4. Send one POST to the other spelling. Then read the record. A 200 alone does not prove a write.
+5. If clients used `/guide.json/` on Next.js, add a redirect for it or accept the 404.
+6. If a proxy relied on Astro answering outside `base`, add that alias at the proxy.
+
+The runner needs Blood's plain HTTP server. Blood 0.0.25 cannot build `ConfiguredPages` together with the fixture's stream server, so the slash run does not cover the open stream.
 
 ## Collisions and edits
 
@@ -124,7 +167,7 @@ done
 
 ## Limits
 
-Follow the remaining work on [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355), [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356) and [trailing slashes](https://github.com/danjdewhurst/redweft/issues/357).
+Follow the remaining work on [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355) and [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356).
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 

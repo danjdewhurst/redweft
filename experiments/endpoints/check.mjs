@@ -1,33 +1,20 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
-import { stopPreview } from '../astro/fixture.mjs';
+import { pins, reference } from './project.mjs';
 import { initial, moved, removed, opening, inspect, keyboard } from './wire.mjs';
 
-const root = import.meta.dirname;
-const pins = { baseline: '7.3.3', upgrade: '7.5.5', next: '16.5.3' };
 const [pin, executable] = process.argv.slice(2);
 if (process.argv.length !== 4 || !Object.hasOwn(pins, pin)) {
   console.error('usage  node experiments/endpoints/check.mjs baseline|upgrade|next PATH_TO_CANAL');
   process.exit(2);
 }
 const binary = resolve(executable);
-const next = pin === 'next';
-const engine = next ? 'next' : 'astro';
-const project = resolve(root, '..', next ? 'next' : 'astro/' + pin);
-const require = createRequire(join(project, 'package.json'));
-const env = {
-  ...process.env, RAYON_NUM_THREADS: '2', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1',
-  HOST: '127.0.0.1', PORT: '0', CANAL_EXPORT: '0', TZ: 'UTC',
-};
-const cli = join(project, 'node_modules', next ? 'next/dist/bin/next' : 'astro/bin/astro.mjs');
+const { root, next, engine, project, require, env, cli, serve, prepare } = reference(pin, binary);
 const capture = process.env.CAPTURE_DIR;
 const css = readFileSync(join(root, 'public/lock.css'));
 const read = path => JSON.parse(readFileSync(path));
@@ -37,44 +24,6 @@ const pairs = {
   collision: ['GET', '/', '/'], overlap: ['GET', '/log/[day]', '/log/[day]'],
   write: ['POST', '/log/[day]', '/log/[day]'], apart: ['GET', '/log/[day]', '/diary/[day]'],
 };
-
-function versions() {
-  assert.equal(process.versions.node, '26.15.1');
-  assert.equal(execFileSync('npm', ['--version'], { encoding: 'utf8' }).trim(), '11.21.3');
-  const lock = require('./package-lock.json').packages;
-  const installed = name => require('./node_modules/' + name + '/package.json').version;
-  for (const [name, version] of Object.entries({ ...lock[''].dependencies, ...lock[''].devDependencies })) {
-    assert.equal(lock['node_modules/' + name].version, version, name);
-    assert.equal(installed(name), version, name);
-  }
-  assert.equal(installed(engine), pins[pin]);
-  assert.equal(installed('playwright'), '1.66.1');
-  if (next) {
-    assert.equal(installed('react'), '19.3.1');
-    assert.equal(installed('react-dom'), '19.3.1');
-  } else assert.equal(installed('@astrojs/node'), '11.1.15');
-}
-
-async function serve(program, args, cwd, check) {
-  const child = spawn(program, args, { env, cwd, stdio: ['ignore', 'pipe', 'inherit'] });
-  const exit = once(child, 'exit');
-  const lines = createInterface({ input: child.stdout });
-  try {
-    const ready = new Promise((resolve, reject) => {
-      let origin;
-      lines.on('line', raw => {
-        const line = stripVTControlCharacters(raw);
-        origin ??= line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-        if (origin && (program === binary || !next || line.includes('Ready in'))) resolve(origin);
-      });
-      AbortSignal.timeout(30_000).onabort = () => reject(Error('No loopback origin from ' + program));
-    });
-    await check(await Promise.race([ready, exit.then(() => { throw Error('Preview stopped during startup'); })]));
-  } finally {
-    lines.close();
-    await stopPreview(child, exit);
-  }
-}
 
 function files(root) {
   return readdirSync(root, { recursive: true, withFileTypes: true }).flatMap(entry => {
@@ -253,12 +202,7 @@ function inspectBuild(work, stage, book, exporting) {
 }
 
 async function run(browser, work, native, exporting, only) {
-  cpSync(join(root, engine), work, { recursive: true });
-  for (const entry of ['lock.mjs', 'public']) cpSync(join(root, entry), join(work, entry), { recursive: true });
-  if (!next) {
-    cpSync(join(project, 'package.json'), join(work, 'package.json'));
-    symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
-  }
+  prepare(work);
   for (const [stage, book] of Object.entries(stages)) {
     if (only ? stage !== only : exporting && pairs[stage]) continue;
     const links = edit(work, stage, book, exporting);
@@ -309,7 +253,6 @@ async function run(browser, work, native, exporting, only) {
   }
 }
 
-versions();
 if (capture) mkdirSync(capture, { recursive: true });
 const browser = await require('playwright').chromium.launch({ channel: 'chrome', chromiumSandbox: true });
 try {

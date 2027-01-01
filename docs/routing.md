@@ -147,6 +147,52 @@ Later rules for the same field replace earlier values and the handler's value. S
 
 Each redirect uses 308 and keeps the query. Only the incoming URL gets a slash redirect. Page tree paths end in a slash. With `.Remove`, rewrite the public path to that path, for example `/print` to `/print/`.
 
+### Cover mounted endpoints
+
+The policy applies to endpoints, files, pages and unknown paths. It does not change a declaration. An endpoint at `/presses/{id}` still has no final slash, so `.Add` needs a rewrite back to it.
+
+| To publish | Policy | Add a `.BeforeFiles` rewrite for |
+| --- | --- | --- |
+| The declared spelling only. The other one returns 404. | `.Preserve` | Nothing |
+| No final slash | `.Remove` | Each page, and each endpoint declared with a slash |
+| A final slash | `.Add` | Each endpoint declared without a slash |
+| Both, without a redirect | `.Preserve` | Each other spelling that you accept |
+
+```blood
+@derive(http.Api)
+pub service Presses {
+    @http.post(path: "/presses/{id}")
+    @http.request(req)
+    fn stop(req: http.Request, id: str) -> http.Response
+}
+
+pub layer PressesHandlers: Presses {
+    fn stop(req: http.Request, id: str) -> http.Response {
+        if req.header("X-Role") != .Some("printer") { return http.Response.status(403) }
+        http.Response.text(200, "stopped $id")
+    }
+}
+
+test "a slash redirect keeps the query and leaves the check to the handler" {
+    let rules = redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/presses/{id}/", action: .BeforeFiles("/presses/{id}") },
+    ], "/studio", .Add)?
+    provide { PressesHandlers, Presses.Http.App, redweft.ConfiguredRoutes(rules) } {
+        let moved = http.call(.Post, "/studio/presses/7?tag=a&tag=b%26c", "X-Role: printer")
+        assert moved.status == 308
+        assert moved.header("Location") == .Some("/studio/presses/7/?tag=a&tag=b%26c")
+        assert http.call(.Post, "/studio/presses/7/").status == 403
+        assert http.call(.Post, "/studio/presses/7/", "X-Role: printer").status == 200
+    }
+}
+```
+
+- The redirect answers before the handler. The client sends the method and body again, and the handler checks permission then.
+- An unknown or retired path gets the same redirect and then returns 404. Build the rule and the endpoint path from one value, or a rename leaves the rule behind.
+- Publish one spelling. If you accept both, a cache or a path check in a proxy sees two URLs for one action.
+
+To move from Astro or Next.js, see [the settings that match](../experiments/endpoints/README.md#choose-a-trailing-slash).
+
 ## Run a request hook
 
 A hook takes the request and the path inside the base path. It returns a [`HookResult`](../redweft/src/routing/hooks.blood). This one rewrites an entry URL and tells the destination which shift is on duty.

@@ -6,6 +6,9 @@ const exporting = process.env.CANAL_EXPORT === '1';
 export default defineConfig({
   output: exporting ? 'static' : 'server',
   adapter: exporting ? undefined : node({ mode: 'standalone' }),
+  // slashes.mjs selects these. The defaults are both spellings and no base path.
+  trailingSlash: { remove: 'never', add: 'always' }[process.env.CANAL_SLASH] ?? 'ignore',
+  base: process.env.CANAL_BASE || '/',
   security: { allowedDomains: [{ protocol: 'http', hostname: '127.0.0.1' }] },
   cacheDir: './.cache/astro',
   vite: { cacheDir: './.cache/vite', resolve: { preserveSymlinks: true } },
