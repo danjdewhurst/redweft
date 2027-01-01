@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -32,44 +32,82 @@ function record(label, found) {
 
 // What a reader sees and where they are. Astro ends a failed page with the words below and
 // breaks the connection. Chrome shows them only sometimes, so leave them out.
-const describe = page => page.evaluate(() => {
-  const shown = (document.querySelector('main')?.innerText ?? '').split('\n').map(line => line.trim()).filter(line => line && line !== 'Internal server error');
+const sketch = () => {
+  const main = document.querySelector('main');
+  const shown = (main?.innerText ?? '').split('\n').map(line => line.trim()).filter(line => line && line !== 'Internal server error');
   const notes = document.querySelector('header input');
   const at = document.activeElement;
-  return [location.pathname, shown.join(' / ') || 'empty', 'title ' + document.title, 'notes ' + (notes?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName)].join(' | ');
-});
-// Wait up to five seconds for the expected view. Then look again five times in
-// 300 ms, and record any other view. A later change is not seen.
-async function view(page, wanted) {
-  const look = () => describe(page).catch(() => 'no page');
-  for (let i = 0; i < 50; i++, await delay(100)) {
-    if (await look() !== wanted) continue;
-    for (let j = 0; j < 5; j++) {
-      await delay(60);
-      const now = await look();
-      if (now !== wanted) return now;
-    }
-    return wanted;
-  }
-  return (wanted ? 'after the limit: ' : '') + await look();
+  return [location.pathname, main ? shown.join(' / ') || 'empty' : 'only ' + (document.body?.innerText.trim() || 'an empty page'), 'title ' + document.title, 'notes ' + (notes?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName),
+    ...document.documentElement.innerHTML.includes('private-') ? ['private text'] : []].join(' | ');
+};
+// Poll for the expected answer for up to five seconds.
+async function until(wanted, ask) {
+  for (let i = 0; i < 50; i++, await delay(100)) if (await ask() === wanted) return wanted;
+  return (wanted ? 'after the limit: ' : '') + await ask();
 }
+// Wait for the expected view. Then look again five times in 300 ms, and record any other view.
+async function view(page, wanted) {
+  const look = () => page.evaluate(sketch).catch(() => 'no page');
+  const found = await until(wanted, look);
+  for (let i = 0; i < 5 && found === wanted; i++) {
+    await delay(60);
+    const now = await look();
+    if (now !== wanted) return now;
+  }
+  return found;
+}
+// Write down each view of this document from now on, at every change and every frame.
+const watch = page => page.evaluate(`{
+  const sketch = ${sketch}, views = window.hiveViews = [sketch()];
+  const note = () => { const now = sketch(); if (now !== views.at(-1)) views.push(now); };
+  new MutationObserver(note).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+  for (const type of ['focusin', 'focusout', 'popstate']) addEventListener(type, note, true);
+  const turn = () => { note(); requestAnimationFrame(turn); };
+  turn();
+}`);
+const parts = text => ['Hive report</h1>', 'Counting the frames', 'Nine frames', 'No frame count', 'Next visit', '</html>', 'private-', 'Internal server error']
+  .filter(part => text.includes(part)).map(part => part === '</html>' ? 'end of page' : part.replace('</h1>', '')).join(', ') || 'nothing';
 
 let browser;
 async function reader(origin, label, run, javaScriptEnabled = true) {
   flag('release', false);
+  flag('started', false);
   const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), seen = [], log = [];
   page.setDefaultTimeout(10_000);
-  const kind = request => request.resourceType() + ' ' + new URL(request.url()).pathname;
-  const ours = request => ['document', 'fetch'].includes(request.resourceType());
+  const report = request => new URL(request.url()).pathname === '/hive/';
+  // Astro's router also prefetches a link that keeps the focus for 80 ms. Only the report is slow enough for that.
+  const prefetch = request => request.resourceType() === 'other' && report(request);
+  const kind = request => (prefetch(request) ? 'prefetch' : request.resourceType()) + ' ' + new URL(request.url()).pathname;
+  const ours = request => ['document', 'fetch'].includes(request.resourceType()) || prefetch(request);
   page.on('request', request => { if (ours(request)) log.push(kind(request)); });
   // Only a request that stops while the region is held says that the reader left.
   page.on('requestfailed', request => { if (held && ours(request)) log.push('stopped ' + kind(request)); });
-  const see = async step => seen.push(step + ' → ' + await view(page, expected[name][label]?.[seen.length]?.slice(step.length + 3)));
+  // Read each reply of the report as the browser gets it, before any script of the page does.
+  const session = await context.newCDPSession(page), replies = new Map();
+  const text = data => Buffer.from(data ?? '', 'base64').toString();
+  session.on('Network.responseReceived', ({ requestId, response, type }) => {
+    if (new URL(response.url).pathname !== '/hive/') return;
+    const reply = { text: '', state: 'open', type };
+    replies.set(requestId, reply);
+    session.send('Network.streamResourceContent', { requestId }).then(({ bufferedData }) => { reply.text = text(bufferedData) + reply.text; }, () => {});
+  });
+  session.on('Network.dataReceived', ({ requestId, data }) => { if (replies.has(requestId)) replies.get(requestId).text += text(data); });
+  session.on('Network.loadingFinished', ({ requestId }) => { if (replies.has(requestId)) replies.get(requestId).state = 'complete'; });
+  session.on('Network.loadingFailed', ({ requestId }) => { if (replies.has(requestId)) replies.get(requestId).state = 'ended early'; });
+  await session.send('Network.enable');
+  const wanted = step => expected[name][label]?.[seen.length]?.slice(step.length + 3);
+  const see = async step => seen.push(step + ' → ' + await view(page, wanted(step)));
+  const hear = async step => seen.push(step + ' → ' + await until(wanted(step), () => {
+    const reply = [...replies.values()].filter(({ type }) => type !== 'Other').at(-1);
+    return reply ? parts(reply.text) + '; ' + reply.state : 'no reply';
+  }));
   const link = async text => { await page.getByRole('link', { name: text, exact: true }).focus(); await page.keyboard.press('Enter'); };
   // A page that waits for its region never fires load, so do not wait for it.
-  await run({ page, see, link, open: path => page.goto(origin + path, { waitUntil: 'commit' }) });
-  seen.push('history ' + await page.evaluate(() => history.length).catch(() => '?'), 'requests ' + log.join(', '));
+  await run({ page, see, hear, link, note: line => seen.push(line), open: path => page.goto(origin + path, { waitUntil: 'commit' }) });
+  seen.push('history ' + await page.evaluate(() => history.length).catch(() => '?'), 'requests ' + log.join(', '),
+    'the server started the region ' + readFileSync(join(work, 'started'), 'utf8').length + ' times');
+  for (const reply of replies.values()) if (reply.text.includes('private-')) seen.push('private text in a reply');
   record(label, seen);
   flag('release', true);
   await context.close();
@@ -79,6 +117,7 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
 async function wire(origin, headers = {}) {
   flag('release', false);
   let before = '', after = '', released = false, ended = 'complete';
+  let timer;
   await new Promise((done, fail) => {
     const request = get(origin + '/hive/', { headers, timeout: 20_000 }, reply => {
       before = reply.statusCode + ' ' + reply.headers['content-type'] + '\n';
@@ -88,11 +127,10 @@ async function wire(origin, headers = {}) {
       reply.on('end', done);
     });
     request.on('error', fail);
-    delay(500).then(() => { released = true; flag('release', true); });
-  });
-  const parts = text => ['Hive report</h1>', 'Counting the frames', 'Nine frames', 'No frame count', 'Next visit', '</html>', 'private-', 'Internal server error']
-    .filter(part => text.includes(part)).map(part => part.replace(/<.*>/, match => match === '</h1>' ? '' : 'end of page'));
-  return [before.split('\n')[0], 'before the release: ' + (parts(before).join(', ') || 'nothing'), 'after: ' + (parts(after).join(', ') || 'nothing'), ended];
+    request.on('timeout', () => request.destroy(new Error('The reply stopped')));
+    timer = setTimeout(() => { released = true; flag('release', true); }, 500);
+  }).finally(() => clearTimeout(timer));
+  return [before.split('\n')[0], 'before the release: ' + parts(before), 'after: ' + parts(after), ended];
 }
 
 const release = () => flag('release', true);
@@ -107,7 +145,11 @@ async function shots(origin) {
     await page.getByRole('link', { name: 'Hive report' }).click();
     await delay(700);
     await page.screenshot({ path: join(process.env.HIVE_SHOTS, `hives-${name}-${width}.png`) });
+    flag('broken', true);
     release();
+    await delay(1500);
+    await page.screenshot({ path: join(process.env.HIVE_SHOTS, `hives-${name}-failed-${width}.png`) });
+    flag('broken', false);
     await page.close();
   }
 }
@@ -125,11 +167,12 @@ async function inspect(origin) {
       release();
       await see('released');
     }, scripts);
-    await reader(origin, label + 'soft visit, Back and Forward', async ({ page, see, link, open }) => {
+    await reader(origin, label + 'soft visit, Back and Forward', async ({ page, see, hear, link, open }) => {
       await open('/');
       await page.getByLabel('Notes').fill('smoke the hive');
       await link('Hive report');
       await see('held');
+      await hear('reply, held');
       release();
       await see('released');
       await page.goBack({ waitUntil: 'commit' });
@@ -137,19 +180,23 @@ async function inspect(origin) {
       flag('release', false);
       await page.goForward({ waitUntil: 'commit' }).catch(() => {});
       await see('Forward, held');
+      await hear('reply, held');
       release();
       await see('Forward, released');
     });
-    await reader(origin, label + 'leave before the release', async ({ page, see, link, open }) => {
+    await reader(origin, label + 'leave before the release', async ({ page, see, hear, note, link, open }) => {
       await open('/');
       await page.getByLabel('Notes').fill('smoke the hive');
       await link('Hive report');
       await see('held');
+      await hear('reply, held');
       await link('Shed');
       await see('left');
+      await watch(page);
       release();
-      await delay(700);
-      await see('released');
+      await delay(1000);
+      const views = await page.evaluate(() => window.hiveViews) ?? ['another document'];
+      note('views in the second after the release → ' + views.join(' // '));
       await page.goBack({ waitUntil: 'commit' });
       await see('Back');
     });

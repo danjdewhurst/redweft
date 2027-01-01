@@ -40,6 +40,8 @@ priv layer Hives(app: redweft.AppRouter, authority: str, style: str): http.Excha
         if meta.route_id == 3 {
             let hit = app.resolve("/hive/") ?? return .Reply(http.Response.status(404))
             let (open, close) = hit.layout_parts(app.root) ?? return .Reply(http.Response.status(500))
+            // The driver counts the starts of the region.
+            std.sys.write_text("started", "${std.sys.Fs.read_text("started") ?? ""}1") ?? return .Reply(http.Response.status(500))
             let stream = redweft.AppStream.new(
                 html.Html.raw_trusted("$open<h1>Hive report</h1>"),
                 html"<p>Counting the frames</p>",
