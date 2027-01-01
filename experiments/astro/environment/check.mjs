@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkCounts } from './counts.mjs';
+import { checkImports } from './imports.mjs';
 import { guard, inventory, response, visit } from './inspect.mjs';
 import { checkTraps } from './traps.mjs';
 
@@ -63,11 +64,12 @@ function prepare({ work, engine, project }) {
     cpSync(join(project, 'package.json'), join(work, 'package.json'));
     symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
     cpSync(join(here, '../actions/reference.mjs'), join(work, 'reference.mjs'));
+    cpSync(join(here, 'static-settings.mjs'), join(work, 'static-settings.mjs'));
   }
   cpSync(join(here, 'required.mjs'), join(work, 'required.mjs'));
   const config = engine + '.config.mjs';
   cpSync(join(source, config), join(work, config));
-  for (const file of next ? ['app/layout.jsx', 'app/page.jsx', 'app/stock.jsx', 'app/api/stock/route.js']
+  for (const file of next ? ['app/layout.jsx', 'app/page.jsx', 'app/stock.jsx', 'app/settings.js', 'app/api/stock/route.js']
     : ['src/pages/index.astro', 'src/pages/api/stock.js']) {
     cpSync(join(source, file), join(work, file));
   }
@@ -90,23 +92,12 @@ async function builds(app, settings, count, server) {
   }
   rejected({ ...settings, PRESS_EDITION: undefined }, /PRESS_EDITION is missing/);
   rejected({ ...settings, PRESS_EDITION: 'unknown' }, /PRESS_EDITION.*(Ebb|Flood)/);
-  if (astro) {
-    // Loading the server module in a static page also validates its secrets.
-    const path = join(work, 'src/pages/index.astro');
-    const source = readFileSync(path, 'utf8');
-    writeFileSync(path, source.replace('const edition = process.env.PRESS_EDITION;',
-      "import { PRESS_EDITION as edition } from 'astro:env/server';"));
-    rejected({ PRESS_EDITION: 'Ebb' }, /PRESS_FEED is missing/);
-    writeFileSync(path, source.replace('<script>', "<script>\n      import 'astro:env/server';"));
-    rejected(settings, /ServerOnlyModule/);
-    writeFileSync(path, source);
-  } else if (engine === 'next') {
-    const path = join(work, 'app/stock.jsx');
-    const source = readFileSync(path, 'utf8');
-    writeFileSync(path, source.replace("'use client';", "'use client';\nimport './api/stock/route';"));
-    rejected(settings, /'server-only' cannot be imported from a Client Component module/);
-    writeFileSync(path, source);
-  }
+  const fresh = () => { for (const path of [output, join(work, '.cache')]) rmSync(path, { recursive: true, force: true }); };
+  checkImports(app, settings, {
+    rejected(values, diagnostic) { fresh(); rejected(values, diagnostic); },
+    built(values) { fresh(); run(app, build, values); inventory(app); },
+  });
+  fresh();
   // No feed or paper at build time.
   await checkCounts(app, {
     rejected: (value, diagnostic) => rejected({ ...settings, [count]: value }, diagnostic),

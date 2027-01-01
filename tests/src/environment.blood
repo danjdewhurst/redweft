@@ -49,6 +49,16 @@ priv fn stock(feed: Option<str>, value: Option<str>) -> Stock fails { redweft.Di
     Stock { available }
 }
 
+// A build sees only these settings. Code that reads any other one gets
+// nothing, also on a machine that has it.
+priv fn build_settings() -> std.sys.EnvMap needs { std.sys.Env } fails { std.Malformed } {
+    let known: Vec<(str, str)> = []
+    for name in ["PRESS_EDITION", "PUBLIC_PAPER", "INK_COUNT"] {
+        if std.sys.Env.var(name) is .Some(value) { known.push((name.clone(), value)) }
+    }
+    std.sys.EnvMap.from(known)?
+}
+
 @derive(http.Api)
 priv service Proof {
     @http.get(path: "/")
@@ -113,9 +123,12 @@ pub fn main() -> u8 {
         let args = std.os.args()
         try {
             if args == ["build"] {
-                let print = edition(std.sys.Env.var("PRESS_EDITION"), std.sys.Env.var("PUBLIC_PAPER"), std.sys.Env.var("INK_COUNT"))?
-                let site = plan(print, std.sys.Fs.read_text("proof.js")?, std.sys.Fs.read("proof.css")?)?
-                site.write("native")?
+                let settings = build_settings()?
+                provide { std.sys.Env.Fixed(move settings) } {
+                    let print = edition(std.sys.Env.var("PRESS_EDITION"), std.sys.Env.var("PUBLIC_PAPER"), std.sys.Env.var("INK_COUNT"))?
+                    let site = plan(print, std.sys.Fs.read_text("proof.js")?, std.sys.Fs.read("proof.css")?)?
+                    site.write("native")?
+                }
             } else if args == ["serve"] || args == ["serve", "--optional-stock"] {
                 let current: Option<Stock> = .None
                 match (try stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))) {
@@ -162,6 +175,20 @@ test "environment without stock settings serves the page and refuses only the st
             assert status == 200 || reply.header("Cache-Control") == .Some("private, no-store")
             let text = std.text.from_utf8_slice(reply.body.as_bytes())?
             assert if status == 200 { text == "{\"available\":true}" } else { !text.contains("PRESS") }
+        }
+    }
+}
+
+test "environment hides the server settings from the build" {
+    let machine = std.sys.EnvMap.from([("PRESS_EDITION", "Ebb"), ("PRESS_FEED", "press-test"), ("PRESS_STOCK", "true")])?
+    provide { std.sys.Env.Fixed(move machine) } {
+        assert stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))?.available
+        let settings = build_settings()?
+        provide { std.sys.Env.Fixed(move settings) } {
+            for name in ["PRESS_FEED", "PRESS_STOCK"] { assert std.sys.Env.var(name) is .None }
+            assert edition(std.sys.Env.var("PRESS_EDITION"), .None, .None)?.title == "Ebb"
+            let .Err(problem) = try stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK")) else { assert false; return }
+            assert problem.code == "missing_setting" && problem.message.contains("PRESS_FEED")
         }
     }
 }

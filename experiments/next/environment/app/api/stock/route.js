@@ -1,4 +1,4 @@
-import 'server-only';
+import { serverSetting } from '../../settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,8 +10,8 @@ function unavailable(message) {
 }
 
 export function GET() {
-  const feed = process.env.PRESS_FEED;
-  const stock = process.env.PRESS_STOCK || 'false';
+  const feed = serverSetting('PRESS_FEED');
+  const stock = serverSetting('PRESS_STOCK') || 'false';
   if (!feed) return unavailable('PRESS_FEED is missing');
   if (!feed.startsWith('press-')) return unavailable('PRESS_FEED must start with press-');
   if (!['true', 'false'].includes(stock)) return unavailable('PRESS_STOCK must be true or false');
