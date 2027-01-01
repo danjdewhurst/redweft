@@ -59,6 +59,7 @@ export function client({ origin, native, pin }, enabled = true) {
     const { status, bytes, text, result, headers: received } = await request(path, { headers });
     assert.equal(status, typeof title === 'number' ? title : 200, path + ' status');
     assert.equal(result, want, path + ' server cache');
+    if (status === 400) return assert.equal(text, 'Bad Request\n', path);
     reads[result ?? 'unmarked'][index]++;
     if (status !== 200) {
       assert.equal(text, status === 403 ? 'Denied' : 'Unavailable', path);

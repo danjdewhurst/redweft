@@ -92,8 +92,21 @@ async function eviction({ pair, stats, native }) {
   await stats(6, 6);
   // Eight unknown queries fill the Astro store. Blood never stores them.
   for (let i = 0; i < 8; i++) await pair('MISS', initial, { query: '?token=' + i, unknown: true });
-  await pair(native ? 'HIT' : 'MISS', initial);
-  return stats(native ? 14 : 15, native ? 14 : 15);
+  for (const variant of [{}, short, late, miles]) await pair(native ? 'HIT' : 'MISS', initial, variant);
+  return stats(native ? 14 : 18, native ? 14 : 18);
+}
+
+// An ignored parameter can repeat. Astro stores a repeated filter as a new
+// key. The typed Blood route refuses it before the handler.
+async function repeats({ pair, stats, native }) {
+  const short = { query: '?view=short', short: true };
+  const twice = { query: '?view=short&view=short', short: true };
+  await pair('MISS', initial);
+  await pair('HIT', initial, { query: '?utm_source=a&utm_source=b' });
+  await pair('MISS', initial, short);
+  for (const result of ['MISS', 'HIT']) await pair(native ? null : result, native ? 400 : initial, twice);
+  await pair('HIT', initial, short);
+  return stats(native ? 2 : 3, native ? 2 : 3);
 }
 
 async function privacy({ pair, change, stats, native, forms }) {
@@ -176,7 +189,7 @@ await compare({
   fixture.astro();
   for (const binary of [undefined, fixture.binary]) {
     const app = { ...fixture, binary };
-    for (const scenario of [freshness, failure, variants, eviction, privacy, lateEdit]) {
+    for (const scenario of [freshness, failure, variants, eviction, repeats, privacy, lateEdit]) {
       await serve(app, async server => {
         const test = client(server);
         const { page, json, page_renders = page, json_renders = json, rejected } = await scenario(test);

@@ -178,7 +178,8 @@ pub layer WalkHandlers(store: std.sync.Shared<std.sync.Mutex<WalkStore>>): Walks
             if read.refresh is .Some(token) { let _ = walks.cache.commit(token, made, 0) }
             made
         })
-        reply.with_header("Vary", "X-Units")
+        // ReplyCache is inside the server. Keep browsers and proxies out of it.
+        reply.with_header("Vary", "X-Units").with_header("Cache-Control", "private, no-store")
     }
 }
 
@@ -199,6 +200,7 @@ test "a member never reads the guest copy of a warm URL" {
             let member = http.call(.Get, "/walks.json$query", "X-Member: iris")
             assert member.header("X-Saved").is_none()
             assert member.body == .Text("\"Walks for iris\"")
+            assert member.header("Cache-Control") == .Some("private, no-store")
         }
     }
 }
@@ -207,15 +209,19 @@ test "a member never reads the guest copy of a warm URL" {
 | Request | Result |
 | --- | --- |
 | Declared values, in any order | One entry for each combination. A missing input is its own variant. |
-| A parameter in the third argument, such as `utm_source` | Ignored. The handler must not read it. |
+| A parameter in the third argument, such as `utm_source` | Ignored, also when it is repeated. The handler must not read it. |
 | An unknown parameter, or a value that you did not list | Bypass. |
-| A repeated parameter or header, even with one value | Bypass. |
-| `Cookie`, `Authorization` or `Proxy-Authorization` | Always bypass. |
+| A declared parameter or header that is repeated, even with one value | Bypass. A typed route such as `view: Option<str>` answers 400 first. |
+| `Cookie`, `Authorization` or `Proxy-Authorization` with any value | Always bypass. |
 | `.Private`, `.Draft`, or a method other than GET | Bypass. |
 
 - **Decide on privacy yourself.** Pass `.Private` if a session, an API key header
   or any other credential can change the reply. Check the permission in the
   handler too.
+- **Set the HTTP policy too.** `ReplyCache` controls only the store in your server.
+  Without `Cache-Control: private, no-store`, a browser or a proxy can keep a
+  member's reply and give it to the next visitor. Set it on every reply from a
+  URL that also has private replies.
 - Read only declared inputs when you build a public reply. Redweft cannot see an
   input that the handler reads and you did not declare.
 - Send `variants.vary()` as `Vary` on every reply from the URL, also after a

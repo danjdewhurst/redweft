@@ -65,15 +65,22 @@ pub fn PublicVariants.vary(variants: PublicVariants) -> Option<str> {
     .Some(std.text.join([input.name.clone() for input in variants.headers], ", "))
 }
 
+// Request.header also returns None for a field that is not UTF-8. Such a
+// cookie or credential is present, so look for the field itself.
+priv fn has_field(req: http.Request, name: str) -> bool {
+    (try http.header_in(req.rx.view_of(), req.head.headers, name)) is .Ok(_)
+}
+
 /// Call this before the lookup. None means run the handler without the cache.
 /// The caller decides visibility from its own session or permission check.
-/// A cookie or a credential always bypasses, even for .Public. So does a
-/// repeated, unknown or undeclared input. Parameter order has no effect.
+/// A cookie or a credential always bypasses, even for .Public. So does an
+/// undeclared input, or a declared one that is repeated or not UTF-8.
+/// Parameter order has no effect.
 pub fn PublicVariants.key(variants: PublicVariants, path: str, req: http.Request, visibility: PageVisibility)
     -> Option<ReplyKey> {
     if visibility != .Public || req.method() != .Get { return .None }
     for name in ["Cookie", "Authorization", "Proxy-Authorization"] {
-        if req.header(name) is .Some(_) { return .None }
+        if has_field(req, name) { return .None }
     }
     let query = std.text.from_utf8_slice(req.query()) ?? return .None
     let pairs = http.parse_query_pairs(query) ?? return .None
@@ -91,7 +98,8 @@ pub fn PublicVariants.key(variants: PublicVariants, path: str, req: http.Request
         std.url.push_query(mut inputs, input.name, value, .Percent)
     }
     for input in variants.headers {
-        let value = req.header(input.name) ?? continue
+        if !has_field(req, input.name) { continue }
+        let value = req.header(input.name) ?? return .None
         if !single_header(req, input.name, value) || !input.values.contains(value) { return .None }
         inputs.push("\n")
         std.url.push_query(mut inputs, std.text.ascii_lower_str(input.name), value, .Percent)

@@ -50,7 +50,8 @@ Each case starts a [fresh process](server.mjs). The [client](client.mjs) checks 
 | Cookie variants | A preference cookie alone reused the public hit. Responses with `Vary: Cookie` or `Set-Cookie` had no cache marker. Each request ran the handler. | Every cookie bypassed storage, also a preference cookie. The public hit stayed unchanged. |
 | Private views | `?view=mine` disabled caching on every request. Iris and Jay saw separate walks. Missing permission gave 403 before and after their visits. | Same responses. The fixture treats a test access header as private and bypasses the lookup. |
 | Deliberately mixed URL | At `?view=optional`, a cold member request skipped storage. After a guest populated that key, both members received the public listing. **So did a visitor without permission, in place of 403.** The hit skipped the handler's `cache.set(false)`. | Each member saw their own walk between guest hits. The visitor without permission got 403. Neither implementation sent a guest the private copy. |
-| Store of eight replies | The least recently used variant left first. Eight `?token=` queries then removed every public entry. | Same order. Unknown queries never entered the store, and the public entry stayed. |
+| Store of eight replies | The least recently used variant left first. Eight `?token=` queries on both routes then displaced all four public variants. The limit covers replies only. The source of both pins also keeps the `Vary` names of every query in a map without a limit. | Same order. Unknown queries never entered the store, and all four variants stayed. |
+| Repeated parameters | A repeated `utm_source` reused the bare URL. A repeated `view=short` became a second copy of the filtered reply. | Same for `utm_source`. The typed route answered 400 for a repeated `view`. |
 
 ### Counts
 
@@ -61,7 +62,8 @@ Each pair is **HTML / JSON**. The table gives render attempts, including failure
 | Freshness and overlap | 7 | 3 / 3 | 2 / 2 | 2 / 2 |
 | Failure and retry | 10 | 8 / 8 | 8 / 8 | 8 / 8 |
 | Variants and purges | 15 | 8 / 6 | 8 / 6 | 9 / 6 |
-| Eviction and unknown queries | 19 | 15 / 15 | 15 / 15 | 14 / 14 |
+| Eviction and unknown queries | 22 | 18 / 18 | 18 / 18 | 14 / 14 |
+| Repeated parameters | 6 | 3 / 3 | 3 / 3 | 2 / 2 |
 | Cookies and private views | 22 | 13 / 13 | 13 / 13 | 17 / 17 |
 | Edit during refresh | 7 | 4 / 4 | 4 / 4 | 4 / 4 |
 
