@@ -34,6 +34,16 @@ async function line(origin, ...request) {
     .map(name => [name, reply.headers.get(name)]).filter(([, value]) => value !== null).map(pair => pair.join('='));
   return [reply.status, ...facts, text].join(' | ');
 }
+// Two replies of one address, with the number in them as N. The second is N, N+1, later or its own text.
+async function twice(origin, path) {
+  const first = await line(origin, path);
+  await new Promise(done => setTimeout(done, 20));
+  const second = await line(origin, path), number = text => Number(text.match(/\d+(?=}$)/)?.[0]);
+  const a = number(first), b = number(second);
+  if (Number.isNaN(a)) return [first, second === first ? 'the same reply' : second];
+  const put = (text, value) => text.replace(/\d+(?=}$)/, value);
+  return [put(first, 'N'), put(second, b === a ? 'N' : b === a + 1 ? 'N+1' : b > a ? 'later' : String(b))];
+}
 const keeper = { 'X-Role': 'keeper', 'Content-Type': 'application/json' };
 
 async function inspect(origin) {
@@ -41,8 +51,7 @@ async function inspect(origin) {
   record('constant record', [await get('/guide.json'), await get('/locks/latest')]);
   // A handler that runs for each request counts up. A saved reply does not.
   // The number in a saved reply depends on the build.
-  const runs = [await get('/runs.json'), await get('/runs.json')];
-  record('counter', [runs[0].replace(/\d+}$/, 'N}'), runs[0] === runs[1] ? 'same reply twice' : 'new reply']);
+  record('counter', await twice(origin, '/runs.json'));
   record('request data', [
     await line(origin, '/asked.json?from=log', 'GET', { 'X-Reader': 'ann' }),
     await line(origin, '/asked.json?from=map', 'GET', { 'X-Reader': 'bo' }),
@@ -87,18 +96,26 @@ const probes = {
   'revalidate': "export const revalidate = 60;\nexport const GET = () => Response.json({ log: 'timed' });\n",
 };
 
-function buildNext(work, again = false) {
+const reported = new Set();
+function buildNext(work) {
   rmSync(join(work, '.next'), { recursive: true, force: true });
   const result = spawnSync(process.execPath, [cli, 'build'], { cwd: work, env, encoding: 'utf8', timeout: 180_000 });
   assert.ifError(result.error);
   const log = stripVTControlCharacters(result.stdout + result.stderr);
-  // The errors, without the advice and the paths of the temporary project.
-  const reasons = [...new Set(log.split('\n').map(text => text.trim()).filter(text => text.startsWith('Error: ') &&
-    !text.startsWith('Error: Turbopack build failed')))].map(text => text.replace(/ (Please remove it|Read more|Learn more).*/, ''));
-  const warnings = [...new Set([...log.matchAll(/^⚠ (Using edge runtime on a page.*|Page "\S+" is using runtime.*?)(\.|$)/gm)].map(([, text]) => text))];
-  const routes = Object.fromEntries([...log.matchAll(/^[┌├└] (\S) (\/\S*)/gm)].map(([, mark, path]) => [path, mark === '○' ? 'prerendered' : mark === 'ƒ' ? 'on demand' : mark]));
+  const lines = [...new Set(log.split('\n').map(text => text.trim()))];
+  // Every error, cause and warning, without the advice, the links and the number of errors.
+  const clean = text => text.replace(/ (Please remove|Read more:|Learn more:|You can use the "nodejs").*/, '');
+  const reasons = lines.filter(text => /^(\[cause\]: )?Error: /.test(text) && !text.startsWith('Error: Turbopack build failed')).map(clean);
+  // A warning of an earlier build of this mode is not news.
+  const warnings = lines.filter(text => /^(⚠|Warning:) /.test(text)).map(clean).filter(text => !reported.has(text)).sort();
+  for (const text of warnings) reported.add(text);
+  // The build lists each route that runs on Edge.
+  const manifest = join(work, '.next/server/middleware-manifest.json');
+  const onEdge = result.status ? {} : JSON.parse(readFileSync(manifest, 'utf8')).functions;
+  const routes = Object.fromEntries([...log.matchAll(/^[┌├└] (\S) (\/\S*)/gm)].map(([, mark, path]) =>
+    [path, (mark === '○' ? 'prerendered' : mark === 'ƒ' ? 'on demand' : mark) + (Object.hasOwn(onEdge, path + '/route') ? ', Edge' : '')]));
   delete routes['/_not-found'];
-  return { status: result.status, reasons: [...reasons, ...again ? [] : warnings], routes, log };
+  return { status: result.status, reasons: [...reasons, ...warnings], routes, log };
 }
 const edge = source => source + "export const runtime = 'edge';\n";
 const suffix = source => mode === 'edge' ? edge(source) : source;
@@ -133,11 +150,10 @@ async function runNext(scratch) {
 
   for (const [label, source] of Object.entries(probes)) {
     put(work, 'probe.json', suffix(source));
-    const built = buildNext(work, true);
+    const built = buildNext(work);
     const found = [built.status, built.reasons, built.routes['/probe.json'] ?? 'no route'];
     if (!built.status) await serve(process.execPath, [cli, 'start', '-H', '127.0.0.1', '-p', '0'], work, async origin => {
-      const two = [await line(origin, '/probe.json'), await line(origin, '/probe.json')];
-      found.push(two[0].replace(/\d{13}/, 'TIME'), two[0] === two[1] ? 'same reply twice' : 'new reply');
+      found.push(...await twice(origin, '/probe.json'));
     });
     record('probe ' + label, found);
   }
@@ -146,7 +162,7 @@ async function runNext(scratch) {
     rmSync(join(work, 'app/probe.json'), { recursive: true });
     const file = join(work, 'next.config.mjs');
     writeFileSync(file, readFileSync(file, 'utf8').replace('cacheComponents: false', 'cacheComponents: true'));
-    const both = buildNext(work, true);
+    const both = buildNext(work);
     record('build with Cache Components too', [both.status, both.reasons]);
   }
 }

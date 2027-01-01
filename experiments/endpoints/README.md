@@ -188,7 +188,7 @@ After the GET handler is removed, GET and HEAD run the fallback in both products
 
 ## Choose an execution mode
 
-[Issue #381](https://github.com/danjdewhurst/redweft/issues/381) runs the same handlers in three Next.js modes and in Blood. The [mode runner](modes.mjs) makes a separate production build for each mode. It adds three small readers to the lock: a counter, the gate position and an echo of the request. It removes only the code that a mode refuses, and records the refusal first. For Cache Components it also sets `partialPrefetching`, and `instant = false` on the page that waits for the request.
+[Issue #381](https://github.com/danjdewhurst/redweft/issues/381) runs the same handlers in three Next.js modes and in Blood. The [mode runner](modes.mjs) makes a separate production build for each mode. It adds three small readers to the lock: a counter, the gate position and an echo of the request. It removes only the code that a mode refuses, and records the refusal first. It reads the runtime of each route from the build, and each error and warning. For Cache Components it also sets `partialPrefetching`, and `instant = false` on the page that waits for the request.
 
 | Check | Node (default) | Cache Components | Edge | Blood |
 | --- | --- | --- | --- | --- |
@@ -197,13 +197,13 @@ After the GET handler is removed, GET and HEAD run the fallback in both products
 | Reader that ignores the request | Runs each time | **Prerendered.** Runs at build only. | Runs each time | Runs each time |
 | Gate position after the write | Closed | **Open**, or closed after `await connection()` | **Open.** Each route has its own memory. | Closed |
 | Query and request header | Current request | Current request | Current request. The URL of a parameter route gains `id=7`. | Current request |
-| Streamed bytes, refusals and the write | Match | Match | Match | Match |
+| Streamed bytes, rejected POSTs and the write | Match | Match | Match | Match |
 | OPTIONS on `/locks/latest` | 204 | 405, because it is a prerendered file | 204 | 405 with Allow |
 | `use cache` | Build fails | Works. Refuses `headers()` inside. | Build fails | [Cache the data or the component](../../docs/revalidation.md#cache-data-and-components) |
 | `node:fs` | Works, on demand | Works, reads at build | Build fails | Use a `std.sys.Fs` provider |
 | `export const revalidate = 60` | Prerendered with a lifetime of 60 s | Build fails | Ignored | [Cache the JSON reply](../../docs/revalidation.md#cache-a-json-endpoint) |
 
-**Cache Components can freeze a live reader.** A GET handler that does not read the request becomes a file at build. `/gate.json` still said `open` after the keeper closed the gate, and its reply allowed shared caches to keep it for a year. The build gave no warning. Call `await connection()` first in each handler that reads changing state. Reading the clock also kept a handler live.
+**Cache Components can freeze a live reader.** Each GET handler here that did not read the request became a file at build, except the one that read the clock. `/gate.json` still said `open` after the keeper closed the gate, and its reply allowed shared caches to keep it for a year. The build gave no warning about it. Call `await connection()` first in each handler that reads changing state.
 
 **Edge does not share module memory.** The write on `/locks/7` closed the gate there. `/gate.json` and `/fresh.json` kept their own copy and said `open`. Put shared state in a store outside the process. Edge cannot be combined with Cache Components: the build refuses `runtime`.
 
