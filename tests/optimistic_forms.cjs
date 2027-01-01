@@ -18,19 +18,22 @@ const form = message => `<!doctype html><title>Names</title><script type="module
       <button name="action" value="keep">Keep</button><button name="action" value="drop">Drop</button></fieldset>
     <p role="status">${message}</p></form>`;
 
+const expected = 'id=7&method=a&method=b&matches=c&title=New&text=one%0D%0Atwo&action=drop';
+
 async function names(browser, origin) {
   const bodies = [];
   for (const scripts of [false, true]) {
     for (const end of scripts ? ['reply', 'detached reply', 'detached failure', 'detached pagehide'] : ['reply']) {
       const page = await browser.newPage({ javaScriptEnabled: scripts });
-      const posts = [], held = Promise.withResolvers();
+      const posts = [], gates = [Promise.withResolvers(), Promise.withResolvers()];
       await page.route(origin + '/names/', async route => {
         const request = route.request();
         if (request.method() !== 'POST') return route.fulfill({ contentType: 'text/html', body: form('') });
+        const gate = gates[posts.length];
         posts.push([request.resourceType(), request.postData()]);
-        if (scripts) await held.promise;
+        if (scripts) await gate.promise;
         if (end === 'detached failure') return route.abort();
-        return route.fulfill({ contentType: 'text/html', headers: { 'X-Redweft-Form': '1' }, body: form('Saved') });
+        return route.fulfill({ contentType: 'text/html', headers: { 'X-Redweft-Form': '1' }, body: form('Saved ' + gates.indexOf(gate)) });
       });
       await page.goto(origin + '/names/');
       await page.getByRole('button', { name: 'Drop' }).click();
@@ -45,16 +48,35 @@ async function names(browser, origin) {
       }
       if (end.startsWith('detached')) {
         await page.evaluate(() => { window.old = document.querySelector('#edit'); new DocumentFragment().append(window.old); });
-        if (end === 'detached pagehide') await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
-        else held.resolve();
+        if (end === 'detached pagehide') {
+          // The rollback must happen now, and not when the request times out.
+          await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+          assert.deepEqual(await state(), ['Old', false, 'Lost'], end);
+        } else gates[0].resolve();
         await page.waitForFunction(() => !window.old.querySelector('fieldset').disabled);
         await page.evaluate(() => document.body.append(window.old));
         assert.deepEqual(await state(), ['Old', false, 'Lost'], end);
-        held.resolve();
+        if (end === 'detached pagehide') {
+          // The old reply arrives while a newer edit waits. It must not touch that edit.
+          await page.locator('[name=title]').fill('Newer');
+          await page.getByRole('button', { name: 'Drop' }).click();
+          await page.getByText('Saving').waitFor();
+          const reply = page.waitForResponse(origin + '/names/');
+          gates[0].resolve();
+          await (await reply).finished();
+          await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+          assert.deepEqual(await state(), ['Newer', true, 'Saving']);
+          assert(await page.evaluate(() => window.old.isConnected));
+          gates[1].resolve();
+          await page.getByText('Saved 1').waitFor();
+          assert.equal(await page.evaluate(() => window.old.isConnected), false);
+          assert.equal(posts.length, 2);
+          assert.equal(posts.pop()[1], expected.replace('New', 'Newer'));
+        }
       } else {
-        held.resolve();
-        await page.getByText('Saved').waitFor();
-        assert.deepEqual(await state(), ['Old', false, 'Saved']);
+        gates[0].resolve();
+        await page.getByText('Saved 0').waitFor();
+        assert.deepEqual(await state(), ['Old', false, 'Saved 0']);
       }
       assert.equal(posts.length, 1, end);
       assert.equal(posts[0][0], scripts ? 'fetch' : 'document');
@@ -62,7 +84,7 @@ async function names(browser, origin) {
       await page.close();
     }
   }
-  assert.equal(bodies[0], 'id=7&method=a&method=b&matches=c&title=New&text=one%0D%0Atwo&action=drop');
+  assert.equal(bodies[0], expected);
   for (const body of bodies) assert.equal(body, bodies[0], 'Scripts change the request');
   return bodies.length;
 }
