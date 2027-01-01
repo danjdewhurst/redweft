@@ -163,15 +163,15 @@ await compare({
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: context.work, stdio: 'inherit' });
   const parse = createRequire(join(context.work, 'package.json'))('devalue').parse;
   for (const native of [false, true]) {
-    for (const mode of ['direct', 'conversions', ...(native ? ['ported conversions'] : []), 'form', 'client']) {
-      const ported = mode === 'ported conversions';
+    for (const mode of ['direct', 'conversions', ...(native ? ['ported direct', 'ported conversions'] : []), 'form', 'client']) {
+      const ported = mode.startsWith('ported');
       await preview(context, native, ported ? ['ported'] : [], async origin => {
         const app = {
           origin, native, ported, editor, rows, form: native ? '/label' : '/?_action=label',
           json: native ? '/save' : '/_actions/save/', decode: native ? JSON.parse : parse,
         };
         await verify(app, 0);
-        if (mode === 'direct') await direct(app);
+        if (mode.endsWith('direct')) await direct(app);
         else if (mode.endsWith('conversions')) await conversions(app);
         else await visit(context, app, mode === 'client', writes => verify(app, writes));
         console.log('  ' + (native ? 'Blood' : 'Astro') + ' · ' + mode + ' · rows and cache verified');

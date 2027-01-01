@@ -76,7 +76,7 @@ test "check both encodings without a listener" {
 }
 ```
 
-Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged.
+Change the `@http.Query` alias from `ticket` to `claim` and rerun the test. The first request now fails. Change the form inputs in the first two assertions to use `claim`. Leave the JSON inputs unchanged. Change `claim` back to `ticket` before you continue.
 
 ## Accept forms from an older application
 
