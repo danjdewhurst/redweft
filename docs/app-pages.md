@@ -86,7 +86,7 @@ priv fn berth_page(name: str) -> redweft.PageResult {
 - For a [streamed page](streaming.md), start the loading fragment with the title. It goes out first, in the head. A later part cannot change it.
 - [Client-side navigation](app-navigation.md) shows the title of each page, also after Back and Forward.
 
-Use the marker once in all layouts of a page. Without it, a page with a title fails with `layout_title`, and the message names the outer layout. The title of a [named slot](#named-slots) is not used. In a route tree for `redweft build`, use [page metadata](../redweft-publication/README.md#page-metadata).
+Use the marker once in all layouts of a page. Without it, a page with a title fails with `layout_title`, and the message names the outer layout. A page without any layout is the whole document, so it needs no marker. The title of a [named slot](#named-slots) is not used. In a route tree for `redweft build`, use [page metadata](../redweft-publication/README.md#page-metadata).
 
 ## Named slots
 

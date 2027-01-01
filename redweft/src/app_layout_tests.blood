@@ -79,7 +79,9 @@ test "a page title replaces the layout title as text and stays out of the body" 
         assert inner.wrap(root, html"<title>Ropes</title><p>1</p>")?.as_str() == "<html><head><title>Ropes</title></head><p>1</p></html>"
         // A title cannot disappear without a message.
         for bad in ["<head><title>Quay</title></head><!--children-->", "<!--title--><meta><title>Quay</title><!--children-->",
-            "<!--title--><title>Quay<!--children-->", "<!--title--><title>A</title><!--title--><title>B</title><!--children-->"] {
+            "<!--title--><title>Quay<!--children-->", "<!--title--><title>A</title><!--title--><title>B</title><!--children-->",
+            "<script>'<!--title--><title>'</script><!--title--><title>Quay</title><!--children-->",
+            "<!--title--><title>Quay</title><!--children--><!--title-->"] {
             std.sys.write_text(layout, bad)?
             let .Err(problem) = try hit.wrap(root, html"<title>Ropes</title>") else { assert false; return }
             assert problem.code == "layout_title" && problem.source == "layout.html" && problem.path == .Some("/shop/")

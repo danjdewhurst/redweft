@@ -9,7 +9,7 @@ pub fn AppMatch.wrap(hit: AppMatch, root: str, move body: html.Html) -> html.Htm
     needs { std.sys.Fs } fails { PageDiagnostic } {
     if hit.layouts.is_empty() { return body }
     let (prefix, suffix) = hit.layout_parts(root)?
-    if page_title(hit, prefix, body)? is .Some((opening, content)) {
+    if page_title(hit, prefix, suffix, body)? is .Some((opening, content)) {
         return html.Html.raw_trusted("$opening$content$suffix")
     }
     html.Html.raw_trusted("$prefix${body.as_str()}$suffix")
@@ -18,18 +18,21 @@ pub fn AppMatch.wrap(hit: AppMatch, root: str, move body: html.Html) -> html.Htm
 // Move a leading title from the page to the marked place in the layouts. Typed
 // HTML has already escaped its text. Return nothing for a page without one, and
 // for a slot, because the document belongs to its primary page.
-priv fn page_title(hit: AppMatch, prefix: str, body: html.Html) -> Option<(str, str)> fails { PageDiagnostic } {
+priv fn page_title(hit: AppMatch, prefix: str, suffix: str, body: html.Html) -> Option<(str, str)> fails { PageDiagnostic } {
     let page = body.as_str().trim_start()
-    if hit.layouts.is_empty() || hit.source.contains("@") || !page.starts_with("<title>") { return .None }
+    if hit.source.contains("@") || !page.starts_with("<title>") { return .None }
     let own = page.split_once("</title>") ?? return .None
+    // Without a layout, the page is the whole document. Its title still goes first.
+    if hit.layouts.is_empty() { return .Some(("${own.before}</title>", own.after.clone())) }
     let invalid = PageDiagnostic {
         code: "layout_title", source: hit.layouts[0].clone(), path: .Some(hit.path.clone()),
         message: "Put <!--title--> once, directly before the <title> in ${hit.layouts[0]}. The page for ${hit.path} sets its own title.",
     }
     // A search for the element alone could find one in a comment or a script.
     let head = prefix.split_once("<!--title-->") ?? fail invalid
+    if head.after.contains("<!--title-->") || suffix.contains("<!--title-->") { fail invalid }
     let old = head.after.trim_start().split_once("</title>") ?? fail invalid
-    if !old.before.starts_with("<title>") || old.after.contains("<!--title-->") { fail invalid }
+    if !old.before.starts_with("<title>") { fail invalid }
     .Some(("${head.before}${own.before}</title>${old.after}", own.after.clone()))
 }
 

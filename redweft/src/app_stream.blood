@@ -262,7 +262,7 @@ pub fn AppStreams.close(move streams: AppStreams) {
 pub fn AppMatch.stream(hit: AppMatch, root: str, move loading: html.Html) -> AppStream
     needs { std.sys.Fs } fails { PageDiagnostic } {
     let (prefix, suffix) = hit.layout_parts(root)?
-    if page_title(hit, prefix, loading)? is .Some((opening, fragment)) {
+    if page_title(hit, prefix, suffix, loading)? is .Some((opening, fragment)) {
         return AppStream.new(html.Html.raw_trusted(move opening), html.Html.raw_trusted(move fragment), html.Html.raw_trusted(move suffix))
     }
     AppStream.new(html.Html.raw_trusted(move prefix), move loading, html.Html.raw_trusted(move suffix))
