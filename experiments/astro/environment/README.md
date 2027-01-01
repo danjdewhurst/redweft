@@ -144,7 +144,7 @@ Astro puts all server settings in one module. If a static page imports only `PRE
 | The same, with the plugin below | Fails and names the page and `PRESS_EDITION` | Fails with the same message |
 | Reads `process.env.PRESS_EDITION`, and the endpoint imports the feed on request | Passes | Passes |
 
-Both Astro pins gave these results. To get the check, copy [`static-settings.mjs`](static-settings.mjs). It is a Vite plugin of about 40 lines without a package:
+Both Astro pins gave these results. To get the check, copy [`static-settings.mjs`](static-settings.mjs). It is a Vite plugin of about 35 lines without a package:
 
 ```js
 // astro.config.mjs
