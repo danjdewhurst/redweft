@@ -44,7 +44,7 @@ The command returned version 1, operation `proof.stock`, method `GET` and path `
 | Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server` inside its handler. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. With `serve --optional-stock`, a wrong setting leaves the result empty and the handler answers 503. |
 
 1. A missing or unknown edition and a wrong ink count failed the build on all four runs. See [Check a whole number](#check-a-whole-number). A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
-2. Importing even the public edition from `astro:env/server` in the static page caused both Astro builds to fail without `PRESS_FEED`. Keeping the server import in the endpoint lets prerendering finish without a feed. A separate browser import of that module failed with `ServerOnlyModule`. Next.js rejected a Client Component import of the stock handler marked `server-only`. The runner restores the sources before the successful builds.
+2. A static page or a browser script that imported a server setting failed the build. See [Keep server settings out of static pages](#keep-server-settings-out-of-static-pages).
 3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
 4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. See [Decide what a missing setting stops](#decide-what-a-missing-setting-stops) for the two policies and the default of each framework.
 
@@ -134,9 +134,39 @@ Without one of these policies you get a different failure. [traps.mjs](traps.mjs
 - **An error in Next.js `instrumentation.js`** does not stop the process. It prints `Ready`, and then every page gives 500 without `Cache-Control`, also the prerendered one.
 - **An error in `next.config.mjs` during `next start`** stops the process with exit 1, but only after it prints `Ready`. Do not use that line as a readiness signal.
 
-## Versions and limits
+## Keep server settings out of static pages
 
-Follow the remaining difference in [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
+Astro puts all server settings in one module. If a static page imports only `PRESS_EDITION` from `astro:env/server`, the build needs `PRESS_FEED` too. A build machine that has the feed hides the mistake, and the next machine fails.
+
+| The static page | Build without the feed | Build with the feed |
+| --- | --- | --- |
+| Imports `PRESS_EDITION` from `astro:env/server` | Fails: `PRESS_FEED is missing` | Passes, and hides the mistake |
+| The same, with the plugin below | Fails and names the page and `PRESS_EDITION` | Fails with the same message |
+| Reads `process.env.PRESS_EDITION`, and the endpoint imports the feed on request | Passes | Passes |
+
+Both Astro pins gave these results. To get the check, copy [`static-settings.mjs`](static-settings.mjs). It is a Vite plugin of about 40 lines without a package:
+
+```js
+// astro.config.mjs
+import { staticSettings } from './static-settings.mjs';
+export default defineConfig({ vite: { plugins: [staticSettings()] } });
+```
+
+```text
+src/pages/index.astro imports PRESS_EDITION from astro:env/server in a static page.
+```
+
+The plugin also finds an import in a shared module, a dynamic import and an import in a `<script>`. It names the file, the settings and the place, and never a value. It cannot see a static page that reads `process.env.PRESS_FEED` itself.
+
+| | Static page | Browser code |
+| --- | --- | --- |
+| Astro 7.3.3 and 7.5.5 | The plugin stops the build. | The plugin stops the build. Without it, Astro reports `ServerOnlyModule` but not the setting. |
+| Next.js 16.5.3 | [`serverSetting`](../../next/environment/app/settings.js) throws during the build and names the setting. | `server-only` stops the build. |
+| Blood 0.0.25 | The [build command](../../../tests/src/environment.blood) sees three named settings. A read of another one gets nothing, and the check then reports it as missing. | Only the typed `Paper` record goes into the browser module. |
+
+[imports.mjs](imports.mjs) makes each mistake in a fresh project that has a private marker as the feed. No page, script, source map or message contained the marker.
+
+## Versions and limits
 
 Tested on Linux x86-64 with Redweft `6956492c749a78bf012bbdc75dd9ebed3ac7b4f6` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 

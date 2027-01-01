@@ -1,5 +1,6 @@
 import { defineConfig, envField } from 'astro/config';
 import node from '@astrojs/node';
+import { staticSettings } from './static-settings.mjs';
 
 // envField.number reads "4inks" as 4. List the whole values to refuse it.
 const inks = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
@@ -18,6 +19,7 @@ export default defineConfig({
   },
   cacheDir: './.cache/astro',
   vite: {
+    plugins: [staticSettings()],
     cacheDir: './.cache/vite', resolve: { preserveSymlinks: true },
     build: { sourcemap: true, assetsInlineLimit: 0 },
   },
