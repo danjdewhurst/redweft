@@ -1,0 +1,10 @@
+---
+import Table from '../../layouts/Table.astro';
+import { forecast } from '../../../ports.js';
+
+export const prerender = false;
+const result = forecast(Astro.params.id, Astro.url.searchParams.get('day'));
+if (!result) return new Response(null, { status: 404 });
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+---
+<Table port={result.port} tides={result.tides} />

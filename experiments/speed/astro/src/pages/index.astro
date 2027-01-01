@@ -1,0 +1,5 @@
+---
+import Page from '../layouts/Page.astro';
+import { ports } from '../../ports.js';
+---
+<Page title="Tide tables"><ul>{ports.map(port => <li><a href={`/ports/${port.id}/`}>{port.name}</a></li>)}</ul></Page>

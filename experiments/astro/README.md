@@ -168,10 +168,11 @@ node experiments/astro/preview.mjs baseline --contrast
 | Redirects, social cards and code (#385) | Verified on both pins after a move, a draft and a deletion. Astro publishes a redirect to a missing page, and 7.3.3 publishes the image of a draft. Blood stops the build for the first and omits the second. | [Results](#redirects-cards-and-code), [edits](compare.mjs), [output checks](inspect.mjs) |
 | Production preview and accessibility (#386) | Verified both pins and Blood in Chrome at 320 and 1024 px, with scripts on and off. Status, landmarks, headings, names, contrast, focus and reflow passed after two fixes. No screen reader was used. | [Results, manual review and limits](#production-previews-and-accessibility), [journeys](preview.mjs), [page checks](accessibility.mjs) |
 | Local development (#272) | Verified in this checkout on both pins. CSS kept input, focus and scroll. Astro reloaded all four tabs for a component, route or entry edit. Redweft reloaded the changed pages. Blood code changes require a rebuild and restart. | [Clay Yard, commands and limits](development/README.md), [four-tab checks](development/check.mjs), [Press](../../examples/press/README.md#refresh-while-editing) |
+| Clean builds and warm requests [#376](https://github.com/danjdewhurst/redweft/issues/376) | Partial, one busy virtual machine. A clean build of 301 pages took about 1.5 s on both pins and 13.8 s with Redweft. Redweft sent 8 to 18 times as many replies each second as the faster pin. Builds with caches, memory and several processes are untested. | [Tide tables, results and limits](../speed/README.md), [driver](../speed/compare.mjs) |
 
 ### Remaining coverage
 
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
 - Endpoints with [other untested cases](../endpoints/README.md#limits), [fonts with live providers and deployment caches](../fonts/README.md#limits) and public runtime readiness (#262).
-- Screen readers and other browsers for the journal, and comparable cold builds and warm requests.
+- Screen readers and other browsers for the journal, and builds with [warm caches](../speed/README.md#limits).

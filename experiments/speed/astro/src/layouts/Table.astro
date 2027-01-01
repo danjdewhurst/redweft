@@ -1,0 +1,6 @@
+---
+import Page from './Page.astro';
+const { port, tides } = Astro.props;
+---
+<Page title={port.name}><p>{port.area}</p><table><tbody>{tides.map(tide =>
+  <tr><td>Day {tide.day}</td><td>{tide.time}</td><td>{tide.kind}</td><td>{tide.height} cm</td></tr>)}</tbody></table></Page>
