@@ -296,6 +296,8 @@ async function cacheable(browser) {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
+  // Start the next round without the saved page.
+  const clear = async () => (await page.context().newCDPSession(page)).send('Network.clearBrowserCache');
   try {
     for (const hover of [false, true, 'late']) {
       broken = true;
@@ -315,27 +317,34 @@ async function cacheable(browser) {
       await (hover ? link : page.getByRole('link', { name: 'Try again' })).evaluate(node => node.click());
       await heading('Berth 12');
       assert.equal(hits, 2);
-      // Start the next round without the saved page.
-      await (await page.context().newCDPSession(page)).send('Network.clearBrowserCache');
+      await clear();
     }
 
-    // An empty reply is not a page that works, so the next visit still asks the server.
-    broken = true;
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    // Neither an empty reply nor a request past the cache replaces the saved
+    // error, so the next visit still asks the server.
     const reply = (path, action) => Promise.all([page.waitForResponse('**' + path), action()]);
-    const link = page.getByRole('link', { name: 'Broken' });
-    await link.evaluate(node => node.click());
-    await heading('The book is closed');
-    await page.getByRole('link', { name: 'Berths' }).evaluate(node => node.click());
-    await heading('Berths');
-    empty = true;
-    await reply('/broken/', () => link.hover());
-    await reply('/missing/', () => page.getByRole('link', { name: 'Missing' }).hover());
-    broken = empty = false;
-    asked = '';
-    await link.evaluate(node => node.click());
-    await heading('Berth 12');
-    assert.equal(asked, 'no-cache');
+    const mark = on => page.evaluate(on => document.documentElement.toggleAttribute('data-redweft-cache', on), on);
+    for (const step of ['empty', 'marked']) {
+      broken = true;
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const link = page.getByRole('link', { name: 'Broken' });
+      await link.evaluate(node => node.click());
+      await heading('The book is closed');
+      await page.getByRole('link', { name: 'Berths' }).evaluate(node => node.click());
+      await heading('Berths');
+      empty = step === 'empty';
+      broken = false;
+      if (!empty) await mark(true);
+      await reply('/broken/', () => link.hover());
+      await reply('/missing/', () => page.getByRole('link', { name: 'Missing' }).hover());
+      await mark(false);
+      empty = false;
+      asked = '';
+      await link.evaluate(node => node.click());
+      await heading('Berth 12');
+      assert.equal(asked, 'no-cache', step);
+      await clear();
+    }
   } finally {
     await page.close();
     server.close();

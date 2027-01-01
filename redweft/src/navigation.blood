@@ -282,11 +282,11 @@ pub fn navigation_script() -> str {
     if (!buffered && !prefetch?.viewport && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
       headers['Redweft-Stream'] = '1';
     }
+    // A router miss or invalidation must reach the server.
+    const cache = caching() ? 'no-store' : broken.has(key) ? 'reload' : 'default';
     const response = await fetch(key, {
-      mode: 'same-origin', redirect: 'error',
+      mode: 'same-origin', redirect: 'error', cache,
       ...(prefetch?.viewport ? { credentials: 'omit', priority: prefetch.priority } : {}),
-      // A router miss or invalidation must reach the server.
-      cache: caching() ? 'no-store' : broken.has(key) ? 'reload' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
     });
     if (response.status >= 400) {
@@ -310,7 +310,8 @@ pub fn navigation_script() -> str {
       await response.body?.cancel();
       return null;
     }
-    broken.delete(key);
+    // Only this kind of request replaces an error that the browser kept.
+    if (cache === 'reload') broken.delete(key);
     const until = !streaming && expiry(key, response.headers);
     if (prefetch) {
       // A session can change between intent and click, even before the
