@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { compare, stopPreview } from '../fixture.mjs';
+import { buildNative, compare, stopPreview } from '../fixture.mjs';
 import { visit } from './visit.mjs';
 
 const editor = { 'x-test-role': 'editor' };
@@ -15,10 +16,20 @@ const rows = [
   { slug: 'ebb', caption: 'Bay & reed', featured: true, revision: '2' },
   { slug: 'ebb', caption: 'Dusk + salt', featured: false, revision: '3' },
 ];
+// The Astro sources from #302. They run behind Blood without an edit.
+const originals = {
+  'src/actions/index.ts': 'e2dd5c60d3876e696eeb3774e6abaa167ed9520715497d9f9169eed12aa06ef1',
+  'src/pages/index.astro': '9a9de0da95769c1d27ea507031796750ed88e4dbaa0c5d9af0966d7b4bb420a3',
+  'src/pages/prints/[slug].astro': 'bf773572dec17c1c4819da32fe922fbf668dd890292dbbb41e87508728f30561',
+  'src/store.ts': '2d447b5428109fd3611852efb0fbc223566faea98580f9ce191d8e1e2927ccc3',
+  'src/client.ts': 'c3a92112dd5bd44b5ae26ffcb5052296e2e597fddf48616eaca69de0146f8594',
+  'astro.config.mjs': 'cebf15e3b8885760377a4b3be52828bb8f084a02d07d4d1eabeb08b876fe7da9',
+  'reference.mjs': '0e3edbd00ac782a8913cde203f0c5fdd5fa4ccc94ac4bd489ff0f56b0353c6e4',
+};
 const other = { slug: 'flood', caption: 'North pier', featured: true, revision: '1' };
 
-async function preview({ binary, work }, native, args, check) {
-  const child = spawn(native ? binary : process.execPath, native ? args : ['reference.mjs'], {
+async function preview(work, program, args, check) {
+  const child = spawn(program, args, {
     cwd: work, stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(child, 'exit');
@@ -28,7 +39,7 @@ async function preview({ binary, work }, native, args, check) {
       exited.then(() => { throw new Error('Label preview stopped before listening'); })]);
     const origin = line.replace(/\/$/, '');
     assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
-    await check(origin);
+    await check(origin, () => stopPreview(child, exited));
   } finally {
     lines.close();
     assert.equal(await stopPreview(child, exited), 0);
@@ -173,6 +184,45 @@ async function conversions(app) {
   }
 }
 
+// Blood receives each request. Astro runs the action and keeps the rows and the cache.
+async function behind(context, front, parse) {
+  for (const [name, hash] of Object.entries(originals)) {
+    assert.equal(createHash('sha256').update(readFileSync(join(context.work, name))).digest('hex'), hash, name + ' changed');
+  }
+  for (const mode of ['direct', 'conversions', 'form', 'client']) {
+    await preview(context.work, process.execPath, ['reference.mjs'], (address, stop) =>
+      preview(context.work, front, [address], async origin => {
+        const app = {
+          origin, native: false, ported: false, generated: true, editor, rows,
+          form: '/?_action=label', json: '/_actions/save/', decode: parse,
+        };
+        await verify(app, 0);
+        if (mode === 'direct') await direct(app);
+        else if (mode === 'conversions') await conversions(app);
+        else await visit(context, app, mode === 'client', writes => verify(app, writes));
+        // Astro refuses a forwarded host that its configuration does not list.
+        const forged = await fetch(address + app.json, {
+          method: 'POST', signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({ expected: '9', caption: 'Forged', featured: true }), headers: {
+            ...editor, origin: 'http://other.invalid', 'x-forwarded-host': 'other.invalid', 'x-forwarded-proto': 'http', 'content-type': 'application/json',
+          },
+        });
+        assert.equal(forged.status, 403);
+        const style = () => fetch(origin + '/studio.css', { signal: AbortSignal.timeout(8000) });
+        const css = await (await style()).text();
+        assert.equal(css, readFileSync(join(context.work, 'public/studio.css'), 'utf8'));
+        // Only the routes of Astro stop with Astro.
+        assert.equal(await stop(), 0);
+        for (const [path, method] of [['/', 'GET'], [app.json, 'POST']]) {
+          const lost = await fetch(origin + path, { method, signal: AbortSignal.timeout(8000) });
+          assert.deepEqual([lost.status, lost.headers.get('cache-control')], [502, 'no-store']);
+        }
+        assert.equal(await (await style()).text(), css);
+        console.log('  Astro behind Blood · ' + mode + ' · rows and cache verified');
+      }));
+  }
+}
+
 await compare({
   source: 'actions', entry: 'integration.labels.main',
   prebuilt: process.env.LABELS_BINARY, target: process.argv[2],
@@ -198,7 +248,7 @@ await compare({
       const ported = mode.startsWith('ported'), caller = mode.startsWith('Astro caller');
       const args = ported ? ['ported'] : caller ? ['astro', join(folder, script)] : [];
       const generated = !native || caller;
-      await preview(context, native, args, async origin => {
+      await preview(context.work, native ? context.binary : process.execPath, native ? args : ['reference.mjs'], async origin => {
         const app = {
           origin, native, ported, generated, editor, rows, form: native ? '/label' : '/?_action=label',
           json: generated ? '/_actions/save/' : '/save', decode: generated ? parse : JSON.parse, read,
@@ -215,4 +265,5 @@ await compare({
       });
     }
   }
+  await behind(context, buildNative(context.work, 'integration.astro_server.main', process.env.ASTRO_FRONT_BINARY), parse);
 });

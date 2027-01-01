@@ -1,0 +1,178 @@
+namespace integration.astro_server
+
+// Keep chosen routes in an unchanged Astro application while Blood serves the
+// rest. Astro runs as its own private Node process. Blood sends it the request
+// once and returns the reply. Astro runs the action and owns its data.
+
+pub struct AstroServer {
+    /// The private address, such as `http://127.0.0.1:4321`. Do not publish it.
+    pub address: str,
+    /// The scheme, host and port that visitors use. Astro compares them with
+    /// Origin. List this host in `security.allowedDomains` of the Astro project.
+    pub scheme: str = "https",
+    pub authority: str,
+    /// Exact paths. End one with `/*` to take every path below it.
+    pub routes: Vec<str>,
+    pub timeout_ms: u64 = 10_000,
+}
+
+priv fn owns(server: AstroServer, path: str) -> bool {
+    server.routes.any { route => if route.ends_with("/*") { path.starts_with(route[0..route.len() - 1]) } else { path == route } }
+}
+
+// These fields belong to one connection, or Blood sets them again.
+priv fn own_field(name: str, named: [str]) -> bool {
+    let key = std.text.ascii_lower_str(name)
+    key.starts_with("x-forwarded-") || key.starts_with("proxy-") || named.any { item => item == key } || match key {
+        "connection" | "keep-alive" | "te" | "trailer" | "transfer-encoding" | "upgrade" | "content-length" | "host" |
+        "forwarded" | "expect" | "accept-encoding" | "date" => true,
+        _ => false,
+    }
+}
+
+// Connection can name more fields that stop here.
+priv fn stopped(connection: Option<str>) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in (connection ?? "").split(",") { names.push(std.text.ascii_lower_str(name.trim())) }
+    names
+}
+
+priv fn unavailable(status: u16) -> http.Response { http.Response.status(status).with_header("Cache-Control", "no-store") }
+
+priv fn forwarded(server: AstroServer, req: http.Request) -> http.ClientRequest fails { http.InvalidHeader, std.Malformed } {
+    let query = std.bytes.to_str(req.query())?
+    let target = "${std.bytes.to_str(req.path())?}${if query.is_empty() { "" } else { "?$query" }}"
+    let timeout = http.ClientTimeout { connect_ms: 2_000, headers_ms: server.timeout_ms, total_ms: server.timeout_ms, idle_ms: server.timeout_ms }
+    let next = http.ClientRequest.new(req.method(), "${server.address}$target").with_timeout(timeout)
+        .with_header("X-Forwarded-Host", server.authority)?.with_header("X-Forwarded-Proto", server.scheme)?
+    let dropped = stopped(req.header("Connection"))
+    let span = req.head.headers
+    let fields = http.text(req.rx.view_of(), span.off.to_u64(), span.off.to_u64() + span.len.to_u64())?
+    for line in fields.split("\r\n") {
+        let field = line.split_once(":") ?? continue
+        if !own_field(field.before, dropped) { next = next.with_added_header(field.before, field.after.trim())? }
+    }
+    if req.method() == .Post { next.with_bytes_body(req.body_bytes().to_vec()) } else { next }
+}
+
+/// Install this outside the native application. It sends each POST only once.
+/// A lost reply can mean that the action ran, so the visitor must decide.
+pub layer AstroRoutes(server: AstroServer): http.App needs { http.App, http.Client } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.header("Host") != .Some(server.authority.clone()) { return http.Response.status(403) }
+        if !owns(server, std.bytes.to_str(req.path()) ?? "") { return http.App.handle(mut req) }
+        match req.method() { .Get | .Head | .Post => {}, _ => return http.Response.status(405).with_header("Allow", "GET, HEAD, POST") }
+        let next = forwarded(server, req) ?? return http.Response.status(400)
+        let reply = match (try http.Client.execute(next)) {
+            .Ok(value) => value,
+            .Err(.Request { kind: .Timeout { .. }, .. }) => return unavailable(504),
+            .Err(_) => return unavailable(502),
+        }
+        let dropped = stopped(reply.headers.get("Connection"))
+        let size = std.num.parse_u64(reply.headers.get("Content-Length") ?? "") ?? 0
+        let body: http.Body = if req.method() == .Head { .SizedEmpty(size) } else { .Bytes(reply.body.clone()) }
+        let answer = http.Response { status: reply.status, content_type: "", headers: "", body }.with_content_type(reply.headers.get("Content-Type") ?? "")
+        for field in reply.headers.entries() {
+            if own_field(field.name, dropped) || field.name.eq_ignore_ascii_case("Content-Type") { continue }
+            answer = answer.with_added_header(field.name, std.bytes.to_str(field.value) ?? return unavailable(502))
+        }
+        answer
+    }
+}
+
+// The native part of the example. It needs no Astro process.
+@derive(http.Api)
+priv service Front {
+    @http.get(path: "/studio.css")
+    fn style() -> http.Response
+}
+
+priv layer FrontHandlers(css: str): Front {
+    fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
+}
+
+priv fn front(address: str, authority: str) -> AstroServer {
+    AstroServer {
+        address: address.clone(), scheme: "http", authority: authority.clone(),
+        // Astro's page, its form and generated caller, its script, and the pages that read its rows.
+        routes: ["/", "/_actions/*", "/_astro/*", "/prints/*", "/state"],
+    }
+}
+
+// The address is a literal, so nothing needs a name lookup.
+priv layer NoLookup: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } { [host.clone()] }
+}
+
+pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 || !args[0].starts_with("http://127.0.0.1:") {
+            let problem = redweft.Diagnostic { code: "astro_address", message: "Give the private address of the Astro server, such as http://127.0.0.1:4321." }
+            std.sys.Stdio.eprintln("${problem.code}  ${problem.message}")
+            fail problem
+        }
+        let css = std.sys.Fs.read_text("public/studio.css")?
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+        provide { NoLookup, http.ClientFetch(config), FrontHandlers(css), Front.Http.App, AstroRoutes(front(args[0], authority)) } {
+            std.sys.Stdio.write_out("http://$authority/\n")?
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+        }
+    }
+}
+
+priv fn told(reply: http.Response) -> str { std.text.from_utf8_slice(reply.body.as_bytes()) ?? "?" }
+
+test "Astro keeps its routes and Blood serves the rest" {
+    let found = http.ClientHeaders.new()
+    for (name, value) in [("Content-Type", "text/html"), ("Set-Cookie", "a=1"), ("Set-Cookie", "b=2"), ("X-Astro-Cache", "HIT"),
+        ("Connection", "close, x-hop"), ("X-Hop", "1"), ("Transfer-Encoding", "chunked"), ("Content-Length", "4")] {
+        found.append(name, value)?
+    }
+    let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Ok { status: 200, headers: found, body: std.bytes.of_str("Ebb\n") } }]
+    provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
+        AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
+        let host = "Host: press.test"
+        assert told(http.call(.Get, "/studio.css", host)) == "a {}"
+        for path in ["/other", "/statement", "/_actions", "/prints"] { assert http.call(.Get, path, host).status == 404 }
+        assert http.call(.Get, "/", "Host: other.test").status == 403
+        assert http.call(.Put, "/", host).status == 405
+        assert http.ClientStubCtrl.request_count() == 0
+
+        let fields = "$host\r\nOrigin: http://press.test\r\nCookie: id=7\r\nX-Role: editor\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nX-Forwarded-Host: other.test\r\nForwarded: host=other.test\r\nContent-Type: application/x-www-form-urlencoded"
+        let reply = http.call(.Post, "/?_action=label&tag=a%20b", fields, "caption=Bay+%26+reed")
+        assert reply.status == 200 && told(reply) == "Ebb\n" && reply.content_type == "text/html"
+        assert reply.headers == "Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nX-Astro-Cache: HIT\r\n"
+        let head = http.call(.Head, "/prints/ebb/", host)
+        assert head.status == 200
+
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        assert sent[0].url == "http://127.0.0.1:4321/?_action=label&tag=a%20b" && sent[0].method == .Post
+        assert sent[0].body is .Bytes(data) && data == std.bytes.of_str("caption=Bay+%26+reed")
+        let names: Vec<str> = []
+        for field in sent[0].headers.entries() { names.push("${field.name}=${std.bytes.to_str(field.value)?}") }
+        assert names == ["X-Forwarded-Host=press.test", "X-Forwarded-Proto=http", "Origin=http://press.test", "Cookie=id=7", "X-Role=editor",
+            "Content-Type=application/x-www-form-urlencoded"]
+    }
+}
+
+test "Blood sends a failed Astro request only once" {
+    for (kind, status) in [(http.RequestError.Connect { detail: "refused" }, 502u16), (.Timeout { phase: .Header }, 504),
+        (.Transport { detail: "closed" }, 502)] {
+        let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Err { kind: kind.clone() } }]
+        provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
+            AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
+            let reply = http.call(.Post, "/_actions/save/", "Host: press.test\r\nContent-Type: application/json", "{}")
+            assert reply.status == status && reply.header("Cache-Control") == .Some("no-store")
+            assert http.ClientStubCtrl.request_count() == 1
+            assert http.call(.Get, "/studio.css", "Host: press.test").status == 200
+        }
+    }
+}
