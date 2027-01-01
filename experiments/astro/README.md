@@ -34,7 +34,7 @@ Run both comparisons offline with one command. Append `baseline` or `upgrade` to
 node experiments/astro/compare.mjs
 ```
 
-For a separate network-isolated runner, build `blood build integration.journal.main --dev --frozen -o ./build/journal` on the build host. Copy that executable and this directory with the installed dependencies into the runner. Set `JOURNAL_BINARY` to the executable path. Set `CAPTURE_DIR` to an existing directory for the four native screenshots. The recorded comparison used this split with all external networking disabled.
+For a separate network-isolated runner, build `blood build integration.journal.main --dev --frozen -o ./build/journal` on the build host. Copy that executable and this directory with the installed dependencies into the runner. Set `JOURNAL_BINARY` to the executable path. Set `CAPTURE_DIR` to an existing directory for the four native screenshots. The [preview script](preview.mjs) adds two of the missing page. The recorded comparison used this split with all external networking disabled.
 
 ## Journal evidence
 
@@ -79,7 +79,58 @@ After you move a post, add its old address and change each older redirect to the
 
 On Astro 7.3.3, a filter in `getCollection` does not stop the image of a draft. Somebody who guesses or finds the hashed name can open it. Move to 7.5.5, or keep the images of drafts outside the project until you publish.
 
-Captures show the article at [320](../../tests/astro/After-journal-article-320.png) and [1024 px](../../tests/astro/After-journal-article-1024.png). Long code lines scroll inside the block. Generated card art, Twitter tags and other languages are untested here.
+Captures of the article are [below](#production-previews-and-accessibility). Long code lines scroll inside the block. Generated card art, Twitter tags and other languages are untested here.
+
+### Production previews and accessibility
+
+Since #386 a second script serves both production builds on loopback and repeats the journey in Chrome. Astro uses `astro preview`. Blood uses `./journal serve`, which serves the written files and nothing else.
+
+```sh
+node experiments/astro/preview.mjs
+```
+
+Append `baseline` or `upgrade` to run one pin. The script passes `--ignore-lock` to Astro. Without it, both pins start a daemon when a coding agent runs the command.
+
+Each journey runs at 320 and 1024 px, with scripts on and off. It uses only the keyboard for links. It goes from the home page to an article, the tag page, a second article and Back. It opens the old address of a moved article, goes Back, opens a missing address and returns home.
+
+| Request | `astro preview`, both pins | Blood |
+| --- | --- | --- |
+| Page, moved address, style, feed, sitemap, search index | 200 | 200 |
+| Missing address, draft | 404 with the journal's own page | Same |
+| Page without its last slash | 404 with a built-in page and no `Content-Type` | 404 with the journal's own page |
+| `Content-Type` of a page | `text/html` | `text/html; charset=utf-8` |
+| `Content-Type` of the feed and sitemap | `text/xml` | `application/xml` |
+| `Cache-Control` | `no-cache`, and absent on a 404 | `no-store` |
+
+These are preview servers. Your host decides the status, headers and cache rules in public.
+
+**Automated checks.** They run on each page of each journey, and both sides must give the same result.
+
+| Area | Check | Result |
+| --- | --- | --- |
+| Structure | One `banner`, `main` and `contentinfo`. One `h1`, which comes first. No skipped heading level. | Passed |
+| Names | Each link, image and heading has a name in Chrome's accessibility tree. The trees of both sides are equal. | Passed |
+| Pictures | The article picture loads, fits and has the text from `social_alt`. | Passed |
+| Contrast | 4.5 for text, or 3 for large text. 3 for the focus ring. | Passed after one fix |
+| Keyboard | Tab reaches every link and code block in page order, with a visible ring, and nothing traps the focus. | Passed after one fix |
+| Reflow | No sideways scroll at 320 px, which equals 400% zoom at 1280 px. Code scrolls in its own block. Zoom is allowed. | Passed |
+
+The two fixes are useful for your own site:
+
+- **Comment colour.** The GitHub theme of both highlighters uses `#6A737D` for comments. On the dark background the contrast is 3.05. The [stylesheet](journal/public/journal.css) changes it to `#9da7b1`, which gives 6.0.
+- **Code blocks.** Astro puts `tabindex="0"` on `pre`. Redweft's default wrapper does not. Chrome lets you Tab to a block that scrolls, but Safari does not. The [generator](../../tests/src/journal.blood) adds the attribute with the [`code` option](../../redweft-markdown/README.md) of the renderer.
+
+**Manual review.** An agent looked at the four captures below for order, overlap, cut text and the visible ring. No person used a screen reader, and nobody with a disability tested the pages.
+
+Article at [320](../../tests/astro/After-journal-article-320.png) and [1024 px](../../tests/astro/After-journal-article-1024.png), and missing page at [320](../../tests/astro/After-journal-missing-320.png) and [1024 px](../../tests/astro/After-journal-missing-1024.png).
+
+Not covered: screen readers, Safari and Firefox, forced colours, text spacing, touch, the redirect page itself when a browser does not follow it, and text quality such as link purpose. The checks do not prove conformance to WCAG.
+
+Eight controls each damage the Blood build. Each command must exit 1, and did so on both pins: `--contrast`, `--focus`, `--reflow`, `--alt`, `--code`, `--landmark`, `--heading` and `--name`.
+
+```sh
+node experiments/astro/preview.mjs baseline --contrast
+```
 
 ## Capability matrix
 
@@ -113,6 +164,7 @@ Captures show the article at [320](../../tests/astro/After-journal-article-320.p
 | Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
 | Search visibility | Verified for body keywords and published paths. The Astro endpoint exports Markdown. Redweft indexes rendered articles. Ranking, stemming and the browser search interface are untested. | [Astro application code](journal/src/pages/search.json.js), [index checks](inspect.mjs) |
 | Redirects, social cards and code (#385) | Verified on both pins after a move, a draft and a deletion. Astro publishes a redirect to a missing page, and 7.3.3 publishes the image of a draft. Blood stops the build for the first and omits the second. | [Results](#redirects-cards-and-code), [edits](compare.mjs), [output checks](inspect.mjs) |
+| Production preview and accessibility (#386) | Verified both pins and Blood in Chrome at 320 and 1024 px, with scripts on and off. Status, landmarks, headings, names, contrast, focus and reflow passed after two fixes. No screen reader was used. | [Results, manual review and limits](#production-previews-and-accessibility), [journeys](preview.mjs), [page checks](accessibility.mjs) |
 | Local development (#272) | Verified in this checkout on both pins. CSS kept input, focus and scroll. Astro reloaded all four tabs for a component, route or entry edit. Redweft reloaded the changed pages. Blood code changes require a rebuild and restart. | [Clay Yard, commands and limits](development/README.md), [four-tab checks](development/check.mjs), [Press](../../examples/press/README.md#refresh-while-editing) |
 
 ### Remaining coverage
@@ -120,4 +172,4 @@ Captures show the article at [320](../../tests/astro/After-journal-article-320.p
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
 - Endpoints with [other untested cases](../endpoints/README.md#limits), [fonts with live providers and deployment caches](../fonts/README.md#limits), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
-- Journal production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
+- Screen readers and other browsers for the journal, and comparable cold builds and warm requests.

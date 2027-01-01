@@ -1,5 +1,5 @@
 ---
-const { title, post } = Astro.props;
+const { title, post, missing } = Astro.props;
 const url = new URL(Astro.url.pathname, Astro.site);
 const card = post?.data.social;
 ---
@@ -9,7 +9,7 @@ const card = post?.data.social;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title} · Alder &amp; Reed</title>
-    <link rel="canonical" href={url} />
+    {missing ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={url} />}
     {post && <Fragment>
       <meta name="description" content={post.data.summary} />
       <meta property="og:title" content={title} />

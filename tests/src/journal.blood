@@ -2,6 +2,7 @@ namespace integration.journal
 
 priv const ORIGIN: str = "https://journal.invalid"
 priv const WATER: str = "/tags/water/"
+priv const MISSING: str = "/404.html"
 
 // A moved article keeps its old addresses in redirects.json. Its card image
 // sits beside the Markdown file.
@@ -11,10 +12,12 @@ priv struct Card { file: str, source: str, alt: str, bytes: Vec<u8> }
 priv fn document(path: str, title: str, body: html.Html, post: Option<redweft.publication.OpenGraph> = .None)
     -> html.Html fails { std.Malformed } {
     let description: Option<str> = if post is .Some(graph) { .Some(graph.description.clone()) } else { .None }
+    // The page for a wrong address has no address of its own.
+    let robots: Option<str> = if path == MISSING { .Some("noindex") } else { .None }
+    let alternates: Option<redweft.publication.Alternates> = if path == MISSING { .None } else { .Some(redweft.publication.Alternates { canonical: path.clone() }) }
     let head = redweft.publication.Metadata {
         title: .Some(redweft.publication.Title { text: "$title · Alder & Reed" }),
-        description, open_graph: post.clone(),
-        alternates: .Some(redweft.publication.Alternates { canonical: path.clone() }),
+        description, open_graph: post.clone(), robots, alternates,
     }.head(ORIGIN)?
     html"""
     <!doctype html>
@@ -79,6 +82,12 @@ priv fn moved(from: str, to: str) -> http.Response {
     """)
 }
 
+// Long lines scroll inside the block. Without tabindex, Safari cannot scroll
+// it with the keyboard. Astro adds the same attribute.
+priv fn code_block(language: str, _source: str, highlighted: str) -> str {
+    "<pre data-language=\"$language\" tabindex=\"0\"><code>$highlighted</code></pre>"
+}
+
 priv fn read_posts() -> Vec<Post> needs { std.sys.Fs }
     fails { std.sys.IoError, redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
     let posts: Vec<Post> = []
@@ -102,7 +111,7 @@ priv fn read_posts() -> Vec<Post> needs { std.sys.Fs }
         posts.push(Post { card, item: redweft.publication.Item {
             path: "/posts${route.path}", title: post.text("title")?,
             description: post.text("summary")?, published: post.text("published")?,
-            tags: post.strings("tags")?, html: redweft.markdown.render(post.body)?.html,
+            tags: post.strings("tags")?, html: redweft.markdown.render(post.body, false, redweft.markdown.Options { code: .Some(code_block) })?.html,
         } })
     }
     // The journal uses UTC timestamps and breaks ties by public path.
@@ -128,15 +137,19 @@ priv fn publish(posts: [Post], redirects: Map<str, str>) -> redweft.StaticSite
         site.page(path, listing(items, path, title)?)?
         entries.push(redweft.publication.Entry { path: path.clone() })
     }
+    let missing = html"<h1>Page not found</h1><p>The address can be old or wrong. Go to the <a href=\"/\">field journal</a>.</p>"
+    site.page(MISSING, http.Response.html(200, document(MISSING, "Page not found", missing)?))?
     for post in posts {
         let item = post.item
         let graph = redweft.publication.OpenGraph {
             title: item.title.clone(), description: item.description.clone(), site_name: "Alder & Reed",
             kind: "article", path: item.path.clone(),
         }
+        let picture = html""
         if post.card is .Some(card) {
             let (width, height) = card_size(card)?
             let path = site.fingerprinted_asset("/social/${card.file.replace(".png", "")}", "png", card.bytes.clone())?
+            picture = html"<img src=\"$path\" alt=\"${card.alt}\" width=\"$width\" height=\"$height\">"
             graph.image = .Some(redweft.publication.SocialImage { path, alt: card.alt.clone(), width, height })
         }
         // Only the renderer's output from the trusted journal fixture is markup.
@@ -144,7 +157,7 @@ priv fn publish(posts: [Post], redirects: Map<str, str>) -> redweft.StaticSite
         let article = html"""
         <article>
           <time datetime="${item.published}">${item.published[0..10]}</time>
-          <h1>${item.title}</h1>$body
+          <h1>${item.title}</h1>$picture$body
         </article>
         """
         let page = document(item.path, item.title, article, .Some(graph))?
@@ -170,19 +183,52 @@ priv fn publish(posts: [Post], redirects: Map<str, str>) -> redweft.StaticSite
     site
 }
 
+priv fn media(file: str) -> str {
+    match std.path.extension(file) ?? "" {
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "png" => "image/png",
+        "xml" => "application/xml",
+        _ => "text/html; charset=utf-8",
+    }
+}
+
+// Serve the written files on loopback, as a static host does. The plan names
+// them, so no other file is public.
+priv layer Preview(plan: redweft.StaticSite, root: str): http.App needs { std.sys.Fs } {
+    fn routes(mut _builder: http.RouterBuilder) fails { http.RouteConflict } {}
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        let path = std.bytes.to_str(req.path()) ?? return http.Response.status(400)
+        let found = plan.lookup(path).is_some()
+        let file = if !found { MISSING } else if path.ends_with("/") { "${path}index.html" } else { path }
+        let bytes = std.sys.Fs.read("$root$file") ?? return http.Response.status(500)
+        http.Response.bytes(if found { 200 } else { 404 }, move bytes).with_content_type(media(file))
+    }
+}
+
+priv fn plan() -> redweft.StaticSite needs { std.sys.Fs } fails { std.sys.IoError, redweft.PageDiagnostic,
+    redweft.content.Diagnostic, redweft.Diagnostic, redweft.search.Error, std.Malformed, std.json.Bad } {
+    let redirects = std.json.decode<Map<str, str>>(std.sys.Fs.read_text("redirects.json")?)?
+    let site = publish(read_posts()?, redirects)?
+    site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
+    site
+}
+
+/// Write the journal to native. Add `serve` to serve those files on loopback.
 pub fn main() fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic,
-    redweft.Diagnostic, redweft.search.Error, std.Malformed, std.json.Bad } {
+    redweft.Diagnostic, redweft.search.Error, std.Malformed, std.json.Bad, http.RouteConflict } {
     provide { std.sys.Host } {
-        let redirects = std.json.decode<Map<str, str>>(std.sys.Fs.read_text("redirects.json")?)?
-        let site = try { publish(read_posts()?, redirects)? } catch {
+        let site = try { plan()? } catch {
             redweft.Diagnostic { code, message } => {
                 std.sys.Stdio.eprintln("$code  $message")
                 fail redweft.Diagnostic { code, message }
             },
             _ => ?,
         }
-        site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
-        site.write("native")?
+        if std.os.args().is_empty() { site.write("native")?; return }
+        provide { Preview(site, "native") } { redweft.serve_local()? }
     }
 }
 
@@ -199,6 +245,10 @@ test "the journal removes an unpublished path from every discovery surface" {
         assert std.text.from_utf8_slice(before.lookup(url) ?? { assert false; return })?.contains(path)
         assert !std.text.from_utf8_slice(after.lookup(url) ?? { assert false; return })?.contains(path)
     }
+    // The page for a wrong address is public, but nothing leads to it.
+    let missing = std.text.from_utf8_slice(after.lookup(MISSING) ?? { assert false; return })?
+    assert missing.contains("noindex") && !missing.contains("canonical")
+    assert !std.text.from_utf8_slice(after.lookup("/sitemap-0.xml") ?? { assert false; return })?.contains("404")
     let redirects = Map.new<str, str>()
     redirects.insert("/posts/shoots/", path.clone())
     let moved = publish(posts, redirects)?
