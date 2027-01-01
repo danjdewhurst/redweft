@@ -50,19 +50,18 @@ The [check](check.mjs) sends each form as a reader and then as an editor, to bot
 
 ### Keep Astro's generated caller
 
-You can move the operation to Blood first and keep the browser code. Astro still builds the script, and `actions.save(...)` stays in your source without a change. Two layers in [`astro_caller.blood`](../../../tests/src/astro_caller.blood) connect it. Copy that file into your application. It is not part of the Redweft package.
+You can move the operation to Blood first and keep the browser code. Astro still builds the script, and `actions.save(...)` stays in your source without a change. A layer in [`astro_caller.blood`](../../../tests/src/astro_caller.blood) connects it. Copy that file into your application. It is not part of the Redweft package.
 
 ```blood
 let actions: Vec<integration.astro_caller.CalledAction> = [
     integration.astro_caller.CalledAction { address: "/_actions/save", path: Prints.Http.Url {}.save() },
 ]
-let rules = integration.astro_caller.caller_rules(actions)?
-provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(actions.clone()) } {
+provide { integration.astro_caller.AstroCaller(actions) } {
     // Start your server here, inside your other layers.
 }
 ```
 
-The first layer sends `/_actions/save/` to the native route. The second one accepts only a POST to a listed address and translates the reply. Other addresses keep their native reply. If Astro has a `base`, put it before `/_actions/`. Validation, permission and the write stay in the native operation. `POST /save` still answers with ordinary JSON.
+The layer accepts only a POST to a listed address. It sends the request to the native route and translates the reply. All other requests and replies pass without a change. If Astro has a `base`, put it before `/_actions/`. Validation, permission and the write stay in the native operation. `POST /save` still answers with ordinary JSON.
 
 | Native result | What the generated caller gets |
 | --- | --- |
@@ -77,13 +76,13 @@ The [comparison](check.mjs) takes the script that Astro built, serves the same b
 Know these limits:
 
 - **Types.** The caller gets its TypeScript types from the Astro action definition. Nothing compares them with the Blood record. If you change one, change the other, and keep the definition in the Astro project for the build.
-- **Values.** Only JSON values cross. `Date`, `Map`, `Set`, `URL` and `undefined` do not. An integer above 2^53 loses precision in the browser. Send it as text.
-- **Input.** An extra field or a wrong type gives an input error, because the native rules stay strict. An action with `accept: 'form'` that the script calls sends multipart data. Blood answers 415.
+- **Values.** Only JSON values cross. `Date`, `Map`, `Set`, `URL` and `undefined` do not. An integer above 2^53 loses precision in the browser. Send it as text. A reply with a field named `__proto__` at any depth becomes an `error` with status 500, because Astro cannot read it. The action can have written by then.
+- **Input.** An extra field or a wrong type gives an input error, because the native rules stay strict. If its name is `constructor` or another member that all JavaScript objects have, the caller gets a normal `error` with status 422. Astro's client would throw on an input error for it. An action with `accept: 'form'` that the script calls sends multipart data. Blood answers 415.
 - **Messages.** A refusal before the handler has the text `The action failed (HTTP 413).` Astro names the limit. The Blood listener has its own limit, 1 MiB by default. It refuses a larger body in plain text before any layer runs, and the caller then reports status 500 with the text `Content Too Large`.
 - **Headers.** Cookies and the cache policy pass through. `ETag`, `Content-Encoding` and other fields about the native bytes do not. Put a layer that compresses replies outside `AstroCaller`.
 - **Runtime.** The browser needs the Astro script, which contains devalue. The server needs neither Node nor Astro. Build the script again after an Astro upgrade, and repeat this comparison, because Astro does not document the wire format.
 
-To remove the layers later, replace `actions.save` with the [`fetch` caller](src/editor.js) and delete the file.
+To remove the layer later, replace `actions.save` with the [`fetch` caller](src/editor.js) and delete the file.
 
 Pending controls, focus and retry policy are application code. The [Chrome checks](visit.mjs) hold a POST before delivery. The original document stays in place. The enhanced form disables its controls and announces **Saving…**. The script-free form uses document navigation. A simulated 503 keeps the draft and focuses **Save label**. The enhanced success shows the returned caption and flag. Enter on **View print** opens the same result as the redirect. Reloading the saved print and going Back and Forward between GET pages issue no further POST.
 

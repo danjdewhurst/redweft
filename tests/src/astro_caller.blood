@@ -8,9 +8,9 @@ namespace integration.astro_caller
 /// The address is `/_actions/NAME`, after the Astro `base` if you set one.
 pub struct CalledAction { pub address: str, pub path: str }
 
-/// Astro's default configuration adds a last slash. `trailingSlash: 'never'`
-/// removes it. Accept both.
-pub fn caller_rules(actions: [CalledAction]) -> redweft.RouteRules fails { redweft.Diagnostic } {
+// Astro's default configuration adds a last slash. `trailingSlash: 'never'`
+// removes it. Accept both.
+priv fn caller_rules(actions: [CalledAction]) -> redweft.RouteRules fails { redweft.Diagnostic } {
     let rules: Vec<redweft.RouteRule> = []
     for call in actions {
         for end in ["", "/"] {
@@ -45,6 +45,26 @@ priv fn devalue(value: std.json.Value) -> str {
     let flat: Vec<str> = []
     let _ = flatten(value, mut flat)
     "[${std.text.join(flat, ",")}]"
+}
+
+// Astro's caller throws on this key at any depth, also after a saved write.
+priv fn unreadable(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => { for i in 0..items.len() { if unreadable(items[i]) { return true } } },
+        .Object { keys, values } => { for i in 0..keys.len() { if keys[i] == "__proto__" || unreadable(values[i]) { return true } } },
+        _ => {},
+    }
+    false
+}
+
+// Astro's caller collects messages in a plain object. A field with the name of
+// an inherited member makes it throw.
+priv fn inherited(field: str) -> bool {
+    match field {
+        "constructor" | "toString" | "toLocaleString" | "valueOf" | "hasOwnProperty" | "isPrototypeOf" | "propertyIsEnumerable" |
+        "__proto__" | "__defineGetter__" | "__defineSetter__" | "__lookupGetter__" | "__lookupSetter__" => true,
+        _ => false,
+    }
 }
 
 @derive(std.Json)
@@ -101,12 +121,13 @@ priv fn action_reply(move reply: http.Response) -> http.Response {
     if reply.status == 200 {
         // The caller cannot read a page, a file or a compressed body.
         let value = json ?? return failure(move reply, 500, "The action did not return JSON.")
+        if unreadable(value) { return failure(move reply, 500, "The reply has a field named __proto__. Astro cannot read it.") }
         return replaced(move reply, 200, "application/json+devalue", devalue(value))
     }
     let problem: std.json.Value = json ?? .Null
     // The handler gives a message. Blood's decoder says what it expected.
     let message = member(problem, "message")
-    if (reply.status == 400 || reply.status == 422) && member(problem, "field") is .Some(field) && !field.is_empty() {
+    if (reply.status == 400 || reply.status == 422) && member(problem, "field") is .Some(field) && !field.is_empty() && !inherited(field) {
         let text = message ?? (if member(problem, "expected") is .Some(wanted) { "Expected $wanted." } else { "Check this field." })
         let fault = InputFault { issues: [Issue { path: [field], message: text }] }
         return replaced(move reply, 400, "application/json", std.json.encode(fault))
@@ -115,9 +136,10 @@ priv fn action_reply(move reply: http.Response) -> http.Response {
     failure(move reply, status, message ?? "The action failed (HTTP $status).")
 }
 
-/// Put this outside `redweft.ConfiguredRoutes(caller_rules(actions)?)`, with the
-/// same list. Put a layer that compresses or signs a reply outside this one.
-pub layer AstroCaller(actions: Vec<CalledAction>): http.App needs { http.App } {
+/// Install this outside the native application. Put a layer that compresses or
+/// signs a reply outside this one.
+pub layer AstroCaller(actions: Vec<CalledAction>): http.App needs { http.App } fails { redweft.Diagnostic } {
+    let rules: redweft.RouteRules = caller_rules(actions)?
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
         let path = std.bytes.to_str(req.path()) ?? ""
@@ -125,7 +147,12 @@ pub layer AstroCaller(actions: Vec<CalledAction>): http.App needs { http.App } {
         if !called { return http.App.handle(mut req) }
         // The native path can have a GET handler too. Never reach it from here.
         if req.method() != .Post { return http.Response.status(405).with_header("Allow", "POST") }
-        action_reply(http.App.handle(mut req))
+        // ConfiguredRoutes also checks paths and queries that no rule names.
+        // Keep it away from every other request.
+        match (try { provide { redweft.ConfiguredRoutes(rules) } { http.App.handle(mut req) } }) {
+            .Ok(reply) => action_reply(reply),
+            .Err(_) => action_reply(http.Response.status(500)),
+        }
     }
 }
 
@@ -144,6 +171,8 @@ test "Astro's caller gets a reply without the old body's fields" {
         (200, "<h1>Page</h1>", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action did not return JSON."}"#),
         (201, "{}", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action failed (HTTP 201)."}"#),
         (400, r#"{"field":"","message":"Try again."}"#, 400, r#"{"type":"AstroActionError","code":"BAD_REQUEST","status":400,"message":"Try again."}"#),
+        (422, r#"{"field":"constructor","message":"Remove it."}"#, 422, r#"{"type":"AstroActionError","code":"UNPROCESSABLE_CONTENT","status":422,"message":"Remove it."}"#),
+        (200, r#"{"rows":[{"__proto__":1}]}"#, 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The reply has a field named __proto__. Astro cannot read it."}"#),
         (422, r#"{"field":""}"#, 422, r#"{"type":"AstroActionError","code":"UNPROCESSABLE_CONTENT","status":422,"message":"The action failed (HTTP 422)."}"#),
     ] {
         let headers = if status == 204 { kept.clone() } else { "ETag: \"1\"\r\n$kept${"content-encoding: gzip\r\n"}" }

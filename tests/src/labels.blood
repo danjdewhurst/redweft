@@ -237,8 +237,7 @@ pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, s
         provide { Handlers(state, css, js, save_path), Prints.Http.App, Requests(authority, checks) } {
             std.sys.Stdio.write_out("http://$authority/\n")?
             if built {
-                let rules = integration.astro_caller.caller_rules(called())?
-                provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(called()) } { serve(listener, signals)? }
+                provide { integration.astro_caller.AstroCaller(called()) } { serve(listener, signals)? }
             } else { serve(listener, signals)? }
         }
     }
@@ -313,12 +312,19 @@ test "label forms from the old application need a port and keep their permission
 test "Astro's caller reaches the native label operation" {
     let state = std.sync.Shared.new_mutex<Studio>(studio()?)
     defer std.sync.Shared.release_mutex(move state)
-    let rules = integration.astro_caller.caller_rules(called())?
     let json = "Host: press.test\r\nOrigin: http://press.test\r\nContent-Type: application/json"
     let role = "$json\r\nX-Test-Role: editor"
     let edit = r#"{"expected":"1","caption":"Bay & reed","featured":true}"#
+    // Other requests must get the same reply with the caller and without it.
+    let others = ["/state?tag=%FF", "/state?tag=%", "//state", "/a/../state", "/_actions/saved", "/_actions/"]
+    let native: Vec<u16> = []
+    provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", api().body_checks()?) } {
+        for path in others { native.push(http.call(.Get, path, role).status) }
+    }
+    assert native[0] == 200
     provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", api().body_checks()?),
-        redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(called()) } {
+        integration.astro_caller.AstroCaller(called()) } {
+        for i in 0..others.len() { assert http.call(.Get, others[i], role).status == native[i] }
         for (path, header, body, status, reply) in [
             ("/_actions/save/", json.clone(), edit.clone(), 403u16, r#"{"type":"AstroActionError","code":"FORBIDDEN","status":403,"message":"Editor access required."}"#),
             ("/_actions/save/", role.clone(), edit.replace("Bay & reed", " "), 400,

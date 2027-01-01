@@ -5,6 +5,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { compare, stopPreview } from '../fixture.mjs';
 import { visit } from './visit.mjs';
 
@@ -103,6 +104,15 @@ async function direct(app) {
     assert.deepEqual(await reply.json(), rows[1]);
     const read = await fetch(origin + json, { headers: editor });
     assert.deepEqual([read.status, read.headers.get('allow')], [405, 'POST']);
+    // Astro's own client must read each refusal, also for a field that it cannot list.
+    for (const [extra, status] of [['"unused":1', 400], ['"constructor":1', 422], ['"toString":1', 422], ['"__proto__":1', 422]]) {
+      const reply = await fetch(origin + json, {
+        method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' },
+        body: JSON.stringify(edit).replace('{', '{' + extra + ','),
+      });
+      const { data, error } = app.read({ type: 'error', contentType: 'application/json', body: await reply.text() });
+      assert.deepEqual([reply.status, error.status, data], [status, status, undefined], extra);
+    }
     // The listener refuses this body before any layer can translate the reply.
     const huge = await fetch(origin + json, {
       method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' }, body: 'x'.repeat(1048577),
@@ -182,6 +192,7 @@ await compare({
   assert.ok(script && !more.length, 'Expected one browser script');
   const bytes = readFileSync(join(folder, script));
   const parse = createRequire(join(context.work, 'package.json'))('devalue').parse;
+  const { deserializeActionResult: read } = await import(pathToFileURL(join(context.work, 'node_modules/astro/dist/actions/runtime/client.js')));
   for (const native of [false, true]) {
     for (const mode of ['direct', 'conversions', ...(native ? ['ported direct', 'ported conversions', 'Astro caller direct', 'Astro caller client'] : []), 'form', 'client']) {
       const ported = mode.startsWith('ported'), caller = mode.startsWith('Astro caller');
@@ -190,7 +201,7 @@ await compare({
       await preview(context, native, args, async origin => {
         const app = {
           origin, native, ported, generated, editor, rows, form: native ? '/label' : '/?_action=label',
-          json: generated ? '/_actions/save/' : '/save', decode: generated ? parse : JSON.parse,
+          json: generated ? '/_actions/save/' : '/save', decode: generated ? parse : JSON.parse, read,
         };
         if (caller) {
           const served = await fetch(origin + '/editor.js');
