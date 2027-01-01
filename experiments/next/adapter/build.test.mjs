@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -203,6 +203,34 @@ test('the adapter rejects hidden project configuration and Cache Components', t 
   const config = join(source, 'next.config.mjs');
   writeFileSync(config, read(config).replace('cacheComponents: false', 'cacheComponents: true'));
   assert.match(build(t, 'production', source, 1), /adapter_config  Use the default Node build/);
+});
+
+test('a page or API route in pages/ stops the build and its first file is named', t => {
+  const source = copy(t);
+  // With both routers, Next.js types this path as optional.
+  const entry = join(source, 'app/stations/[slug]/error.tsx');
+  writeFileSync(entry, read(entry).replace('href={path}', "href={path ?? '/'}"));
+  const next = createRequire(import.meta.url).resolve('next/dist/bin/next');
+  const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2', NEXT_ADAPTER_PATH: join(root, 'adapter/next.mjs') };
+  const page = 'export default () => <h1>Tide</h1>;\n', handler = 'export default (_, reply) => reply.json({});\n';
+  for (const [files, first] of [
+    [{ '404.jsx': page }, '404.jsx'],
+    [{ 'notes.txt': 'not a page', 'tide.jsx': page, 'api/tide.js': handler }, 'api/tide.js'],
+  ]) {
+    const message = 'adapter_router  The adapter does not serve pages/' + first + '. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page';
+    mkdirSync(join(source, 'pages/api'), { recursive: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(source, 'pages', name), text);
+    // The adapter alone, in the command of the application.
+    const result = run(process.execPath, [next, 'build'], { cwd: source, env });
+    assert.notEqual(result.status, 0);
+    assert(result.stderr.includes(message), result.stderr);
+    assert.equal(existsSync(join(source, '.next/redweft-outputs.json')), false);
+    // The build driver refuses it before it starts the compiler.
+    const refused = build(t, 'production', source, 1);
+    assert(refused.includes('FAIL production  ' + message), refused);
+    assert.doesNotMatch(refused, /Turbopack/);
+    for (const name of ['pages', '.next']) rmSync(join(source, name), { recursive: true });
+  }
 });
 
 test('direct action import exposes the original server module in the pinned dev map', t => {

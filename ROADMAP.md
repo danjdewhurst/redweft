@@ -29,11 +29,9 @@ Some output did help readers. `locate` gave the [file of a moved handler](experi
 
 The comparisons use fixed versions of [Next.js](experiments/next/README.md) and [Astro](experiments/astro/README.md). Each matrix marks a case as verified, partial or untested. A native Blood port that passes does not show that unchanged source will run. [#264](https://github.com/danjdewhurst/redweft/issues/264) tracks Next.js and [#266](https://github.com/danjdewhurst/redweft/issues/266) tracks Astro.
 
-| Area | Open issues |
-| --- | --- |
-| Source compatibility | [`pages/` in the Next.js adapter](https://github.com/danjdewhurst/redweft/issues/421) |
+No other comparison issue is open. The matrices keep the partial rows with their differences.
 
-One unchanged App Router application [runs through an optional Node.js adapter](experiments/next/adapter/journey.md). The adapter uses private Next.js APIs. Compatibility with other applications is unproven.
+One unchanged App Router application [runs through an optional Node.js adapter](experiments/next/adapter/journey.md). The adapter uses private Next.js APIs and [refuses `pages/`](experiments/next/adapter/README.md#why-it-refuses-pages). Compatibility with other applications is unproven.
 
 ## Before a public runtime release
 

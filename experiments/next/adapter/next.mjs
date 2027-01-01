@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createRequire } from 'node:module';
 
 const pin = createRequire(import.meta.url)('../package.json').dependencies.next;
+
+// Name the first file of a Pages Router. Next.js looks for pages/ in the project, then in src/.
+export function refusePages(project, extensions = ['tsx', 'ts', 'jsx', 'js']) {
+  const directory = ['pages', 'src/pages'].find(name => existsSync(join(project, name)));
+  const first = directory && readdirSync(join(project, directory), { recursive: true }).sort()
+    .find(name => extensions.some(extension => name.endsWith('.' + extension)));
+  assert.ok(!first, 'adapter_router  The adapter does not serve ' + directory + '/' + first +
+    '. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page');
+}
 
 // NEXT_ADAPTER_PATH opts in without adding a Redweft import to the application.
 export default {
@@ -16,7 +25,8 @@ export default {
     return config;
   },
 
-  onBuildComplete({ outputs, routing, distDir, buildId }) {
+  onBuildComplete({ outputs, routing, distDir, buildId, projectDir, config }) {
+    refusePages(projectDir, config.pageExtensions);
     assert.ok(!outputs.pages.length && !outputs.pagesApi.length && !outputs.middleware,
       'adapter_router  Use the App Router without Proxy.');
     const routes = [];

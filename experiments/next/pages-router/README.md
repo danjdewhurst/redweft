@@ -99,7 +99,7 @@ The page of one fern has `revalidate: 2`. The port uses a [page cache](../../../
 
 ## Run the source unchanged
 
-Redweft's optional [Next.js adapter](../adapter/README.md) supports only the App Router. With it, the build of this site stops with `adapter_router`. It does not leave out pages silently. An unchanged Pages Router site needs Next.js. [#421](https://github.com/danjdewhurst/redweft/issues/421) asks if that must change.
+Redweft's optional [Next.js adapter](../adapter/README.md#why-it-refuses-pages) supports only the App Router. With it, the build of this site stops with `adapter_router` and names `pages/404.jsx`. It does not leave out pages silently. An unchanged Pages Router site needs Next.js.
 
 ## Limits
 

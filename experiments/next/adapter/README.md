@@ -41,7 +41,7 @@ Keep the project private. Only `redweft-static/` contains the staged browser fil
 
 ## Recorded run
 
-All 14 [build tests](build.test.mjs) passed with the [locked compiler setup](../README.md#reproduce-the-comparison). They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
+All 15 [build tests](build.test.mjs) passed with the [locked compiler setup](../README.md#reproduce-the-comparison). They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
 
 Both modes used the [existing lock](../package-lock.json), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1 and TypeScript 5.9.3. Next.js bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123` for the App Router. The [configuration](../app-router/next.config.mjs) uses Node.js, Turbopack, two workers and `cacheComponents: false`. The driver set `NEXT_TELEMETRY_DISABLED=1` and `RAYON_NUM_THREADS=2`. Blood 0.0.25 used the frozen workspace lock.
 
@@ -64,6 +64,25 @@ blood build apppages.main --release --frozen -o ./build/studies
 ./build/studies ./build/new-prints
 diff -ru ./build/dev-prints ./build/new-prints
 ```
+
+## Why it refuses `pages/`
+
+The adapter serves the App Router only, and this will stay so. If the project has a page, an API route or another source file in `pages/` or `src/pages/`, the build stops. It names the first file and gives the address of the [port guide](../pages-router/README.md#port-a-page).
+
+```text
+adapter_router  The adapter does not serve pages/404.jsx. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page
+```
+
+`pages/` is a second server, not a second kind of route. Next.js 16.5.3 gives an adapter the compiled files, but these parts use private code that can change in each release:
+
+| Part | Private code it needs |
+| --- | --- |
+| A page, `getServerSideProps`, 404 and 500 | The handler in `server/route-modules/pages/pages-handler.js`. It reads request metadata such as `minimalMode`, `invokeError` and `customErrorRender`, and calls `render404` of the router server |
+| `fallback` and `revalidate` | The incremental cache of the page module, and the prerender manifest with its bypass token |
+| `res.revalidate()` in an API route | The router server under `Symbol.for('@next/router-server-methods')`, or a request to the site itself with the preview keys |
+| Client navigation | The `/_next/data/BUILD/` addresses for each page and language, and the browser build manifests |
+
+A native port needs none of them. The [fern house](../pages-router/README.md) shows each of these parts in Redweft. To use the source unchanged, run Next.js itself.
 
 ## Supported imports and limits
 
