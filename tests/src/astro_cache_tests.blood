@@ -24,21 +24,24 @@ test "walk cache keeps failed refreshes only through the original stale window" 
     defer std.sync.Shared.release_mutex(move state)
     provide { Guide(state, ""), Walks.Http.App } {
         assert check_page("Reed beds", "MISS") && check_json("Reed beds", "MISS")
-        for ms in [1999u64, 2000, 2999, 3000] {
+        for ms in [2000u64, 2001, 3000, 3001] {
             assert set(Change { ms, title: "South bank", mode: "offline" }).status == 204
-            if ms == 3000 {
+            if ms == 3001 {
                 for path in ["/walks/", "/walks.json"] { assert http.call(.Get, path).status == 503 }
             } else {
-                let result = if ms == 1999 { "HIT" } else { "STALE" }
+                let result = if ms == 2000 { "HIT" } else { "STALE" }
                 assert check_page("Reed beds", result) && check_json("Reed beds", result)
             }
         }
-        assert set(Change { ms: 2999, title: "Time travel" }).status == 400
-        assert set(Change { ms: 3000, title: "South bank" }).status == 204
+        assert set(Change { ms: 3000, title: "Time travel" }).status == 400
+        // A clock that goes back does not bring the expired reply back.
+        assert set(Change { ms: 1000, title: "South bank", mode: "offline", rewind: true }).status == 204
+        for path in ["/walks/", "/walks.json"] { assert http.call(.Get, path).status == 503 }
+        assert set(Change { ms: 3001, title: "South bank" }).status == 204
         for result in ["MISS", "HIT"] { assert check_page("South bank", result) && check_json("South bank", result) }
         let calls = std.sync.Shared.with_mutex(state, { club => club.calls })
-        assert calls.page == 7 && calls.page_renders == 5 && calls.waiting == 0
-        assert calls.json == 7 && calls.json_renders == 5
+        assert calls.page == 8 && calls.page_renders == 6 && calls.waiting == 0
+        assert calls.json == 8 && calls.json_renders == 6
     }
 }
 

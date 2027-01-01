@@ -4,19 +4,19 @@ namespace integration.walks
 // accounts or real-time sleeps are involved in a refresh.
 @derive(std.Json, std.JsonSchema)
 @std.Json(deny_unknown_fields)
-pub struct Change { ms: u64, title: str, mode: str = "live", purge: str = "none" }
+pub struct Change { ms: u64, title: str, mode: str = "live", purge: str = "none", rewind: bool = false }
 
 @derive(http.Api)
 pub service Walks {
     @http.get(path: "/walks/")
     @http.query_params(selection: "view")
     @http.request(req)
-    fn page(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response
+    fn page(selection: Option<str>, order: Option<str>, life: Option<str>, req: http.Request) -> http.Response
 
     @http.get(path: "/walks.json")
     @http.query_params(selection: "view")
     @http.request(req)
-    fn endpoint(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response
+    fn endpoint(selection: Option<str>, order: Option<str>, life: Option<str>, req: http.Request) -> http.Response
 
     @http.get(path: "/walks.css")
     fn style() -> http.Response
@@ -66,6 +66,8 @@ priv fn club() -> Club fails { redweft.Diagnostic } {
     Club { cache: redweft.ReplyCache.new(8, 8192)?, variants: redweft.PublicVariants.new([
         redweft.PublicInput { name: "view", values: ["short", "optional"] },
         redweft.PublicInput { name: "order", values: ["late"] },
+        // A lifetime in seconds. Zero is the Astro value for no storage.
+        redweft.PublicInput { name: "life", values: ["0", "31536000"] },
     ], [redweft.PublicInput { name: "X-Units", values: ["mi"] }], ["utm_source"])? }
 }
 
@@ -95,7 +97,7 @@ priv fn row(walk: Walk) -> html.Html {
 
 priv fn document(data: Listing, short: bool) -> html.Html {
     let rows = [row(walk) for walk in data.walks]
-    let url = Walks.Http.Url {}.page(if short { .None } else { .Some("short") }, .None)
+    let url = Walks.Http.Url {}.page(if short { .None } else { .Some("short") }, .None, .None)
     let label = if short { "All walks" } else { "Short walks" }
     html"""
     <!doctype html>
@@ -138,21 +140,25 @@ priv fn count_render(mut club: Club, json: bool) {
 }
 
 priv fn public_path(json: bool) -> str {
-    if json { Walks.Http.Url {}.endpoint(.None, .None) } else { Walks.Http.Url {}.page(.None, .None) }
+    if json { Walks.Http.Url {}.endpoint(.None, .None, .None) } else { Walks.Http.Url {}.page(.None, .None, .None) }
 }
 
 // The listing and the endpoint opt in here. They share a cache and a tag.
 // Decide on privacy before the lookup, also when the URL has a stored reply.
-priv fn read(mut club: Club, json: bool, selection: str, late: bool, req: http.Request) -> http.Response {
+priv fn read(mut club: Club, json: bool, selection: str, late: bool, life: Option<str>, req: http.Request) -> http.Response {
     if json { club.calls.json += 1 } else { club.calls.page += 1 }
     let visibility: redweft.PageVisibility = if req.header("X-Test-Access") is .Some(_) { .Private } else { .Public }
     let .Some(key) = club.variants.key(public_path(json), req, visibility) else {
         return uncached(mut club, json, selection, late, req)
     }
-    let policy = redweft.PagePolicy { fresh_ms: 2000, stale_ms: 1000, tags: ["walks"] }
-    let variant = "$json $selection $late ${req.header("X-Units") ?? ""}"
+    // The values of the Astro route: maxAge 2 and swr 1.
+    let seconds = match life { .Some("0") => 0u64, .Some(_) => 31536000, .None => 2 }
+    let policy = redweft.PagePolicy.from_max_age(seconds, if life is .None { 1 } else { 0 }, ["walks"]) ??
+        return uncached(mut club, json, selection, late, req)
+    let variant = "$json $selection $late ${life ?? ""} ${req.header("X-Units") ?? ""}"
     let vary = club.variants.vary() ?? ""
-    let read = club.cache.begin_variant(key, policy, club.ms) ?? return http.Response.status(500)
+    // This fixture can move its clock back. The cache then refuses the lookup.
+    let read = club.cache.begin_variant(key, policy, club.ms) ?? return uncached(mut club, json, selection, late, req)
     if read.refresh is .Some(token) {
         count_render(mut club, json)
         if club.mode == "offline" {
@@ -178,7 +184,7 @@ priv fn read(mut club: Club, json: bool, selection: str, late: bool, req: http.R
 }
 
 priv fn change(mut club: Club, input: Change) -> http.Response {
-    if input.ms < club.ms || input.title.trim().is_empty() || input.title.len() > 48 ||
+    if (input.ms < club.ms && !input.rewind) || input.title.trim().is_empty() || input.title.len() > 48 ||
         (input.mode != "live" && input.mode != "hold" && input.mode != "offline") ||
         (input.purge != "none" && input.purge != "path" && input.purge != "tag") {
         return http.Response.status(400)
@@ -203,14 +209,14 @@ priv fn change(mut club: Club, input: Change) -> http.Response {
 }
 
 priv layer Guide(state: std.sync.Shared<std.sync.Mutex<Club>>, css: str): Walks {
-    fn page(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
+    fn page(selection: Option<str>, order: Option<str>, life: Option<str>, req: http.Request) -> http.Response {
         std.sync.Shared.with_mutex(state, { mut club =>
-            read(mut club, false, selection ?? "", order == .Some("late"), req)
+            read(mut club, false, selection ?? "", order == .Some("late"), life, req)
         })
     }
-    fn endpoint(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
+    fn endpoint(selection: Option<str>, order: Option<str>, life: Option<str>, req: http.Request) -> http.Response {
         std.sync.Shared.with_mutex(state, { mut club =>
-            read(mut club, true, selection ?? "", order == .Some("late"), req)
+            read(mut club, true, selection ?? "", order == .Some("late"), life, req)
         })
     }
     fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }

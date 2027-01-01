@@ -40,10 +40,12 @@ Each case starts a [fresh process](server.mjs). The [client](client.mjs) checks 
 
 | Case | Astro 7.3.3 and 7.5.5 | Native Blood |
 | --- | --- | --- |
-| Freshness | Old content at 1,999 and 2,000 ms. Stale at 2,001 ms. | Old content at 1,999 ms. Stale at 2,000 ms. |
+| Freshness | Old content at 1,999 and 2,000 ms. Stale at 2,001 ms. | Same. The fixture uses `PagePolicy.from_max_age(2, 1)`. |
 | Two stale reads at 2,001 ms with refresh held | 7.3.3 started two refreshes per route. 7.5.5 started one each. Releasing the renders made South bank a hit. | One refresh per route remained in progress across all three stale reads. The next hit showed South bank. |
-| Failed refresh | The handler disabled storage for its 503. Both routes still served the original through 3,000 ms and returned 503 at 3,001 ms. | Cancellation retained both replies through 2,999 ms. The 3,000 ms read returned 503. |
+| Failed refresh | The handler disabled storage for its 503. Both routes still served the original through 3,000 ms and returned 503 at 3,001 ms. | Same. Each cancelled refresh left the original expiry in place. |
 | Retry | Repair after expiry gave a miss then a hit. Repair inside a second stale window served the old value once and refreshed it to Towpath. | Same. |
+| Zero and one year | `maxAge: 0` stored nothing. A year was a hit at 31,536,000,000 ms and a miss one millisecond later. | Same. |
+| Clock goes back | **A reply that expired at 3,001 ms became a hit again at 1,000 ms.** | The store refused the lookup. The handler answered 503. |
 | Query and header keys | Reordering `view=short&order=late` reused the filtered result. `utm_source` reused the bare URL. `Vary: X-Units` separated miles and kilometres. | Same. Any other query or units value bypassed the store. |
 | Edit and purge | Purging `/walks/` removed both header variants. The filtered query and JSON still showed Reed beds. Purging `walks` after another edit refreshed all three keys on both routes. | The path purge also removed the filtered query. It kept the JSON. The tag purge refreshed all three keys on both routes. |
 | Edit during held refresh | Both routes first returned and cached South bank after the tag purge. Releasing the older Delayed render restored Delayed on both routes. Repeating the purge recovered South bank. | Both routes kept South bank after release. Neither invalidated token could publish Delayed. |
@@ -61,6 +63,8 @@ Each pair is **HTML / JSON**. The table gives render attempts, including failure
 | --- | ---: | ---: | ---: | ---: |
 | Freshness and overlap | 7 | 3 / 3 | 2 / 2 | 2 / 2 |
 | Failure and retry | 10 | 8 / 8 | 8 / 8 | 8 / 8 |
+| Zero and one year | 5 | 4 / 4 | 4 / 4 | 4 / 4 |
+| Clock goes back | 4 | 3 / 3 | 3 / 3 | 4 / 4 |
 | Variants and purges | 15 | 8 / 6 | 8 / 6 | 9 / 6 |
 | Eviction and unknown queries | 22 | 18 / 18 | 18 / 18 | 14 / 14 |
 | Repeated parameters | 6 | 3 / 3 | 3 / 3 | 2 / 2 |
@@ -85,6 +89,6 @@ The [Chrome test](visit.mjs) checks a cold read, reload, edit and reload again. 
 
 ## Limits
 
-Track [expiry policy](https://github.com/danjdewhurst/redweft/issues/351), [late adapter refreshes](https://github.com/danjdewhurst/redweft/issues/352) and [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
+Track [late adapter refreshes](https://github.com/danjdewhurst/redweft/issues/352) and [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
 
-`ReplyCache` refuses media types other than JSON and HTML, so no run covers them. Preserving Astro's inclusive time boundaries would require a policy decision. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).
+`ReplyCache` refuses media types other than JSON and HTML, so no run covers them. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).

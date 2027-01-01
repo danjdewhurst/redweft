@@ -8,6 +8,17 @@ pub struct PagePolicy {
     pub tags: Vec<str> = [],
 }
 
+/// Port maxAge and swr from an Astro route, in seconds. Astro includes the
+/// last millisecond of both periods. A PagePolicy excludes it, so this adds
+/// one. Astro stores nothing for maxAge 0, so this fails for 0.
+pub fn PagePolicy.from_max_age(max_age: u64, swr: u64 = 0, tags: Vec<str> = []) -> PagePolicy fails { Diagnostic } {
+    if max_age == 0 {
+        fail Diagnostic { code: "page_cache_lifetime", message: "Run the handler without the cache for maxAge 0." }
+    }
+    let most = (std.u64.MAX - 1) / 1000
+    PagePolicy { fresh_ms: std.num.min<u64>(max_age, most) * 1000 + 1, stale_ms: std.num.min<u64>(swr, most) * 1000, tags: tags.clone() }
+}
+
 /// The caller that receives a refresh owns the next render for up to 30 seconds.
 @derive(Copy)
 pub struct PageRefresh { priv id: u64, priv scope: Option<u64> }
