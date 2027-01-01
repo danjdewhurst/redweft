@@ -1,0 +1,194 @@
+namespace redweft
+
+priv layer AfterNotes(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): AfterWork needs { std.tasks.Tasks } {
+    fn run(job: AfterJob) -> bool {
+        if job.name == "slow" && (try std.tasks.sleep(std.time.seconds(30))) is .Err(_) { return false }
+        std.sync.Shared.with_mutex(lines, { mut saved => saved.push("${job.name} ${job.data} ${job.request_id} ${job.ended == .Closed}") })
+        job.name != "fail"
+    }
+}
+
+priv layer AfterDesk(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Post, "/edit/{job}/", 1)? }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let name = req.param(0) ?? ""
+        let accepted = queue.add(meta, name, "first") && queue.add(meta, "done", "second")
+        // Another request's ID does not belong to this one.
+        assert !queue.add(http.RequestMeta { request_id: meta.request_id + 1 }, "other", "")
+        if name == "abort" { return .Abort }
+        if name == "live" { return .Sse { head: http.ResponseHead.new(200) } }
+        if name == "upgrade" { return .Upgrade { head: http.ResponseHead.new(101) } }
+        .Reply(http.Response.text(if name == "fail" { 500 } else { 200 }, "$accepted"))
+    }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        assert !queue.add(meta, "early", "")
+        if (std.text.from_utf8_slice(req.path()) ?? "") == "/edit/refused/" { return .Reply(http.Response.status(403)) }
+        .Proceed
+    }
+    fn on_send(meta: http.RequestMeta, mut _head: http.ResponseHead) { assert !queue.add(meta, "head", "") }
+    fn on_close(_meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        std.sync.Shared.with_mutex(lines, { mut saved => saved.push("sent") })
+    }
+}
+
+// Call another exchange inside this handler. Both requests have the ID 1.
+priv layer AfterOuter(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Post, "/edit/{job}/", 1)? }
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        assert queue.add(meta, "before", "")
+        // Each inner exchange has its own layers. Nothing that it leaves can fill the queue.
+        for inner in ["refused", "live", "upgrade", "save"] {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                let reply = http.call_exchange(post(inner))
+                if inner == "save" { assert (reply.body_text() ?? "") == "false" }
+            }
+        }
+        // The inner replies did not start the outer work.
+        assert queue.waits(meta) == 1
+        .Reply(http.Response.text(200, "${queue.add(meta, "after", "")}"))
+    }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut _out: std.bytes.Bytes) -> http.PullStep {
+        assert queue.add(meta, "part", "")
+        .More
+    }
+    // A hook that gets no work of its own also keeps an inner exchange apart.
+    fn pipe_chunk(meta: http.RequestMeta, _flight: http.FlightId, _chunk: [u8], _done: bool, mut _out: std.bytes.Bytes) -> http.PullStep {
+        assert !queue.add(meta, "chunk", "")
+        provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+            assert (http.call_exchange(post("save")).body_text() ?? "") == "false"
+        }
+        .Done
+    }
+}
+
+priv fn AfterQueue.waits(queue: AfterQueue, meta: http.RequestMeta) -> u64 {
+    queue.worker.state.with({ state => if state.waiting.get_view(meta.request_id) is .Some(jobs) { jobs.len() } else { 0 } })
+}
+
+priv fn after_lines() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> { std.sync.Shared.new_mutex<Vec<str>>([]) }
+priv fn post(job: str) -> http.TestReq { http.TestReq.post("/edit/$job/") }
+
+test "work after a response starts when the response has ended and keeps its order" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new()
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("save")).body_text() ?? "") == "true"
+                assert http.call_exchange(post("fail")).status == 500
+                // A connection that the application ends also runs its work.
+                let _ = http.call_exchange(post("abort"))
+                // Blood does not report the end of an upgrade, so its work never starts.
+                let _ = http.call_exchange(post("upgrade"))
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 5, failed: 1, dropped: 2 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert saved[0] == "sent"
+    let work: Vec<str> = []
+    for line in saved { if line != "sent" { work.push(line.split(" ")[0].clone()) } }
+    assert work == ["save", "done", "fail", "done", "abort", "done"]
+}
+
+test "work after a response has a time limit and a bounded queue" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2, job_ms: 50 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("slow")).body_text() ?? "") == "true"
+                // The first two jobs still hold the queue. The answer is complete without a third.
+                let full = http.call_exchange(post("save"))
+                assert full.status == 200 && (full.body_text() ?? "") == "false"
+            }
+        })
+        // The server has stopped.
+        let meta = http.RequestMeta { request_id: 9 }
+        assert !queue.add(meta, "late", "")
+    }
+    assert queue.close() == AfterTotals { finished: 1, timed_out: 1 }
+}
+
+test "work after a response does not keep a stopping server waiting" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { stop_ms: 50 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        let start = std.sys.Clock.now()
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } { let _ = http.call_exchange(post("slow")) }
+        })
+        assert std.sys.Clock.now() - start < 10_000_000_000
+    }
+    let totals = queue.close()
+    assert totals == AfterTotals { cancelled: 1, dropped: 1 }
+}
+
+test "work after a response never runs for another request with the same ID" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                // Each call is a new session, so both requests have the ID 1.
+                // An event stream has no end in this kind of call.
+                assert http.call_exchange(post("live")).status == 200
+                assert http.call_exchange(post("refused")).status == 403
+                assert http.call_exchange(post("live")).status == 200
+                assert (http.call_exchange(post("save")).body_text() ?? "") == "true"
+            }
+            // The handler is not running, so its request cannot ask any more.
+            assert !queue.add(http.RequestMeta { request_id: 1 }, "late", "")
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 2, dropped: 4 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert !(saved.any { line => line.starts_with("live") || line.starts_with("late") })
+}
+
+test "work after a response keeps the work of a handler that calls another exchange" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterOuter(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("nested")).body_text() ?? "") == "true"
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 2 }
+    let work: Vec<str> = []
+    for line in std.sync.Shared.with_mutex(lines, { saved => saved.clone() }) {
+        if line != "sent" { work.push(line.split(" ")[0].clone()) }
+    }
+    assert work == ["before", "after"]
+}
+
+test "work after a response survives an exchange that another hook calls" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 1 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterOuter(queue, lines), AfterResponses(queue) } {
+                // The test calls the hooks as a server does between two parts.
+                let meta = http.RequestMeta { request_id: 1 }
+                let out = std.bytes.Bytes.new()
+                let _ = http.Exchange.pull(meta, http.FlightId.new(1), mut out)
+                let _ = http.Exchange.pipe_chunk(meta, http.FlightId.new(1), [], false, mut out)
+                assert queue.waits(meta) == 1
+                http.Exchange.on_close(meta, .Closed)
+                assert queue.waits(meta) == 0
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 1 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert saved.any { line => line.starts_with("part") }
+}

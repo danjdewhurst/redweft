@@ -1,0 +1,258 @@
+namespace redweft
+
+// Work that a request asks for and that runs after its response. The queue is
+// in memory: a crash or a hard stop loses it, and nothing runs twice.
+
+priv const HTTP_AFTER: str = "redweft.after"
+
+/// Work to run after one response. Put everything that the work needs in
+/// `data`, because the request is gone when it runs.
+pub struct AfterJob {
+    pub name: str,
+    pub data: str,
+    pub request_id: u64 = 0,
+    pub trace: Option<std.log.SpanContext> = .None,
+    /// How Blood saw the response end. `PeerClosed` and `IoError` mean that
+    /// the reader did not get all of it. `Closed` does not prove that they did.
+    pub ended: http.StreamCloseReason = .Closed,
+}
+
+/// The application's work. Return `false` if it failed. It can block, and it
+/// must stop soon after its scope is cancelled. Use `std.tasks.scope_token()`.
+pub shareable service AfterWork {
+    fn run(job: AfterJob) -> bool
+}
+
+/// What happened to all accepted jobs. The stop ended `cancelled` while it
+/// ran, and `dropped` never started.
+@derive(Copy, std.Eq, std.Show)
+pub struct AfterTotals {
+    pub finished: u64 = 0,
+    pub failed: u64 = 0,
+    pub timed_out: u64 = 0,
+    pub cancelled: u64 = 0,
+    pub dropped: u64 = 0,
+}
+
+@derive(Copy)
+pub struct AfterLimits {
+    /// Jobs that wait or run at one time. More are refused.
+    pub max_jobs: u64 = 256,
+    pub job_ms: u64 = 15_000,
+    /// How long a stopping server waits for accepted jobs.
+    pub stop_ms: u64 = 5_000,
+}
+
+// Whose code runs now. Only a running request can ask for work.
+@derive(Copy)
+priv enum AfterTurn { Idle, Running(u64), Refused }
+
+priv struct AfterState {
+    turn: AfterTurn = .Idle,
+    waiting: Map<u64, Vec<AfterJob>> = Map.new(),
+    held: u64 = 0,
+    closed: bool = false,
+    totals: AfterTotals = AfterTotals {},
+}
+
+// The part that the worker thread shares.
+priv struct AfterWorker {
+    limits: AfterLimits,
+    state: std.sync.Mutex<AfterState>,
+    ready: std.sync.Channel<AfterJob>,
+}
+
+/// The jobs of one server. Only the thread that serves can use this type, so
+/// the compiler refuses it in a fork and in a worker handler.
+pub linear struct AfterQueue { priv worker: AfterWorker }
+
+pub fn AfterQueue.new(limits: AfterLimits = AfterLimits {}) -> AfterQueue {
+    AfterQueue {
+        worker: AfterWorker { limits, state: std.sync.Mutex.new(AfterState {}), ready: std.sync.Channel.unbounded() },
+    }
+}
+
+pub fn AfterQueue.close(move queue: AfterQueue) -> AfterTotals {
+    let AfterQueue { worker } = move queue
+    let AfterWorker { limits: _, state, ready } = move worker
+    std.sync.Channel.release(move ready)
+    std.sync.Mutex.into_inner(move state).totals
+}
+
+priv fn AfterQueue.shared(queue: AfterQueue) -> view AfterWorker { queue.worker }
+
+/// Ask for work after this response. Call it from `handle`, `pull` or
+/// `on_close` of this request. `false` means that the queue is full, that the
+/// server is stopping, or that the call came from another place. The response
+/// does not depend on it.
+pub fn AfterQueue.add(queue: AfterQueue, meta: http.RequestMeta, name: str, data: str) -> bool {
+    queue.worker.state.with({ mut state =>
+        let .Running(request) = state.turn else { return false }
+        if request != meta.request_id || state.closed || state.held >= queue.worker.limits.max_jobs { return false }
+        state.held += 1
+        let job = AfterJob { name: name.clone(), data: data.clone(), request_id: meta.request_id, trace: meta.trace }
+        let jobs: Vec<AfterJob> = state.waiting.remove(request) ?? []
+        jobs.push(move job)
+        let _ = state.waiting.put(request, move jobs)
+        true
+    })
+}
+
+priv fn AfterWorker.release(queue: AfterWorker, request: u64, ended: http.StreamCloseReason) {
+    let jobs = queue.state.with({ mut state => state.waiting.remove(request) }) ?? return
+    for job in jobs {
+        let sent = AfterJob { name: job.name.clone(), data: job.data.clone(), request_id: job.request_id, trace: job.trace, ended }
+        if (queue.ready.try_send(move sent)) is .Err(_) { queue.count({ mut totals => totals.dropped += 1 }) }
+    }
+}
+
+priv fn AfterWorker.count(queue: AfterWorker, change: |mut AfterTotals| -> ()) {
+    queue.state.with({ mut state =>
+        state.held -= 1
+        change(mut state.totals)
+    })
+}
+
+// Start a turn and return the one before it. A turn inside another one is an
+// exchange that a handler calls. Its request can have the same ID, and its
+// stream can stay without an end, so it gets no work.
+priv fn AfterQueue.enter(queue: AfterQueue, turn: AfterTurn) -> AfterTurn {
+    queue.worker.state.with({ mut state =>
+        let before = state.turn
+        state.turn = if before is .Idle { turn } else { .Refused }
+        before
+    })
+}
+
+priv fn AfterQueue.leave(queue: AfterQueue, before: AfterTurn) {
+    queue.worker.state.with({ mut state => state.turn = before })
+}
+
+/// Install outside every layer that calls `AfterQueue.add`. A job starts when
+/// its response has ended, also after an error or when the reader has left.
+/// Blood does not report the end of an upgrade, so its jobs are dropped.
+/// When a handler calls another exchange, only the outer request can add work.
+pub layer AfterResponses(queue: view AfterQueue): http.Exchange needs { http.Exchange } {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        // The request can still fail after this hook, and then it has no end.
+        let before = queue.enter(.Refused)
+        // A new test session starts again with the same ID. Drop what an
+        // earlier one left, such as an event stream under http.call_exchange.
+        if before is .Idle { queue.worker.drop_waiting(.Some(meta.request_id)) }
+        let verdict = http.Exchange.check_head(meta, req)
+        queue.leave(before)
+        verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let before = queue.enter(.Running(meta.request_id))
+        let outcome = http.Exchange.handle(meta, mut req, body)
+        queue.leave(before)
+        if before is .Idle && outcome is .Upgrade { .. } { queue.worker.drop_waiting(.Some(meta.request_id)) }
+        outcome
+    }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let before = queue.enter(.Refused)
+        http.Exchange.on_send(meta, mut head)
+        queue.leave(before)
+    }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        let before = queue.enter(.Running(meta.request_id))
+        let step = http.Exchange.pull(meta, flight, mut out)
+        queue.leave(before)
+        step
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        let before = queue.enter(.Running(meta.request_id))
+        http.Exchange.on_close(meta, reason)
+        queue.leave(before)
+        if before is .Idle { queue.worker.release(meta.request_id, reason) }
+    }
+    // The other hooks get no work. They take a turn too, because one of them
+    // can call an exchange that has a request with the same ID.
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.routes(mut builder)?
+    }
+    fn pipe_chunk(meta: http.RequestMeta, flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.pipe_chunk(meta, flight, chunk, done, mut out)
+    }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.on_upgrade(meta, flight, move detached)
+    }
+    ..
+}
+
+// Jobs whose response never ended did not start.
+priv fn AfterWorker.drop_waiting(queue: AfterWorker, request: Option<u64>) {
+    let lost = queue.state.with({ mut state =>
+        let count = 0u64
+        if request is .Some(id) {
+            if state.waiting.remove(id) is .Some(jobs) { count = jobs.len() }
+        } else {
+            for jobs in state.waiting.values_view() { count += jobs.len() }
+            state.waiting.clear()
+        }
+        count
+    })
+    for _ in 0..lost { queue.count({ mut totals => totals.dropped += 1 }) }
+}
+
+priv fn AfterWorker.work(queue: AfterWorker) needs { AfterWork, std.Log, std.tasks.Tasks } {
+    loop {
+        let job = queue.ready.recv() ?? break
+        if std.tasks.scope_cancelled() {
+            queue.count({ mut totals => totals.dropped += 1 })
+            continue
+        }
+        let fields: [std.log.Field] = [.Str("job", job.name), .Uint("request_id", job.request_id)]
+        let done = try { with_timeout(std.time.millis(queue.limits.job_ms.to_i64())) { AfterWork.run(job) } }
+        match done {
+            .Ok(true) => queue.count({ mut totals => totals.finished += 1 }),
+            _ if std.tasks.scope_cancelled() => {
+                std.Log.log(.Warn, HTTP_AFTER, "after_cancelled", fields, job.trace)
+                queue.count({ mut totals => totals.cancelled += 1 })
+            },
+            .Ok(false) => {
+                std.Log.log(.Error, HTTP_AFTER, "after_failed", fields, job.trace)
+                queue.count({ mut totals => totals.failed += 1 })
+            },
+            .Err(_) => {
+                std.Log.log(.Error, HTTP_AFTER, "after_timeout", fields, job.trace)
+                queue.count({ mut totals => totals.timed_out += 1 })
+            },
+        }
+    }
+}
+
+/// Run `serve` and the accepted jobs side by side. When `serve` ends, accept no
+/// more jobs and wait up to `stop_ms` for the others. Then cancel the running
+/// job and drop the rest. Jobs run one at a time, in the order of the responses.
+/// Let `serve` return its error as a value. Open signals before this call, so
+/// that the worker thread does not take them.
+@inline
+pub fn AfterQueue.beside<R: ?Discard>(queue: AfterQueue, serve: || -> R from { serve }) -> R
+    needs { AfterWork, std.Log, std.tasks.Tasks, std.sys.Clock } {
+    let jobs = queue.shared()
+    let served = scope {
+        let worker = fork { jobs.work() }
+        let served = serve()
+        jobs.state.with({ mut state => state.closed = true })
+        jobs.drop_waiting(.None)
+        std.sync.Channel.close(jobs.ready)
+        let end = std.sys.Clock.now() + jobs.limits.stop_ms * 1_000_000
+        while jobs.held() > 0 && std.sys.Clock.now() < end { std.tasks.sleep(std.time.millis(2)) ?? break }
+        if jobs.held() > 0 { std.tasks.Task.cancel(move worker) } else { std.tasks.Task.join_ok(move worker) }
+        move served
+    }
+    // The worker has stopped. Count the jobs that it did not start.
+    let left: Vec<AfterJob> = []
+    for _ in 0..std.sync.Channel.drain(jobs.ready, mut left) { jobs.count({ mut totals => totals.dropped += 1 }) }
+    move served
+}
+
+priv fn AfterWorker.held(queue: AfterWorker) -> u64 { queue.state.with({ state => state.held }) }

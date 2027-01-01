@@ -43,7 +43,7 @@ export async function serve(command, args, cwd, inspect, env = {}) {
     const origin = await Promise.race([ready, exit.then(([code]) => {
       throw Error(`Listener exited during startup (${code})`);
     })]);
-    return await inspect(origin);
+    return await inspect(origin, server);
   } finally {
     if (server.pid && server.exitCode === null && server.signalCode === null) {
       server.kill();
