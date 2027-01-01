@@ -147,13 +147,17 @@ test "an old cookie is cleared after success and never opens a session" {
     let shared = OldCookie.new("sid", "/shop", "bakery.example")?
     let reply = shared.retire(basket_request("Cookie: sid=1\r\n")?, http.Response.status(200))
     assert reply.header("Set-Cookie") == .Some("sid=; Path=/shop; Max-Age=0; SameSite=Lax; Secure; HttpOnly; Domain=bakery.example")
+    let host = OldCookie.new("__Host-sid")?
+    let bare = host.retire(basket_request("Cookie: __Host-sid=1\r\n")?, http.Response.status(200))
+    assert bare.header("Set-Cookie") == .Some("__Host-sid=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly")
 }
 
 test "an old cookie needs a name that is not Redweft's and exact attributes" {
     for (name, path, domain) in [
         ("", "/", ""), ("a b", "/", ""), ("sid;", "/", ""), ("__Host-redweft", "/", ""), ("__Host-redweft-draft", "/", ""),
         ("sid", "shop", ""), ("sid", "/a;b", ""), ("sid", "/", "a b"), ("sid", "/", "bakery.example; Secure"),
-        ("sid", "/", "bakery.example:80"), ("__Host-sid", "/", "bakery.example"),
+        ("sid", "/", "bakery.example:80"), ("sid", "/", "bakery.example;Max-Age=3600"), ("sid", "/", "a=b"),
+        ("__Host-sid", "/", "bakery.example"), ("__Host-sid", "/shop", ""), ("__HOST-sid", "/shop", ""), ("__host-redweft", "/", ""),
     ] {
         let .Err(error) = try OldCookie.new(name, path, domain) else { assert false; return }
         assert error.code == "old_cookie"

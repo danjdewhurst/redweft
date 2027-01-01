@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
-import { rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { labels } from './client.mjs';
+import { client, labels, menu } from './client.mjs';
 import { serve } from './server.mjs';
 
+const signedOut = '__Host-redweft=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly';
 const clearing = 'astro-session=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly';
 const fresh = /^(__Host-redweft=[a-f0-9]{64}); Path=\/; SameSite=Lax; Secure; HttpOnly$/;
 
-// The visitor still has a live cookie from the Astro shop. Keep both values
-// out of every message, because each one opens a basket.
-export async function checkCutover(app, old, clock) {
+// The visitor still has a live basket in the Astro shop. Keep both cookie
+// values out of every message, because each one opens a basket.
+export async function checkCutover(app, clock) {
   const { work } = app;
-  const [, id] = old.split('=');
   const start = 200000;
   clock(start);
+  const astro = check => serve({ work }, server => check(client(server)));
+  const old = await astro(shop => shop.edit('bread'));
+  const [, id] = old.split('=');
   await serve(app, async ({ origin }) => {
     async function visit(path, cookie, { change, status = change ? 303 : 200, access = 'edit', basket } = {}) {
       const response = await fetch(origin + path, {
@@ -23,17 +26,20 @@ export async function checkCutover(app, old, clock) {
       });
       const text = await response.text();
       assert.equal(response.status, status, path);
-      assert(!text.includes(id), 'the old value stayed out of the reply');
+      for (const pair of (cookie ?? '').split('; ').filter(Boolean)) {
+        assert(!text.includes(pair.split('=')[1]), 'no identifier in the reply');
+      }
       if (basket) assert.equal(text.match(/<output>(.*?)<\/output>/)?.[1], labels[basket]);
       const cookies = response.headers.getSetCookie();
       const issued = cookies.map(line => line.match(fresh)?.[1]).filter(Boolean);
       const cleared = cookies.filter(line => line === clearing).length;
-      assert(issued.length + cleared === cookies.length || change === 'logout', 'only known cookies');
-      return { issued, cleared, count: cookies.length, policy: response.headers.get('Cache-Control') };
+      const ended = cookies.filter(line => line === signedOut).length;
+      assert(issued.length + cleared + ended === cookies.length, 'only known cookies');
+      return { text, issued, cleared, ended, policy: response.headers.get('Cache-Control') };
     }
     const save = (cookie, change, options) => visit('/basket/change', cookie, { change, ...options });
-    const expect = (reply, issued, cleared, count = issued + cleared) => {
-      assert.deepEqual([reply.issued.length, reply.cleared, reply.count], [issued, cleared, count]);
+    const expect = (reply, issued, cleared, ended = 0) => {
+      assert.deepEqual([reply.issued.length, reply.cleared, reply.ended], [issued, cleared, ended]);
       assert.equal(reply.policy, 'private, no-store');
     };
 
@@ -64,14 +70,18 @@ export async function checkCutover(app, old, clock) {
     expect(await visit('/basket', old + '; ' + bread, { basket: 'bread' }), 0, 1);
     expect(await visit('/basket', pastry + '; ' + old, { basket: 'pastry' }), 0, 1);
     expect(await save(old + '; ' + bread, 'pastry'), 0, 1);
+    expect(await visit('/basket', bread, { basket: 'pastry' }), 0, 0);
     const rotated = await save(bread + '; ' + old, 'rotate');
     expect(rotated, 1, 1);
+    expect(await visit('/basket', rotated.issued[0], { basket: 'pastry' }), 0, 0);
     expect(await visit('/basket', old + '; ' + bread, { basket: 'empty' }), 0, 1);
 
     // The published files stay public and never carry a cookie.
     for (const path of ['/menu.json', '/bakery.css']) {
-      const { count, policy } = await visit(path, old + '; ' + pastry);
-      assert.deepEqual([count, policy], [0, 'public, max-age=60']);
+      const { text, issued, cleared, ended, policy } = await visit(path, old + '; ' + pastry);
+      assert.deepEqual([issued.length, cleared, ended, policy], [0, 0, 0, 'public, max-age=60']);
+      if (path === '/menu.json') assert.deepEqual(JSON.parse(text), menu);
+      else assert.equal(text, readFileSync(join(work, 'public/bakery.css'), 'utf8'));
     }
 
     // The new deadline applies, also with the old cookie beside it.
@@ -82,8 +92,12 @@ export async function checkCutover(app, old, clock) {
     const again = await save(old + '; ' + pastry, 'bread');
     expect(again, 1, 1);
     assert(again.issued[0] !== pastry, 'a fresh identifier after the deadline');
+    expect(await visit('/basket', again.issued[0], { basket: 'bread' }), 0, 0);
     // Logout clears both names.
-    expect(await save(old + '; ' + again.issued[0], 'logout'), 0, 1, 2);
+    expect(await save(old + '; ' + again.issued[0], 'logout'), 0, 1, 1);
     expect(await visit('/basket', again.issued[0], { basket: 'empty' }), 0, 0);
   });
+  // The old basket was live all the time, also at its exact deadline. Only
+  // the Blood shop refused it.
+  await astro(shop => shop.read(old, 'bread'));
 }

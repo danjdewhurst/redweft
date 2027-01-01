@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const menu = { loaf: 475, croissant: 320, bun: 295 };
+export const menu = { loaf: 475, croissant: 320, bun: 295 };
 const bread = { loaf: 2, croissant: 0, bun: 1, total_pence: 1245 };
 const pastry = { loaf: 0, croissant: 2, bun: 1, total_pence: 935 };
 const baskets = { bread, pastry, empty: null };

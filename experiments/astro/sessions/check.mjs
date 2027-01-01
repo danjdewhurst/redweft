@@ -195,7 +195,7 @@ async function checkNodeCreation(server, pin) {
   await visitor.read(saved, 'empty');
 }
 
-async function compareBaskets({ binary, work, astro, native: run, browser, capture, pin }, old) {
+async function compareBaskets({ binary, work, astro, native: run, browser, capture, pin }) {
   const native = Boolean(binary);
   const store = join(work, native ? 'baskets.sqlite' : 'astro-store');
   const app = { binary, work, native, store };
@@ -223,9 +223,8 @@ async function compareBaskets({ binary, work, astro, native: run, browser, captu
   for (const guarded of native ? [false] : [false, true]) await checkErrors(app, pin, guarded);
   await checkDisconnectedStore(app, astro, saved);
   // This moves the clock past the saved basket, so it comes last.
-  if (native) await checkCutover(app, old, ms => clock(work, ms));
+  if (native) await checkCutover(app, ms => clock(work, ms));
   console.log(native ? '  Blood' : '  Astro', 'separation, restart, expiry, concurrent edits, logout, error policy and provider checks passed');
-  return saved;
 }
 
 await compare({
@@ -233,7 +232,6 @@ await compare({
   target: process.argv[2],
 }, async fixture => {
   await checkPolicy();
-  // The last live Astro cookie then visits the Blood application.
-  const old = await compareBaskets({ ...fixture, binary: undefined });
-  await compareBaskets(fixture, old);
+  await compareBaskets({ ...fixture, binary: undefined });
+  await compareBaskets(fixture);
 });

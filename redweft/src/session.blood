@@ -145,17 +145,24 @@ pub fn Session.destroy<T>(move session: Session<T>, move reply: http.Response)
 pub struct OldCookie { priv name: str, priv clear: str }
 
 pub fn OldCookie.new(name: str, path: str = "/", domain: str = "") -> OldCookie fails { Diagnostic } {
-    if name.starts_with(SESSION_COOKIE) {
+    // Browsers compare these prefixes without regard to case.
+    let prefix = std.text.ascii_lower_str(name)
+    if prefix.starts_with(std.text.ascii_lower_str(SESSION_COOKIE)) {
         fail Diagnostic { code: "old_cookie", message: "Name the cookie of the old application, not a Redweft cookie." }
     }
     let clear = http.Cookie.format(name, "", http.CookieOptions { path: path.clone(), max_age: .Some(0) }) ??
         fail Diagnostic { code: "old_cookie", message: "Use a cookie name and a path that start the old Set-Cookie header." }
-    if !domain.is_empty() {
-        if !http.is_valid_host(domain) || domain.contains(":") || name.starts_with("__Host-") {
+    if prefix.starts_with("__host-") && (path != "/" || !domain.is_empty()) {
+        fail Diagnostic { code: "old_cookie", message: "A __Host- cookie always has the path / and no domain." }
+    }
+    // Allow no other byte, because a ';' would start another attribute.
+    for byte in std.bytes.of_str(domain) {
+        let letter = (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90)
+        if !letter && !(byte >= 48 && byte <= 57) && byte != 45 && byte != 46 {
             fail Diagnostic { code: "old_cookie", message: "Use the Domain value of the old Set-Cookie header, or leave it out." }
         }
-        clear.push("; Domain=$domain")
     }
+    if !domain.is_empty() { clear.push("; Domain=$domain") }
     OldCookie { name: name.clone(), clear }
 }
 

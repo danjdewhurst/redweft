@@ -97,7 +97,7 @@ The policy has limits:
 
 ## Move a visitor from Astro to Blood
 
-[cutover.mjs](cutover.mjs) takes a live `astro-session` cookie from each pin and sends it to the Blood shop. The native fixture uses [`OldCookie`](../../../docs/app-pages.md#replace-an-application-that-had-its-own-session-cookie) in its private layer. The runner compares cookie values in memory and never prints them.
+[cutover.mjs](cutover.mjs) saves a basket in the Astro shop of each pin and sends its `astro-session` cookie to the Blood shop. Astro still opens that basket at 60,000 ms, after the last request to Blood. The native fixture uses [`OldCookie`](../../../docs/app-pages.md#replace-an-application-that-had-its-own-session-cookie) in its private layer. The runner compares cookie values in memory and never prints them.
 
 | Request to the Blood shop | Result |
 | --- | --- |
