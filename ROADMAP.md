@@ -23,7 +23,7 @@ Some output did help readers. `locate` gave the [file of a moved handler](experi
 - **[Larger applications](https://github.com/danjdewhurst/redweft/issues/374).** The experiments used small projects. They do not show whether route tools save time when a search returns many matches.
 - **[Other people and models](https://github.com/danjdewhurst/redweft/issues/375).** No outside developer has taken part. Every agent session used the same model.
 - **Build time.** A clean release build of a [301-page site](experiments/speed/README.md) took 13.8 seconds, against 5.8 with Next.js and about 1.5 with Astro. Almost all of it is compiler time. The same site sent more replies each second than both. We have not measured builds with a cache.
-- **[Other platforms](https://github.com/danjdewhurst/redweft/issues/377).** We test only on Linux x86-64 with Blood 0.0.25.
+- **Other platforms.** We test on [Linux x86-64 and arm64](docs/versions.md#supported-machines) with Blood 0.0.25. Browser scripts are tested on x86-64 only. macOS and Windows are untested.
 
 ## Open parity work
 

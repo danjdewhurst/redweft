@@ -23,7 +23,7 @@ What if a customer loses the confirmation and tries again? The bakery recognises
 
 ## Quick start
 
-Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) on Linux x86-64. Keep `std-store` beside the compiler. You need glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
+Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) on Linux x86-64 or arm64. Keep `std-store` beside the compiler. [Check the CPU and library versions](docs/versions.md#supported-machines) that Blood needs.
 
 ```sh
 git clone https://github.com/danjdewhurst/redweft.git

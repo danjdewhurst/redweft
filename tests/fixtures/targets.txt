@@ -1,0 +1,58 @@
+redweft inspect issues.list --json
+  code(0)
+  stdout  {"version":1,"result":{"id":"issues.list","method":"GET","path":"/issues","summary":"List issues, optionally filtering by open or closed state.","handler":"tracker.Handlers","inputs":[{"name":"state","location":"query","type_name":"Option<str>","required":false}],"status":200,"response_type":"Vec<Issue>","errors":[],"effects":["tracker.Store","tracker.RequestIds"]}}
+redweft locate GET /issues?state=closed --json
+  code(1)
+  stdout  {"version":1,"error":{"code":"source_unavailable","message":"Run `inspect issues.list` to read the compiled route. Run from the app's workspace with Blood and its locked dependencies installed. Check the handler symbol and rebuild.","next_args":["inspect","issues.list","--json"]}}
+redweft request GET /issues?state=closed --json
+  code(0)
+  stdout  {"version":1,"result":{"status":200,"content_type":"application/json","body":[{"id":2,"title":"Update the handbook","state":"closed"}]}}
+redweft request GET /issues?state=other --json
+  code(0)
+  stdout  {"version":1,"result":{"status":400,"content_type":"application/json","body":{"code":"invalid_field","field":"state","message":"Expected open or closed."}}}
+redweft request GET /missing
+  code(0)
+  stdout  HTTP 404
+Not Found
+redweft verify --all --json
+  code(0)
+  stdout  3564 bytes  14171a170389f59d34dfb59775b6b14b0f4e7ebcb909f5ef40ef5629a073dc14
+redweft unknown
+  code(2)
+  stderr  782 bytes  ac118b25307d9a1ab00975883ca224b35decbfaf8f9d3f8392e24b20f4a5f340
+tracker migrate TEMP/tracker.db
+  code(0)
+tracker seed TEMP/tracker.db
+  code(0)
+tracker seed TEMP/tracker.db
+  code(1)
+  stderr  seed_failed  Seed an empty, migrated tracker database.
+tracker serve TEMP/tracker.db admin
+  code(2)
+  stderr  usage  tracker migrate FILE
+tracker seed FILE
+tracker serve FILE reader|editor
+tracker POST /issues
+  201
+  body  {"id":3}
+tracker GET /issues after SIGKILL
+  body  [{"id":1,"title":"Fix keyboard navigation","state":"open"},{"id":2,"title":"Update the handbook","state":"closed"},{"id":3,"title":"Oil the gate","state":"open"}]
+press export TEMP/site
+  code(0)
+  stdout  Wrote TEMP/site
+press export TEMP/site
+  code(1)
+  stderr  Choose a new output directory. TEMP/site already exists.
+  /bench-1280.jpg  379109 bytes  9de13014e0bbd1a3aeb13981bd347d1ddb77cc426c706b4329a1a9b9935e57d3
+  /bench-384.jpg  44022 bytes  ea66c4b93a417f47b59176551aa945e8b7244606d22658a23b64f1e26a63c364
+  /bench-640.jpg  116695 bytes  55e259a627261e7d4c6b7d0d5c579d600872bc7b28ab3d288fbe3a6bbfebc394
+  /bench-896.jpg  162975 bytes  3aa0f9a5587a48efc99ba1bad065564012457e58992145836a40bd3d468a31b1
+  /editions/index.html  1824 bytes  973b1da543ea30d442a8de260b238cc7bebf4974586a93dc033e8b167909252e
+  /editions/low-water/index.html  1847 bytes  d6987a88830688c98f0f8884f48f3a61fb26c77a0e369711fee9c0623bb9b558
+  /editions/night-ferry/index.html  1891 bytes  8ac56c11b94834a49d592351b5e3db61068722fb88df876a41f415c1a2255133
+  /estuary.svg  9302 bytes  8317af519483223b18dbbe4fa4461eabb329607d1413a476fae786cb6e138973
+  /index.html  1961 bytes  6a22be0392aa7c7848ad9e8618a7e732e3e4e020d2d6289a96a2606efe6e8fcc
+  /low-water.svg  5619 bytes  47f2c7a3eaddbb04cf652ffd36748844e9892e20df737afd6ebf3d3a0fcd0e1a
+  /night-ferry.svg  6662 bytes  8baf69682061faceb4175c83ecf11139fb91367d3b691423ebb0e0b1f66ea4b7
+  /press.css  6398 bytes  b9d2bd64397c1fea5adccc502d16dd5ae64ded41a14d18b01b2efd20a0e45209
+  /studio/index.html  2446 bytes  ed6276ebeb26bb4f1093095a623add889883340a966efd13a304d6c669fffb63

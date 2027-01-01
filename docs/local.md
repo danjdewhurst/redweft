@@ -1,6 +1,6 @@
 # Run Redweft locally
 
-Use a trusted Linux x86-64 machine and disposable data. **Keep the application on this machine.** Do not forward its port, open it on the LAN or put it behind a public proxy. A local client can act with the full role of the process.
+Use a trusted Linux machine of a [supported kind](versions.md#supported-machines) and disposable data. **Keep the application on this machine.** Do not forward its port, open it on the LAN or put it behind a public proxy. A local client can act with the full role of the process.
 
 ## Choose a process
 

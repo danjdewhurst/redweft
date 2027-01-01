@@ -4,7 +4,7 @@ Each application builds its own CLI. The tracker in this checkout can have a new
 
 ## Check a locked project
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its matching `std-store`. We test on Linux x86-64 with Git and Clang 16 or newer. The [quick start](../README.md#quick-start) lists the CPU and glibc requirements.
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with its matching `std-store`. Check that your machine is [supported](#supported-machines).
 
 From a project with a committed `package.lock`, fetch the pinned dependencies once. The remaining commands work offline with that cache. If your only Redweft dependency is the content reader, use `redweft.content` in place of `redweft` in the `blood pkg info` commands below.
 
@@ -19,6 +19,30 @@ blood pkg info redweft --frozen --json
 - For a Git dependency, check `version`, `source.tag` and `source.commit`. A version of `0.1.0-alpha.10` should correspond to tag `v0.1.0-alpha.10` and the commit recorded in the lock file.
 - For a workspace member, `source.kind` is `workspace`. Inspect the files at `source.path`. Local edits can change behavior without changing the version.
 - Repeat `blood pkg info` for each Redweft package you use. For Git dependencies, check that they all have the same tag and commit.
+
+## Supported machines
+
+CI runs the same commands on two kinds of machine for each change. Blood 0.0.25 sets the requirements.
+
+| | Linux x86-64 | Linux arm64 |
+| --- | --- | --- |
+| CPU | Intel Haswell, AMD Zen or newer | AWS Graviton2, Raspberry Pi 5 or newer |
+| Libraries and tools | glibc 2.27+, Clang 16+, Git | The same |
+| Framework tests, tracker with SQLite, MCP, bakery and page regeneration | Tested | Tested |
+| Example CLIs, agent skill, starter, guide and package upgrade | Tested | Tested |
+| [Tidemark Press](../examples/press/README.md) export | Tested | Tested. The same files |
+| Press release bundle, its update and its rollback | Tested | No bundle. It is for x86-64 only |
+| Browser scripts in Chrome | Tested | Not tested |
+
+`make targets` runs the tracker CLI, a tracker that loses its process after a write, and the Press export. It compares exit codes, output and each exported file with [one record](../tests/fixtures/targets.txt). Both machines must match it. After an intended change, print a new record:
+
+```sh
+make targets || ./build/targets > tests/fixtures/targets.txt
+```
+
+Read the difference before you commit it.
+
+The ARM jobs use GitHub's `ubuntu-24.04-arm` runner. Blood also has releases for macOS on arm64 and for Windows. We have not tried them. The published beta downloads were tested on x86-64 only.
 
 ## Beta compatibility
 

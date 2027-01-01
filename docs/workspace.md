@@ -6,7 +6,7 @@ Start with the [bakery demo](../examples/bakery/README.md) or follow a request t
 
 ## Run the issue tracker
 
-The tracker CLI needs no account, model or running database. Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
+The tracker CLI needs no account, model or running database. Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We test on [Linux x86-64 and arm64](versions.md#supported-machines).
 
 ```sh
 git clone https://github.com/danjdewhurst/redweft.git
