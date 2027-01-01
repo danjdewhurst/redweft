@@ -194,6 +194,11 @@ selected print and typed notes stay mounted. A direct visit or reload shows
 selection on every visit. The marker works by presence, so omit it entirely
 when the slot matches.
 
+All pages with the same `data-redweft-layout` must send the same outlets.
+Otherwise a visit that opens no dialog replaces the whole body, and the text
+in the layout is lost. A page that does not show the selection sends its empty
+state as a normal outlet and hides it with CSS.
+
 An outlet with a cancelled loading region cannot finish. A new visit uses
 the incoming default for that outlet. Back fetches the original page again.
 Completed outlets still keep their live inputs.
@@ -232,6 +237,8 @@ can reopen the dialog while the original page and link remain mounted.
 A fresh visit, reload or JavaScript-disabled visit displays the full detail
 page. A missing dialog, missing or ambiguous template, fragment link or
 second intercepted link inside an open modal uses ordinary navigation.
+The [seed drawer](../experiments/next/slots/README.md) compares a selection and
+a dialog beside one list with Next.js.
 
 Run the [Chrome checks](../tests/app_navigation.cjs) from the repository
 root with Playwright installed. They use synthetic responses and open no port.

@@ -1,0 +1,77 @@
+namespace integration.seeds
+
+// The seed drawer, the Blood side of experiments/next/slots.
+priv fn seed(id: str) -> Option<str> {
+    match id { "poppy" => .Some("Poppy"), "lupin" => .Some("Lupin"), _ => .None }
+}
+
+priv fn main_outlet(body: html.Html, fallback: bool = false) -> html.Html {
+    html"<main data-redweft-outlet=\"main\" ${html.flag("data-redweft-default", fallback)}>$body</main>"
+}
+
+priv fn list() -> html.Html {
+    html"""
+    <h1>Seeds</h1><label>Find <input autocomplete="off"></label>
+    <ul data-redweft-no-prefetch>
+      <li><a href="/seeds/poppy/" data-redweft-intercept="sheet">Poppy</a> <a href="/seeds/pick/poppy/">Pick Poppy</a></li>
+      <li><a href="/seeds/lupin/" data-redweft-intercept="sheet">Lupin</a> <a href="/seeds/pick/lupin/">Pick Lupin</a></li>
+    </ul>
+    """
+}
+
+priv fn detail(id: str, name: str) -> html.Html {
+    let other = if id == "poppy" { "lupin" } else { "poppy" }
+    html"""
+    <h1>$name, full page</h1><p>Sow in spring</p><a href="/seeds/pick/$id/" data-redweft-no-prefetch>Pick $name</a>
+    <template data-redweft-modal="sheet">
+      <h2>$name</h2><p>Sow in spring</p>
+      <a href="/seeds/$other/" data-redweft-no-prefetch data-redweft-intercept="sheet">See ${seed(other) ?? ""}</a>
+      <a href="/seeds/pick/$id/" data-redweft-no-prefetch>Pick $name</a>
+      <button type="button" data-redweft-close>Close</button>
+    </template>
+    """
+}
+
+priv layer Drawer(app: redweft.AppRouter): redweft.AppRenderer needs { std.sys.Fs } {
+    fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        let id = hit.params.get_cloned("id") ?? ""
+        if hit.source == "page.md" {
+            // This page shows no tray. It still sends the empty one, without the
+            // default mark, so a visit clears the old pick. The stylesheet hides it.
+            return .Ready(html"<main data-redweft-outlet=\"main\" class=\"alone\"><h1>Start</h1></main><aside aria-label=\"Tray\"><div data-redweft-outlet=\"tray\"><p>Nothing picked</p></div></aside>")
+        }
+        let body = match hit.source {
+            "seeds/page.md" => main_outlet(list()),
+            "seeds/[id]/page.md" => main_outlet(detail(id, seed(id) ?? return .Missing)),
+            // Only the tray has content for this address.
+            _ => main_outlet(html"<h1>Open a seed from the list</h1>", true),
+        }
+        // Each slot checks its own record.
+        let tray = app.resolve_slot(hit, "tray") ?? return .Missing
+        let content = if tray.fallback { html"<p>Nothing picked</p>" } else {
+            let name = seed(tray.hit.params.get_cloned("id") ?? "") ?? return .Missing
+            html"<p>$name picked</p><label>Grams <input autocomplete=\"off\"></label>"
+        }
+        let outlet = tray.outlet(app.root, move content) ?? return .Failed
+        .Ready(html"$body<aside aria-label=\"Tray\">$outlet</aside>")
+    }
+}
+
+priv layer Files(style: str): http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/navigation.js", 1)?
+        builder.add(.Get, "/drawer.css", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id == 1 { return http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript") }
+        http.Response.ok(style.clone()).with_content_type("text/css")
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict, redweft.PageDiagnostic } {
+    provide { std.sys.Host } {
+        let app = redweft.discover_app("templates")?
+        let style = std.sys.Fs.read_text("drawer.css")?
+        provide { Drawer(app), Files(style), redweft.WithPages(app) } { redweft.serve_local()? }
+    }
+}
