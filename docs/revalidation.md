@@ -5,7 +5,8 @@ public HTML renders in memory. A restart clears it. Use
 [`redweft.SharedPageCache`](#share-pages-on-one-host) to share pages, expiry,
 tags and pending refreshes between processes on one host. Both use the same
 [cache rules](../redweft/src/app_cache.blood). Exported files, HTTP caches and
-browser history are independent. To share one lookup between pages, use a
+browser history are independent. To store a JSON endpoint, use a
+[reply cache](#cache-a-json-endpoint). To share one lookup between pages, use a
 [scope cache](#cache-data-and-components).
 
 Use a page only when everyone receives the same HTML at that path. Check
@@ -92,6 +93,52 @@ can use up to 128 tags of 1–256 bytes each. An oversized render releases its
 token and returns false. At capacity, a new path evicts the least recently
 used entry without an active refresh. Lookups and invalidation scan the
 bounded set of entries.
+
+## Cache a JSON endpoint
+
+`redweft.ReplyCache` stores complete replies in one process. It works like
+`PageCache`, with the same policy, tokens, tags and bounds. Nothing is stored
+until your handler calls it.
+
+```blood
+test "a page and its JSON share one cache" {
+    let cache = redweft.ReplyCache.new(64, 262144)?
+    let policy = redweft.PagePolicy {
+        fresh_ms: 60000, stale_ms: 10000, tags: ["prints"],
+    }
+    for (path, reply) in [
+        ("/prints/", http.Response.html(200, html"<p>Two prints</p>")),
+        ("/prints.json", http.Response.json(200, "Two prints")),
+    ] {
+        let token = cache.begin(path, policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(token, reply, 0)
+    }
+    let hit = cache.begin("/prints.json", policy, 20)?.reply ?? fail std.Malformed { at: 1 }
+    assert hit.content_type == "application/json"
+    assert hit.with_header("Vary", "Accept").status == 200
+    assert cache.invalidate_tag("prints") == 2
+}
+```
+
+1. Check that the request is a GET that everyone receives the same answer to.
+   If it has a query, a cookie or a header that changes the reply, run the
+   handler without the cache.
+2. Call `begin` with the path. Use `/prints.json` for an endpoint and `/prints/`
+   for a page.
+3. Run the handler outside the lock and call `commit`. Call `cancel` on failure.
+4. Add response headers after the lookup, such as `Vary`.
+
+`commit` stores a 200 reply with `application/json` or `text/html`, a body and
+**no other header**. It refuses every other reply, releases the token and
+returns false. So a reply with `Set-Cookie`, `Cache-Control` or `Vary` stays
+out. The last good reply remains until its original expiry. A hit has the same
+bytes and the same media type.
+
+Each path is a separate entry. `invalidate_path("/prints/")` leaves
+`/prints.json` in place. Give both the same tag to remove them together.
+
+Other media types, compressed bodies, streams and a store that several
+processes share are not supported.
 
 ## Cache data and components
 

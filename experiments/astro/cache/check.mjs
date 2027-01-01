@@ -13,20 +13,19 @@ async function freshness({ pair, change, stats, native, pin }) {
   await pair('MISS', initial);
   await pair('HIT', initial);
   await change(1999, revised);
-  const current = { json: native ? revised : initial };
-  await pair('HIT', initial, current);
-  await stats(1, native ? 3 : 1);
+  await pair('HIT', initial);
+  await stats(1, 1);
   await change(2000, revised, { mode: 'hold' });
-  await pair(native ? 'STALE' : 'HIT', initial, current);
+  await pair(native ? 'STALE' : 'HIT', initial);
   await change(2001, revised, { mode: 'hold' });
-  await pair('STALE', initial, current);
-  await pair('STALE', initial, current);
+  await pair('STALE', initial);
+  await pair('STALE', initial);
   const renders = !native && pin === 'baseline' ? 3 : 2;
-  await stats(renders, native ? 6 : renders, native ? 1 : 2 * (renders - 1));
+  await stats(renders, renders, 2 * (renders - 1));
   await change(2001, revised);
-  await stats(renders, native ? 6 : renders);
+  await stats(renders, renders);
   await pair('HIT', revised);
-  return stats(renders, native ? 7 : renders);
+  return stats(renders, renders);
 }
 
 async function failure({ pair, change, stats, native }) {
@@ -34,20 +33,20 @@ async function failure({ pair, change, stats, native }) {
   for (const [i, ms] of [2001, 2999, 3000, 3001].entries()) {
     await change(ms, revised, { mode: 'offline' });
     const expired = native ? ms >= 3000 : ms > 3000;
-    await pair(expired ? null : 'STALE', expired ? 503 : initial, { json: native || expired ? 503 : initial });
+    await pair(expired ? null : 'STALE', expired ? 503 : initial);
     await stats(2 + i, 2 + i);
   }
   await change(3001, revised);
   await pair('MISS', revised);
   await pair('HIT', revised);
-  await stats(6, native ? 7 : 6);
+  await stats(6, 6);
   // On the second outage, repair the source inside the stale window.
   await change(5002, 'Towpath', { mode: 'offline' });
-  await pair('STALE', revised, { json: native ? 503 : revised });
+  await pair('STALE', revised);
   await change(5003, 'Towpath');
-  await pair('STALE', revised, { json: native ? 'Towpath' : revised });
+  await pair('STALE', revised);
   await pair('HIT', 'Towpath');
-  return stats(8, native ? 10 : 8);
+  return stats(8, 8);
 }
 
 async function variants({ pair, change, stats, native }) {
@@ -60,24 +59,23 @@ async function variants({ pair, change, stats, native }) {
   await pair('MISS', initial, miles);
   await pair('HIT', initial, miles);
   await pair('HIT', initial);
-  await stats(native ? 6 : 3, native ? 7 : 3);
+  await stats(native ? 6 : 3, native ? 6 : 3);
 
   // Path purge removes both header variants. The query and JSON keys survive.
   await change(1, revised);
-  await pair('HIT', initial, { json: native ? revised : initial });
+  await pair('HIT', initial);
   await change(1, revised, { purge: 'path' });
-  const endpoint = { json: native ? revised : initial, jsonResult: 'HIT' };
-  await pair('MISS', revised, endpoint);
-  await pair('MISS', revised, { ...miles, ...endpoint });
+  await pair('MISS', revised, { json: initial, jsonResult: 'HIT' });
+  await pair('MISS', revised, { ...miles, json: native ? revised : initial, jsonResult: 'HIT' });
   await pair('HIT', native ? revised : initial, short);
-  await stats(native ? 9 : 5, native ? 11 : 3);
+  await stats(native ? 9 : 5, native ? 8 : 3);
 
   await change(2, 'Footbridge', { purge: 'tag' });
   await pair('MISS', 'Footbridge');
   await pair('MISS', 'Footbridge', short);
   await pair('MISS', 'Footbridge', miles);
   await pair('HIT', 'Footbridge');
-  return stats(native ? 12 : 8, native ? 15 : 6);
+  return stats(native ? 12 : 8, native ? 11 : 6);
 }
 
 async function privacy({ pair, change, stats, native, forms }) {
@@ -99,7 +97,7 @@ async function privacy({ pair, change, stats, native, forms }) {
   }
   await pair(null, 403, mine);
   if (!native) await forms();
-  await pair('HIT', initial, { json: native ? revised : initial });
+  await pair('HIT', initial);
   // At a deliberately mixed URL, a warm public entry reaches the member
   // before Astro can call cache.set(false). No private copy may reach a guest.
   const optional = { query: '?view=optional' };
@@ -108,25 +106,25 @@ async function privacy({ pair, change, stats, native, forms }) {
   await pair('MISS', revised, optional);
   await pair('HIT', revised, { ...member, reader: native ? 'iris' : undefined });
   await pair('HIT', revised, optional);
-  return stats(native ? 16 : 13, native ? 18 : 13);
+  return stats(native ? 16 : 13, native ? 16 : 13);
 }
 
 async function lateEdit({ pair, change, stats, native }) {
   await pair('MISS', initial);
   await change(2001, 'Delayed', { mode: 'hold' });
-  await pair('STALE', initial, { json: native ? 'Delayed' : initial });
-  await stats(2, 2, native ? 1 : 2);
+  await pair('STALE', initial);
+  await stats(2, 2, 2);
   await change(2001, revised, { purge: 'tag', mode: 'hold' });
   await pair('MISS', revised);
   await pair('HIT', revised);
-  await stats(3, native ? 4 : 3, native ? 1 : 2);
+  await stats(3, 3, 2);
   await change(2001, revised);
-  await stats(3, native ? 4 : 3, 0, 1);
+  await stats(3, 3, 0, 2);
   await pair('HIT', native ? revised : 'Delayed');
   await change(2001, revised, { purge: 'tag' });
   await pair('MISS', revised);
   await pair('HIT', revised);
-  return stats(4, native ? 7 : 4, 0, 1);
+  return stats(4, 4, 0, 2);
 }
 
 async function support({ work, astro, pin }) {
@@ -160,8 +158,8 @@ await compare({
     for (const scenario of [freshness, failure, variants, privacy, lateEdit]) {
       await serve(app, async server => {
         const test = client(server);
-        const { page, json, page_renders = page, rejected } = await scenario(test);
-        const counts = { handlers: [page, json], renders: [page_renders, json], ...test.reads, rejected };
+        const { page, json, page_renders = page, json_renders = json, rejected } = await scenario(test);
+        const counts = { handlers: [page, json], renders: [page_renders, json_renders], ...test.reads, rejected };
         console.log(' ', binary ? 'Blood' : 'Astro', scenario.name, JSON.stringify(counts));
       });
     }

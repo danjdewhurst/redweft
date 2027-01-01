@@ -47,8 +47,8 @@ export function client({ origin, native, pin }, enabled = true) {
     assert.equal(response.status, 200);
     const actual = JSON.parse(response.text);
     const visits = Object.values(reads).reduce((count, pair) => count + pair[0], 0);
-    const expected = native ? { page: visits, page_renders: renders, rejected } : { page: renders, enabled };
-    assert.deepEqual(actual, { ...expected, json, waiting }, 'handler counts');
+    const expected = native ? { page: visits, page_renders: renders, json_renders: json, rejected } : { page: renders, enabled };
+    assert.deepEqual(actual, { ...expected, json: native ? visits : json, waiting }, 'handler counts');
     return actual;
   }
 
@@ -68,15 +68,17 @@ export function client({ origin, native, pin }, enabled = true) {
     assert.match(received.get('Content-Type'), index ? /^application\/json/ : /^text\/html/);
     const data = index ? JSON.parse(text) : html(text);
     assert.deepEqual(data, expected(title, options), path + ' listing');
+    // A hit repeats the bytes and the media type of the handler.
+    if (index) assert.deepEqual([received.get('Content-Type'), text], ['application/json', JSON.stringify(expected(title, options))], path + ' bytes');
     if (!options.reader) assert(!/Iris|Jay/.test(text), path + ' leaked private copy');
   }
 
-  // PageCache only receives the unvaried HTML. Check the native bypass on
-  // the wire, including when the uncached endpoint sees a newer source.
+  // The native cache stores the unvaried replies. Check the bypass of every
+  // other request on the wire, including when it sees a newer source.
   async function pair(result, title, options = {}) {
     const bypass = native && (options.query || options.headers);
     await read(0, bypass ? null : result, title, options);
-    await read(1, native ? null : options.jsonResult ?? result, options.json ?? title, options);
+    await read(1, bypass ? null : options.jsonResult ?? result, options.json ?? title, options);
   }
 
   async function forms() {

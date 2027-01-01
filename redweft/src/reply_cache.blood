@@ -1,0 +1,79 @@
+namespace redweft
+
+priv struct SavedReply { content_type: str, body: http.Body }
+
+/// A bounded, process-local store of complete public replies. Use it for a
+/// JSON endpoint, alone or with the HTML page that shows the same data.
+/// Only store a reply that is identical for every request at its path.
+pub struct ReplyCache {
+    priv table: PageTable<SavedReply>,
+}
+
+pub struct ReplyRead {
+    pub reply: Option<http.Response> = .None,
+    pub refresh: Option<PageRefresh> = .None,
+}
+
+pub fn ReplyCache.new(capacity: u64, max_reply_bytes: u64) -> ReplyCache fails { Diagnostic } {
+    if capacity == 0 || max_reply_bytes == 0 {
+        fail Diagnostic { code: "reply_cache_limits", message: "Set capacity and max_reply_bytes to positive values." }
+    }
+    ReplyCache { table: PageTable { capacity, max_page_bytes: max_reply_bytes } }
+}
+
+// An endpoint such as /walks.json has no trailing slash. A page has one.
+priv fn validate_reply_path(path: str) fails { Diagnostic } {
+    if path.len() > 2048 || !static_path(if path.ends_with("/") { "${path}index.html" } else { path.clone() }) {
+        fail Diagnostic { code: "reply_cache_path", message: "Use a canonical path up to 2048 bytes without a query." }
+    }
+}
+
+/// Supply monotonic milliseconds under the cache lock. Run the handler
+/// outside the lock. PageRead describes the four results.
+pub fn ReplyCache.begin(mut cache: ReplyCache, path: str, policy: PagePolicy, now_ms: u64)
+    -> ReplyRead fails { Diagnostic } {
+    validate_reply_path(path)?
+    let read = lookup_page(mut cache.table, path, policy, now_ms, false)?
+    let result = ReplyRead { refresh: read.refresh }
+    if read.body is .Some(saved) {
+        result.reply = .Some(http.Response {
+            status: 200, content_type: saved.content_type.clone(), headers: "", body: saved.body.clone(),
+        })
+    }
+    result
+}
+
+// A hit repeats only the media type and body. Refuse a reply with any other
+// field, such as Set-Cookie, Vary or Cache-Control, rather than drop it.
+priv fn public_reply(reply: http.Response) -> bool {
+    let media = reply.content_type.split(";")[0].trim()
+    reply.status == 200 && reply.headers.is_empty() && (reply.body is .Text(_) || reply.body is .Bytes(_)) &&
+        (media.eq_ignore_ascii_case("application/json") || media.eq_ignore_ascii_case("text/html"))
+}
+
+/// Publish a 200 JSON or HTML reply that has no other header. Anything else
+/// releases the token and returns false. Add headers after the lookup.
+pub fn ReplyCache.commit(mut cache: ReplyCache, move token: PageRefresh, reply: http.Response, now_ms: u64) -> bool {
+    if !public_reply(reply) {
+        let _ = cancel_refresh(mut cache.table, token)
+        return false
+    }
+    let size = reply.body.as_bytes().len
+    let saved = SavedReply { content_type: reply.content_type.clone(), body: reply.body.clone() }
+    publish_page(mut cache.table, token, move saved, size, now_ms)
+}
+
+/// Release a failed run without extending the previous reply's lifetime.
+pub fn ReplyCache.cancel(mut cache: ReplyCache, move token: PageRefresh) -> bool {
+    cancel_refresh(mut cache.table, token)
+}
+
+/// Zero means no entry at that path. A page and its JSON have separate paths.
+pub fn ReplyCache.invalidate_path(mut cache: ReplyCache, path: str) -> u64 fails { Diagnostic } {
+    validate_reply_path(path)?
+    invalidate_page_path(mut cache.table, path)
+}
+
+pub fn ReplyCache.invalidate_tag(mut cache: ReplyCache, tag: str) -> u64 {
+    invalidate_page_tag(mut cache.table, tag)
+}

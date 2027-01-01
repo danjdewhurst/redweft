@@ -75,6 +75,7 @@ priv fn refreshing<T>(page: CachedPage<T>, now: u64) -> bool {
 /// No body and no refresh means retry later or bypass this cache.
 pub fn PageCache.begin(mut cache: PageCache, path: str, policy: PagePolicy, now_ms: u64)
     -> PageRead fails { Diagnostic } {
+    validate_cache_path(path)?
     let read = lookup_page(mut cache.table, path, policy, now_ms, false)?
     PageRead { body: read.body, refresh: read.refresh }
 }
@@ -107,9 +108,10 @@ priv fn refresh_id<T>(cache: PageTable<T>) -> u64 {
     if cache.scope is .Some(_) { cache.sequence } else { std.sync.next_unique_id() }
 }
 
+// The caller validates the path, because each store accepts its own form.
 priv fn lookup_page<T: std.Clone>(mut cache: PageTable<T>, path: str, policy: PagePolicy, now_ms: u64, queue: bool)
     -> CacheRead<T> fails { Diagnostic } {
-    validate_page_policy(path, policy)?
+    validate_cache_tags(policy.tags)?
     if now_ms < cache.clock {
         fail Diagnostic { code: "page_cache_clock", message: "Use nondecreasing monotonic milliseconds for each cache." }
     }
@@ -168,6 +170,7 @@ pub struct PageJob {
 /// Cold misses still give the calling request the refresh token.
 pub fn PageCache.read_through(mut cache: PageCache, path: str, policy: PagePolicy, now_ms: u64)
     -> PageRead fails { Diagnostic } {
+    validate_cache_path(path)?
     let read = lookup_page(mut cache.table, path, policy, now_ms, true)?
     PageRead { body: read.body, refresh: read.refresh }
 }
@@ -251,11 +254,11 @@ priv fn cancel_refresh<T>(mut cache: PageTable<T>, token: PageRefresh) -> bool {
 
 /// Use the canonical path from begin. Zero means no entry at that path.
 pub fn PageCache.invalidate_path(mut cache: PageCache, path: str) -> u64 fails { Diagnostic } {
-    invalidate_page_path(mut cache.table, path)?
+    validate_cache_path(path)?
+    invalidate_page_path(mut cache.table, path)
 }
 
-priv fn invalidate_page_path<T>(mut cache: PageTable<T>, path: str) -> u64 fails { Diagnostic } {
-    validate_cache_path(path)?
+priv fn invalidate_page_path<T>(mut cache: PageTable<T>, path: str) -> u64 {
     for i in 0..cache.pages.len() {
         if cache.pages[i].path == path {
             remove_page(mut cache, i)
