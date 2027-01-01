@@ -172,10 +172,10 @@ async function watch(page, name) {
     const found = requests.get(requestId);
     if (!found) return;
     // Chrome does not always mark a second request that shares one download.
-    if (encodedDataLength === 0) found.from = 'cache';
+    if (encodedDataLength === 0 && found.status !== 304) found.from = 'cache';
     end(requestId, session.send('Network.getResponseBody', { requestId }).then(({ body, base64Encoded }) => Buffer.from(body, base64Encoded ? 'base64' : 'utf8'), error => error.message));
   });
-  session.on('Network.loadingFailed', ({ requestId, errorText }) => { if (requests.has(requestId)) end(requestId, errorText); });
+  session.on('Network.loadingFailed', ({ requestId, errorText }) => { if (requests.has(requestId)) { requests.get(requestId).failed = errorText; end(requestId, errorText); } });
   return async () => {
     // Wait until each font request has ended and no new one starts for 300 ms.
     for (let i = 0; Date.now() - last < 300 || [...requests.values()].some(row => row.body === undefined); i++) {
@@ -186,6 +186,7 @@ async function watch(page, name) {
     requests.clear();
     const result = { network: [], revalidated: [], cache: [], policy: '' }, policies = new Set();
     for (const row of found) {
+      assert(!row.failed, `${row.url} ${row.from} ${row.status}: ${row.failed}`);
       row.body = await row.body;
       if (row.from === 'network' && row.body instanceof Buffer) saved.set(row.url, row.body);
     }
@@ -414,7 +415,9 @@ function verify({ target, mode, ...report }) {
     assert.deepEqual([installed.length, fallback.length, fallback.includes('Inter-Regular')], clocks ? [2, 3, true] : [1, 2, true], `${target} ${mode} fallback: ${fallback}`);
     assert.deepEqual([moved, shift], [false, 0], `${target} ${mode} layout from ${start}`);
   }
-  for (const [part, { policy }] of [...Object.entries({ ...report['from /'], ...report['from /notes/'] }), ...Object.entries(mode === 'dev' ? report.change : { openTab: report.openTab, nextDocument: report.nextDocument })]) {
+  const steps = Object.keys(pages).flatMap(start => Object.entries(report['from ' + start]).map(([part, got]) => [`from ${start} ${part}`, got]));
+  steps.push(...Object.entries(mode === 'dev' ? report.change : { openTab: report.openTab, nextDocument: report.nextDocument }));
+  for (const [part, { policy }] of steps) {
     assert(policy === '' || policy === policies[target][mode], `${target} ${mode} ${part} policy: ${policy}`);
   }
   // After the change, the document has each font that it needs, with the new bytes.
@@ -431,8 +434,7 @@ for (const target of only && only !== 'all' ? [only] : Object.keys(targets)) {
   const native = targets[target].binary, next = target.startsWith('next');
   const folder = join(root, '..', native || next ? 'next' : 'astro/' + target), require = createRequire(join(folder, 'package.json'));
   if (!native) assert.equal(require(`./node_modules/${next ? 'next' : 'astro'}/package.json`).version, targets[target].version);
-  let browser;
-  const work = mkdtempSync(join(native ? tmpdir() : folder, '.fonts-')), home = mkdtempSync(join(tmpdir(), 'tide-home-'));
+  let browser, work, home;
   const run = async extra => {
     const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', TZ: 'UTC', CI: '1', BLOOD_OFFLINE: '1', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2', NO_COLOR: '1', ...extra };
     const options = { cwd: work, env }, cli = join(folder, 'node_modules', next ? 'next/dist/bin/next' : 'astro/bin/astro.mjs');
@@ -477,13 +479,15 @@ for (const target of only && only !== 'all' ? [only] : Object.keys(targets)) {
     }
   };
   try {
+    work = mkdtempSync(join(native ? tmpdir() : folder, '.fonts-'));
+    home = mkdtempSync(join(tmpdir(), 'tide-home-'));
     browser = await require('playwright').chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
     project(target, work, folder);
     if (next) await provider(work, run);
     else await run({});
   } finally {
-    await browser?.close();
-    rmSync(home, { recursive: true, force: true });
-    rmSync(work, { recursive: true, force: true });
+    try { await browser?.close(); } finally {
+      for (const path of [home, work]) if (path) rmSync(path, { recursive: true, force: true });
+    }
   }
 }

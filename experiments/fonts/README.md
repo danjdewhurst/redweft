@@ -119,7 +119,7 @@ Font downloads in production, in a fresh browser context for each start page:
 
 Redweft keeps the stylesheets of the first document during soft navigation. If the notes do not link the clock family, a soft visit to the schedule shows the clock in a fallback font. Use one of these:
 
-- Link every family on every page that shares a shell. Call `page.font_class` for the family, and set `preload` only on the page that needs it. The browser downloads a font only when text uses it. This is `shared`.
+- Link every family on every page that shares a shell. Call `page.font_class` for the family, and set `preload` only on the page that needs it. Without a preload, the browser downloads a font only when text uses it. This is `shared`.
 - Give the pages different `data-redweft-navigation` values. Each visit then loads a document, and the cache keeps the fonts. This is `split`.
 
 Next.js and Astro add the stylesheets of the next page during the visit. Redweft does not.
