@@ -149,6 +149,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Streamed regions | `AppStream`, `AppStreams`, `stream_script` | [Streaming](streaming.md) |
 | Prerendered public shells | `AppShell` | [Public shell](../experiments/next/prerender/README.md#try-the-blood-example) |
 | Page, data and component caches | `PageCache`, `PagePolicy.from_max_age`, `ReplyCache`, `PublicVariants`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
+| Request tracing | `TraceRequests`, `TraceBoundaries`, `PageRead.trace` | [Trace requests](tracing.md) |
 | Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |
 | Independent widgets and private regions | `island`, `server_island` | [Widgets](static-sites.md#load-a-widget-independently), [regions](static-sites.md#personalise-a-region-of-a-static-page) |
 | Scoped styles, page modules and fingerprinted files | `AssetBundle`, `PageAssets`, `StaticSite.fingerprinted_asset` | [Page assets](static-sites.md#link-a-pages-styles-and-modules), [browser assets](static-sites.md#publish-browser-assets) |
