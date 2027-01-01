@@ -20,12 +20,10 @@ Some output did help readers. `locate` gave the [file of a moved handler](experi
 
 ## Open gaps
 
-No issue tracks these yet.
-
-- **Larger applications.** The experiments used small projects. They do not show whether route tools save time when a search returns many matches.
-- **Other people and models.** No outside developer has taken part. Every agent session used the same model.
-- **Performance.** We have not compared cold builds or warm requests with [Next.js](experiments/next/README.md#developer-experience) or Astro.
-- **Other platforms.** We test only on Linux x86-64 with Blood 0.0.25.
+- **[Larger applications](https://github.com/danjdewhurst/redweft/issues/374).** The experiments used small projects. They do not show whether route tools save time when a search returns many matches.
+- **[Other people and models](https://github.com/danjdewhurst/redweft/issues/375).** No outside developer has taken part. Every agent session used the same model.
+- **[Performance](https://github.com/danjdewhurst/redweft/issues/376).** We have not compared cold builds or warm requests with [Next.js](experiments/next/README.md#developer-experience) or Astro.
+- **[Other platforms](https://github.com/danjdewhurst/redweft/issues/377).** We test only on Linux x86-64 with Blood 0.0.25.
 
 ## Open parity work
 
@@ -33,9 +31,12 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) |
+| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [interrupted Next.js navigation and scroll restoration](https://github.com/danjdewhurst/redweft/issues/379), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
+| Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
+| Publishing | [Self-hosted fonts on live routes and soft visits](https://github.com/danjdewhurst/redweft/issues/382), [Astro journal redirects, social cards and syntax highlighting](https://github.com/danjdewhurst/redweft/issues/385), [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
 | Forms and actions | [Pending and optimistic state](https://github.com/danjdewhurst/redweft/issues/291), [Astro input conversion](https://github.com/danjdewhurst/redweft/issues/345), [the generated Astro caller](https://github.com/danjdewhurst/redweft/issues/346), [unchanged Astro actions](https://github.com/danjdewhurst/redweft/issues/347) |
-| Routes and endpoints | [Full reroutes](https://github.com/danjdewhurst/redweft/issues/338), [redirect status and query](https://github.com/danjdewhurst/redweft/issues/339), [page and endpoint collisions](https://github.com/danjdewhurst/redweft/issues/354), [OPTIONS and Allow](https://github.com/danjdewhurst/redweft/issues/355), [prerendered JSON](https://github.com/danjdewhurst/redweft/issues/356), [slashes on mounted endpoints](https://github.com/danjdewhurst/redweft/issues/357) |
+| Routing | [Full reroutes](https://github.com/danjdewhurst/redweft/issues/338), [redirect status and query](https://github.com/danjdewhurst/redweft/issues/339), [page and endpoint collisions](https://github.com/danjdewhurst/redweft/issues/354), [slashes on mounted endpoints](https://github.com/danjdewhurst/redweft/issues/357) |
+| Endpoints | [OPTIONS and Allow](https://github.com/danjdewhurst/redweft/issues/355), [prerendered JSON](https://github.com/danjdewhurst/redweft/issues/356), [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381), [Astro `ALL` handlers](https://github.com/danjdewhurst/redweft/issues/384) |
 | Caching | [Public JSON](https://github.com/danjdewhurst/redweft/issues/349), [public variants](https://github.com/danjdewhurst/redweft/issues/350), [Astro freshness limits](https://github.com/danjdewhurst/redweft/issues/351), [delayed refreshes](https://github.com/danjdewhurst/redweft/issues/352), [adapter errors](https://github.com/danjdewhurst/redweft/issues/353) |
 | Sessions | [Cookie and expiry migration](https://github.com/danjdewhurst/redweft/issues/341), [provider checks](https://github.com/danjdewhurst/redweft/issues/342) |
 | Settings | [Numeric values](https://github.com/danjdewhurst/redweft/issues/359), [missing server settings](https://github.com/danjdewhurst/redweft/issues/360), [server-only imports](https://github.com/danjdewhurst/redweft/issues/361) |
