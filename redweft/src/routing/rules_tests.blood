@@ -1264,3 +1264,25 @@ test "a later entry can reply, fail or redirect" {
         assert back.status == 508 && std.text.from_utf8_slice(back.body.as_bytes())?.contains("redirect_loop")
     }
 }
+
+priv fn inner_step(_req: http.Request, path: str) -> HookResult {
+    if path == "/start/" {
+        return HookResult { action: .Reroute("/middle/"), request_headers: [("X-Step", "internal")] }
+    }
+    HookResult { action: .Redirect("/card/") }
+}
+
+test "a redirect after a reroute predicts the loop from the fields of the browser" {
+    // The browser never receives X-Step. It follows the first rule and loops.
+    for (missing, status) in [(true, 508u16), (false, 307)] {
+        let rules = RouteRules.compile([
+            RouteRule { source: "/start/", action: .Hook(inner_step) },
+            RouteRule { source: "/middle/", action: .Hook(inner_step) },
+            RouteRule { source: "/card/", action: .Temporary("/start/"),
+                conditions: [RouteCondition { field: .Header("X-Step"), missing }] },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            assert http.call(.Get, "/start/").status == status
+        }
+    }
+}

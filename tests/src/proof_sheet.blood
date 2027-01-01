@@ -88,11 +88,12 @@ priv fn earlier(entry: redweft.HookEntry, name: str) -> Option<str> {
 // The first step. It runs before the route and again after a reroute. An ID
 // or a trail from an earlier entry comes from entry.fields, not from a header.
 priv fn stamp(req: http.Request, entry: redweft.HookEntry) -> redweft.HookResult {
-    let id = earlier(entry, "X-Proof") ?? match req.header("X-Sample") {
-        .Some("tile-1") => "tile-1",
-        .Some("tile-2") => "tile-2",
-        _ => "guest",
-    }.clone()
+    // Read the visitor's choice once. A second entry must have the first ID.
+    let id = if !entry.fields.is_empty() {
+        earlier(entry, "X-Proof") ?? return redweft.HookResult { action: .Failed }
+    } else {
+        match req.header("X-Sample") { .Some("tile-1") => "tile-1", .Some("tile-2") => "tile-2", _ => "guest" }.clone()
+    }
     let here = "stamp-${step(entry.path)}"
     let trail = if earlier(entry, "X-Steps") is .Some(before) { "$before,$here" } else { here }
     let action: redweft.HookAction = match entry.path {
@@ -113,7 +114,8 @@ priv fn stamp(req: http.Request, entry: redweft.HookEntry) -> redweft.HookResult
 
 priv fn check(mut req: http.Request, move visit: Visit, label: str) -> http.Response fails { PrintFailure } {
     if std.bytes.eq(req.path(), "/error/") { fail PrintFailure {} }
-    visit.trail.push(",check-$label")
+    if !visit.trail.is_empty() { visit.trail.push(",") }
+    visit.trail.push("check-$label")
     provide { Sheets(visit), Workshop.Http.App } {
         let reply = http.App.handle(mut req)
         leave(move reply, "back").with_header("X-Checked", visit.id)
@@ -131,7 +133,7 @@ priv layer Checked(build: bool): http.App {
     fn handle(mut req: http.Request) -> http.Response {
         let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
         let id = if build { "build" } else { req.header("X-Proof") ?? "guest" }
-        let trail = if build { "stamp-${step(path)}" } else { req.header("X-Steps") ?? "" }
+        let trail = if build { "" } else { req.header("X-Steps") ?? "" }
         let visit = Visit { id: id.clone(), trail }
         let reply = check(mut req, move visit, step(path)) ?? return http.Response.html(500, html"""
           <!doctype html><html lang="en"><head><title>Print unavailable</title></head>

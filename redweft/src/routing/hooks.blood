@@ -163,6 +163,10 @@ priv fn run_hooks(rules: RouteRules, routes: http.Router, pages: Option<view App
                 target.query = ""
                 target.pairs = []
                 change_target(mut target, text)?
+                // Predict the next request from the fields of the browser.
+                // It never received the overrides of an earlier entry.
+                req.head = head
+                req.rx.truncate(size)
                 reply = redirect_response(rules, mut target, req, 307, original, changing)?
                 if reply.status != 307 { fail http.Answered { answer: move reply } }
                 break

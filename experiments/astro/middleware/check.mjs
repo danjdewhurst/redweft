@@ -10,7 +10,8 @@ const pass = '/press/pass/?from=register';
 const reroute = '/press/route/?from=register';
 const direct = '/press/page/?from=register';
 const live = 'stamp-page,check-page,page';
-const staticTrail = 'stamp-other,check-other,page';
+// A reply from a Blood hook is private, so the native build runs the second step only.
+const staticTrail = native => (native ? '' : 'stamp-other,') + 'check-other,page';
 const endpoint = 'stamp-other,check-other,endpoint';
 const pathTrail = path => path.startsWith('/press/page/') ? live : path === reroute ?
   'stamp-route,stamp-page,check-page,page' : 'stamp-pass,check-page,page';
@@ -150,7 +151,7 @@ async function browserVisit({ browser, capture }, origin, native, width, scripts
     await tab.waitForURL(origin + path);
     await tab.getByRole('heading', { name: 'Weir' }).waitFor();
     assert.deepEqual(await tab.locator('dd').allTextContents(), [ink, id]);
-    assert.equal(await tab.locator('main').getAttribute('data-trail'), id === 'build' ? staticTrail : pathTrail(path));
+    assert.equal(await tab.locator('main').getAttribute('data-trail'), id === 'build' ? staticTrail(native) : pathTrail(path));
     assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   try {
@@ -193,7 +194,7 @@ await compare({ source: 'middleware', entry: 'integration.proof_sheet.main',
     const root = join(work, native ? 'native/press' : 'dist/client');
     assert.deepEqual(readdirSync(root).sort(), ['index.html', 'register.css']);
     const built = readFileSync(join(root, 'index.html'), 'utf8');
-    assert(built.includes('data-trail="' + staticTrail + '"') && built.includes('<dd>build</dd>'));
+    assert(built.includes('data-trail="' + staticTrail(native) + '"') && built.includes('<dd>build</dd>'));
     assert.doesNotMatch(built, /tile-1|tile-2|ticket=|Original endpoint/);
     await preview(host, native ? { native: work } : release, native ? 'native' : 'astro', async origin => {
       await requests(origin, native, built);

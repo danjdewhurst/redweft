@@ -36,7 +36,7 @@ The runs used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed Chrome 
 
 | Operation | Both Astro pins | Native Blood |
 | --- | --- | --- |
-| Build `/press/` | Stamp, check, page. The proof says `build`. A live request cannot inject a different ID. | Same. The generated file stayed byte-identical through all requests. |
+| Build `/press/` | Stamp, check, page. The proof says `build`. A live request cannot inject a different ID. | Check, page. The hook does not run. The proof also says `build`, and the file stayed byte-identical through all requests. |
 | Live `/press/page/` | Stamp and check see the page. The response unwinds through check, then stamp. | Same. `X-Checked` and `X-Sample` identify the request. `X-Trail` includes the return steps. |
 | `/press/pass/?from=register` | `next(target)` stamps the source, checks the page and replaces the query with `ink=blue`. | Same with `.Rewrite` and `keep_query: false`. |
 | `/press/route/?from=register` | `context.rewrite(target)` stamps the source, stamps the page again with the same locals, checks once and unwinds through both stamps. | Same with `.Reroute` up to the page. The hook runs twice and keeps the ID. The response returns through the outer layer once. |
