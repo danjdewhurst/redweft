@@ -272,7 +272,7 @@ pub fn navigation_script() -> str {
   }
 
   // A server can allow the browser to keep an error. While this document is
-  // open, ask for these pages without the HTTP cache until one succeeds.
+  // open, ask for a page like this without the HTTP cache until it works.
   let failure = performance.getEntriesByType('navigation')[0]?.responseStatus >= 400;
   const broken = new Set(failure ? [page(location)] : []);
 
@@ -292,7 +292,8 @@ pub fn navigation_script() -> str {
     if (response.status >= 400) {
       broken.add(key);
       segments.delete(key);
-    } else broken.delete(key);
+      if (nearby.get(key) !== prefetch) forget(key);
+    }
     const type = response.headers.get('Content-Type');
     const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
     const html = /^text\/html(?:;|$)/i.test(type);
@@ -309,6 +310,7 @@ pub fn navigation_script() -> str {
       await response.body?.cancel();
       return null;
     }
+    broken.delete(key);
     const until = !streaming && expiry(key, response.headers);
     if (prefetch) {
       // A session can change between intent and click, even before the

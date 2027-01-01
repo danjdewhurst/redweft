@@ -208,6 +208,36 @@ async function revoked(browser) {
   await page.close();
 }
 
+// A refusal also ends a copy that a viewport link asked for earlier.
+async function warmed(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let answer = 200, asked = 0;
+  const room = title => `<!doctype html><html data-redweft-navigation="berths" data-redweft-cache><head><title>${title}</title>
+    <script defer src="/navigation.js"></script></head><body data-redweft-layout="harbour"><nav>
+    <a id="near" href="/berth/" data-redweft-prefetch="viewport">Berth</a> <a id="sheet" href="/berth/" data-redweft-intercept="sheet">Look</a>
+    <a href="/shed/">Shed</a></nav><main data-redweft-outlet="main"><h1>${title}</h1></main></body></html>`;
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/navigation.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    const status = path === '/berth/' ? answer : 200;
+    if (path === '/berth/') asked++;
+    return route.fulfill({
+      status, contentType: 'text/html', headers: { 'Cache-Control': 'public, max-age=60', 'Redweft-Cache': 'outlet' },
+      body: room(status === 403 ? 'No access' : { '/': 'List', '/berth/': 'Berth', '/shed/': 'Shed' }[path]),
+    });
+  });
+  const reply = (path, action) => Promise.all([page.waitForResponse('**' + path), action()]);
+  await reply('/berth/', () => page.goto(origin));
+  answer = 403;
+  await reply('/berth/', () => page.locator('#sheet').hover());
+  assert.equal(asked, 2);
+  await reply('/shed/', () => page.getByRole('link', { name: 'Shed' }).hover());
+  await page.locator('#near').evaluate(link => link.click());
+  await page.getByRole('heading', { name: 'No access', exact: true }).waitFor();
+  await page.close();
+}
+
 // A refusal is not a dialog, even if its page has a template for one.
 async function preview(browser) {
   const page = await browser.newPage();
@@ -250,11 +280,15 @@ async function preview(browser) {
 // A route of Playwright turns the browser's own cache off, so use a server on
 // loopback for an error that the browser may keep.
 async function cacheable(browser) {
-  let broken = true, hits = 0;
+  let broken = true, empty = false, hits = 0, asked;
   const server = createServer((request, reply) => {
     if (request.url === '/navigation.js') return reply.setHeader('Content-Type', 'text/javascript').end(script);
     const failed = request.url === '/broken/' && broken;
-    if (request.url === '/broken/') hits++;
+    if (request.url === '/broken/') {
+      hits++;
+      asked = request.headers['cache-control'];
+      if (empty) return reply.writeHead(204).end();
+    }
     reply.writeHead(failed ? 500 : 200, { 'Content-Type': 'text/html', 'Cache-Control': 'max-age=300' });
     reply.end(html(failed ? 'The book is closed' : request.url === '/' ? 'Berths' : 'Berth 12'));
   });
@@ -284,6 +318,24 @@ async function cacheable(browser) {
       // Start the next round without the saved page.
       await (await page.context().newCDPSession(page)).send('Network.clearBrowserCache');
     }
+
+    // An empty reply is not a page that works, so the next visit still asks the server.
+    broken = true;
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const reply = (path, action) => Promise.all([page.waitForResponse('**' + path), action()]);
+    const link = page.getByRole('link', { name: 'Broken' });
+    await link.evaluate(node => node.click());
+    await heading('The book is closed');
+    await page.getByRole('link', { name: 'Berths' }).evaluate(node => node.click());
+    await heading('Berths');
+    empty = true;
+    await reply('/broken/', () => link.hover());
+    await reply('/missing/', () => page.getByRole('link', { name: 'Missing' }).hover());
+    broken = empty = false;
+    asked = '';
+    await link.evaluate(node => node.click());
+    await heading('Berth 12');
+    assert.equal(asked, 'no-cache');
   } finally {
     await page.close();
     server.close();
@@ -299,6 +351,7 @@ async function cacheable(browser) {
     await outlets(browser);
     await preview(browser);
     await revoked(browser);
+    await warmed(browser);
     await cacheable(browser);
   } finally {
     await browser.close();
