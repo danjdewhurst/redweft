@@ -1,0 +1,146 @@
+namespace integration.web_fonts
+
+@derive(std.Json)
+priv struct Subset { name: str, first: u64, last: u64 }
+
+@derive(std.Json)
+priv struct Provider { family: str, min: u16, max: u16, subsets: Vec<Subset> }
+
+@derive(std.Json)
+priv struct Show { time: str, title: str, detail: str }
+
+// This application knows one provider response. Its manifest can select
+// registered inputs but never instruct the build to open a file or URL.
+priv fn station_font(data: [u8]) -> redweft.WebFont fails { redweft.Diagnostic } {
+    let invalid = redweft.Diagnostic {
+        code: "font_provider", message: "Supply the Inter fixture with latin and latin-ext subsets in assets/inter.json.",
+    }
+    let provider = std.json.decode_bytes<Provider>(data) ?? fail invalid
+    if provider.family != "Inter" || provider.min != 100 || provider.max != 900 || provider.subsets.len() != 2 {
+        fail invalid
+    }
+    let faces = Vec.new<redweft.WebFontFace>()
+    let seen = Set.new<str>()
+    for subset in provider.subsets {
+        if (subset.name != "latin" && subset.name != "latin-ext") || !seen.insert(subset.name.clone()) {
+            fail invalid
+        }
+        faces.push(redweft.WebFontFace {
+            source: "${subset.name}.woff2", weight: provider.min, max_weight: .Some(provider.max),
+            unicode_range: .Some((subset.first, subset.last)), preload: subset.name == "latin",
+        })
+    }
+    redweft.WebFont {
+        name: "station", faces,
+        fallback: .Some(redweft.FontFallback { local: "Liberation Sans", size_adjust: 107.12, ascent: 90.44, descent: 22.52 }),
+    }
+}
+
+priv fn schedule(mut page: redweft.PageAssets, shows: [Show]) -> html.Html fails { redweft.Diagnostic } {
+    let dial = redweft.WebFont {
+        name: "dial", generic: .Monospace, axes: [("wdth", 80.0)],
+        // Match the 850 / 150 vertical metrics in fixtures.py. The time
+        // column leaves room for five full-width monospace characters.
+        fallback: .Some(redweft.FontFallback { local: "DejaVu Sans Mono", size_adjust: 100.0, ascent: 85.0, descent: 15.0 }),
+        faces: [
+            redweft.WebFontFace { source: "dial.woff2", preload: true },
+            redweft.WebFontFace { source: "dial-italic.woff2", italic: true, weight: 700 },
+        ],
+    }
+    let items = Vec.new<html.Html>()
+    for show in shows {
+        let class_name = page.font_class(dial)?
+        items.push(html"""
+        <li>
+          <time class="$class_name">${show.time}</time>
+          <div><h2>${show.title}</h2><p>${show.detail}</p></div>
+        </li>
+        """)
+    }
+    html"""
+    <p class="label">Friday / 12 June</p>
+    <h1>On air</h1>
+    <ol>${html.Html.concat(items)}</ol>
+    """
+}
+
+priv fn notes() -> html.Html {
+    html"""
+    <article>
+      <p class="label">Night watch / 20:30</p>
+      <h1 lang="fr">Chœur du port</h1>
+      <p>On Friday, the harbour choir takes over the old lightship. We climb aboard to hear the first rehearsal on the water.</p>
+      <h2>Below deck</h2>
+      <p>Listen for the bass voices in the engine room. The singers face the steel hull so the sound travels up the stairwell.</p>
+      <h2>On the bow</h2>
+      <p>A bell marks the last verse. The choir falls silent and the ferry answers from across the bay.</p>
+    </article>
+    """
+}
+
+priv fn layout(mut assets: redweft.AssetBundle, station: redweft.WebFont, shows: [Show], home: bool)
+    -> http.Response fails { redweft.Diagnostic } {
+    let page = redweft.PageAssets.new()
+    page.include("station.css")
+    let family = page.font_class(station)?
+    let title = if home { "On air" } else { "Show notes" }
+    let link = if home { html"<a href=\"/notes/\">Show notes</a>" } else { html"<a href=\"/\">Schedule</a>" }
+    let body = if home { schedule(mut page, shows)? } else { notes() }
+    let head = assets.head(page)?
+    let document = html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>$title | Tide FM</title>
+        $head
+      </head>
+      <body class="$family">
+        <header id="top"><strong>Tide FM</strong>$link</header>
+        <main>$body</main>
+        <footer><span>91.8 FM</span><a href="#top">Back to top</a></footer>
+      </body>
+    </html>
+    """
+    http.Response.html(200, move document)
+}
+
+priv fn build() needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let station = station_font(std.sys.Fs.read("assets/inter.json")?)?
+    let shows = std.json.decode_bytes<Vec<Show>>(std.sys.Fs.read("assets/shows.json")?) ??
+        fail redweft.Diagnostic { code: "schedule", message: "Check the programme list in assets/shows.json." }
+    let assets = redweft.AssetBundle.new("/assets")?
+    for name in ["station.css", "latin.woff2", "latin-ext.woff2", "dial.woff2", "dial-italic.woff2"] {
+        assets.add(name, std.sys.Fs.read("assets/$name")?)?
+    }
+    let site = redweft.StaticSite.new()
+    site.page("/", layout(mut assets, station, shows, true)?)?
+    site.page("/notes/", layout(mut assets, station, shows, false)?)?
+    site.asset("/inter-license.txt", std.sys.Fs.read("inter-license.txt")?)?
+    site.add_assets(move assets)?
+    site.write("native")?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { build()?; 0 } catch {
+            redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("asset_io  Check access to $path."); 1 },
+        }
+    }
+}
+
+test "web fonts reject missing, duplicate and undeclared provider subsets" {
+    let latin = Subset { name: "latin", first: 0, last: 255 }
+    for name in ["latin", "../private", "https://provider.invalid/example"] {
+        let provider = Provider {
+            family: "Inter", min: 100, max: 900,
+            subsets: [latin.clone(), Subset { name: name.clone(), first: 256, last: 383 }],
+        }
+        let .Err(problem) = try station_font(std.bytes.of_str(std.json.encode(provider))) else { assert false; return }
+        assert problem.code == "font_provider" && !problem.message.contains("private")
+    }
+    let .Err(missing) = try station_font([]) else { assert false; return }
+    assert missing.code == "font_provider"
+}

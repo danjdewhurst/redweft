@@ -4,6 +4,8 @@ namespace redweft
 pub struct PageAssets {
     priv entries: Vec<str>,
     priv rules: Map<str, str>,
+    priv fonts: Vec<FontStylesheet> = [],
+    priv font_preloads: Vec<str> = [],
 }
 
 pub fn PageAssets.new() -> PageAssets {
@@ -184,10 +186,15 @@ priv fn AssetBundle.link_text(assets: AssetBundle, name: str, text: str, mut pen
 }
 
 /// Place these tags in the document head after collecting all components.
-/// Global styles retain their order. Scoped rules share one final stylesheet.
+/// Font preloads come first. Global styles retain their order, followed by
+/// one stylesheet per font family. Scoped rules share one final stylesheet.
 pub fn AssetBundle.head(mut assets: AssetBundle, page: PageAssets) -> html.Html fails { Diagnostic } {
     let pending = PendingAssets.new()
     let tags = Vec.new<html.Html>()
+    for source in page.font_preloads {
+        let url = assets.resolve_asset(source, mut pending)?
+        tags.push(html"<link rel=\"preload\" as=\"font\" type=\"font/woff2\" crossorigin=\"anonymous\" href=\"$url\">")
+    }
     for name in page.entries {
         if name.ends_with(".css") {
             let url = assets.resolve_asset(name, mut pending)?
@@ -198,6 +205,12 @@ pub fn AssetBundle.head(mut assets: AssetBundle, page: PageAssets) -> html.Html 
         } else {
             fail Diagnostic { code: "asset_entry", message: "Include .css, .js or .mjs files in the head. Use url for $name." }
         }
+    }
+    // Keep a shared layout font cacheable when a route adds another family.
+    for font in page.fonts {
+        let bytes = assets.link_text(font.file, font.css, mut pending)?
+        let url = assets.emit(mut pending, font.file, move bytes)?
+        tags.push(html"<link rel=\"stylesheet\" href=\"$url\">")
     }
     if page.rules.len() > 0 {
         let css = std.text.Builder.new()

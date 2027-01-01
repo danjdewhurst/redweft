@@ -33,7 +33,7 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [web fonts](https://github.com/danjdewhurst/redweft/issues/289), [page script lifecycle](https://github.com/danjdewhurst/redweft/issues/290) |
+| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [page script lifecycle](https://github.com/danjdewhurst/redweft/issues/290) |
 | Forms and actions | [Pending and optimistic state](https://github.com/danjdewhurst/redweft/issues/291), [Astro input conversion](https://github.com/danjdewhurst/redweft/issues/345), [the generated Astro caller](https://github.com/danjdewhurst/redweft/issues/346), [unchanged Astro actions](https://github.com/danjdewhurst/redweft/issues/347) |
 | Routes and endpoints | [Full reroutes](https://github.com/danjdewhurst/redweft/issues/338), [redirect status and query](https://github.com/danjdewhurst/redweft/issues/339), [page and endpoint collisions](https://github.com/danjdewhurst/redweft/issues/354), [OPTIONS and Allow](https://github.com/danjdewhurst/redweft/issues/355), [prerendered JSON](https://github.com/danjdewhurst/redweft/issues/356), [slashes on mounted endpoints](https://github.com/danjdewhurst/redweft/issues/357) |
 | Caching | [Public JSON](https://github.com/danjdewhurst/redweft/issues/349), [public variants](https://github.com/danjdewhurst/redweft/issues/350), [Astro freshness limits](https://github.com/danjdewhurst/redweft/issues/351), [delayed refreshes](https://github.com/danjdewhurst/redweft/issues/352), [adapter errors](https://github.com/danjdewhurst/redweft/issues/353) |
@@ -73,6 +73,7 @@ Items marked † are newer than beta.3. Use this checkout to try them.
 | Redirect, rewrite and run request hooks † | [Routing](docs/routing.md) | [Rules](redweft/src/routing/rules_tests.blood) |
 | Stream slow regions † | [Streaming](docs/streaming.md) | [Pull buffers](redweft/src/app_stream_tests.blood), [Chrome](tests/app_stream.cjs) |
 | Keep a layout across visits † | [Navigation](docs/app-navigation.md) | [Slots](redweft/src/app_slots_tests.blood), [Chrome](tests/app_navigation.cjs) |
+| Load web fonts by page † | [Static sites](docs/static-sites.md#load-web-fonts-by-page) | [Planner](redweft/src/web_fonts_tests.blood), [Tide FM](tests/src/web_fonts.blood) |
 | Cache pages, data and components † | [Revalidation](docs/revalidation.md) | [Workers](tests/src/regeneration.blood), [scopes](redweft/src/cache_scopes_tests.blood) |
 
 [`make browser`](docs/workspace.md#check-the-browser-scripts) runs the Chrome checks under `tests/*.cjs`. CI runs the same target.
