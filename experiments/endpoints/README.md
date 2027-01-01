@@ -34,6 +34,10 @@ node experiments/endpoints/files.mjs next ./build/canal
 node experiments/endpoints/files.mjs next ./build/canal-dev
 node experiments/endpoints/all.mjs baseline ./build/canal
 node experiments/endpoints/all.mjs upgrade ./build/canal
+node experiments/endpoints/modes.mjs node
+node experiments/endpoints/modes.mjs cache-components
+node experiments/endpoints/modes.mjs edge
+node experiments/endpoints/modes.mjs redweft ./build/canal
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -182,6 +186,31 @@ After the GET handler is removed, GET and HEAD run the fallback in both products
 4. In Astro, export `HEAD` and `OPTIONS` beside `GET` if `ALL` can write.
 5. If the `ALL` handler accepts WebDAV or other extension methods, keep it on its current server. Blood 0.0.25 refuses a method that it does not know.
 
+## Choose an execution mode
+
+[Issue #381](https://github.com/danjdewhurst/redweft/issues/381) runs the same handlers in three Next.js modes and in Blood. The [mode runner](modes.mjs) makes a separate production build for each mode. It adds three small readers to the lock: a counter, the gate position and an echo of the request. It removes only the code that a mode refuses, and records the refusal first. For Cache Components it also sets `partialPrefetching`, and `instant = false` on the page that waits for the request.
+
+| Check | Node (default) | Cache Components | Edge | Blood |
+| --- | --- | --- | --- | --- |
+| Build of the unchanged handlers | Passes | Fails. Remove `dynamic = 'force-static'`. | Passes with a deprecation warning. Ignores `force-static`. | Passes |
+| Opening record `/guide.json` | Prerendered | Prerendered | On demand | Prerendered |
+| Reader that ignores the request | Runs each time | **Prerendered.** Runs at build only. | Runs each time | Runs each time |
+| Gate position after the write | Closed | **Open**, or closed after `await connection()` | **Open.** Each route has its own memory. | Closed |
+| Query and request header | Current request | Current request | Current request. The URL of a parameter route gains `id=7`. | Current request |
+| Streamed bytes, refusals and the write | Match | Match | Match | Match |
+| OPTIONS on `/locks/latest` | 204 | 405, because it is a prerendered file | 204 | 405 with Allow |
+| `use cache` | Build fails | Works. Refuses `headers()` inside. | Build fails | [Cache the data or the component](../../docs/revalidation.md#cache-data-and-components) |
+| `node:fs` | Works, on demand | Works, reads at build | Build fails | Use a `std.sys.Fs` provider |
+| `export const revalidate = 60` | Prerendered with a lifetime of 60 s | Build fails | Ignored | [Cache the JSON reply](../../docs/revalidation.md#cache-a-json-endpoint) |
+
+**Cache Components can freeze a live reader.** A GET handler that does not read the request becomes a file at build. `/gate.json` still said `open` after the keeper closed the gate, and its reply allowed shared caches to keep it for a year. The build gave no warning. Call `await connection()` first in each handler that reads changing state. Reading the clock also kept a handler live.
+
+**Edge does not share module memory.** The write on `/locks/7` closed the gate there. `/gate.json` and `/fresh.json` kept their own copy and said `open`. Put shared state in a store outside the process. Edge cannot be combined with Cache Components: the build refuses `runtime`.
+
+In Blood an endpoint is live unless the application publishes its reply as a file. Move shared state to one provider, as [the lock does](../../tests/src/endpoints.blood). Every endpoint then reads the same gate. Blood has no Edge target.
+
+The Edge results come from `next start`, which emulates that runtime on one machine. They say nothing about a hosted Edge network.
+
 ## Serve a prerendered file
 
 A build writes the bytes of `/guide.json`. The server decides the methods and headers. The [file runner](files.mjs) asks each server for the same record with seven methods. Every write carries the role and a valid change.
@@ -278,4 +307,4 @@ done
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 
-Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
+Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include other adapters, a hosted Edge network, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).

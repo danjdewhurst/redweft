@@ -26,6 +26,14 @@ export function refuse() {
   return new Response('Method Not Allowed\n', { status: 405, headers: { Allow: allow, 'Content-Type': 'text/plain' } });
 }
 
+// Handlers that do not read the request, and one that does. See modes.mjs.
+let runs = 0;
+export const counted = () => Response.json({ runs: ++runs });
+export const position = () => Response.json({ gate });
+export const asked = request => Response.json({
+  query: new URL(request.url).search.slice(1), reader: request.headers.get('X-Reader') ?? '',
+});
+
 // One specific handler and one fallback that changes state. See all.mjs.
 let sounded = 0;
 export const tally = () => named(JSON.stringify({ sounded }), 'tally', typed);

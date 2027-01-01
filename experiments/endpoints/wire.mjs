@@ -45,7 +45,7 @@ export async function emptyResponse(origin, method, path, status, label) {
 
 // The writer cannot send the second line until this client changes the gate.
 // A buffered response fails even if it eventually contains the right text.
-async function closeGate(origin, path, readOpen, write) {
+export async function closeGate(origin, path, readOpen, write) {
   const res = await request(origin, path, 'GET', { Accept: 'text/plain' });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('Content-Type'), stream);
