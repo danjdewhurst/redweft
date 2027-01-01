@@ -23,8 +23,8 @@ export async function checkContention(app, clock) {
       try {
         for (const [i, change] of requests.entries()) {
           const server = servers[i];
-          const snapshot = server.receive();
           writeFileSync(join(work, 'hold-read'), '');
+          const snapshot = server.receive();
           const reply = fetch(server.origin + (change ? action : '/basket'), {
             method: change ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(15000),
             headers: { Origin: server.origin, 'Sec-Fetch-Site': 'same-origin', 'X-Test-Access': 'edit', Cookie: cookie },
@@ -41,7 +41,8 @@ export async function checkContention(app, clock) {
         await release();
         return await Promise.all(replies);
       } finally {
-        rmSync(join(work, 'hold-read'), { force: true });
+        // Keep the first error if the cleanup fails too.
+        try { rmSync(join(work, 'hold-read'), { force: true }); } catch {}
         await Promise.allSettled([release(), ...replies]);
       }
     }

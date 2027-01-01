@@ -251,6 +251,7 @@ test "session requests recover from a commit that stopped before or after it was
                     let value = if creates { "bread" } else { change.clone() }
                     let cookie = if creates { "" } else { issued(send("bread")) }
                     let before = stored()?
+                    let deadline = std.time.wall_ns() / 1000000 + 60000
                     assert before.len() == (if creates { 0 } else { 1 })
                     provide { StoppedCommit(stop), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
                         let reply = send(value, cookie)
@@ -267,7 +268,9 @@ test "session requests recover from a commit that stopped before or after it was
                             assert held[0] == redweft.SessionRecord { key: held[0].key.clone(), revision: 2, ..before[0].clone() }
                             assert held[0].key != before[0].key && shown(cookie) == "Your basket is empty"
                         }
-                        if creates { assert held[0].revision == 1 && held[0].data.len() > 0 }
+                        if creates {
+                            assert held[0].revision == 1 && held[0].expires_ms == deadline && held[0].data == std.json.encode(BREAD)
+                        }
                     }
 
                     let again = send(value, cookie)
@@ -288,7 +291,7 @@ test "session requests recover from a commit that stopped before or after it was
                         assert sent is .None && after.len() == 1 && owns(cookie, after[0])
                         assert after[0].revision == held[0].revision + 1 && shown(cookie) == "Almond pair"
                     } else if change == "rotate" {
-                        assert after.len() == 1 && after[0].data == before[0].data && owns(issued(again), after[0])
+                        assert after == [redweft.SessionRecord { key: after[0].key.clone(), revision: 2, ..before[0].clone() }] && owns(issued(again), after[0])
                         assert shown(issued(again)) == "Country pair" && shown(cookie) == "Your basket is empty"
                     } else {
                         assert sent == .Some(cleared.clone()) && after.is_empty() && shown(cookie) == "Your basket is empty"
