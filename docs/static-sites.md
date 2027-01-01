@@ -393,12 +393,16 @@ A runtime exception in a classic script can still produce a load event.
 `onReady(marker, signal)` runs on each live mount after a successful load or
 inline function. Use `{ signal }` when attaching listeners. The loader aborts
 the signal when a swap removes the marker. A retained marker keeps its
-listeners. A started download can finish after the page has gone away.
+listeners. A started download can finish after the page has gone away. If
+a page leaves while a prerequisite is loading, its own script does not start.
+The loader looks for markers after a visit and when a dialog opens or closes.
+Keep markers out of [streamed regions](streaming.md), which arrive later.
 
 A failed early script calls `onError()` and blocks the remaining early scripts.
 A failed file, rejected inline function or blocked prerequisite calls
 `onError(marker, signal)` on each affected page mount. Independent scripts
-can still run. The document remembers failures until reload. Keep the
+can still run. The document remembers failures until reload. A missing
+inline function and an error in a callback go to `window.onerror`. Keep the
 original links and text usable without these enhancements. See the
 [browser checks and limits](../experiments/next/scripts/README.md).
 

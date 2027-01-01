@@ -67,28 +67,33 @@ function observe({ holdIdle, fallback }) {
   window.events = [];
   addEventListener('lights', event => window.events.push(event.detail));
   addEventListener('load', () => window.events.push('window-load'));
-  if (fallback) window.requestIdleCallback = undefined;
+  if (fallback) {
+    window.requestIdleCallback = undefined;
+    return;
+  }
+  // Chrome can withhold idle callbacks from a page with nothing to draw.
+  // A timeout keeps every scenario from waiting forever.
+  const idle = window.requestIdleCallback.bind(window);
+  const request = callback => idle(callback, { timeout: 1000 });
+  window.requestIdleCallback = request;
   if (!holdIdle) return;
-  const request = window.requestIdleCallback.bind(window);
   const cancel = window.cancelIdleCallback.bind(window);
   const pending = new Map();
   let handle = 0;
-  window.requestIdleCallback = (callback, options) => {
-    if (!holdIdle) return request(callback, options);
+  window.requestIdleCallback = callback => {
+    if (!holdIdle) return request(callback);
     window.events.push('idle-queued');
     pending.set(--handle, callback);
     return handle;
   };
   window.cancelIdleCallback = id => id < 0 ? pending.delete(id) : cancel(id);
-  // Chrome can withhold idle callbacks from a page with nothing to draw.
-  // The timeout keeps this release from waiting forever.
   window.releaseIdle = () => new Promise(done => {
     holdIdle = false;
     for (const callback of pending.values()) {
-      request(deadline => { window.events.push('idle-slot'); callback(deadline); }, { timeout: 1000 });
+      request(deadline => { window.events.push('idle-slot'); callback(deadline); });
     }
     pending.clear();
-    request(() => done(), { timeout: 1000 });
+    request(() => done());
   });
 }
 
@@ -274,6 +279,54 @@ async function leave({ page, native, requests, idle }) {
   return { requests, readyWhileAway: away.includes('ready:' + id), events };
 }
 
+// Leave while a prerequisite is loading. The departed page must not start
+// its own script. A return visit starts it once.
+async function prerequisite({ page, requests }) {
+  const lens = Promise.withResolvers();
+  await page.route('**/signals/lens.js', async route => { await lens.promise; await route.continue(); });
+  try {
+    const pending = page.waitForRequest('**/signals/lens.js');
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await reached(page, 'navigation');
+    await pending;
+    await keyboardVisit(page);
+    await rendered(page, 'south');
+  } finally { lens.resolve(); }
+  await reached(page, 'ready:south');
+  assert.ok(!requests.includes('north'), 'a departed page started its script');
+  await page.goBack();
+  await rendered(page, 'north');
+  await reached(page, 'ready:north');
+  await button(page).waitFor();
+  assert.deepEqual(['lens', 'north', 'south'].map(id => count(requests, id)), [1, 1, 1]);
+  return { requests, events: await trace(page) };
+}
+
+// A rejected observer or a missing inline function is reported. Neither
+// stops the other markers.
+async function observers({ page }) {
+  await page.route('**/markers/', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><body>' + ['notes', 'seal', 'seal-north', 'notes']
+      .map(id => `<template data-redweft-script="${id}"></template>`).join(''),
+  }));
+  await page.goto('/markers/');
+  await page.evaluate(async () => {
+    window.unhandled = 0;
+    addEventListener('unhandledrejection', () => { window.unhandled++; });
+    const { watchScripts } = await import('/loader.js');
+    await watchScripts(new Map([
+      ['notes', { async onReady() { window.events.push('ready:notes'); throw new Error('failed observer'); } }],
+      ['seal', { inline() {}, onReady: () => window.events.push('ready:seal') }],
+    ]));
+  });
+  await reached(page, 'ready:notes', 2);
+  await reached(page, 'ready:seal');
+  await page.evaluate(() => new Promise(done => setTimeout(done)));
+  assert.equal(await page.evaluate(() => window.unhandled), 0);
+  return { events: await trace(page) };
+}
+
 // Use the actual Blood-generated module with concurrent subscribers. There
 // is no lens marker. Both north markers depend on that one file.
 async function subscribers({ page, requests }) {
@@ -337,7 +390,7 @@ export async function inspect(browser, origin, mode, stage) {
         assert.deepEqual(await bootstrap[0].evaluate(event => [event.type, event.target.src]),
           ['error', origin + '/signals/base.js']);
       }
-      assert.deepEqual(errors, []);
+      assert.deepEqual(errors.sort(), options.expected ?? []);
     } catch (error) {
       console.error({ events: await trace(page).catch(() => []), requests, errors });
       throw error;
@@ -352,6 +405,12 @@ export async function inspect(browser, origin, mode, stage) {
   }
   await scenario('leave-during-load', 1280, leave);
   await scenario('leave-before-idle', 1280, leave, { holdIdle: true, idle: true });
-  if (native) await scenario('concurrent-markers', 1280, subscribers);
+  if (native) {
+    await scenario('concurrent-markers', 1280, subscribers);
+    await scenario('leave-during-prerequisite', 1280, prerequisite);
+    await scenario('observer-errors', 1280, observers, {
+      expected: ['Supply an inline function for seal-north.', 'failed observer', 'failed observer'],
+    });
+  }
   return results;
 }

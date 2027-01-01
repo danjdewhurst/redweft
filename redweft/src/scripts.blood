@@ -77,14 +77,31 @@ export async function watchScripts(handlers = new Map()) {
   const registry = new Map(scripts.map(item => [item.id, item]));
   const mounts = new Map();
 
-  function notify(item, name, ...args) {
-    // An observer exception must not change a load result or silence other mounts.
-    try { handlers.get(item.id)?.[name]?.(...args); }
+  async function notify(item, name, ...args) {
+    // An observer error must not change a load result or silence other mounts.
+    try { await handlers.get(item.id)?.[name]?.(...args); }
     catch (error) { reportError(error); }
   }
 
+  // Early scripts always run. Others need a waiting marker of their own or
+  // of a script that depends on them.
+  function wanted(item) {
+    if (item.phase === 'early') return true;
+    for (const mount of mounts.values()) {
+      for (let next = mount.waiting && mount.item; next; next = registry.get(next.after)) {
+        if (next === item) return true;
+      }
+    }
+    return false;
+  }
+
+  // Resolve to undefined if every interested page left before this started.
   async function run(item) {
-    if (item.after && !await load(registry.get(item.after))) return false;
+    if (item.after) {
+      const ok = await load(registry.get(item.after));
+      if (!ok) return ok;
+    }
+    if (!wanted(item)) return undefined;
     if (item.src) {
       await new Promise((resolve, reject) => {
         const script = document.createElement('script');
@@ -94,7 +111,12 @@ export async function watchScripts(handlers = new Map()) {
         document.head.append(script);
       });
     } else {
-      await handlers.get(item.id).inline();
+      const inline = handlers.get(item.id)?.inline;
+      if (!inline) {
+        reportError(new Error(`Supply an inline function for ${item.id}.`));
+        return false;
+      }
+      await inline();
     }
     return true;
   }
@@ -103,6 +125,11 @@ export async function watchScripts(handlers = new Map()) {
   // nodes so leaving the page immediately releases its detached markers.
   function load(item) {
     return item.job ??= Promise.resolve().then(() => run(item)).catch(() => false).then(ok => {
+      if (ok === undefined) {
+        // A marker can return while the cancelled chain unwinds.
+        item.job = undefined;
+        return wanted(item) ? load(item) : undefined;
+      }
       item.ok = ok;
       if (ok && item.src) notify(item, 'onLoad');
       if (!ok && item.phase === 'early') notify(item, 'onError');

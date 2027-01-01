@@ -85,11 +85,14 @@ Synthetic captures show [North Point at 320 px](../../../tests/next/scripts-Afte
 | Lens or idle file returned 404 | Lens failure prevented the station component from requesting its file. Idle failure left Night view working. | Same visible outcome. A blocked dependency also reports an error to the affected marker. |
 | Station file returned 404 on its only request | Three mounts gave `onError`, then `onLoad`, then `onReady`. The fixture checks for the actual feature before exposing the button. | All three mounts reported an error. A full reload starts a fresh attempt. |
 | Leave during a station download | The detached component received readiness when the response arrived. | The file completed once. Only the newly mounted marker received readiness on return. The previous control’s listener was removed. |
+| Leave while the lens is downloading | Not compared. | The station file never started. Returning started it once. |
 | Leave before the idle slot | The file loaded and reported readiness while away. | The loader cancelled the pending idle callback and waited for a new marker. |
 | `worker` | The App Router configuration made no worker request and ran no worker code. | The timing enum has no worker strategy. |
 
 The native checks also exercise two markers waiting for one file, an
 inline rejection and an implicit prerequisite without its own marker.
+A rejected callback and a missing inline function each report an error
+without stopping other markers.
 An injected inline script, an external script and unregistered markers
 stayed inert during an outlet swap. Only the trusted plan supplies paths.
 The loader expects application-owned, non-redirecting classic scripts.
@@ -97,3 +100,5 @@ It does not implement arbitrary source text, third-party URLs, module
 bundling, React hydration, CSP nonce handling or automatic retries.
 The comparison covers Chrome and the stated fixture. It does not measure
 performance or cover other browsers, Fast Refresh or Cache Components.
+Markers in dialogs and pages restored from the back/forward cache are
+untested. The loader does not see markers that arrive in a streamed region.
