@@ -144,7 +144,7 @@ Astro puts all server settings in one module. If a static page imports only `PRE
 | The same, with the plugin below | Fails and names the page and `PRESS_EDITION` | Fails with the same message |
 | Reads `process.env.PRESS_EDITION`, and the endpoint imports the feed on request | Passes | Passes |
 
-Both Astro pins gave these results. To get the check, copy [`static-settings.mjs`](static-settings.mjs). It is a Vite plugin of about 35 lines without a package:
+Both Astro pins gave these results. To get the check, copy [`static-settings.mjs`](static-settings.mjs). It is a Vite plugin of about 50 lines without a package:
 
 ```js
 // astro.config.mjs
@@ -156,7 +156,7 @@ export default defineConfig({ vite: { plugins: [staticSettings()] } });
 src/pages/index.astro imports PRESS_EDITION from astro:env/server in a static page.
 ```
 
-The plugin also finds an import in a shared module, a dynamic import and an import in a `<script>`. It names the file, the settings and the place, and never a value. It cannot see a static page that reads `process.env.PRESS_FEED` itself.
+The plugin also finds an import in a shared module, behind an alias, in `import()` and in a `<script>`. It names the file, the settings and the place, and never a value. For `import *` it says `all settings`. It cannot see an `import()` with a computed name, or a static page that reads `process.env.PRESS_FEED` itself.
 
 | | Static page | Browser code |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ The plugin also finds an import in a shared module, a dynamic import and an impo
 | Next.js 16.5.3 | [`serverSetting`](../../next/environment/app/settings.js) throws during the build and names the setting. | `server-only` stops the build. |
 | Blood 0.0.25 | The [build command](../../../tests/src/environment.blood) sees three named settings. A read of another one gets nothing, and the check then reports it as missing. | Only the typed `Paper` record goes into the browser module. |
 
-[imports.mjs](imports.mjs) makes each mistake in a fresh project that has a private marker as the feed. No page, script, source map or message contained the marker.
+[imports.mjs](imports.mjs) makes each mistake with a private marker as the feed. It clears the output and the caches before each build. No page, script, source map or message contained the marker.
 
 ## Versions and limits
 

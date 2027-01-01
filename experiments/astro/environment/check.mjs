@@ -92,14 +92,12 @@ async function builds(app, settings, count, server) {
   }
   rejected({ ...settings, PRESS_EDITION: undefined }, /PRESS_EDITION is missing/);
   rejected({ ...settings, PRESS_EDITION: 'unknown' }, /PRESS_EDITION.*(Ebb|Flood)/);
+  const fresh = () => { for (const path of [output, join(work, '.cache')]) rmSync(path, { recursive: true, force: true }); };
   checkImports(app, settings, {
-    rejected,
-    built(values) {
-      run(app, build, values);
-      inventory(app, false);
-      rmSync(output, { recursive: true });
-    },
+    rejected(values, diagnostic) { fresh(); rejected(values, diagnostic); },
+    built(values) { fresh(); run(app, build, values); inventory(app); },
   });
+  fresh();
   // No feed or paper at build time.
   await checkCounts(app, {
     rejected: (value, diagnostic) => rejected({ ...settings, [count]: value }, diagnostic),

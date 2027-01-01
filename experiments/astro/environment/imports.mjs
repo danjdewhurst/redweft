@@ -15,26 +15,43 @@ function edit(work, name, from, to, check) {
 export function checkImports({ engine, work }, settings, { rejected, built }) {
   const page = 'src/pages/index.astro', build = 'const edition = process.env.PRESS_EDITION;';
   if (engine === 'astro') {
-    const eager = "import { PRESS_EDITION as edition } from 'astro:env/server';";
-    edit(work, page, build, eager, () => {
-      rejected(settings, /src\/pages\/index\.astro imports PRESS_EDITION from astro:env\/server in a static page/);
+    const plugin = ['astro.config.mjs', 'plugins: [staticSettings()],', ''];
+    const stopped = (file, names, place = 'a static page') => {
+      const message = `${file} imports ${names} from astro:env/server in ${place}.`;
+      return new RegExp(message.replaceAll('.', '\\.'));
+    };
+    // Each build starts without a cache. Only the feed differs.
+    const feeds = { without: { ...settings, PRESS_FEED: undefined }, with: settings };
+    for (const values of Object.values(feeds)) built(values);
+    edit(work, page, build, "import { PRESS_EDITION as edition } from 'astro:env/server';", () => {
+      for (const values of Object.values(feeds)) rejected(values, stopped(page, 'PRESS_EDITION'));
       // Without the plugin, the same page builds only if the feed is there.
-      edit(work, 'astro.config.mjs', 'plugins: [staticSettings()],', '', () => {
-        rejected({ PRESS_EDITION: 'Ebb' }, /PRESS_FEED is missing/);
-        built(settings);
+      edit(work, ...plugin, () => {
+        rejected(feeds.without, /PRESS_FEED is missing/);
+        built(feeds.with);
       });
     });
     // A shared module hides the import from a reader of the page.
     const shared = join(work, 'src/settings.js');
     writeFileSync(shared, "export { PRESS_EDITION, PRESS_FEED } from 'astro:env/server';\n");
     edit(work, page, build, "import { PRESS_EDITION as edition } from '../settings.js';",
-      () => rejected(settings, /src\/settings\.js imports PRESS_EDITION, PRESS_FEED from astro:env\/server in a static page/));
+      () => rejected(settings, stopped('src/settings.js', 'PRESS_EDITION, PRESS_FEED')));
     rmSync(shared);
-    edit(work, page, build, "const { PRESS_EDITION: edition } = await import('astro:env/server');",
-      () => rejected(settings, /src\/pages\/index\.astro imports every setting from astro:env\/server in a static page/));
+    for (const [code, names] of [
+      ["const { PRESS_EDITION: edition } = await import('astro:env/server');", 'PRESS_EDITION'],
+      ['const { PRESS_EDITION: edition } = await import(`astro:env/server`);', 'PRESS_EDITION'],
+      ["const settings = await import('astro:env/server');\nconst edition = settings.PRESS_EDITION;", 'all settings'],
+      ["import * as settings from 'astro:env/server';\nconst edition = settings.PRESS_EDITION;", 'all settings'],
+    ]) edit(work, page, build, code, () => rejected(settings, stopped(page, names)));
+    // An alias hides the name of the module.
+    edit(work, 'astro.config.mjs', 'preserveSymlinks: true', "preserveSymlinks: true, alias: { '#settings': 'astro:env/server' }", () =>
+      edit(work, page, build, "import { PRESS_EDITION as edition } from '#settings';", () => {
+        rejected(settings, stopped(page, 'PRESS_EDITION'));
+        edit(work, ...plugin, () => built(settings));
+      }));
     edit(work, page, '<script>', "<script>\n      import { PRESS_FEED } from 'astro:env/server';\n      console.log(PRESS_FEED);", () => {
-      rejected(settings, /src\/pages\/index\.astro imports PRESS_FEED from astro:env\/server in a browser script/);
-      edit(work, 'astro.config.mjs', 'plugins: [staticSettings()],', '', () => rejected(settings, /ServerOnlyModule/));
+      rejected(settings, stopped(page, 'PRESS_FEED', 'a browser script'));
+      edit(work, ...plugin, () => rejected(settings, /ServerOnlyModule/));
     });
   }
   if (engine === 'next') {

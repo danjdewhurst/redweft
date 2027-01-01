@@ -185,6 +185,7 @@ test "environment hides the server settings from the build" {
         assert stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))?.available
         let settings = build_settings()?
         provide { std.sys.Env.Fixed(move settings) } {
+            for name in ["PRESS_FEED", "PRESS_STOCK"] { assert std.sys.Env.var(name) is .None }
             assert edition(std.sys.Env.var("PRESS_EDITION"), .None, .None)?.title == "Ebb"
             let .Err(problem) = try stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK")) else { assert false; return }
             assert problem.code == "missing_setting" && problem.message.contains("PRESS_FEED")
