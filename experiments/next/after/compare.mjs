@@ -98,14 +98,16 @@ async function open(origin) {
     }
   };
   await read(text => text.includes('Waiting for the bell'));
+  assert(text.includes('Waiting for the bell') && !text.includes('The bell rang'), 'The stream did not wait');
   await delay(300);
-  assert.deepEqual(events(), [], 'Work started before the end of the stream');
+  assert.deepEqual(events(), [], 'Work started while the stream waited');
   return { stop, read };
 }
 async function streams(origin) {
   const whole = await open(origin);
   writeFileSync(at('ring'), '');
   assert((await whole.read(() => false)).includes('The bell rang'));
+  assert(!events().some(line => line.startsWith('done')), 'The end of the stream waited for the work');
   record('stream', await settled('done stream'), ['start stream', 'done stream'], ['start stream', 'done stream']);
 
   // This reader leaves. The bell rings only later.

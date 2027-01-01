@@ -12,7 +12,8 @@ pub struct AfterJob {
     pub data: str,
     pub request_id: u64 = 0,
     pub trace: Option<std.log.SpanContext> = .None,
-    /// How the response ended. `PeerClosed` means that the reader left early.
+    /// How Blood saw the response end. `PeerClosed` and `IoError` mean that
+    /// the reader did not get all of it. `Closed` does not prove that they did.
     pub ended: http.StreamCloseReason = .Closed,
 }
 
@@ -42,10 +43,14 @@ pub struct AfterLimits {
     pub stop_ms: u64 = 5_000,
 }
 
+@derive(Copy, std.Eq, std.Hash)
+priv struct AfterKey { session: u64, request: u64 }
+
 priv struct AfterState {
+    sessions: u64 = 0,
     // The request whose own code runs now. Only this one can ask for work.
-    current: Option<u64> = .None,
-    waiting: Map<u64, Vec<AfterJob>> = Map.new(),
+    current: Option<AfterKey> = .None,
+    waiting: Map<AfterKey, Vec<AfterJob>> = Map.new(),
     held: u64 = 0,
     closed: bool = false,
     totals: AfterTotals = AfterTotals {},
@@ -58,8 +63,8 @@ priv struct AfterWorker {
     ready: std.sync.Channel<AfterJob>,
 }
 
-/// The jobs of one server. Request IDs are unique only inside one server, so
-/// this type cannot go to another thread. A worker handler cannot use it.
+/// The jobs of one server. Only the thread that serves can use this type, so
+/// the compiler refuses it in a fork and in a worker handler.
 pub linear struct AfterQueue { priv worker: AfterWorker }
 
 pub fn AfterQueue.new(limits: AfterLimits = AfterLimits {}) -> AfterQueue {
@@ -83,18 +88,19 @@ priv fn AfterQueue.shared(queue: AfterQueue) -> view AfterWorker { queue.worker 
 /// does not depend on it.
 pub fn AfterQueue.add(queue: AfterQueue, meta: http.RequestMeta, name: str, data: str) -> bool {
     queue.worker.state.with({ mut state =>
-        if state.current != .Some(meta.request_id) || state.closed || state.held >= queue.worker.limits.max_jobs { return false }
+        let .Some(key) = state.current else { return false }
+        if key.request != meta.request_id || state.closed || state.held >= queue.worker.limits.max_jobs { return false }
         state.held += 1
         let job = AfterJob { name: name.clone(), data: data.clone(), request_id: meta.request_id, trace: meta.trace }
-        let jobs: Vec<AfterJob> = state.waiting.remove(meta.request_id) ?? []
+        let jobs: Vec<AfterJob> = state.waiting.remove(key) ?? []
         jobs.push(move job)
-        let _ = state.waiting.put(meta.request_id, move jobs)
+        let _ = state.waiting.put(key, move jobs)
         true
     })
 }
 
-priv fn AfterWorker.release(queue: AfterWorker, meta: http.RequestMeta, ended: http.StreamCloseReason) {
-    let jobs = queue.state.with({ mut state => state.waiting.remove(meta.request_id) }) ?? return
+priv fn AfterWorker.release(queue: AfterWorker, key: AfterKey, ended: http.StreamCloseReason) {
+    let jobs = queue.state.with({ mut state => state.waiting.remove(key) }) ?? return
     for job in jobs {
         let sent = AfterJob { name: job.name.clone(), data: job.data.clone(), request_id: job.request_id, trace: job.trace, ended }
         if (queue.ready.try_send(move sent)) is .Err(_) { queue.count({ mut totals => totals.dropped += 1 }) }
@@ -108,46 +114,74 @@ priv fn AfterWorker.count(queue: AfterWorker, change: |mut AfterTotals| -> ()) {
     })
 }
 
-// Let only this request ask for work while its own code runs.
-priv fn AfterQueue.enter(queue: AfterQueue, request: Option<u64>) {
-    queue.worker.state.with({ mut state => state.current = request })
+// Let only this request ask for work while its own code runs. Return the
+// previous one, because a handler can call another exchange.
+priv fn AfterQueue.enter(queue: AfterQueue, request: Option<AfterKey>) -> Option<AfterKey> {
+    queue.worker.state.with({ mut state =>
+        let before = state.current
+        state.current = request
+        before
+    })
+}
+
+// Two servers can have a request with the same ID. Number each installed
+// layer on its first request, because its state cannot read the queue earlier.
+priv fn AfterQueue.key(queue: AfterQueue, session: std.sync.Atomic<u64>, meta: http.RequestMeta) -> AfterKey {
+    if session.load(.Relaxed) == 0 {
+        session.store(queue.worker.state.with({ mut state => state.sessions += 1; state.sessions }), .Relaxed)
+    }
+    AfterKey { session: session.load(.Relaxed), request: meta.request_id }
 }
 
 /// Install outside every layer that calls `AfterQueue.add`. A job starts when
 /// its response has ended, also after an error or when the reader has left.
 pub layer AfterResponses(queue: view AfterQueue): http.Exchange needs { http.Exchange } {
-    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+    let session: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         // A new test session starts again with the same ID. Drop what an
         // earlier one left, such as an event stream under http.call_exchange.
-        queue.worker.drop_waiting(.Some(meta.request_id))
-        queue.enter(.Some(meta.request_id))
+        queue.worker.drop_waiting(.Some(queue.key(session, meta)))
+        // The request can still fail after this hook, and then it has no end.
+        let before = queue.enter(.None)
+        let verdict = http.Exchange.check_head(meta, req)
+        let _ = queue.enter(before)
+        verdict
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let before = queue.enter(.Some(queue.key(session, meta)))
         let outcome = http.Exchange.handle(meta, mut req, body)
-        queue.enter(.None)
+        let _ = queue.enter(before)
         // An upgraded connection has no `on_close` call.
-        if outcome is .Upgrade { .. } { queue.worker.release(meta, .Closed) }
+        if outcome is .Upgrade { .. } { queue.worker.release(queue.key(session, meta), .Closed) }
         outcome
     }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let before = queue.enter(.None)
+        http.Exchange.on_send(meta, mut head)
+        let _ = queue.enter(before)
+    }
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
-        queue.enter(.Some(meta.request_id))
+        let before = queue.enter(.Some(queue.key(session, meta)))
         let step = http.Exchange.pull(meta, flight, mut out)
-        queue.enter(.None)
+        let _ = queue.enter(before)
         step
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
-        queue.enter(.Some(meta.request_id))
+        let before = queue.enter(.Some(queue.key(session, meta)))
         http.Exchange.on_close(meta, reason)
-        queue.enter(.None)
-        queue.worker.release(meta, reason)
+        let _ = queue.enter(before)
+        queue.worker.release(queue.key(session, meta), reason)
     }
     ..
 }
 
 // Jobs whose response never ended did not start.
-priv fn AfterWorker.drop_waiting(queue: AfterWorker, request: Option<u64>) {
+priv fn AfterWorker.drop_waiting(queue: AfterWorker, request: Option<AfterKey>) {
     let lost = queue.state.with({ mut state =>
         let count = 0u64
-        if request is .Some(id) {
-            if state.waiting.remove(id) is .Some(jobs) { count = jobs.len() }
+        if request is .Some(key) {
+            if state.waiting.remove(key) is .Some(jobs) { count = jobs.len() }
         } else {
             for jobs in state.waiting.values_view() { count += jobs.len() }
             state.waiting.clear()

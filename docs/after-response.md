@@ -60,7 +60,7 @@ The request is gone when the work runs. Put everything that the work needs in `d
 | --- | --- |
 | The response has any status, also a redirect or 500 | The work runs |
 | The response is a stream | The work runs after the last part |
-| The reader leaves | The work runs, and `job.ended` is `PeerClosed` |
+| The reader leaves or the connection breaks | The work runs. `job.ended` is `PeerClosed` or `IoError` if Blood noticed it before the end of the response |
 | The connection upgrades | The work runs when the handler has answered |
 | Two jobs, or two responses | One job runs at a time, in the order of the responses. In one request, the order is the order of `add` |
 | A job returns `false` | The log gets `after_failed`. The next job runs. The response and the saved data stay as they are |

@@ -21,13 +21,26 @@ priv layer AfterDesk(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mut
         if name == "upgrade" { return .Upgrade { head: http.ResponseHead.new(101) } }
         .Reply(http.Response.text(if name == "fail" { 500 } else { 200 }, "$accepted"))
     }
-    // The request can still fail after this hook, and then it has no end.
-    fn check_head(meta: http.RequestMeta, _req: http.Request) -> http.ExchangeHeadVerdict {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
         assert !queue.add(meta, "early", "")
+        if (std.text.from_utf8_slice(req.path()) ?? "") == "/edit/refused/" { return .Reply(http.Response.status(403)) }
         .Proceed
     }
+    fn on_send(meta: http.RequestMeta, mut _head: http.ResponseHead) { assert !queue.add(meta, "head", "") }
     fn on_close(_meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         std.sync.Shared.with_mutex(lines, { mut saved => saved.push("sent") })
+    }
+}
+
+// Call another exchange inside this handler. Both requests have the ID 1.
+priv layer AfterOuter(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Post, "/edit/{job}/", 1)? }
+    fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        assert queue.add(meta, "before", "")
+        provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+            for inner in ["refused", "save"] { let _ = http.call_exchange(post(inner)) }
+        }
+        .Reply(http.Response.text(200, "${queue.add(meta, "after", "")}"))
     }
 }
 
@@ -103,13 +116,35 @@ test "work after a response never runs for another request with the same ID" {
                 // Each call is a new session, so both requests have the ID 1.
                 // An event stream has no end in this kind of call.
                 assert http.call_exchange(post("live")).status == 200
+                assert http.call_exchange(post("refused")).status == 403
+                assert http.call_exchange(post("live")).status == 200
                 assert (http.call_exchange(post("save")).body_text() ?? "") == "true"
             }
             // The handler is not running, so its request cannot ask any more.
             assert !queue.add(http.RequestMeta { request_id: 1 }, "late", "")
         })
     }
-    assert queue.close() == AfterTotals { finished: 2, dropped: 2 }
+    assert queue.close() == AfterTotals { finished: 2, dropped: 4 }
     let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
     assert !(saved.any { line => line.starts_with("live") || line.starts_with("late") })
+}
+
+test "work after a response keeps the work of a handler that calls another exchange" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new()
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterOuter(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("nested")).body_text() ?? "") == "true"
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 4 }
+    let work: Vec<str> = []
+    for line in std.sync.Shared.with_mutex(lines, { saved => saved.clone() }) {
+        if line != "sent" { work.push(line.split(" ")[0].clone()) }
+    }
+    // The inner response ends first.
+    assert work == ["save", "done", "before", "after"]
 }

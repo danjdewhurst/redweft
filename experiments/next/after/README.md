@@ -1,6 +1,6 @@
 # Night bells: work after a response
 
-Night bells is a page, a JSON endpoint and a form that each ask for a small piece of work. The work writes a line to a local file, waits 400 ms and writes another line. The same requests run on Redweft and on Next.js 16.5.3 with [`after()`](https://nextjs.org/docs/app/api-reference/functions/after). All data is synthetic. See [issue #307](https://github.com/danjdewhurst/redweft/issues/307) and the [guide](../../../docs/after-response.md).
+Night bells is a page, an endpoint and a form that each ask for a small piece of work. The work writes a line to a local file, waits 400 ms and writes another line. The same requests run on Redweft and on Next.js 16.5.3 with [`after()`](https://nextjs.org/docs/app/api-reference/functions/after). All data is synthetic. See [issue #307](https://github.com/danjdewhurst/redweft/issues/307) and the [guide](../../../docs/after-response.md).
 
 ## Run it
 
@@ -29,8 +29,8 @@ When the work takes 400 ms, the script checks that the reader has the complete r
 | Page not found, redirect or error | The work runs once | Same |
 | Endpoint error | The work runs once | Same |
 | Form | The work sees the saved value. It fails, and the value and the 303 stay | Same |
-| Stream | The work starts after the last part | Same |
-| The reader leaves a stream | The work starts soon after. The job says that the reader left | The work starts soon after. Nothing says that the reader left |
+| Stream | The work does not start while a region waits. The reader has the last part before the work is done | Same |
+| The reader leaves a stream | The work starts soon after, before the region is ready. The job says that the reader left | The work starts soon after, before the region is ready. Nothing says that the reader left |
 | Two pieces of work | One after the other | Both start at once, so the shorter one ends first |
 | The first of two fails | The second runs. The log gets `after_failed` | The second runs. The server prints the error. I saw this in the output, and the script does not check it |
 | Work of 2.5 s with a limit of 1 s | Cancelled, with `after_timeout` in the log. The next job runs | It runs to its end. `next start` did not apply `maxDuration` |
