@@ -27,7 +27,7 @@ node experiments/astro/streams/compare.mjs redweft ./build/hives
 
 After the fetch and `npm ci`, the build and all three comparisons work offline. All servers listen on loopback. Each command uses a new folder, prints a JSON report and compares it with the [expected results](expected.mjs). The recorded runs used Ubuntu 26.04 x86-64, Chrome 159, `@astrojs/node` 11.1.15 in standalone mode and a release build of the [Blood fixture](../../../tests/src/hives.blood).
 
-The server holds the region until the file `release` is in its folder. Thus "held" means that the region cannot be ready. It is not a guess from a delay. The driver also reads the reply as the browser gets it. Thus the old page on a link is not a late first byte: the heading had arrived.
+The server holds the region until the file `release` is in its folder. Thus "held" means that the region cannot be ready. It is not a guess from a delay. The driver also reads each reply as the browser gets it, and looks at the page only after the start of the reply has come. Thus the old page on a link is not a late first byte.
 
 ## Results
 
@@ -48,7 +48,7 @@ Both Astro versions gave the same results.
 | The region fails, direct visit | The heading, and sometimes the text "Internal server error". The reply breaks off with status 200 | The heading, "No frame count" and the line after the region. The reply is complete |
 | The region fails, link | The router loads the document again. The region now fails at once, and the reader gets a page with only "Internal server error". **The notes are lost.** The visit, the prefetch and the document make 3 runs on the server | "No frame count" in the region. The notes stay |
 
-The private text of the error was in no view and in no reply of the report that the driver read, in the wire probes or in the browser.
+The private text of the error was in no view, no wire probe and no reply that the page asked for. Chrome does not give the body of the prefetch.
 
 ## What this means for a port
 

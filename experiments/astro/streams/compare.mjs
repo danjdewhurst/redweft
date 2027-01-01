@@ -41,9 +41,11 @@ const sketch = () => {
     ...document.documentElement.innerHTML.includes('private-') ? ['private text'] : []].join(' | ');
 };
 // Poll for the expected answer for up to five seconds.
+// Without one, as for a new case, look once after a second.
 async function until(wanted, ask) {
+  if (wanted === undefined) { await delay(1000); return ask(); }
   for (let i = 0; i < 50; i++, await delay(100)) if (await ask() === wanted) return wanted;
-  return (wanted ? 'after the limit: ' : '') + await ask();
+  return 'after the limit: ' + await ask();
 }
 // Wait for the expected view. Then look again five times in 300 ms, and record any other view.
 async function view(page, wanted) {
@@ -90,7 +92,11 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
     if (new URL(response.url).pathname !== '/hive/') return;
     const reply = { text: '', state: 'open', type };
     replies.set(requestId, reply);
-    session.send('Network.streamResourceContent', { requestId }).then(({ bufferedData }) => { reply.text = text(bufferedData) + reply.text; }, () => {});
+    session.send('Network.streamResourceContent', { requestId }).then(({ bufferedData }) => { reply.text = text(bufferedData) + reply.text; }, async () => {
+      // The reply ended before the capture started.
+      const whole = await session.send('Network.getResponseBody', { requestId }).catch(() => undefined);
+      whole ? reply.text = whole.base64Encoded ? text(whole.body) : whole.body : reply.lost = true;
+    });
   });
   session.on('Network.dataReceived', ({ requestId, data }) => { if (replies.has(requestId)) replies.get(requestId).text += text(data); });
   session.on('Network.loadingFinished', ({ requestId }) => { if (replies.has(requestId)) replies.get(requestId).state = 'complete'; });
@@ -98,13 +104,22 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
   await session.send('Network.enable');
   const wanted = step => expected[name][label]?.[seen.length]?.slice(step.length + 3);
   const see = async step => seen.push(step + ' → ' + await view(page, wanted(step)));
+  // Chrome gives no body for a prefetch, and no end if its page has gone. Redweft's router stops
+  // reading after the last part, so Chrome can call the same whole reply complete or cancelled.
+  // Chrome does not always get the last words of a page that Astro breaks off.
+  const told = ({ type, lost, text, state }) => type === 'Other' ? 'body not read'
+    : (lost ? 'not captured' : parts(text).replace(/, Internal server error$/, '')) + '; ' + (native && type === 'Fetch' && state !== 'open' ? 'ended' : state);
+  // The newest reply that the page itself asked for.
   const hear = async step => seen.push(step + ' → ' + await until(wanted(step), () => {
     const reply = [...replies.values()].filter(({ type }) => type !== 'Other').at(-1);
-    return reply ? parts(reply.text) + '; ' + reply.state : 'no reply';
+    return reply ? told(reply) : 'no reply';
   }));
   const link = async text => { await page.getByRole('link', { name: text, exact: true }).focus(); await page.keyboard.press('Enter'); };
   // A page that waits for its region never fires load, so do not wait for it.
   await run({ page, see, hear, link, note: line => seen.push(line), open: path => page.goto(origin + path, { waitUntil: 'commit' }) });
+  // Each reply that the page asked for must end.
+  await until(false, () => [...replies.values()].some(({ type, state }) => type !== 'Other' && state === 'open'));
+  seen.push('all replies → ' + [...replies.values()].map(reply => (reply.type === 'Other' ? 'Prefetch' : reply.type) + ': ' + told(reply)).join(' // '));
   seen.push('history ' + await page.evaluate(() => history.length).catch(() => '?'), 'requests ' + log.join(', '),
     'the server started the region ' + readFileSync(join(work, 'started'), 'utf8').length + ' times');
   for (const reply of replies.values()) if (reply.text.includes('private-')) seen.push('private text in a reply');
@@ -161,35 +176,39 @@ async function inspect(origin) {
     const label = fails ? 'fails, ' : '';
     record(label + 'wire, document', await wire(origin, { Accept: 'text/html' }));
     if (native) record(label + 'wire, soft visit', await wire(origin, { Accept: 'text/html', 'Redweft-Stream': '1' }));
-    for (const scripts of [true, false]) await reader(origin, label + (scripts ? 'direct' : 'direct, no scripts'), async ({ see, open }) => {
+    for (const scripts of [true, false]) await reader(origin, label + (scripts ? 'direct' : 'direct, no scripts'), async ({ see, hear, open }) => {
       await open('/hive/');
+      await hear('reply, held');
       await see('held');
       release();
+      await hear('reply, released');
       await see('released');
     }, scripts);
     await reader(origin, label + 'soft visit, Back and Forward', async ({ page, see, hear, link, open }) => {
       await open('/');
       await page.getByLabel('Notes').fill('smoke the hive');
       await link('Hive report');
-      await see('held');
       await hear('reply, held');
+      await see('held');
       release();
+      await hear('reply, released');
       await see('released');
       await page.goBack({ waitUntil: 'commit' });
       await see('Back');
       flag('release', false);
       await page.goForward({ waitUntil: 'commit' }).catch(() => {});
+      await hear('Forward, reply, held');
       await see('Forward, held');
-      await hear('reply, held');
       release();
+      await hear('Forward, reply, released');
       await see('Forward, released');
     });
     await reader(origin, label + 'leave before the release', async ({ page, see, hear, note, link, open }) => {
       await open('/');
       await page.getByLabel('Notes').fill('smoke the hive');
       await link('Hive report');
-      await see('held');
       await hear('reply, held');
+      await see('held');
       await link('Shed');
       await see('left');
       await watch(page);
