@@ -86,6 +86,35 @@ Return `.Conflict` for a stale write and ask the caller to reload. Return `.Unav
 
 See the [comparison and limits](../experiments/astro/sessions/README.md) for the two Astro pins and the native checks.
 
+### Replace an application that had its own session cookie
+
+Visitors can arrive with the cookie of the old application, for example Astro's `astro-session`. Redweft never uses its value. Use `OldCookie` to clear it.
+
+```blood
+test "a visitor arrives with the cookie of the old shop" {
+    // Use the name, path and domain that the old application sent.
+    let old = redweft.OldCookie.new("astro-session")?
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("GET /basket HTTP/1.1\r\nHost: shop.test\r\nCookie: astro-session=synthetic\r\n\r\n")
+    let scan = 0u64
+    let .Whole { req } = http.next_request(rx.view_of(), mut scan, rx.len()) else { assert false; return }
+    let request = http.Request.from_wire(req, move rx)
+    // Call this in your private layer, in place of session_response.
+    let reply = old.retire(request, http.Response.text(200, "Your basket is empty"))
+    assert reply.header("Cache-Control") == .Some("private, no-store")
+    assert (reply.header("Set-Cookie") ?? "").starts_with("astro-session=; Path=/; Max-Age=0")
+}
+```
+
+1. **Decide what happens to the saved data.** Redweft does not import it. The old cookie is only a number that anyone can copy, so it does not prove who the visitor is. To let visitors finish, stop new saves in the old application and keep it running until its session lifetime ends. Then switch.
+2. **Switch the whole host at once.** While the old application still serves a route on this host, do not clear its cookie.
+3. **Call `old.retire(req, move reply)` on every private reply**, in place of `session_response`. Do not use it for public files or cached pages.
+4. **Expect an empty session on the first visit.** The first save issues a new random ID. A request that carries both cookies opens only the Redweft one.
+
+A successful reply clears the old cookie on each request that still sends it, so a lost reply can repeat. Redweft leaves the cookie if the request repeats the `Cookie` field. A reply with a status of 400 or more also leaves it. If the switch fails and you go back, those visitors still have their old cookie. It works only while the old store still has their session. Redweft sends the cookie with `Secure`, so browsers accept the change only over HTTPS or on a local address.
+
+**The deadline is different.** Astro accepts a session at its exact deadline and can use an expired ID again. Redweft retires the session at the deadline, and a later save gets a new ID.
+
 ## Preview an unpublished edition
 
 Keep a `redweft.DraftSession.new()` in each authenticated editor session.

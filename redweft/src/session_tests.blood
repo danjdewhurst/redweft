@@ -122,3 +122,45 @@ test "session creation keeps its cookie attributes and stores the digest of the 
         assert reply.header("Set-Cookie") == .Some("__Host-redweft=$id; Path=/; SameSite=Lax; Secure; HttpOnly")
     }
 }
+
+test "an old cookie is cleared after success and never opens a session" {
+    let old = OldCookie.new("astro-session")?
+    let cleared = "astro-session=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
+    let uuid = "00000000-0000-4000-8000-000000000000"
+    provide { PageClock(10), NoPageRandom, NoSessions } {
+        // The store fails every call, so each open here skips it.
+        for headers in ["Cookie: astro-session=$uuid\r\n", "Cookie: astro-session=$uuid; $SESSION_COOKIE=$uuid\r\n", "Cookie: a=1; astro-session=\r\n"] {
+            let req = basket_request(headers)?
+            assert Session.open<str>(req)?.value is .None
+            let reply = old.retire(req, http.Response.status(200).with_header("Set-Cookie", "theme=light"))
+            assert reply.headers == "Set-Cookie: theme=light\r\nSet-Cookie: $cleared\r\nCache-Control: private, no-store\r\n"
+            for status in [400u16, 403, 409, 503] {
+                let failed = old.retire(req, http.Response.status(status))
+                assert failed.header("Set-Cookie") is .None && failed.header("Cache-Control") == .Some("private, no-store")
+            }
+        }
+        for headers in ["", "Cookie: other=astro-session\r\n", "Cookie: Astro-Session=$uuid\r\n", "Cookie: astro-session-id=$uuid\r\n",
+            "Cookie: astro-session=$uuid\r\nCookie: other=1\r\n", "Cookie: $SESSION_COOKIE=$uuid\r\n"] {
+            let reply = old.retire(basket_request(headers)?, http.Response.status(303))
+            assert reply.header("Set-Cookie") is .None && reply.header("Cache-Control") == .Some("private, no-store")
+        }
+    }
+    let shared = OldCookie.new("sid", "/shop", "bakery.example")?
+    let reply = shared.retire(basket_request("Cookie: sid=1\r\n")?, http.Response.status(200))
+    assert reply.header("Set-Cookie") == .Some("sid=; Path=/shop; Max-Age=0; SameSite=Lax; Secure; HttpOnly; Domain=bakery.example")
+    let host = OldCookie.new("__Host-sid")?
+    let bare = host.retire(basket_request("Cookie: __Host-sid=1\r\n")?, http.Response.status(200))
+    assert bare.header("Set-Cookie") == .Some("__Host-sid=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly")
+}
+
+test "an old cookie needs a name that is not Redweft's and exact attributes" {
+    for (name, path, domain) in [
+        ("", "/", ""), ("a b", "/", ""), ("sid;", "/", ""), ("__Host-redweft", "/", ""), ("__Host-redweft-draft", "/", ""),
+        ("sid", "shop", ""), ("sid", "/a;b", ""), ("sid", "/", "a b"), ("sid", "/", "bakery.example; Secure"),
+        ("sid", "/", "bakery.example:80"), ("sid", "/", "bakery.example;Max-Age=3600"), ("sid", "/", "a=b"),
+        ("__Host-sid", "/", "bakery.example"), ("__Host-sid", "/shop", ""), ("__HOST-sid", "/shop", ""), ("__host-redweft", "/", ""),
+    ] {
+        let .Err(error) = try OldCookie.new(name, path, domain) else { assert false; return }
+        assert error.code == "old_cookie"
+    }
+}

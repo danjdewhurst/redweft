@@ -36,7 +36,7 @@ test "session expiry blocks a late commit and a replay removes the expired recor
     provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sys.Random.Fixed } {
         create_store(TEST_STORE)?
         std.sys.write_text("clock", "100")?
-        provide { BasketClock, DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "") } {
+        provide { BasketClock, DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", redweft.OldCookie.new("astro-session")?) } {
             let id = std.enc.hex_str(std.rand.stream_bytes(4, 32))
             let live = redweft.SessionRecord { expires_ms: 101, ..record(id, 1, BREAD) }
             redweft.SessionStore.commit(.None, .Some(live.clone()))?
@@ -119,7 +119,7 @@ test "session discovery grants no operations and a rejected direct form leaves t
     }
     let checks = api.body_checks()?
     provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom,
-        DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "") } {
+        DiskSessions(TEST_STORE), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", redweft.OldCookie.new("astro-session")?) } {
         create_store(TEST_STORE)?
         let pristine = std.sys.Fs.read(TEST_STORE)?
         let missing = http.call(.Get, targets.page(), "X-Test-Access: read")

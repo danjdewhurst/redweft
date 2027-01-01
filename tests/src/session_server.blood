@@ -39,7 +39,7 @@ priv fn public_asset(text: str, media: str) -> http.Response {
         .with_header("Cache-Control", "public, max-age=60")
 }
 
-priv layer Bakery(authority: str, checks: redweft.BodyChecks, prices: str, css: str): http.App needs { http.App } {
+priv layer Bakery(authority: str, checks: redweft.BodyChecks, prices: str, css: str, old: redweft.OldCookie): http.App needs { http.App } {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
         if req.header("Host") != .Some(authority.clone()) { return redweft.session_response(http.Response.status(403)) }
@@ -51,7 +51,8 @@ priv layer Bakery(authority: str, checks: redweft.BodyChecks, prices: str, css: 
         let reply = if req.method() == .Post {
             provide { redweft.FormActions("http://$authority", checks) } { http.App.handle(mut req) }
         } else { http.App.handle(mut req) }
-        redweft.session_response(move reply)
+        // The shop ran on Astro before. Its cookie never identifies a visitor here.
+        old.retire(req, move reply)
     }
 }
 
@@ -62,13 +63,14 @@ priv fn serve() needs {
     let prices = std.sys.Fs.read_text("native/menu.json")?
     let css = std.sys.Fs.read_text("native/bakery.css")?
     let enabled = std.sys.Fs.exists(STORE)?
+    let old = redweft.OldCookie.new("astro-session")?
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { std.sys.Signals.close(move signals) ?? () }
     let listener = http.listen(0)?
     defer { std.sys.Net.close(move listener) ?? () }
     let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
     provide { BasketClock, DiskSessions(STORE), ControlledStore } {
-        provide { Saved(enabled), Baskets.Http.App, Bakery(authority, checks, prices, css) } {
+        provide { Saved(enabled), Baskets.Http.App, Bakery(authority, checks, prices, css, old) } {
             std.sys.Stdio.write_out("http://$authority/\n")?
             http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
         }
