@@ -95,6 +95,33 @@ The policy has limits:
 - It accepts headers as an object, which the adapter uses, and throws for the array form.
 - The test cache reads only `Cache-Control`. No run covers a real CDN or proxy.
 
+## Move a visitor from Astro to Blood
+
+[cutover.mjs](cutover.mjs) takes a live `astro-session` cookie from each pin and sends it to the Blood shop. The native fixture uses [`OldCookie`](../../../docs/app-pages.md#replace-an-application-that-had-its-own-session-cookie) in its private layer. The runner compares cookie values in memory and never prints them.
+
+| Request to the Blood shop | Result |
+| --- | --- |
+| A GET with only the Astro cookie, twice | 200 and an empty basket. Each reply clears the cookie. |
+| The next GET without it | No `Set-Cookie`. |
+| The Astro value under the name `__Host-redweft` | An empty basket. |
+| A denied, invalid or failed edit | 403, 400 or 503 without a `Set-Cookie`. |
+| Two saves with one Astro cookie | Two new IDs with separate baskets. Each reply clears the old cookie. |
+| Both cookies, in either order | Only the Redweft cookie opens a basket. An edit keeps its ID. |
+| Rotate with both | One new ID. The previous ID is empty. |
+| Both at 59,999 ms and at 60,000 ms | The basket, and then an empty one. The next save issues a new ID. |
+| Logout with both | Both cookies are cleared. |
+| `/menu.json` and `/bakery.css` with both | `public, max-age=60` without a `Set-Cookie`. |
+
+These are the attributes on the wire:
+
+| Cookie | Attributes |
+| --- | --- |
+| Astro, on a save | `astro-session=<UUID>; Path=/; HttpOnly; Secure; SameSite=Lax` |
+| Blood, on a first save | `__Host-redweft=<64 hex digits>; Path=/; SameSite=Lax; Secure; HttpOnly` |
+| Blood, to clear the old one | `astro-session=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly` |
+
+**What must an application change?** Replace `session_response` with `old.retire` in the private layer. If you set another cookie name, path or domain in Astro's `session.cookie`, pass the same values to `OldCookie.new`. Plan for empty baskets, because the data stays in the Astro store.
+
 ## Negative controls
 
 In separate disposable copies, make one change below in this fixture. Repeat the comparison for `baseline` and `upgrade` separately. Each run exited 1 at the expected check on both pins.
@@ -108,6 +135,6 @@ In separate disposable copies, make one change below in this fixture. Repeat the
 
 ## Limits
 
-Follow [#341](https://github.com/danjdewhurst/redweft/issues/341) for the cookie and expiry migration and [#342](https://github.com/danjdewhurst/redweft/issues/342) for reusable provider checks. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers cache behaviour, including early failures.
+Follow [#342](https://github.com/danjdewhurst/redweft/issues/342) for reusable provider checks. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers cache behaviour, including early failures.
 
 This verifies a native port of one typed basket with one server-side deadline. It does not verify unchanged Astro source, several independently expiring keys, a remote or replicated store, clock rollback, browser restarts, a deployed TLS origin or an external caching proxy. The fixture tests simulated permission decisions. Real authentication and public runtime readiness remain outside this comparison. See [#302](https://github.com/danjdewhurst/redweft/issues/302) for action protocols and [#303](https://github.com/danjdewhurst/redweft/issues/303) for route caches.

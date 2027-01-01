@@ -139,3 +139,34 @@ pub fn Session.destroy<T>(move session: Session<T>, move reply: http.Response)
     if session.previous is .Some(_) { SessionStore.commit(session.previous, .None)? }
     session_response(clear_cookie(move reply, SESSION_COOKIE))
 }
+
+/// The session cookie of the application that this one replaces. Use the
+/// name, path and domain that the old application sent.
+pub struct OldCookie { priv name: str, priv clear: str }
+
+pub fn OldCookie.new(name: str, path: str = "/", domain: str = "") -> OldCookie fails { Diagnostic } {
+    if name.starts_with(SESSION_COOKIE) {
+        fail Diagnostic { code: "old_cookie", message: "Name the cookie of the old application, not a Redweft cookie." }
+    }
+    let clear = http.Cookie.format(name, "", http.CookieOptions { path: path.clone(), max_age: .Some(0) }) ??
+        fail Diagnostic { code: "old_cookie", message: "Use a cookie name and a path that start the old Set-Cookie header." }
+    if !domain.is_empty() {
+        if !http.is_valid_host(domain) || domain.contains(":") || name.starts_with("__Host-") {
+            fail Diagnostic { code: "old_cookie", message: "Use the Domain value of the old Set-Cookie header, or leave it out." }
+        }
+        clear.push("; Domain=$domain")
+    }
+    OldCookie { name: name.clone(), clear }
+}
+
+/// Clear the old cookie on a successful reply to a request that sent it. Use
+/// this in place of session_response, only on private routes. The value is
+/// never read, so it cannot identify a visitor or restore old data. A failed
+/// reply leaves the cookie, so that an interrupted cutover can go back.
+pub fn OldCookie.retire(old: OldCookie, req: http.Request, move reply: http.Response) -> http.Response {
+    let sent = req.header("Cookie") ?? ""
+    if reply.status < 400 && http.Cookie.get(sent, old.name) is .Some(_) {
+        reply = reply.with_added_header("Set-Cookie", old.clear)
+    }
+    session_response(move reply)
+}
