@@ -13,10 +13,11 @@ const tagsOf = response => (response.headers.get('Cache-Tag') ?? '').split(',').
 
 // Astro reads the body of these replies into its store. It rejects the
 // others from their headers, so do not wait for a body that it never reads.
-function storable({ headers, [ASTRO_COOKIES]: cookies }) {
-  const lifetime = headers.get('CDN-Cache-Control')?.match(/max-age=(\d+)/)?.[1];
-  const vary = (headers.get('Vary') ?? '').toLowerCase().split(',').map(name => name.trim());
-  return lifetime > 0 && !vary.includes('cookie') && !vary.includes('*') &&
+function storable({ headers, body, [ASTRO_COOKIES]: cookies }) {
+  const list = name => (headers.get(name) ?? '').toLowerCase().split(',').map(part => part.trim());
+  const lifetime = list('CDN-Cache-Control').findLast(part => part.startsWith('max-age='))?.slice(8);
+  const vary = list('Vary');
+  return body && Number.parseInt(lifetime, 10) > 0 && !vary.includes('cookie') && !vary.includes('*') &&
     !headers.has('Set-Cookie') && (!cookies || cookies.headers().next().done);
 }
 
@@ -56,9 +57,9 @@ export default function guardedMemory(config) {
 
       async function read() {
         let stored;
-        let rendering = false;
+        let render;
         const reply = await provider.onRequest(context, async () => {
-          rendering = true;
+          render = 'started';
           // Astro returns a stale reply before this turn ends. A miss waits.
           await turn();
           // Without a cache directive, Astro keeps the reply that it has.
@@ -75,15 +76,17 @@ export default function guardedMemory(config) {
             if (superseded(response, pathname)) response.headers.delete('CDN-Cache-Control');
             return response;
           } finally {
+            render = 'ended';
             // Let Astro replace the reply before another refresh can start.
             if (stored) turn().then(() => refreshing.delete(stored.mark));
           }
         });
-        // Read the tags now. Astro removes them as soon as this reply leaves.
-        if (['HIT', 'STALE'].includes(reply.headers.get('X-Astro-Cache'))) {
+        // Astro waits for a render only on a miss. Any other reply is a stored
+        // one. Read its tags now, because Astro removes them as it leaves.
+        if (render !== 'ended') {
           const mark = markOf(reply);
           const old = superseded(reply, pathname);
-          stored = { mark, old, owner: rendering && !old && !refreshing.has(mark) };
+          stored = { mark, old, owner: render && !old && !refreshing.has(mark) };
           if (stored.owner) refreshing.add(mark);
         }
         return { reply, ...stored };

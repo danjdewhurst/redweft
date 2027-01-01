@@ -77,7 +77,7 @@ function site(create, tags = 'walks') {
 // The refresh and the first read after the edit finish in either order.
 async function orders(create, guarded) {
   // An application can use any tag name, also one that looks like a mark.
-  for (const [late, tag] of [[false, 'walks'], [true, 'walks'], [true, 'walks, render-page, render-1.2']]) {
+  for (const [late, tag] of [[false, 'walks'], [true, 'walks'], [true, 'walks, guard-render-page, guard-render-1.2, render-page']]) {
     const app = site(create, tag);
     await app.delay();
     await app.edit('South bank');
@@ -171,6 +171,7 @@ async function longBody(create, guarded) {
   // and keeps it for a cookie. A body that stalls or fails changes nothing.
   for (const [next, headers, cookies] of [
     ['MISS', { Vary: 'Cookie' }], ['MISS', { Vary: '*' }], ['STALE', { 'Set-Cookie': 'a=1' }], ['STALE', {}, ['a=1']],
+    ['STALE', { 'CDN-Cache-Control': 'max-age=2, max-age=0' }], ['STALE', { 'CDN-Cache-Control': 's-max-age=2' }],
   ]) {
     for (const broken of [false, true]) {
       const refused = site(create);
@@ -220,21 +221,58 @@ async function streams(create, guarded) {
   assert.equal(aged.started.length, 2);
 
   // The edit is already stored when the old body ends. It must stay there.
-  const passed = site(create);
-  passed.hold = true;
-  const slow = passed.read();
-  await settle();
-  const passing = passed.started[0].stream();
-  await settle();
-  passed.hold = false;
-  await passed.edit('South bank');
-  await passed.see('MISS', 'South bank');
-  await passed.see('HIT', 'South bank');
-  passing.end();
-  assert.equal(await (await slow).text(), 'Reed beds');
-  await settle();
-  await passed.see('HIT', guarded ? 'South bank' : 'Reed beds');
-  assert.equal(passed.started.length, 2);
+  // Astro reads a directive in any case and uses the last one.
+  for (const policy of ['max-age=2', 'MAX-AGE=2', 'max-age=0, Max-Age=2']) {
+    const passed = site(create);
+    passed.hold = true;
+    const slow = passed.read();
+    await settle();
+    const passing = passed.started[0].stream({ 'CDN-Cache-Control': policy });
+    await settle();
+    passed.hold = false;
+    await passed.edit('South bank');
+    await passed.see('MISS', 'South bank');
+    await passed.see('HIT', 'South bank');
+    passing.end();
+    assert.equal(await (await slow).text(), 'Reed beds');
+    await settle();
+    await passed.see('HIT', guarded ? 'South bank' : 'Reed beds');
+    assert.equal(passed.started.length, 2);
+  }
+
+  // An application can send Astro's own marker on a reply that is not stored.
+  // It is a miss. A purge during its render must not start another render.
+  for (const marker of ['HIT', 'STALE']) {
+    const marked = site(create);
+    marked.hold = true;
+    const reply = marked.read();
+    await settle();
+    const ending = marked.started[0].stream({ 'X-Astro-Cache': marker, 'Set-Cookie': 'a=1' });
+    await marked.edit('South bank');
+    ending.end();
+    assert.equal(await (await reply).text(), 'Reed beds');
+    await settle();
+    assert.equal(marked.started.length, 1);
+  }
+}
+
+// The old refresh never ends. 7.5.5 keeps one refresh for each URL, so a later
+// reply cannot refresh. It still expires, and then a read renders again.
+async function hung(create) {
+  const app = site(create);
+  await app.delay();
+  app.hold = false;
+  await app.edit('South bank');
+  await app.see('MISS', 'South bank');
+  app.title = 'Towpath';
+  now += 2001;
+  await app.see('STALE', 'South bank');
+  const blocked = pin === 'upgrade';
+  assert.equal(app.started.length, blocked ? 3 : 4);
+  await app.see(blocked ? 'STALE' : 'HIT', blocked ? 'South bank' : 'Towpath');
+  now += 1000;
+  await app.see(blocked ? 'MISS' : 'HIT', 'Towpath');
+  assert.equal(app.started.length, 4);
 }
 
 // Purge at each step while Astro copies a finished reply into its store.
@@ -299,7 +337,7 @@ async function scope(create, guarded) {
 
 for (const create of [memory, guardedMemory]) {
   const guarded = create === guardedMemory;
-  for (const check of [orders, failures, longBody, streams, steps, scope]) await check(create, guarded);
+  for (const check of [orders, failures, longBody, streams, hung, steps, scope]) await check(create, guarded);
   const refreshes = await overlap(create, guarded);
   console.log(' ', guarded ? 'guarded provider:' : 'memory provider:', refreshes, 'refreshes for four stale reads');
 }

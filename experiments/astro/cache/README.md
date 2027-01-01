@@ -97,7 +97,7 @@ cache: {
 },
 ```
 
-Write the new data **before** you call `cache.invalidate`. The guard rejects every render that started before the purge, so a render that starts between the two steps is safe too.
+Write the new data **before** you call `cache.invalidate`. The guard rejects every render that started before the purge, so a render that starts between the two steps is safe too. The visitor who started the old render still gets it. No later visitor does.
 
 [late-edits.mjs](late-edits.mjs) holds renders in each pin's real provider and releases them in both orders. The runner also repeats all nine scenarios and the Chrome visits with the guard.
 
@@ -112,7 +112,7 @@ Write the new data **before** you call `cache.invalidate`. The guard rejects eve
 | Four stale reads during one held refresh | 7.3.3 started four refreshes. 7.5.5 started one. | One on both pins. |
 | Two first reads of one URL at the same time | Two renders. | Same. A reader never gets another reader's render. |
 
-**Who controls overlap?** On 7.5.5, Astro already limits each stored reply to one refresh. On 7.3.3, the guard adds this limit. Neither limits first reads. If a render can hang, set a time limit on its data source, because a held refresh blocks the next one until the reply expires.
+**Who controls overlap?** On 7.5.5, Astro already limits each stored reply to one refresh. On 7.3.3, the guard adds this limit. Neither limits first reads. Set a time limit on the data source of each render. A refresh that hangs blocks the next refresh of the same reply. On 7.5.5 it blocks every later refresh of that URL, also after a purge. Each reply still expires on time, and then a read renders again.
 
 **What does it cost?**
 
