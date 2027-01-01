@@ -119,9 +119,9 @@ Know these limits:
 - **Waiting.** Blood waits for Astro and serves nothing else during that time. With a reply that took 1.5 seconds, a request for `/studio.css` waited too. Astro gets 10 seconds by default (`timeout_ms`), and then the visitor gets a 504.
 - **Failure.** If Astro is down, its routes answer 502 with `no-store`. The native routes continue. Blood sends a POST only once. It can repeat a GET or HEAD if the connection closes before a reply. After a 502 or 504 the action can have run, so a retry must be safe.
 - **Size.** Blood holds the whole reply in memory and does not stream it. A reply above 8 MiB gives 502.
-- **Paths.** Astro resolves dot segments and decodes the path. Blood answers 400 for a path in the list that contains a dot segment, a backslash, an encoded slash or two slashes together. Otherwise `/prints/../other` could reach a route that you did not list.
+- **Paths.** Astro resolves dot segments and decodes the path. Blood answers 400 for a path in the list that contains a dot segment, a backslash, an encoded slash, an encoded percent sign or two slashes together. Otherwise `/prints/../other` could reach a route that you did not list.
 - **Actions.** An Astro page runs any action that `?_action=` names. If you list one page, you expose every action to the permission check in that action.
-- **HEAD.** Blood sends a GET to Astro and returns the headers and the length of that reply.
+- **HEAD.** Blood sends a GET to Astro and returns the headers and the length of that reply. It does not send `Range`.
 - **Headers.** Cookies, `Origin` and your own request headers pass through. Blood replaces each `X-Forwarded-*` field that a visitor sends. `Astro.clientAddress` is the address of Blood.
 
 ### Choose how to move an action

@@ -23,10 +23,9 @@ priv fn owns(server: AstroServer, path: str) -> bool {
 // Astro resolves dot segments and decodes the path after Blood has chosen the
 // route. Refuse a path that could name another route there.
 priv fn plain_path(path: str) -> bool {
-    let text = std.text.ascii_lower_str(path)
-    while text.contains("%25") { text = text.replace("%25", "%") }
-    text = text.replace("%2e", ".")
-    for part in ["\\", "%5c", "%2f", "//"] { if text.contains(part) { return false } }
+    let text = std.text.ascii_lower_str(path).replace("%2e", ".")
+    // Astro decodes more than once. An encoded percent sign can hide another code.
+    for part in ["\\", "%5c", "%2f", "%25", "//"] { if text.contains(part) { return false } }
     !(text.split("/").any { part => part == "." || part == ".." })
 }
 
@@ -67,6 +66,8 @@ priv fn forwarded(server: AstroServer, req: http.Request) -> http.ClientRequest 
     let dropped = stopped(connections)
     for line in fields.split("\r\n") {
         let field = line.split_once(":") ?? continue
+        // A part of the page would give HEAD the wrong length.
+        if req.method() == .Head && (field.before.eq_ignore_ascii_case("Range") || field.before.eq_ignore_ascii_case("If-Range")) { continue }
         if !own_field(field.before, dropped) { next = next.with_added_header(field.before, field.after.trim())? }
     }
     if req.method() == .Post { next.with_bytes_body(req.body_bytes().to_vec()) } else { next }
@@ -202,23 +203,28 @@ test "Blood refuses a path that Astro could read as another route" {
     provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
         AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
         for path in ["/prints/../other", "/prints/..", "/prints/./ebb", "/prints/%2e%2E/other", "/prints/.%2e/other", "/prints/%252e%252e/other",
-            "/prints/%25252e./other", "/prints/..%2fother", "/prints/..%5Cother", "/prints/..\\other", "/prints//other", "/_actions/../other"] {
+            "/prints/%25252e./other", "/prints/%25%32%65%25%32%65/other", "/prints/50%25", "/prints/..%2fother", "/prints/..%5Cother", "/prints/..\\other", "/prints//other", "/_actions/../other"] {
             assert http.call(.Get, path, "Host: press.test").status == 400
         }
         assert http.ClientStubCtrl.request_count() == 0
-        for path in ["/prints/ebb/", "/prints/a..b", "/prints/...", "/prints/caf%C3%A9", "/prints/50%25", "/_astro/page.B2x.js"] {
+        for path in ["/prints/ebb/", "/prints/a..b", "/prints/...", "/prints/caf%C3%A9", "/_astro/page.B2x.js"] {
             assert http.call(.Get, path, "Host: press.test").status == 200
         }
-        assert http.ClientStubCtrl.request_count() == 6
+        assert http.ClientStubCtrl.request_count() == 5
     }
 }
 
-test "a field that Connection names does not reach the visitor" {
+test "the visitor gets no field that Connection names and HEAD gets the full length" {
     let found = http.ClientHeaders.new()
     for (name, value) in [("Content-Type", "text/html"), ("Connection", "close"), ("Connection", "Content-Type")] { found.append(name, value)? }
     let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Ok { status: 200, headers: found, body: std.bytes.of_str("Ebb") } }]
     provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
         AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
+        // Astro gave no length. HEAD still has the length of the whole page.
+        let head = http.call(.Head, "/prints/ebb/", "Host: press.test\r\nRange: bytes=0-1\r\nIf-Range: \"a\"\r\nAccept: text/html")
+        assert head.status == 200 && head.body == .SizedEmpty(3)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].method == .Get && !sent[0].headers.contains("Range") && !sent[0].headers.contains("If-Range") && sent[0].headers.contains("Accept")
         let reply = http.call(.Get, "/", "Host: press.test")
         assert reply.status == 200 && reply.content_type == "" && reply.headers == ""
     }

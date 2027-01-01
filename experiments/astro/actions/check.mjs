@@ -189,22 +189,25 @@ async function conversions(app) {
 }
 
 // `fetch` would resolve the dot segments before it sends the path.
-async function raw(origin, path, method = 'GET') {
-  const sent = request(origin, { path, method, signal: AbortSignal.timeout(8000) });
+async function raw(origin, path, method = 'GET', headers = {}) {
+  const sent = request(origin, { path, method, headers, signal: AbortSignal.timeout(8000) });
   sent.end();
   const [reply] = await once(sent, 'response');
   return { status: reply.statusCode, length: Number(reply.headers['content-length']), body: Buffer.concat(await reply.toArray()) };
 }
 
-// Blood receives each request. Astro runs the action and keeps the rows and the cache.
-async function behind(context, front, parse) {
-  // `src/action-types.ts` is the type test of this script. Astro does not load it.
-  const sources = readdirSync(join(context.work, 'src'), { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile()).map(entry => relative(context.work, join(entry.parentPath, entry.name)));
-  assert.deepEqual(sources.sort(), [...Object.keys(originals).filter(name => name.startsWith('src/')), 'src/action-types.ts'].sort());
+// Run this before the build. A link or an extra file in `src` also fails.
+function unchanged(work) {
+  const sources = readdirSync(join(work, 'src'), { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory()).map(entry => relative(work, join(entry.parentPath, entry.name)));
+  assert.deepEqual(sources.sort(), Object.keys(originals).filter(name => name.startsWith('src/')).sort());
   for (const [name, hash] of Object.entries(originals)) {
-    assert.equal(createHash('sha256').update(readFileSync(join(context.work, name))).digest('hex'), hash, name + ' changed');
+    assert.equal(createHash('sha256').update(readFileSync(join(work, name))).digest('hex'), hash, name + ' changed');
   }
+}
+
+// Blood receives each request. Astro runs the action and keeps the rows and the cache.
+async function behind(context, front, script, parse) {
   for (const mode of ['direct', 'conversions', 'form', 'client']) {
     await preview(context.work, process.execPath, ['reference.mjs'], (address, stop) =>
       preview(context.work, front, [address], async origin => {
@@ -232,6 +235,10 @@ async function behind(context, front, parse) {
         const page = await raw(origin, '/prints/ebb/'), head = await raw(origin, '/prints/ebb/', 'HEAD');
         assert.ok(page.body.length > 0);
         assert.deepEqual([head.status, head.length, head.body.length], [200, page.body.length, 0]);
+        for (const range of ['bytes=0-1', 'bytes=99999999-']) {
+          const file = '/_astro/' + script, part = await raw(origin, file, 'HEAD', { range });
+          assert.deepEqual([part.status, part.length], [200, (await raw(origin, file)).body.length]);
+        }
         const style = () => fetch(origin + '/studio.css', { signal: AbortSignal.timeout(8000) });
         const css = await (await style()).text();
         assert.equal(css, readFileSync(join(context.work, 'public/studio.css'), 'utf8'));
@@ -251,6 +258,7 @@ await compare({
   source: 'actions', entry: 'integration.labels.main',
   prebuilt: process.env.LABELS_BINARY, target: process.argv[2],
 }, async context => {
+  unchanged(context.work);
   context.astro();
   // A permissive fallback declaration for astro:actions would make this
   // negative type test fail. Use the generated declaration from this build.
@@ -289,5 +297,5 @@ await compare({
       });
     }
   }
-  await behind(context, buildNative(context.work, 'integration.astro_server.main', process.env.ASTRO_FRONT_BINARY), parse);
+  await behind(context, buildNative(context.work, 'integration.astro_server.main', process.env.ASTRO_FRONT_BINARY), script, parse);
 });
