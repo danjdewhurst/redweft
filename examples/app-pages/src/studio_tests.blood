@@ -25,6 +25,16 @@ test "typed actions and page requests share one catalogue and revalidate only ch
             redweft.FormActions(origin, checks), redweft.WithPages(app) } {
             assert http.call(.Post, action, headers, body).status == 403
         }
+        // FormActions answers a mismatch itself, so AnswerOptions goes around it.
+        provide { Catalogue(app, state, 10), Editor(app, state, false), Edits.Http.App,
+            redweft.FormActions(origin, checks), redweft.AnswerOptions(), redweft.WithPages(app) } {
+            let options = http.call(.Options, action)
+            assert options.status == 204 && options.header("Allow") == .Some("POST, OPTIONS")
+            let refused = http.call(.Put, action)
+            assert refused.status == 405 && refused.header("Allow") == .Some("POST, OPTIONS")
+            assert http.call(.Post, action, form, body).status == 403
+            assert http.call(.Post, action, headers, body).status == 403
+        }
         provide { Catalogue(app, state, 20), Editor(app, state, true), Edits.Http.App,
             redweft.FormActions(origin, checks), redweft.WithPages(app) } {
             assert http.call(.Get, action).status == 405

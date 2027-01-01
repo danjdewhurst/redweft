@@ -24,6 +24,9 @@ node experiments/endpoints/check.mjs next ./build/canal
 node experiments/endpoints/slashes.mjs baseline ./build/canal
 node experiments/endpoints/slashes.mjs upgrade ./build/canal
 node experiments/endpoints/slashes.mjs next ./build/canal
+node experiments/endpoints/methods.mjs baseline ./build/canal
+node experiments/endpoints/methods.mjs upgrade ./build/canal
+node experiments/endpoints/methods.mjs next ./build/canal
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -108,6 +111,45 @@ These results differed.
 
 The runner needs Blood's plain HTTP server. Blood 0.0.25 cannot build `ConfiguredPages` together with the fixture's stream server, so the slash run does not cover the open stream.
 
+## Choose a method policy
+
+The table above shows an endpoint that declares only GET and POST. The [method runner](methods.mjs) also adds `/locks/signal` and `/locks/7/signal`. They declare GET, HEAD and OPTIONS. It sends seven methods to each path in development and production, before and after a rename to `/gates`. Every write carries the role and a valid change.
+
+**Declare every method for a portable result.** The two signal endpoints gave the same answer in all three products.
+
+| Request to a signal endpoint | Answer |
+| --- | --- |
+| GET | 200 JSON from the GET handler |
+| HEAD | 200 and no body, from the HEAD handler |
+| OPTIONS | 204, `Allow: GET, HEAD, OPTIONS`, no media type and no body |
+| POST, PUT, PATCH or DELETE | 405 plain text with the same `Allow` |
+
+- **Astro** needs `export const ALL` for the refusals. Without it, the client gets 404 HTML.
+- **Next.js** needs a refusal for each of POST, PUT, PATCH and DELETE. Its own 405 has no `Allow`.
+- **Blood** needs only the three declarations. It adds the 405.
+- **Astro's dev server is an exception.** It answers every OPTIONS with 204 and no `Allow`, even for a missing path. Test OPTIONS on a build.
+
+Without those declarations, the answers depend on the product.
+
+| Request | Astro build | Next.js | Blood | Blood with OPTIONS turned on |
+| --- | --- | --- | --- | --- |
+| HEAD on a live endpoint | Runs GET, no body | Same | Same | Same |
+| OPTIONS `/locks/7` | 404 HTML | 204, `GET, HEAD, OPTIONS, POST` | 405, `GET, HEAD, POST` | 204, `GET, HEAD, POST, OPTIONS` |
+| OPTIONS `/locks/latest` | 404 HTML | 204, `GET, HEAD, OPTIONS` | 405, `GET, HEAD` | 204, `GET, HEAD, OPTIONS` |
+| PUT, PATCH or DELETE on either | 404 HTML | 405, no `Allow` | 405 with the list above | 405 with the list above |
+| OPTIONS on the page `/` | 200 HTML | 400 | 405, `GET, HEAD` | 204, `GET, HEAD, OPTIONS` |
+| POST, PUT, PATCH or DELETE on the page | **200 HTML** | **200 HTML** | 405 | 405 |
+| Any method on a missing or retired path | 404 | 404 | 404 | 404 |
+
+No refused request changed the gate, before or after a real write closed it. The runner reads HEAD and 204 replies from the socket and finds no byte after the headers.
+
+**Migrate the policy.**
+
+1. If clients send OPTIONS to a Next.js project, add [`AnswerOptions` and set `answer_options` for pages](../../docs/routing.md#answer-options). Compare `Allow` as a set, because the order differs.
+2. If an Astro client expects 404 for a wrong method, change it to accept 405.
+3. Do not read 200 from a page as a successful write. Astro and Next.js return the page to a POST. Blood refuses it.
+4. `AnswerOptions` adds no CORS headers. If another origin calls the endpoint, set them on the OPTIONS reply and on the real response.
+
 ## Collisions and edits
 
 The runner first puts an endpoint and a page on the same URL. It builds each row for production in a new project. Then it makes the same edits in order in one project and keeps the earlier build output. Both passes gave these results.
@@ -168,8 +210,8 @@ done
 
 ## Limits
 
-Follow the remaining work on [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355) and [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356).
+Follow the remaining work on [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356).
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 
-Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include explicit HEAD and OPTIONS overrides, Astro `ALL`, other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
+Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include the precedence of Astro `ALL` beside other methods ([#384](https://github.com/danjdewhurst/redweft/issues/384)), other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).

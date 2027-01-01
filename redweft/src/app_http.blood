@@ -64,7 +64,12 @@ priv fn page_failure(app: AppRouter, path: str, source: str, status: u16) -> htt
 priv fn render_request(app: AppRouter, req: http.Request) -> http.Response needs { AppRenderer, std.sys.Fs } {
     let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
     let hit = app.resolve(path) ?? return page_failure(app, path, "", 404)
-    if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+    if req.method() != .Get && req.method() != .Head {
+        if !app.answer_options { return http.Response.wrong_method("GET, HEAD") }
+        let allow = with_options("GET, HEAD")
+        if req.method() == .Options { return http.Response.no_content().with_header("Allow", allow) }
+        return http.Response.wrong_method(allow)
+    }
     match AppRenderer.render(hit, req) {
         .Ready(body) => {
             let result = try hit.wrap(app.root, move body)

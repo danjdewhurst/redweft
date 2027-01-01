@@ -1,0 +1,41 @@
+namespace redweft
+
+// Put OPTIONS where Blood lists it for a declared route.
+priv fn with_options(allow: str) -> str {
+    let names = Set.new<str>()
+    for part in allow.split(",") { names.insert(part.trim().clone()) }
+    names.insert("OPTIONS")
+    let out = ""
+    for method in http.Method.values() {
+        let name = http.method_name(method)
+        if !names.contains(name) { continue }
+        if !out.is_empty() { out.push(", ") }
+        out.push(name)
+    }
+    out
+}
+
+/// Answer OPTIONS with 204 and Allow on each path that the inner application
+/// declares. Without this layer the reply is 405. Install it around your
+/// handlers and any FormActions. Keep ConfiguredRoutes, ConfiguredPages and
+/// WithPages outside. Set AppRouter.answer_options for pages.
+///
+/// No handler runs for an undeclared OPTIONS. A declared OPTIONS route, an
+/// unknown path and every reply that a handler or hook makes stay as they are.
+/// This layer adds no CORS headers.
+pub layer AnswerOptions(): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // Blood matches again after a rewrite. Its result here is the final one.
+        if req.match_status != 405 { return http.App.handle(mut req) }
+        let allow = with_options(req.allow)
+        if req.method() == .Options { return http.Response.no_content().with_header("Allow", allow) }
+        // Another refused method must also list OPTIONS, now that the path accepts it.
+        // Outer layers keep the original request.
+        let original = std.mem.replace(mut req.allow, allow)
+        let reply = http.App.handle(mut req)
+        req.allow = original
+        reply
+    }
+}

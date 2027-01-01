@@ -13,6 +13,19 @@ export function latest() {
   return Response.json({ id: 'latest' }, { headers: { 'X-Lock': 'literal', 'Cache-Control': 'no-store' } });
 }
 
+// A portable endpoint names every method itself. See methods.mjs.
+const named = (body, lock, init = {}) => new Response(body, {
+  ...init, headers: { 'X-Lock': lock, 'Cache-Control': 'no-store', ...init.headers },
+});
+const typed = { headers: { 'Content-Type': 'application/json' } };
+const allow = 'GET, HEAD, OPTIONS';
+export const signal = () => named('{"id":"signal"}', 'signal', typed);
+export const probe = () => named(null, 'probe', typed);
+export const choices = () => named(null, 'choices', { status: 204, headers: { Allow: allow } });
+export function refuse() {
+  return new Response('Method Not Allowed\n', { status: 405, headers: { Allow: allow, 'Content-Type': 'text/plain' } });
+}
+
 function watch(id) {
   const encoder = new TextEncoder();
   let timer;
