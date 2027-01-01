@@ -199,7 +199,7 @@ To move from Astro or Next.js, see [the settings that match](../experiments/endp
 
 Blood answers a method that a path does not declare with 405 and an `Allow` header. That includes OPTIONS. An undeclared HEAD runs the GET handler and sends no body.
 
-To answer OPTIONS with an empty 204 instead, add `redweft.AnswerOptions()` directly after your handlers. Put the routing and page layers after it, so that it sees the path that a rewrite selects.
+To answer OPTIONS with an empty 204 instead, add `redweft.AnswerOptions()` after your handlers. If you use `FormActions`, add it after that layer too. Put the routing and page layers last, so that it sees the path that a rewrite selects.
 
 ```blood
 test "the press lists its methods" {

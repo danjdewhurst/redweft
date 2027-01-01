@@ -19,6 +19,14 @@ priv layer OptionsApp(calls: std.sync.Shared<std.sync.Mutex<u64>>): http.App {
     }
 }
 
+priv layer ReportAllow(): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let reply = http.App.handle(mut req)
+        reply.with_header("X-Matched", req.allow)
+    }
+}
+
 priv layer OptionsPage(): AppRenderer {
     fn render(_hit: AppMatch, _req: http.Request) -> PageResult { .Ready(html"<h1>Lock</h1>") }
 }
@@ -61,6 +69,12 @@ test "AnswerOptions leaves declared OPTIONS and HEAD routes to their handlers" {
         assert http.call(.Head, "/locks/7").header("X-Row") == .Some("1")
         let put = http.call(.Put, "/signal")
         assert put.status == 405 && put.header("Allow") == .Some("GET, HEAD, OPTIONS")
+        // An outer layer still sees what Blood matched.
+        provide { ReportAllow() } {
+            let outer = http.call(.Put, "/locks/7")
+            assert outer.header("Allow") == .Some("GET, HEAD, POST, OPTIONS")
+            assert outer.header("X-Matched") == .Some("GET, HEAD, POST")
+        }
         // A handler that refuses on purpose keeps its own reply.
         let refused = http.call(.Options, "/refused")
         assert refused.status == 405 && refused.header("Allow") == .Some("GET")
