@@ -160,7 +160,7 @@ async function preview(app, settings, check) {
     assert.equal(signal, null);
     assert.equal(code, engine === 'next' ? 143 : 0, stderr);
   }
-  return stderr;
+  return { stdout, stderr };
 }
 
 async function exercise(app) {
@@ -196,19 +196,27 @@ async function exercise(app) {
     // The other one serves the pages. Only the stock is unavailable.
     const log = await preview(app, settings, async origin => {
       await checkPage(origin);
-      const body = await response(origin, '/api/stock', 503, app.clean);
-      assert.ok(!body.includes('PRESS_'), 'A visitor can read the name of a setting');
+      for (let i = 0; i < 2; i++) {
+        const body = await response(origin, '/api/stock', 503, app.clean);
+        assert.ok(!body.includes('PRESS_'), 'A visitor can read the name of a setting');
+      }
     });
-    assert.match(log, diagnostic);
-    if (engine === 'native') for (const text of [stderr, log]) assert.match(text, /^(missing|invalid)_setting  /);
+    assert.match(log.stderr, diagnostic);
+    assert.ok(!log.stdout.includes('PRESS_'), 'The diagnostic belongs on stderr');
+    // Blood checks once at the start. The others check on each request.
+    if (engine === 'native') for (const text of [stderr, log.stderr]) assert.match(text, /^(missing|invalid)_setting  .*\n$/);
     assert.deepEqual(inventory(app), original, 'A failed configuration changed the public release');
   }
-  // Correct the settings and start the same build again, once with each policy.
-  for (const [settings, available] of [[good, false], [changed, true]]) {
-    await preview(available ? app : { ...app, ...app.strict }, settings, async origin => {
+  // Correct the settings and start the same build again. Both policies must
+  // accept every valid flag. An empty one means the default.
+  const starts = [[good, false], [{ ...good, PRESS_STOCK: '' }, false], [changed, true]]
+    .flatMap(([settings, available]) => [[settings, available, false], [settings, available, true]]);
+  for (const [settings, available, strict] of starts) {
+    const { stderr } = await preview(strict ? { ...app, ...app.strict } : app, settings, async origin => {
       await checkPage(origin);
       const body = await response(origin, '/api/stock', 200, app.clean);
       assert.deepEqual(JSON.parse(body), { available });
+      if (strict) return;
       const capture = available && process.env.CAPTURE_DIR;
       await visit(app, origin, { available, capture });
       if (available) {
@@ -216,6 +224,7 @@ async function exercise(app) {
         await visit(app, origin, { available, scripts: false });
       }
     });
+    assert.ok(!stderr.includes('PRESS_'), 'A valid start has no diagnostic');
     assert.deepEqual(inventory(app), original, 'The public release changed across restarts');
   }
   // A forgotten file outside the asset manifest must trip the same scan.

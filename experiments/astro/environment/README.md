@@ -122,11 +122,11 @@ Both policies name the setting on stderr. Neither prints its value, and the 503 
 
 | | Refuse to start | Serve without the feature |
 | --- | --- | --- |
-| Astro 7.3.3 and 7.5.5 | `node required.mjs && node server.mjs` | Import `astro:env/server` [inside the handler](src/pages/api/stock.js), in a `try`. |
-| Next.js 16.5.3 | `node required.mjs && next start` | Read `process.env` in the [handler](../../next/environment/app/api/stock/route.js). |
+| Astro 7.3.3 and 7.5.5 | `node required.mjs && node dist/server/entry.mjs` | Import `astro:env/server` [inside the handler](src/pages/api/stock.js), in a `try`. |
+| Next.js 16.5.3 | `node required.mjs && npx next start` | Read `process.env` in the [handler](../../next/environment/app/api/stock/route.js). |
 | Blood 0.0.25 | `proof serve` checks the setting first. | `proof serve --optional-stock` writes the reason once. The handler answers 503. |
 
-[`required.mjs`](required.mjs) is a short script without a package. Keep its rules the same as the rules in your schema.
+[`required.mjs`](required.mjs) is a short script without a package. Copy it beside your `package.json` and run the command from there. Keep its rules the same as the rules in your schema. The comparison starts Astro through its own [`reference.mjs`](../actions/reference.mjs), which uses a free port.
 
 Without one of these policies you get a different failure. [traps.mjs](traps.mjs) repeats each one:
 

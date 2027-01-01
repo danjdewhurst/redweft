@@ -65,14 +65,16 @@ export function inventory({ engine, work, clean }, complete = true) {
   return { files, maps, flight };
 }
 
-export async function response(origin, path, status, clean, policy = /no-store/) {
+// A null policy means that the reply must not have one.
+export async function response(origin, path, status, clean, policy = path === '/api/stock' ? /no-store/ : undefined) {
   const result = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
   const body = await result.text();
   clean(JSON.stringify([...result.headers]), 'HTTP headers');
   clean(body, 'HTTP response');
   assert.equal(result.status, status, path + ' returned ' + result.status);
   const cache = result.headers.get('cache-control');
-  if (path === '/api/stock') policy ? assert.match(cache, policy) : assert.equal(cache, null);
+  if (policy) assert.match(cache ?? '', policy, path);
+  if (policy === null) assert.equal(cache, null, path);
   return body;
 }
 

@@ -18,7 +18,7 @@ export async function checkTraps(app, { build, preview, refused, discard }) {
     const path = join(work, 'src/pages/api/stock.js'), source = readFileSync(path, 'utf8');
     writeFileSync(path, eager);
     build();
-    const log = await preview(async origin => {
+    const { stderr: log } = await preview(async origin => {
       await response(origin, '/', 200, clean);
       // A shared cache can keep this reply, because it has no policy.
       assert.equal(await response(origin, '/api/stock', 500, clean, null), '');
@@ -35,7 +35,7 @@ export async function checkTraps(app, { build, preview, refused, discard }) {
 `);
     build();
     // The process says that it is ready and keeps running. Every page fails, without a cache policy.
-    const log = await preview(async origin => {
+    const { stderr: log } = await preview(async origin => {
       for (const path of ['/', '/api/stock']) await response(origin, path, 500, clean, null);
     });
     assert.match(log, /PRESS_FEED is missing/);

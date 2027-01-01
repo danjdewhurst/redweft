@@ -1,4 +1,4 @@
-// Run this before the server starts: node required.mjs && node server.mjs
+// Run this before the server starts. Astro: node required.mjs && node dist/server/entry.mjs
 // It stops the start if a required setting is missing or wrong. Never print a
 // value, because a wrong one can still be a secret.
 const { PRESS_FEED, PRESS_STOCK = 'false' } = process.env;
