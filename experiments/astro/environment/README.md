@@ -44,7 +44,7 @@ The command returned version 1, operation `proof.stock`, method `GET` and path `
 | Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server` inside its handler. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. With `serve --optional-stock`, a wrong setting leaves the result empty and the handler answers 503. |
 
 1. A missing or unknown edition and a wrong ink count failed the build on all four runs. See [Check a whole number](#check-a-whole-number). A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
-2. A static page or a browser script that imported a server setting failed the build. See [Keep server settings out of static pages](#keep-server-settings-out-of-static-pages).
+2. In Astro, a static page or a browser script that imported a server setting failed the build. In Next.js, a static page failed when it read one, and browser code failed when it imported the settings module. See [Keep server settings out of static pages](#keep-server-settings-out-of-static-pages).
 3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
 4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. See [Decide what a missing setting stops](#decide-what-a-missing-setting-stops) for the two policies and the default of each framework.
 
@@ -156,12 +156,12 @@ export default defineConfig({ vite: { plugins: [staticSettings()] } });
 src/pages/index.astro imports PRESS_EDITION from astro:env/server in a static page.
 ```
 
-The plugin also finds an import in a shared module, behind an alias, in `import()` and in a `<script>`. It names the file, the settings and the place, and never a value. For `import *` it says `all settings`. It cannot see an `import()` with a computed name, or a static page that reads `process.env.PRESS_FEED` itself.
+The plugin also finds an import in a shared module, behind an alias, in `import()` and in a `<script>`. One message names the file, all the settings that the file imports and the place, and never a value. For `import *` it says `all settings`. It cannot see an `import()` with a computed name, or a static page that reads `process.env.PRESS_FEED` itself.
 
 | | Static page | Browser code |
 | --- | --- | --- |
 | Astro 7.3.3 and 7.5.5 | The plugin stops the build. | The plugin stops the build. Without it, Astro reports `ServerOnlyModule` but not the setting. |
-| Next.js 16.5.3 | [`serverSetting`](../../next/environment/app/settings.js) throws during the build and names the setting. | `server-only` stops the build. |
+| Next.js 16.5.3 | The import alone passes. A read through [`serverSetting`](../../next/environment/app/settings.js) stops the build and names the setting. | `server-only` stops the build. |
 | Blood 0.0.25 | The [build command](../../../tests/src/environment.blood) sees three named settings. A read of another one gets nothing, and the check then reports it as missing. | Only the typed `Paper` record goes into the browser module. |
 
 [imports.mjs](imports.mjs) makes each mistake with a private marker as the feed. It clears the output and the caches before each build. No page, script, source map or message contained the marker.

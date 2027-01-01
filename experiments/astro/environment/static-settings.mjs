@@ -37,12 +37,16 @@ export function staticSettings() {
     async transform(code, id) {
       const place = places[this.environment.name];
       if (!place || !/\bimport\b|\bexport\b/.test(code)) return;
+      const names = new Set();
       for (const { source, fields } of imports(this.parse(code))) {
         // An alias can hide the name, so ask where the import goes.
         if (source !== server && (await this.resolve(source, id))?.id !== '\0' + server) continue;
-        const file = id.split('?')[0].replace(this.environment.config.root + '/', '');
-        this.error(`${file} imports ${fields.join(', ') || 'all settings'} from ${server} in ${place}. Read a build setting another way, or move the import to a route that runs on request.`);
+        for (const field of fields.length ? fields : ['all settings']) names.add(field);
       }
+      if (!names.size) return;
+      const file = id.split('?')[0].replace(this.environment.config.root + '/', '');
+      const list = names.has('all settings') ? 'all settings' : [...names].join(', ');
+      this.error(`${file} imports ${list} from ${server} in ${place}. Read a build setting another way, or move the import to a route that runs on request.`);
     },
   };
 }

@@ -48,10 +48,15 @@ export function checkImports({ engine, work }, settings, { rejected, built }) {
       edit(work, page, build, "import { PRESS_EDITION as edition } from '#settings';", () => {
         rejected(settings, stopped(page, 'PRESS_EDITION'));
         edit(work, ...plugin, () => built(settings));
+        // One message names the settings of every import in the file.
+        const more = (code, names) => edit(work, page, "'#settings';", "'#settings';\n" + code, () => rejected(settings, stopped(page, names)));
+        more("import { PRESS_FEED } from 'astro:env/server';\nconsole.log(typeof PRESS_FEED);", 'PRESS_EDITION, PRESS_FEED');
+        more("import * as every from 'astro:env/server';\nconsole.log(typeof every);", 'all settings');
       }));
     edit(work, page, '<script>', "<script>\n      import { PRESS_FEED } from 'astro:env/server';\n      console.log(PRESS_FEED);", () => {
       rejected(settings, stopped(page, 'PRESS_FEED', 'a browser script'));
-      edit(work, ...plugin, () => rejected(settings, /ServerOnlyModule/));
+      // Astro's own message does not name the setting.
+      edit(work, ...plugin, () => rejected(settings, /^(?![^]*PRESS_FEED)[^]*ServerOnlyModule/));
     });
   }
   if (engine === 'next') {
