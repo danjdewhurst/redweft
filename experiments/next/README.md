@@ -64,6 +64,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Listing, two detail pages and links | All three | Verified | [Page results](#page-results). The [Blood adapter](native/comparison.blood) adds a listing to Tidal studies. Next uses a [listing](catalogue/app/%28public%29/prints/page.tsx) and [static parameters](catalogue/app/%28public%29/prints/%5Bslug%5D/page.tsx). |
 | Keep Notes through a soft visit, Back, Forward and a sibling link | All three | Verified | [Browser checks](pages.mjs). The [native layout](native/layout.html) keeps the input outside the replaced outlet. Next uses a shared layout and Link. |
 | Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
+| Interrupted visits and scroll position [#379](https://github.com/danjdewhurst/redweft/issues/379) | All three | Partial | [Interrupted visits](#interrupted-visits). The newer page, history, scroll positions and Notes matched. Focus and the view during a slow Back differ. |
 | Navigation transport | All three | Partial | [Response results](#response-results). Native HTML and Flight differ. The [optional Node.js adapter](adapter/flight.md) exercises Flight independently. |
 | Browser router cache [#281](https://github.com/danjdewhurst/redweft/issues/281) | Production, default and Cache Components | Partial | [Request counts, form state and remaining differences](router-cache/README.md) from the [browser checks](router-cache/browser.mjs). The [Blood port](../../tests/src/router_cache.blood) opts public prints into single-outlet reuse and [refreshes after writes](router-cache/actions.js). Private history always refetches. |
 | Viewport prefetch [#282](https://github.com/danjdewhurst/redweft/issues/282) | Production, default and Cache Components | Partial | [Wick Ferry](../prefetch/README.md) traces repeated links, scrolling, a loading boundary and data saving. Redweft warms marked public HTML. Next.js prefetches route segments. |
@@ -121,6 +122,25 @@ With scripts enabled, Tab and Enter opened Ebb tide from the listing. After the 
 
 The [native adapter](native/comparison.blood) joins the Tidal studies package only in the temporary workspace. It reuses the [existing print renderer](../../examples/app-pages/src/main.blood), route group, print layout and paragraph. Both native modes use the same page dispatch as the export. The reference uses the same synthetic titles, copy, illustration and [stylesheet](catalogue/app/studies.css).
 
+### Interrupted visits
+
+The [interrupted visit checks](interrupted.mjs) hold each reply for one page, also a prefetch, and release it after the reader has left. They use the keyboard, a text in Notes and a window of 320 by 200 px, so that every page scrolls. The results are the same in export, dev and production.
+
+| Step | Next.js 16.5.3 | Redweft |
+| --- | --- | --- |
+| Press Enter on Ebb tide, and nothing arrives | The listing stays. The URL and the history do not change. | Same |
+| Press Enter on Flood tide, and then the reply for Ebb tide arrives | Flood tide stays, at the top. One history entry is new. | Same. Redweft also cancels the older request. |
+| Press Tab | The link to Ebb tide gets focus. | Same |
+| Press Back while a visit waits | The listing returns at its old scroll position. The waiting visit adds no entry, also after its reply arrives. | Same |
+| Press Forward | Flood tide returns at its old scroll position. | Same |
+| Press Back, and the listing is slow | The listing shows at once from the browser's router cache. | The URL changes. Flood tide stays until the reply arrives. |
+| Press Forward before that reply | Flood tide stays at its position. | Same. Redweft cancels the request. |
+| Focus after each visit | `body` | `main` |
+
+Notes kept its text, and no step loaded a new document. The checks require each result in the table. They also record each page that comes on screen, so a late page cannot appear for a moment. For Redweft they run two more times. One run turns off prefetch, so only Enter can send the request. The other also uses a `fetch` that ignores cancellation, so the old reply does arrive. Redweft ignores it. They do not cover a page that fails to load, a link to a fragment, touch input, or a second window.
+
+To show a page at once on Back in Redweft, [mark it as a public outlet](../../docs/app-navigation.md#reuse-a-public-outlet). Redweft always reads a private page again.
+
 ## Response results
 
 All successful direct responses had `Content-Type: text/html; charset=utf-8`. The [checks](pages.mjs) also record a matching 200 detail fetch during navigation. Next can prefetch several resources. These observations do not measure request counts.
@@ -165,7 +185,7 @@ node compare.mjs production --inject=duplicate-write
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
 - [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
-- Navigation includes [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
+- Navigation includes [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
 - Publishing includes [fonts outside static export](../fonts/README.md#limits).
 - Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).
