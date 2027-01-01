@@ -45,7 +45,11 @@ function project(name, work, folder) {
   const licence = join(root, '../../site/public/inter-license.txt');
   if (targets[name].binary) return copyFileSync(licence, join(work, 'inter-license.txt'));
   const next = name.startsWith('next');
-  cpSync(join(root, next ? 'next' : 'astro'), work, { recursive: true });
+  // Copy only fixture inputs. Leave any local environment files behind.
+  const engine = next ? 'next' : 'astro';
+  for (const file of [engine + '.config.mjs', ...(next ? ['app/layout.jsx', 'app/page.jsx', 'app/notes/page.jsx'] : ['src/Layout.astro', 'src/pages/index.astro', 'src/pages/notes.astro'])]) {
+    cpSync(join(root, engine, file), join(work, file));
+  }
   mkdirSync(join(work, 'public'));
   copyFileSync(licence, join(work, 'public/inter-license.txt'));
   if (next) {
@@ -90,13 +94,16 @@ async function freePort() {
 
 async function running([program, ...args], options, check) {
   const child = spawn(program, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
-  const exited = once(child, 'exit');
-  let log = '';
+  let log = '', ended = false;
+  const exited = new Promise(done => {
+    child.once('exit', done);
+    child.once('error', error => { log += error.message; done(); });
+  }).then(() => { ended = true; });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { log += chunk; });
   try {
     let origin;
     for (let i = 0; i < 1200 && !origin; i++) {
-      if (child.exitCode !== null) break;
+      if (ended) break;
       origin = log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
       if (origin && program === process.execPath && !await fetch(origin + '/').then(reply => reply.ok, () => false)) origin = undefined;
       if (!origin) await new Promise(done => setTimeout(done, 50));
@@ -114,46 +121,86 @@ async function running([program, ...args], options, check) {
   }
 }
 
-// Name each address by its bytes. A development address does not show the input.
+// Name a font by its bytes. A development address does not show the input.
+function named(work, bytes) {
+  const input = inputs.find(name => readFileSync(join(work, 'assets', name + '.woff2')).equals(bytes));
+  const old = inputs.find(name => readFileSync(join(root, 'assets', name + '.woff2')).equals(bytes));
+  return input ?? (old ? 'old ' + old : 'other');
+}
+// Name the address of a preload link.
 function namer(work) {
   const known = new Map();
-  return async (origin, path) => {
-    if (known.has(path)) return known.get(path);
-    const reply = await fetch(new URL(path, origin));
-    const bytes = Buffer.from(await reply.arrayBuffer());
-    const input = inputs.find(name => readFileSync(join(work, 'assets', name + '.woff2')).equals(bytes));
-    const old = inputs.find(name => readFileSync(join(root, 'assets', name + '.woff2')).equals(bytes));
-    const name = input ?? (old ? 'old ' + old : reply.ok ? 'other' : 'missing');
-    known.set(path, name);
-    return name;
+  const name = async (origin, path) => {
+    if (!known.has(path)) {
+      const reply = await fetch(new URL(path, origin));
+      const bytes = Buffer.from(await reply.arrayBuffer());
+      known.set(path, reply.ok ? named(work, bytes) : 'missing');
+    }
+    return known.get(path);
   };
+  return Object.assign(name, { bytes: bytes => named(work, bytes) });
 }
 
 // Do not route these requests. Routing disables the HTTP cache of Chrome.
-async function watch(page, name, origin) {
-  const session = await page.context().newCDPSession(page), requests = new Map();
+// Name each font by the bytes that the browser got. Chrome does not show the
+// bytes of a font from its cache, so keep the download from the same address.
+const downloads = new WeakMap();
+async function watch(page, name) {
+  const context = page.context(), session = await context.newCDPSession(page), requests = new Map();
+  if (!downloads.has(context)) downloads.set(context, new Map());
+  const saved = downloads.get(context);
+  let last = Date.now();
   await session.send('Network.enable');
   session.on('Network.requestWillBeSent', ({ requestId, request }) => {
-    if (/\.woff2(\?|$)/.test(request.url)) requests.set(requestId, { url: request.url, from: 'network' });
+    if (!/\.woff2(\?|$)/.test(request.url)) return;
+    requests.set(requestId, { url: request.url, from: 'network' });
+    last = Date.now();
   });
   session.on('Network.requestServedFromCache', ({ requestId }) => { if (requests.has(requestId)) requests.get(requestId).from = 'cache'; });
   session.on('Network.responseReceived', ({ requestId, response }) => {
     const found = requests.get(requestId);
     if (!found) return;
+    found.status = response.status;
     found.policy = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'cache-control')?.[1] ?? 'absent';
-    if (response.fromDiskCache) found.from = 'cache';
-    else if (response.status === 304) found.from = 'revalidated'; // No font bytes came.
+    if (response.status === 304) found.from = 'revalidated'; // No font bytes came.
   });
+  const end = (requestId, body) => {
+    requests.get(requestId).body = body;
+    last = Date.now();
+  };
+  session.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+    const found = requests.get(requestId);
+    if (!found) return;
+    // Chrome does not always mark a second request that shares one download.
+    if (encodedDataLength === 0) found.from = 'cache';
+    end(requestId, session.send('Network.getResponseBody', { requestId }).then(({ body, base64Encoded }) => Buffer.from(body, base64Encoded ? 'base64' : 'utf8'), error => error.message));
+  });
+  session.on('Network.loadingFailed', ({ requestId, errorText }) => { if (requests.has(requestId)) end(requestId, errorText); });
   return async () => {
+    // Wait until each font request has ended and no new one starts for 300 ms.
+    for (let i = 0; Date.now() - last < 300 || [...requests.values()].some(row => row.body === undefined); i++) {
+      assert(i < 200, 'Font requests did not end: ' + JSON.stringify([...requests.values()].filter(row => row.body === undefined)));
+      await new Promise(done => setTimeout(done, 50));
+    }
     const found = [...requests.values()];
     requests.clear();
-    const result = { network: [], revalidated: [], cache: [], policy: [...new Set(found.map(row => row.policy).filter(Boolean))].join(' / ') };
+    const result = { network: [], revalidated: [], cache: [], policy: '' }, policies = new Set();
     for (const row of found) {
-      const input = await name(origin, new URL(row.url).pathname);
+      row.body = await row.body;
+      if (row.from === 'network' && row.body instanceof Buffer) saved.set(row.url, row.body);
+    }
+    for (const row of found) {
+      const body = row.from === 'network' ? row.body : saved.get(row.url);
+      assert(body instanceof Buffer, `${row.url} ${row.from} ${row.status}: ${row.body}`);
+      assert([200, 304].includes(row.status), `${row.url} ${row.status}`);
+      const input = name.bytes(body);
       // The development overlay of Next.js has its own font.
-      if (input !== 'other') result[row.from].push(input);
+      if (input === 'other') continue;
+      result[row.from].push(input);
+      if (row.from === 'network') policies.add(row.policy);
     }
     for (const list of ['network', 'revalidated', 'cache']) result[list].sort();
+    result.policy = [...policies].join(' / ');
     return result;
   };
 }
@@ -185,7 +232,7 @@ async function follow(page, origin, to) {
 async function journey(browser, origin, name, start) {
   const context = await browser.newContext({ viewport: { width: 320, height: 380 } });
   try {
-    const page = await context.newPage(), requests = await watch(page, name, origin), other = start === '/' ? '/notes/' : '/';
+    const page = await context.newPage(), requests = await watch(page, name), other = start === '/' ? '/notes/' : '/';
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + start);
@@ -212,7 +259,7 @@ async function journey(browser, origin, name, start) {
 async function slow(browser, origin, name, start) {
   const context = await browser.newContext({ viewport: { width: 320, height: 380 } });
   const gate = Promise.withResolvers(), other = start === '/' ? '/notes/' : '/';
-  const extra = needed[other].filter(input => !needed[start].includes(input));
+  const held = new Set();
   try {
     const page = await context.newPage();
     await page.addInitScript(() => {
@@ -221,7 +268,11 @@ async function slow(browser, origin, name, start) {
         .observe({ type: 'layout-shift', buffered: true });
     });
     await page.route(/\.woff2/, async route => {
-      if (extra.includes(await name(origin, new URL(route.request().url()).pathname))) await gate.promise;
+      const input = await name(origin, new URL(route.request().url()).pathname);
+      if (needed[other].includes(input) && !needed[start].includes(input)) {
+        held.add(input);
+        await gate.promise;
+      }
       await route.continue().catch(() => {});
     });
     await page.goto(origin + start);
@@ -233,14 +284,14 @@ async function slow(browser, origin, name, start) {
       const { top, height } = node.getBoundingClientRect();
       return [top, height].map(value => Math.round(value * 10) / 10);
     }));
-    const fallback = await painted(page, other), before = await look();
+    const fallback = await painted(page, other), before = await look(), waiting = [...held].sort();
     await page.evaluate(() => { window.shifts = []; });
     gate.resolve();
     await page.evaluate(async () => { await document.fonts.ready; });
     await page.waitForTimeout(400);
     const after = await look(), shift = await page.evaluate(() => window.shifts.reduce((sum, value) => sum + value, 0));
     assert.deepEqual(await painted(page, other), faces[other]);
-    return { held: extra, fallback, moved: JSON.stringify(before) !== JSON.stringify(after), shift: Number(shift.toFixed(6)) };
+    return { held: waiting, fallback, moved: JSON.stringify(before) !== JSON.stringify(after), shift: Number(shift.toFixed(6)) };
   } finally {
     gate.resolve();
     await context.close();
@@ -258,7 +309,7 @@ function revise(work) {
 
 async function open(browser, origin, name) {
   const context = await browser.newContext({ viewport: { width: 320, height: 380 } });
-  const page = await context.newPage(), requests = await watch(page, name, origin);
+  const page = await context.newPage(), requests = await watch(page, name);
   await page.goto(origin + '/');
   await settle(page);
   await requests();
@@ -270,12 +321,13 @@ async function open(browser, origin, name) {
 async function liveEdit(browser, origin, name, work) {
   // The watcher must name the new bytes, also at an old address.
   let current = name;
-  const { context, page, requests } = await open(browser, origin, (...at) => current(...at));
+  const latest = Object.assign((...at) => current(...at), { bytes: bytes => current.bytes(bytes) });
+  const { context, page, requests } = await open(browser, origin, latest);
   try {
     revise(work);
     current = name = namer(work);
     await page.waitForTimeout(6000);
-    const automatic = { same: await page.evaluate(() => window.sameDocument === true), ...await requests() };
+    const automatic = { same: await page.evaluate(() => window.sameDocument === true), ...await requests(), faces: await painted(page, '/') };
     await page.reload();
     await settle(page);
     return { automatic, reload: await state(page, '/', name, origin, requests) };
@@ -287,6 +339,9 @@ async function liveEdit(browser, origin, name, work) {
 // What each step must do: new or same document, preload links, full downloads and 304 replies.
 // Cache hits are in the report only, because Chrome can merge a preload with its use.
 const home = 'dial latin', every = 'dial dial-italic latin', text = 'latin latin-ext', clock = 'dial dial-italic';
+const forever = 'public, max-age=31536000, immutable', blood = { dev: 'no-store', start: forever }, nextjs = { dev: forever, start: forever };
+const astro = { dev: 'no-store, no-cache, must-revalidate, max-age=0', start: 'no-cache' };
+const policies = { shared: blood, split: blood, next: nextjs, 'next-cache': nextjs, baseline: astro, upgrade: astro };
 const visits = (direct, visit, back) => ({ direct, visit, back });
 const expected = {
   shared: {
@@ -351,10 +406,22 @@ function verify({ target, mode, ...report }) {
   };
   for (const start of Object.keys(pages)) {
     for (const part of ['direct', 'visit', 'back']) step(`from ${start} ${part}`, report['from ' + start][part], want[start][part]);
-    const { fallback, moved, shift } = report['slow ' + start];
-    // The reader sees the installed fallback at first, in the same place.
-    assert(fallback.some(font => /^(Liberation|DejaVu)/.test(font)), `${target} ${mode} fallback`);
+    const { held, fallback, moved, shift } = report['slow ' + start];
+    // Until the fonts arrive, installed ones paint both clocks, or the letter that Latin does not have.
+    const clocks = start === '/notes/';
+    assert.deepEqual(held, clocks ? ['dial', 'dial-italic'] : ['latin-ext'], `${target} ${mode} held fonts from ${start}`);
+    const installed = fallback.filter(font => /^(Liberation|DejaVu)/.test(font));
+    assert.deepEqual([installed.length, fallback.length, fallback.includes('Inter-Regular')], clocks ? [2, 3, true] : [1, 2, true], `${target} ${mode} fallback: ${fallback}`);
     assert.deepEqual([moved, shift], [false, 0], `${target} ${mode} layout from ${start}`);
+  }
+  for (const [part, { policy }] of [...Object.entries({ ...report['from /'], ...report['from /notes/'] }), ...Object.entries(mode === 'dev' ? report.change : { openTab: report.openTab, nextDocument: report.nextDocument })]) {
+    assert(policy === '' || policy === policies[target][mode], `${target} ${mode} ${part} policy: ${policy}`);
+  }
+  // After the change, the document has each font that it needs, with the new bytes.
+  for (const [part, path] of mode === 'dev' ? [['automatic', '/'], ['reload', '/']] : [['openTab', '/notes/'], ['nextDocument', '/']]) {
+    const got = mode === 'dev' ? report.change[part] : report[part], all = new Set([...got.network, ...got.revalidated, ...got.cache]);
+    assert.deepEqual(got.faces, faces[path], `${target} ${mode} ${part} faces`);
+    if (!got.same) assert.deepEqual(needed[path].filter(input => !all.has(target.startsWith('next') && mode === 'dev' && input === 'latin' ? 'old latin' : input)), [], `${target} ${mode} ${part} fonts`);
   }
   if (mode === 'dev') for (const part of ['automatic', 'reload']) step('edit ' + part, report.change[part], want[part]);
   else for (const part of ['openTab', 'nextDocument']) step('release ' + part, report[part], want[part]);
@@ -364,7 +431,7 @@ for (const target of only && only !== 'all' ? [only] : Object.keys(targets)) {
   const native = targets[target].binary, next = target.startsWith('next');
   const folder = join(root, '..', native || next ? 'next' : 'astro/' + target), require = createRequire(join(folder, 'package.json'));
   if (!native) assert.equal(require(`./node_modules/${next ? 'next' : 'astro'}/package.json`).version, targets[target].version);
-  const browser = await require('playwright').chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+  let browser;
   const work = mkdtempSync(join(native ? tmpdir() : folder, '.fonts-')), home = mkdtempSync(join(tmpdir(), 'tide-home-'));
   const run = async extra => {
     const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', TZ: 'UTC', CI: '1', BLOOD_OFFLINE: '1', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2', NO_COLOR: '1', ...extra };
@@ -395,7 +462,7 @@ for (const target of only && only !== 'all' ? [only] : Object.keys(targets)) {
         await build();
         await running(command(kind, port), options, async origin => {
           const fresh = namer(work);
-          tab.requests = await watch(tab.page, fresh, origin);
+          tab.requests = await watch(tab.page, fresh);
           await follow(tab.page, origin, '/notes/');
           await settle(tab.page);
           report.openTab = await state(tab.page, '/notes/', fresh, origin, tab.requests);
@@ -410,11 +477,12 @@ for (const target of only && only !== 'all' ? [only] : Object.keys(targets)) {
     }
   };
   try {
+    browser = await require('playwright').chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
     project(target, work, folder);
     if (next) await provider(work, run);
     else await run({});
   } finally {
-    await browser.close();
+    await browser?.close();
     rmSync(home, { recursive: true, force: true });
     rmSync(work, { recursive: true, force: true });
   }
