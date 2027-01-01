@@ -69,18 +69,18 @@ The table describes production builds served locally. The unsupported requests h
 
 ## Choose a trailing slash
 
-The slash rows above show the defaults. The [slash runner](slashes.mjs) sets the same policy in each product, at the origin and under `/canal`. It sends each request with and without a final slash, and with and without `?from=log&tag=a&tag=b%26c`. It follows redirects by hand, as a browser would.
+The slash rows above show the defaults. The [slash runner](slashes.mjs) sets the same policy in each product, at the origin and under `/canal`. It sends each request with and without a final slash. It sends reads and refused writes with and without `?from=log&tag=a&tag=b%26c`, and authorised writes and retired paths with it. It follows redirects by hand, as a browser would.
 
 | Public spelling | Astro `trailingSlash` | Next.js | Blood |
 | --- | --- | --- | --- |
 | No final slash | `'never'` | Default | `.Remove`. Rewrite `/log/{day}` and `/diary/{day}` to the declared path with a slash. |
-| Final slash | `'always'` | `trailingSlash: true` | `.Add` with all three rewrites. The last two cover a value with a dot. |
-| Both, no redirect | `'ignore'` (default) | `skipTrailingSlashRedirect: true` | `.Preserve` with all three rewrites. |
+| Final slash | `'always'` | `trailingSlash: true` | `.Add`. Rewrite `/locks/{id}/` to `/locks/{id}`. Keep the two rewrites above for a value with a dot. |
+| Both, no redirect | `'ignore'` (default) | `skipTrailingSlashRedirect: true` | `.Preserve` with the same three rewrites. |
 | As declared, otherwise 404 | No equivalent | No equivalent | `.Preserve` (default). The root of a mount accepts both. |
 
 These results were the same in every product.
 
-- Each redirect kept the query byte for byte, including the repeated key and `%26`, and added the base path once. The live handler received the same query after the redirect and after the Blood rewrite. No request needed more than one redirect.
+- Each redirect kept the query byte for byte, including the repeated key and `%26`, and added the base path once. The live handler received the same query after the redirect and after the Blood rewrite. No request inside the mount needed more than one redirect.
 - A POST without the role to the published spelling returned 403 and the gate stayed open.
 - `/gates/7` and `/locks/7/8` returned 404 in both spellings. After a rename to `/gates`, reads and writes to both old spellings returned 404.
 - With a final slash as the policy, `/guide.json` and `/lock.css` kept their plain names.
