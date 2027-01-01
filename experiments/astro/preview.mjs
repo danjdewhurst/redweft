@@ -8,18 +8,21 @@ import { compare, stopPreview } from './fixture.mjs';
 import { audit } from './accessibility.mjs';
 
 const [target, fault] = process.argv.slice(2);
-// Each fault names the page and the check that must find it.
+// Each fault names the page and the start of the message that must find it.
+const ring = 'focus {"place":9,"name":"Alder & Reed","tag":"a","ring":'; // The first stop.
 const article = '/posts/marsh/rushes/', front = '/';
 const faults = {
   '--contrast': ['journal.css', /$/, '\nfooter a { color: #9aa79f }', front, 'contrast'],
-  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }', front, 'focus {'],
-  '--ring': ['journal.css', /$/, '\n:focus-visible { outline-color: transparent }', front, 'focus {'],
-  '--faded': ['journal.css', /$/, '\n:focus-visible { opacity: 0 }', front, 'focus {'],
+  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }', front, ring + 'false,"contrast":"11.01","area":true,"seen":true}'],
+  '--ring': ['journal.css', /$/, '\n:focus-visible { outline-color: transparent }', front, ring + 'false,"contrast":"1.00","area":true,"seen":true}'],
+  '--faded': ['journal.css', /$/, '\n:focus-visible { opacity: 0 }', front, ring + 'true,"contrast":"4.99","area":true,"seen":false}'],
+  '--flat': ['journal.css', /$/, '\n:focus-visible { transform: scale(0) }', front, ring + 'true,"contrast":"4.99","area":false,'],
   '--reflow': ['journal.css', /$/, '\nh1 { min-width: 30rem }', front, 'scrolls sideways'],
   '--scroll': ['journal.css', /$/, '\npre { overflow: clip }', article, 'code does not scroll'],
   '--wrap': ['journal.css', /$/, '\npre code { white-space: pre-wrap; overflow-wrap: anywhere }', article, 'code does not overflow'],
-  '--picture': ['journal.css', /$/, '\narticle img { display: none }', article, 'image "'],
-  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, '', article, 'image ""'],
+  '--picture': ['journal.css', /$/, '\narticle img { display: none }', article, 'picture is not visible'],
+  '--lifted': ['journal.css', /$/, '\narticle img { position: relative; top: -5000px }', article, 'picture is not visible'],
+  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, '', article, 'picture has no text'],
   '--code': ['posts/marsh/rushes/index.html', / tabindex="0"/, '', article, 'code block needs a mouse'],
   '--hidden': ['posts/marsh/rushes/index.html', /<p>(?=The reeds)/, '<p aria-hidden="true">', article, 'hides text'],
   '--landmark': ['index.html', /<(\/?)main>/g, '<$1div>', front, 'main'],

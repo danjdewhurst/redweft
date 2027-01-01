@@ -97,7 +97,7 @@ async function keyboard(page, label, restored) {
       return {
         place, name: element.textContent.trim().slice(0, 30), tag: element.localName,
         ring: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2 && contrast >= 3,
-        contrast: contrast.toFixed(2),
+        contrast: contrast.toFixed(2), area: box.width > 0 && box.height > 0,
         seen: element.checkVisibility({ visibilityProperty: true }) && style.opacity === '1' && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth,
       };
     }, colours.toString());
@@ -149,9 +149,13 @@ export async function audit(page, label, { restored, pictures, code }) {
     lang: document.documentElement.lang, title: document.title,
     wide: document.documentElement.scrollWidth > innerWidth,
     images: Array.from(document.images, image => {
+      // Go to the picture as a reader does. Its centre must then be on top, in the window.
+      image.scrollIntoView({ block: 'center', behavior: 'instant' });
       const box = image.getBoundingClientRect();
-      const shown = image.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && box.width > 0 && box.height > 0;
-      return [image.alt, image.complete && image.naturalWidth > 0, shown && box.left >= 0 && box.right <= innerWidth];
+      const shown = image.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && box.width > 0 && box.height > 0 &&
+        document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === image;
+      scrollTo({ top: 0, behavior: 'instant' });
+      return [image.getAttribute('alt'), image.complete && image.naturalWidth > 0, shown, box.left >= 0 && box.right <= innerWidth];
     }),
     pinned: /user-scalable\s*=\s*no|maximum-scale/.test(document.querySelector('meta[name=viewport]')?.content ?? ''),
   }));
@@ -160,7 +164,11 @@ export async function audit(page, label, { restored, pictures, code }) {
   assert.equal(facts.wide, false, label + ' scrolls sideways');
   assert.equal(facts.pinned, false, label + ' stops zoom');
   assert.equal(facts.images.length, pictures, label + ' pictures');
-  for (const [alt, loaded, fits] of facts.images) assert(alt && loaded && fits, `${label} image "${alt}"`);
+  for (const [alt, loaded, shown, fits] of facts.images) {
+    assert(alt, label + ' picture has no text');
+    assert(loaded && fits, `${label} picture "${alt}"`);
+    assert(shown, `${label} picture is not visible`);
+  }
 
   const nodes = await tree(page), all = flat(nodes), named = role => all.filter(node => node.role === role);
   for (const landmark of ['banner', 'main', 'contentinfo']) assert.equal(named(landmark).length, 1, `${label} ${landmark}`);
@@ -182,7 +190,7 @@ export async function audit(page, label, { restored, pictures, code }) {
   assert.deepEqual(text.low, [], label + ' contrast');
   const stops = await keyboard(page, label, restored);
   for (const stop of stops) {
-    assert(stop.ring && stop.seen, `${label} focus ${JSON.stringify(stop)}`);
+    assert(stop.ring && stop.area && stop.seen, `${label} focus ${JSON.stringify(stop)}`);
   }
   // A reader without a mouse must reach each link, and a code block that scrolls.
   const links = await page.locator('a[href]').count();

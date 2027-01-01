@@ -127,7 +127,7 @@ Article at [320](../../tests/astro/After-journal-article-320.png) and [1024 px](
 
 Not covered: screen readers, Safari and Firefox, forced colours, text spacing, touch, the redirect page itself when a browser does not follow it, and text quality such as link purpose. The checks do not prove conformance to WCAG.
 
-Fifteen controls each damage the Blood build: `--contrast`, `--focus`, `--ring`, `--faded`, `--reflow`, `--scroll`, `--wrap`, `--picture`, `--alt`, `--code`, `--hidden`, `--landmark`, `--heading`, `--name` and `--order`. Each one names the page and the check that must find it. The command then exits 1. It exits 3 if something else fails first. All fifteen exited 1 on both pins.
+Seventeen controls each damage the Blood build: `--contrast`, `--focus`, `--ring`, `--faded`, `--flat`, `--reflow`, `--scroll`, `--wrap`, `--picture`, `--lifted`, `--alt`, `--code`, `--hidden`, `--landmark`, `--heading`, `--name` and `--order`. Each one names the page and the check that must find it. The command then exits 1. It exits 3 if something else fails first. All seventeen exited 1 on both pins.
 
 ```sh
 node experiments/astro/preview.mjs baseline --contrast
