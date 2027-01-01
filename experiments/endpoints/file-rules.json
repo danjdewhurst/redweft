@@ -1,0 +1,11 @@
+{
+  "/guide.json": {
+    "Content-Type": "application/json",
+    "Cache-Control": "public, max-age=60",
+    "X-Lock": "build"
+  },
+  "/lock.css": {
+    "Content-Type": "text/css",
+    "Cache-Control": "public, max-age=60"
+  }
+}
