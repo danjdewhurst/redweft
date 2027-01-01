@@ -142,6 +142,6 @@ The [Chrome test](visit.mjs) checks a cold read, reload, edit and reload again. 
 
 ## Limits
 
-Track [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The guard depends on the `X-Astro-Cache` and `Cache-Tag` headers of these two versions. Run its checks again before you use another version. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
+An outer [host policy](../sessions/README.md#keep-adapter-errors-out-of-shared-caches) covers the errors without a cache policy. The guard depends on the `X-Astro-Cache` and `Cache-Tag` headers of these two versions. Run its checks again before you use another version. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
 
 `ReplyCache` refuses media types other than JSON and HTML, so no run covers them. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).

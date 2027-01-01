@@ -5,11 +5,11 @@ import { createInterface } from 'node:readline';
 import { stopPreview } from '../fixture.mjs';
 
 // Each launch gets a fresh process. Only the working directory survives.
-export async function serve({ work, binary }, check) {
+export async function serve({ work, binary, guarded = false }, check) {
   const native = Boolean(binary);
   const child = native
     ? spawn(binary, ['serve'], { cwd: work, stdio: ['pipe', 'pipe', 'pipe'] })
-    : fork('reference.mjs', [], { cwd: work, silent: true });
+    : fork('reference.mjs', guarded ? ['private'] : [], { cwd: work, silent: true });
   const exited = once(child, 'exit');
   // A pipe that closes between the write and its callback can report the
   // same failure as a stream error. Handle both while we still own the child.
