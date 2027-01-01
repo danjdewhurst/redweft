@@ -34,6 +34,7 @@ pub layer TraceRequests: http.Exchange needs { http.Exchange, std.Log, std.sys.C
         let outcome = http.Exchange.handle(meta, mut req, body)
         let failed = match outcome {
             .Reply(reply) => reply.status >= 500,
+            .Pull { head, .. } | .Sse { head, .. } | .Upgrade { head, .. } => head.status >= 500,
             .Abort => true,
             _ => false,
         }

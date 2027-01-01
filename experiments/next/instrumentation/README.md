@@ -28,7 +28,7 @@ The recorded runs used Ubuntu 26.04 x86-64, the App Router, Turbopack, the Node.
 
 ## Results
 
-Each request sends its own `traceparent`. On both sides all events of a request have one request ID and that trace, and the times never go back.
+Each request sends its own `traceparent`. On both sides all events of a request have one request ID and that trace, each span leads back to the caller's span, and the times never go back.
 
 | Request | Redweft | Next.js |
 | --- | --- | --- |
@@ -42,11 +42,11 @@ Each request sends its own `traceparent`. On both sides all events of a request 
 | The reader leaves during a stream | `close` with `peer_closed`. The region does not run again | The Node response closes early. React finishes the region |
 | Unknown address | 404 and an empty route | 404 and no route |
 
-- **Requests at the same time.** Three streams wait while 24 other requests run. Each request has its own ID, and no event has the trace of another request.
-- **Private data.** The requests have the word `private` in a cookie, a token, the user agent, a query, a path and a form field. No event contains it. Redweft's layers never read those values. In Next.js the collector must select fields, because span names and attributes can contain the complete address.
+- **Requests at the same time.** Three streams wait while 24 other requests run. All 27 have their own ID and the same events as a request that runs alone, and no event has the trace of another request.
+- **Private data.** The requests have the word `private` in a cookie, a token, the user agent, a query, a path and a form field. No event contains it. Redweft's layers never read those values, but a collector can add its own. In Next.js the collector must select fields, because span names and attributes can contain the complete address.
 - **Broken parent.** A malformed `traceparent`, or one with only zeros, is ignored on both sides. Next.js gives the header to your propagator, so the check is in the [collector](collector.js).
 - **The collector fails.** A folder in the place of the file makes every write fail. The page, the cached page and the endpoint still answer 200 on both sides, because each collector catches its own error.
-- **A request during the start.** I sent a request as soon as the server printed that it was ready. In five of five starts, Next.js recorded the spans but not the start and the close. It holds the request until `register` ends, but by then the Node hook is too late. Redweft recorded all events.
+- **A request during the start.** I sent a request as soon as the server printed that it was ready. In five of five starts, Next.js recorded the spans but not the start and the close. It prints `Ready` before it runs `register`, and it holds the request until `register` ends. By then the Node hook can be too late. This is a race, so another computer can give another result. Redweft recorded all events.
 - **Tracing off.** With `off` there is no file.
 
 ### Cost

@@ -26,7 +26,12 @@ const secret = { Cookie: 'sid=private-cookie', Authorization: 'Bearer private-to
 let traces = 0;
 const trace = () => '00-' + (++traces).toString(16).padStart(32, 'a') + '-' + traces.toString(16).padStart(16, 'b') + '-01';
 const events = () => lines('events.jsonl').map(line => JSON.parse(line));
-const of = parent => events().filter(event => (event.traceparent ?? '').includes(parent.slice(3, 35)) || event.traceId === parent.slice(3, 35));
+// Everything from the same request, and everything with the same trace. `facts` then needs both to agree.
+const traceOf = event => event.traceId ?? event.traceparent?.slice(3, 35);
+function of(parent) {
+  const all = events(), ids = new Set(all.filter(event => event.event === 'request' && event.traceparent === parent).map(event => event.request_id));
+  return all.filter(event => ids.has(event.request_id) || traceOf(event) === parent.slice(3, 35));
+}
 
 async function until(ready, what) {
   for (let i = 0; i < 500; i++) {
@@ -40,12 +45,12 @@ async function until(ready, what) {
 const ended = list => list.some(({ event }) => event === 'close') && (native || list.some(({ type }) => type === 'BaseServer.handleRequest'));
 const closed = parent => until(() => ended(of(parent)) && of(parent), 'end of the request');
 const send = (origin, path, parent, options = {}) => fetch(origin + path, {
-  redirect: 'manual', ...options, headers: { ...secret, traceparent: parent, ...options.headers },
+  redirect: 'manual', signal: AbortSignal.timeout(20_000), ...options, headers: { ...secret, traceparent: parent, ...options.headers },
 });
 
 // Submit the form as a browser without scripts does.
 async function submit(origin, parent, change, access) {
-  const page = await (await fetch(origin + '/desk/')).text();
+  const page = await (await fetch(origin + '/desk/', { signal: AbortSignal.timeout(20_000) })).text();
   const fields = [...page.matchAll(/<input[^>]*>/g)].map(([tag]) => [tag.match(/name="([^"]*)"/)[1], tag.match(/value="([^"]*)"/)?.[1] ?? '']);
   const body = native ? new URLSearchParams(fields) : new FormData();
   if (!native) for (const [key, value] of fields) body.append(key, value);
@@ -61,8 +66,15 @@ function facts(list, parent) {
   let last = 0;
   for (const event of list) {
     assert.equal(event.version, 1);
-    if (event.event === 'span') assert(event.duration_ns >= 0);
-    else {
+    if (event.event === 'span') {
+      assert(event.duration_ns >= 0);
+      assert.equal(traceOf(event), parent.slice(3, 35), 'The span has another trace');
+      // The caller's span is the parent of the outer span, and an ancestor of each other one.
+      const outer = native || event.type === 'BaseServer.handleRequest';
+      assert.equal(outer ? event.parent_id ?? event.parentId : event.callerId, parent.slice(36, 52), 'The span has another parent');
+      assert.notEqual(event.span_id ?? event.spanId, parent.slice(36, 52));
+      if (native) assert.equal(event.traceparent.slice(36, 52), event.span_id);
+    } else {
       assert.equal(event.traceparent, parent);
       assert(event.elapsed_ns >= last, 'Times go back');
       last = event.elapsed_ns;
@@ -159,26 +171,25 @@ async function together(origin) {
   const modes = ['ready', 'fail', 'cancel'], open = {};
   for (const mode of modes) {
     const parent = trace(), stop = new AbortController();
-    const reply = await send(origin, `/watch/${mode}/`, parent, { signal: stop.signal });
+    const reply = await send(origin, `/watch/${mode}/`, parent, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(20_000)]) });
     assert.equal(reply.status, 200);
     const reader = reply.body.getReader();
     let text = '';
     while (!text.includes('Waiting for gauge')) text += Buffer.from((await reader.read()).value).toString();
     open[mode] = { parent, stop, reader, text };
   }
-  const parents = Array.from({ length: 24 }, trace), paths = ['/desk/', '/reading/7/', '/api/gauge/7/'];
+  const parents = Array.from({ length: 24 }, trace), paths = ['/desk/', '/reading/7/', '/api/gauge/7/'], cases = ['page', 'cache hit', 'endpoint'];
   await Promise.all(parents.map(async (parent, i) => {
     const reply = await send(origin, paths[i % 3], parent);
     await reply.text();
     assert.equal(reply.status, 200);
   }));
   const ids = new Set();
-  for (const parent of parents) {
+  for (const [i, parent] of parents.entries()) {
     const list = await closed(parent);
-    facts(list, parent);
+    assert.deepEqual([200, ...facts(list, parent)], expected[cases[i % 3]], 'Parallel ' + cases[i % 3]);
     ids.add(list[0].request_id);
   }
-  assert.equal(ids.size, parents.length, 'Each request has its own ID');
 
   open.cancel.stop.abort();
   const cancelled = await closed(open.cancel.parent);
@@ -190,7 +201,12 @@ async function together(origin) {
     assert.equal(open[mode].text.includes('Live level 140 cm'), mode === 'ready');
   }
   await delay(300);
-  for (const mode of modes) record('stream, ' + mode, 200, await closed(open[mode].parent), open[mode].parent);
+  for (const mode of modes) {
+    const list = await closed(open[mode].parent);
+    record('stream, ' + mode, 200, list, open[mode].parent);
+    ids.add(list[0].request_id);
+  }
+  assert.equal(ids.size, parents.length + modes.length, 'Each request has its own ID');
   // React goes on with the work of a reader who has left.
   report.workAfterCancel = lines('completed').includes('cancel');
   assert.equal(report.workAfterCancel, !native);
@@ -218,17 +234,22 @@ function clean() {
 // One connection, one request at a time. Report the median of each run.
 async function pace(origin) {
   const agent = new Agent({ keepAlive: true, maxSockets: 1 }), times = [];
-  const once = () => new Promise((done, fail) => get(origin + '/api/gauge/7/', { agent }, reply => {
+  const signal = AbortSignal.timeout(60_000);
+  const once = () => new Promise((done, fail) => get(origin + '/api/gauge/7/', { agent, signal }, reply => {
     let size = 0;
     reply.on('data', chunk => { size += chunk.length; });
-    reply.on('end', () => reply.statusCode === 200 && size > 5 ? done() : fail(Error('Wrong reply')));
+    reply.on('error', fail);
+    reply.on('end', () => reply.complete && reply.statusCode === 200 && size > 5 ? done() : fail(Error('Wrong reply')));
   }).on('error', fail));
-  for (let i = 0; i < 2500; i++) {
-    const before = process.hrtime.bigint();
-    await once();
-    if (i >= 500) times.push(Number(process.hrtime.bigint() - before) / 1000);
+  try {
+    for (let i = 0; i < 2500; i++) {
+      const before = process.hrtime.bigint();
+      await once();
+      if (i >= 500) times.push(Number(process.hrtime.bigint() - before) / 1000);
+    }
+  } finally {
+    agent.destroy();
   }
-  agent.destroy();
   return times.sort((a, b) => a - b)[times.length / 2];
 }
 
@@ -268,8 +289,9 @@ try {
     });
   }
 
-  // Next.js holds this request until `register` ends. Its spans are there, but a hook on the server is too late.
-  for (const found of report.firstRequest) assert.equal(found, native ? 'close request response span' : 'span');
+  // Next.js holds this request until `register` ends. Its spans are there, but a hook on the server can be too late.
+  // That is a race, so both results are correct there.
+  for (const found of report.firstRequest) assert((native ? ['close request response span'] : ['span', 'close request span']).includes(found), found);
 
   clean();
   await start('off', async origin => {

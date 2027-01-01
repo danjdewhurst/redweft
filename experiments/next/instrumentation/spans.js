@@ -27,6 +27,8 @@ export function install(parse, emit) {
   });
   // Fixture-local IDs keep the report independent of a random source.
   let id = 0;
+  // The caller's span for each local span, so that the check can follow nested spans.
+  const callers = new WeakMap();
   const tracer = {
     startSpan(_name, options = {}, ctx = context.active()) {
       const type = options.attributes?.['next.span_type'];
@@ -34,7 +36,9 @@ export function install(parse, emit) {
       const parent = trace.getSpanContext(ctx);
       const spanId = (++id).toString(16).padStart(16, '0');
       const traceId = parent?.traceId ?? spanId.padStart(32, '0');
-      const span = trace.wrapSpanContext({ traceId, spanId, traceFlags: 1 });
+      const own = { traceId, spanId, traceFlags: 1 }, span = trace.wrapSpanContext(own);
+      const callerId = parent?.isRemote ? parent.spanId : callers.get(parent) ?? null;
+      callers.set(own, callerId);
       let error = false, route;
       span.isRecording = () => true;
       span.setStatus = status => { error = status.code === SpanStatusCode.ERROR; return span; };
@@ -43,7 +47,7 @@ export function install(parse, emit) {
         if (!types.has(type)) return;
         const ms = typeof end === 'number' && typeof options.startTime === 'number'
           ? end - options.startTime : performance.now() - started;
-        emit({ type, traceId, spanId, parentId: parent?.spanId ?? null, duration_ns: Math.round(ms * 1e6), error }, route);
+        emit({ type, traceId, spanId, parentId: parent?.spanId ?? null, callerId, duration_ns: Math.round(ms * 1e6), error }, route);
       };
       return span;
     },
