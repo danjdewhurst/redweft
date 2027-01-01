@@ -129,7 +129,8 @@ test "a page and its JSON share one cache" {
 4. Add response headers after the lookup, such as `Vary`.
 
 `commit` stores a 200 reply with `application/json` or `text/html`, a body and
-**no other header**. It refuses every other reply, releases the token and
+**no other header**. The body must fit the limit that you gave to `new`, and the
+media type can have at most 128 bytes. It refuses every other reply, releases the token and
 returns false. So a reply with `Set-Cookie`, `Cache-Control` or `Vary` stays
 out. The last good reply remains until its original expiry. A hit has the same
 bytes and the same media type.

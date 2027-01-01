@@ -45,16 +45,20 @@ pub fn ReplyCache.begin(mut cache: ReplyCache, path: str, policy: PagePolicy, no
 
 // A hit repeats only the media type and body. Refuse a reply with any other
 // field, such as Set-Cookie, Vary or Cache-Control, rather than drop it.
-priv fn public_reply(reply: http.Response) -> bool {
+// Check the sizes first, so that a refused reply is never copied.
+priv fn public_reply(reply: http.Response, max_bytes: u64) -> bool {
+    if reply.content_type.len() > 128 || reply.body.as_bytes().len > max_bytes ||
+        !http.is_valid_header("Content-Type", reply.content_type) { return false }
     let media = reply.content_type.split(";")[0].trim()
     reply.status == 200 && reply.headers.is_empty() && (reply.body is .Text(_) || reply.body is .Bytes(_)) &&
         (media.eq_ignore_ascii_case("application/json") || media.eq_ignore_ascii_case("text/html"))
 }
 
-/// Publish a 200 JSON or HTML reply that has no other header. Anything else
-/// releases the token and returns false. Add headers after the lookup.
+/// Publish a 200 JSON or HTML reply that has no other header. The media type
+/// can have 128 bytes. Anything else releases the token and returns false.
+/// Add headers after the lookup.
 pub fn ReplyCache.commit(mut cache: ReplyCache, move token: PageRefresh, reply: http.Response, now_ms: u64) -> bool {
-    if !public_reply(reply) {
+    if !public_reply(reply, cache.table.max_page_bytes) {
         let _ = cancel_refresh(mut cache.table, token)
         return false
     }

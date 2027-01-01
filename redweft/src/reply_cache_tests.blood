@@ -4,6 +4,10 @@ priv fn saved_json(text: str) -> http.Response {
     http.Response { status: 200, content_type: "application/json", headers: "", body: .Text(text.clone()) }
 }
 
+priv fn typed_json(content_type: str) -> http.Response {
+    http.Response { status: 200, content_type: content_type.clone(), headers: "", body: .Text("{}") }
+}
+
 priv fn replays(read: ReplyRead, want: http.Response) -> bool {
     let .Some(reply) = read.reply else { return false }
     reply.status == want.status && reply.content_type == want.content_type &&
@@ -51,6 +55,9 @@ test "a reply cache refuses private replies, failures and dropped headers" {
         http.Response { status: 200, content_type: "", headers: "", body: .Text("{}") },
         http.Response { status: 200, content_type: "application/json", headers: "", body: .SizedEmpty(2) },
         saved_json("{\"large\": \"entry\"}"),
+        typed_json("application/json; note=${std.text.repeat("a", 111)}"),
+        typed_json("application/json; note=\u{1}"),
+        typed_json("application/json\r\nX-Inject: yes"),
         saved_json("{}").with_header("Set-Cookie", "units=mi"),
         saved_json("{}").with_header("Cache-Control", "private"),
         saved_json("{}").with_header("Vary", "X-Units"),
@@ -68,6 +75,16 @@ test "a reply cache refuses private replies, failures and dropped headers" {
     assert last.reply is .Some(_) && cache.cancel(last.refresh ?? fail std.Malformed { at: 99 })
     let expired = cache.begin("/walks.json", policy, 100)?
     assert expired.reply is .None && expired.refresh is .Some(_)
+}
+
+test "a reply cache accepts a reply at each limit" {
+    let cache = ReplyCache.new(1, 2)?
+    let policy = PagePolicy { fresh_ms: 10 }
+    let reply = typed_json("application/json; note=${std.text.repeat("a", 105)}")
+    assert reply.content_type.len() == 128
+    let token = cache.begin("/walks.json", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(token, reply, 0)
+    assert replays(cache.begin("/walks.json", policy, 1)?, reply)
 }
 
 test "a reply cache bounds its entries and checks each path" {

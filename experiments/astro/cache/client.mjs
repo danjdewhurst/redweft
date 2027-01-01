@@ -24,14 +24,15 @@ export function client({ origin, native, pin }, enabled = true) {
     const response = await fetch(origin + path, {
       redirect: 'manual', signal: AbortSignal.timeout(10000), ...options,
     });
-    const text = await response.text();
+    const bytes = Buffer.from(await response.arrayBuffer());
+    const text = bytes.toString();
     const { headers, status } = response;
     assert.equal(headers.get('Cache-Control'), policy, path + ' HTTP policy');
     for (const name of ['CDN-Cache-Control', 'Cache-Tag']) assert(!headers.has(name), path + ' ' + name);
     if (!path.includes('view=remember')) assert(!headers.has('Set-Cookie'), path + ' issued a cookie');
     const result = headers.get(native ? 'X-Fixture-Read' : 'X-Astro-Cache');
     if (!path.startsWith('/walks')) assert.equal(result, null, path);
-    return { status, headers, text, result };
+    return { status, headers, bytes, text, result };
   }
 
   async function change(ms, title, { mode = 'live', purge = 'none', access = 'edit', status = 204 } = {}) {
@@ -55,7 +56,7 @@ export function client({ origin, native, pin }, enabled = true) {
   async function read(index, want, title, options) {
     const { query = '', headers = {}, vary = 'X-Units', setsCookie = false } = options;
     const path = ['/walks/', '/walks.json'][index] + query;
-    const { status, text, result, headers: received } = await request(path, { headers });
+    const { status, bytes, text, result, headers: received } = await request(path, { headers });
     assert.equal(status, typeof title === 'number' ? title : 200, path + ' status');
     assert.equal(result, want, path + ' server cache');
     reads[result ?? 'unmarked'][index]++;
@@ -69,7 +70,10 @@ export function client({ origin, native, pin }, enabled = true) {
     const data = index ? JSON.parse(text) : html(text);
     assert.deepEqual(data, expected(title, options), path + ' listing');
     // A hit repeats the bytes and the media type of the handler.
-    if (index) assert.deepEqual([received.get('Content-Type'), text], ['application/json', JSON.stringify(expected(title, options))], path + ' bytes');
+    if (index) {
+      assert.equal(received.get('Content-Type'), 'application/json', path);
+      assert.deepEqual(bytes, Buffer.from(JSON.stringify(expected(title, options))), path + ' bytes');
+    }
     if (!options.reader) assert(!/Iris|Jay/.test(text), path + ' leaked private copy');
   }
 
