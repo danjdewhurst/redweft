@@ -170,7 +170,7 @@ pub layer WalkHandlers(store: std.sync.Shared<std.sync.Mutex<WalkStore>>): Walks
         let access: redweft.PageVisibility = if req.header("X-Member") is .Some(_) { .Private } else { .Public }
         let policy = redweft.PagePolicy { fresh_ms: 60000, tags: ["walks"] }
         // One lock covers this short handler. Run a slow one outside it.
-        let reply = std.sync.Shared.with_mutex(store, { mut walks =>
+        std.sync.Shared.with_mutex(store, { mut walks =>
             let .Some(key) = walks.variants.key("/walks.json", req, access) else { return walk_list(view, req) }
             let read = walks.cache.begin_variant(key, policy, 0) ?? return http.Response.status(500)
             if read.reply is .Some(saved) { return saved.with_header("X-Saved", "yes") }
@@ -178,8 +178,15 @@ pub layer WalkHandlers(store: std.sync.Shared<std.sync.Mutex<WalkStore>>): Walks
             if read.refresh is .Some(token) { let _ = walks.cache.commit(token, made, 0) }
             made
         })
-        // ReplyCache is inside the server. Keep browsers and proxies out of it.
-        reply.with_header("Vary", "X-Units").with_header("Cache-Control", "private, no-store")
+    }
+}
+
+/// ReplyCache is inside the server. Keep these replies out of browsers and
+/// proxies. Install this outside the typed routes, which make some errors.
+pub layer WalkPolicy(): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        http.App.handle(mut req).with_header("Vary", "X-Units").with_header("Cache-Control", "private, no-store")
     }
 }
 
@@ -193,7 +200,7 @@ test "a member never reads the guest copy of a warm URL" {
         )?,
     })
     defer std.sync.Shared.release_mutex(move store)
-    provide { WalkHandlers(store), Walks.Http.App } {
+    provide { WalkHandlers(store), Walks.Http.App, WalkPolicy() } {
         assert http.call(.Get, "/walks.json?view=short").header("X-Saved").is_none()
         assert http.call(.Get, "/walks.json?utm_source=guide&view=short").header("X-Saved").is_some()
         for query in ["?view=short", "?view=long", "?token=a"] {
@@ -202,6 +209,10 @@ test "a member never reads the guest copy of a warm URL" {
             assert member.body == .Text("\"Walks for iris\"")
             assert member.header("Cache-Control") == .Some("private, no-store")
         }
+        // The typed route refuses this before the handler runs.
+        let repeated = http.call(.Get, "/walks.json?view=short&view=short")
+        assert repeated.status == 400
+        assert repeated.header("Cache-Control") == .Some("private, no-store")
     }
 }
 ```
@@ -221,7 +232,8 @@ test "a member never reads the guest copy of a warm URL" {
 - **Set the HTTP policy too.** `ReplyCache` controls only the store in your server.
   Without `Cache-Control: private, no-store`, a browser or a proxy can keep a
   member's reply and give it to the next visitor. Set it on every reply from a
-  URL that also has private replies.
+  URL that also has private replies. Use an outer layer, because a typed route
+  answers some errors before your handler runs.
 - Read only declared inputs when you build a public reply. Redweft cannot see an
   input that the handler reads and you did not declare.
 - Send `variants.vary()` as `Vary` on every reply from the URL, also after a

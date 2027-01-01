@@ -97,6 +97,10 @@ priv fn raw_request(field: str, bytes: [u8]) -> http.Request fails { std.NotFoun
     rx.push_str("GET /walks/ HTTP/1.1\r\nHost: test\r\n$field: ")
     rx.push_bytes(bytes)
     rx.push_str("\r\n\r\n")
+    parse_request(move rx)?
+}
+
+priv fn parse_request(move rx: std.bytes.Bytes) -> http.Request fails { std.NotFound } {
     let scan = 0u64
     let .Whole { head, end } = http.next_head(rx.view_of(), mut scan, http.ConnLimits {}) else { fail std.NotFound {} }
     let wire = http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: 0 } }
@@ -113,4 +117,19 @@ test "public variants bypass a credential or an input that is not text" {
     // The same bytes in an undeclared field change nothing.
     assert variants.key("/walks/", raw_request("X-Other", [0xffu8])?, .Public) is .Some(_)
     assert variants.key("/walks/", raw_request("X-Units", [0x6du8, 0x69])?, .Public) is .Some(_)
+}
+
+test "public variants bypass a declared host that only the request target names" {
+    let variants = PublicVariants.new([], [PublicInput { name: "Host", values: ["club.test", "shop.test"] }])?
+    for host in ["club.test", "shop.test"] {
+        let bare = std.bytes.Bytes.new()
+        bare.push_str("GET http://$host/walks/ HTTP/1.0\r\n\r\n")
+        let request = parse_request(move bare)?
+        assert request.header("Host") == .Some(host.clone())
+        assert variants.key("/walks/", request, .Public) is .None
+        let full = std.bytes.Bytes.new()
+        full.push_str("GET http://$host/walks/ HTTP/1.0\r\nHost: $host\r\n\r\n")
+        let key = variants.key("/walks/", parse_request(move full)?, .Public) ?? fail std.NotFound {}
+        assert key.inputs == "\nhost=$host"
+    }
 }

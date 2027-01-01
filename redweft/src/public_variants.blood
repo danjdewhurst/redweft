@@ -66,9 +66,10 @@ pub fn PublicVariants.vary(variants: PublicVariants) -> Option<str> {
 }
 
 // Request.header also returns None for a field that is not UTF-8. Such a
-// cookie or credential is present, so look for the field itself.
+// cookie or credential is present, so look for the field itself. http.header
+// also finds a Host that came from an absolute request target.
 priv fn has_field(req: http.Request, name: str) -> bool {
-    (try http.header_in(req.rx.view_of(), req.head.headers, name)) is .Ok(_)
+    (try http.header(req.rx.view_of(), req.head, name)) is .Ok(_)
 }
 
 /// Call this before the lookup. None means run the handler without the cache.
