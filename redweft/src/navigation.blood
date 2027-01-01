@@ -271,7 +271,11 @@ pub fn navigation_script() -> str {
     return seconds > 0 ? performance.now() + seconds * 1000 : 0;
   }
 
-  async function load(key, controller, prefetch, buffered = false, fresh = false) {
+  // A server can allow the browser to keep an error. Ask for these pages
+  // again without the HTTP cache until one succeeds.
+  const broken = new Set();
+
+  async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
     const headers = { Accept: 'text/html' };
     if (!buffered && !prefetch?.viewport && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
@@ -280,11 +284,12 @@ pub fn navigation_script() -> str {
     const response = await fetch(key, {
       mode: 'same-origin', redirect: 'error',
       ...(prefetch?.viewport ? { credentials: 'omit', priority: prefetch.priority } : {}),
-      // A router miss or invalidation must reach the server. So must a second
-      // try, because a server can allow the browser to keep an error.
-      cache: caching() ? 'no-store' : fresh ? 'reload' : 'default',
+      // A router miss or invalidation must reach the server.
+      cache: caching() ? 'no-store' : broken.has(key) ? 'reload' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
     });
+    if (response.status >= 400) broken.add(key);
+    else broken.delete(key);
     const type = response.headers.get('Content-Type');
     const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
     const html = /^text\/html(?:;|$)/i.test(type);
@@ -573,11 +578,11 @@ pub fn navigation_script() -> str {
     segments.delete(key);
   }
 
-  // A cancelled region cannot finish in a retained outlet, and an error is
-  // not worth keeping. Use the incoming default on a push, or restore the
-  // saved source on a traversal.
-  const failures = new WeakSet();
-  const incomplete = outlet => failures.has(outlet) || (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
+  // A cancelled region cannot finish in a retained outlet, and no outlet of
+  // an error is worth keeping. Use the incoming default on a push, or restore
+  // the saved source on a traversal.
+  let failure = performance.getEntriesByType('navigation')[0]?.responseStatus >= 400;
+  const incomplete = outlet => failure || (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
 
   // A traversal can return to a composition whose active slots no longer
   // exist in the live document. Fetch each missing source once per visit.
@@ -629,7 +634,7 @@ pub fn navigation_script() -> str {
         target.replaceWith(source);
       }
     } else body.replaceWith(next);
-    if (failed) for (const source of sources?.values() ?? []) failures.add(source);
+    failure = failed;
     retained = activeSlots;
     slots.set(navigation.currentEntry, retained);
   }
@@ -693,12 +698,13 @@ pub fn navigation_script() -> str {
     intent = null;
     stopViewport(pending);
     const controller = pending?.controller ?? new AbortController();
+    if (type === 'refresh') broken.add(key);
     active = { key, controller, url, traversal, preview };
     try {
       let result = pending ? await pending.result : undefined;
       if (controller.signal.aborted) return;
       if (pending?.viewport && performance.now() >= pending.until) result = undefined;
-      if (!cached && result === undefined) result = await load(key, controller, null, !!preview, !!pending || type === 'refresh');
+      if (!cached && result === undefined) result = await load(key, controller, null, !!preview);
       if (controller.signal.aborted) return;
       const parts = result?.body && frames(result.body, controller.signal);
       const next = cached ? cached.cloneNode(true) : parsePage(parts ? (await parts.next()).value : result?.html ?? result);
@@ -722,7 +728,8 @@ pub fn navigation_script() -> str {
           visit(new URL(location.href), type, position, preview);
           return;
         }
-        if (showPreview(next, url, traversal, preview)) return;
+        const failed = !!result?.failed;
+        if (!failed && showPreview(next, url, traversal, preview)) return;
         dismiss();
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: type
@@ -768,7 +775,7 @@ pub fn navigation_script() -> str {
         document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
         const editing = parts && document.activeElement?.closest('input, textarea, select, [contenteditable]');
-        swapBody(next.body, restored, background, traversal, result?.failed);
+        swapBody(next.body, restored, background, traversal, failed);
         syncInteraction();
         if (controller.signal.aborted) return;
         if (!caching()) segments.clear();

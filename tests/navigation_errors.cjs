@@ -148,6 +148,14 @@ async function outlets(browser) {
   // A page with a default tray does not keep the refusal.
   await page.goForward();
   await shows('List', 'Nothing here');
+  // A hook that copies the page does not make the refusal worth keeping.
+  await page.goBack();
+  await shows('No access', 'Closed');
+  await page.evaluate(() => document.addEventListener('redweft:before-swap', () => {
+    for (const node of document.querySelectorAll('[data-redweft-outlet]')) node.replaceWith(node.cloneNode(true));
+  }, { once: true }));
+  await page.goForward();
+  await shows('List', 'Nothing here');
   // Access returns. Back shows the tray again.
   await page.goBack();
   await shows('No access', 'Closed');
@@ -156,6 +164,51 @@ async function outlets(browser) {
   answer = 200;
   await page.goBack();
   await shows('Tray', 'Private berth');
+  // The same holds if the refusal is the first page.
+  answer = 403;
+  await page.goto(origin + '/tray/');
+  await shows('No access', 'Closed');
+  await page.getByRole('link', { name: 'List' }).click();
+  await shows('List', 'Nothing here');
+  await page.close();
+}
+
+// A refusal is not a dialog, even if its page has a template for one.
+async function preview(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let answer = 200;
+  const room = (title, more) => `<!doctype html><html data-redweft-navigation="berths"><head><title>${title}</title>
+    <script defer src="/navigation.js"></script></head><body data-redweft-layout="harbour"><label>Notes <input></label>
+    <main data-redweft-outlet="main"><h1>${title}</h1>${more}</main><dialog data-redweft-outlet="sheet"></dialog></body></html>`;
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/navigation.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    const body = path === '/' ? room('List', '<a href="/berth/" data-redweft-intercept="sheet" data-redweft-no-prefetch>Berth</a>') :
+      room(answer === 200 ? 'Berth' : 'No access', '<template data-redweft-modal="sheet"><p>In the sheet</p></template>');
+    return route.fulfill({ status: path === '/' ? 200 : answer, contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body });
+  });
+  const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
+  const open = () => page.locator('dialog[open]').count();
+  const refused = async () => {
+    await heading('No access');
+    assert.deepEqual([await open(), await page.getByLabel('Notes').inputValue()], [0, 'rope']);
+  };
+  await page.goto(origin);
+  await page.getByLabel('Notes').fill('rope');
+  const link = page.getByRole('link', { name: 'Berth' });
+  await link.click();
+  await page.locator('dialog[open]').waitFor();
+  await page.goBack();
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  // Forward opens the dialog again, but not for a refusal.
+  answer = 403;
+  await page.goForward();
+  await refused();
+  await page.goBack();
+  await heading('List');
+  await link.click();
+  await refused();
   await page.close();
 }
 
@@ -175,7 +228,7 @@ async function cacheable(browser) {
   page.setDefaultTimeout(5000);
   const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
   try {
-    for (const hover of [false, true]) {
+    for (const hover of [false, true, 'late']) {
       broken = true;
       hits = 0;
       await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -183,7 +236,8 @@ async function cacheable(browser) {
       if (hover) {
         // The failed prefetch is in the cache of the browser. The click must not read it.
         await Promise.all([page.waitForResponse('**/broken/'), link.hover()]);
-        await page.waitForTimeout(200);
+        // The router keeps a prefetch for ten seconds.
+        await page.waitForTimeout(hover === 'late' ? 10_500 : 200);
       } else {
         await link.evaluate(node => node.click());
         await heading('The book is closed');
@@ -208,6 +262,7 @@ async function cacheable(browser) {
     await run(browser, '');
     await run(browser, 'data-redweft-cache'); // A shell that saves public visits.
     await outlets(browser);
+    await preview(browser);
     await cacheable(browser);
   } finally {
     await browser.close();

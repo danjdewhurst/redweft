@@ -52,12 +52,22 @@ const stable = async (page, ready = () => true) => {
 };
 
 let browser, secrets = 0, replies = 0;
-const unread = [], probed = new Set();
+// Chrome does not give the driver the bytes of a stream, or of a visit that became a document
+// load. Send the same request outside the browser, before the case changes the server.
+async function again(reply) {
+  const request = reply.request(), headers = await request.allHeaders();
+  for (const name of Object.keys(headers)) if (/^(:|host$|connection$|accept-encoding$)/.test(name)) delete headers[name];
+  const second = await fetch(reply.url(), { headers, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+  const facts = [second.status, second.headers.get('content-type')], text = await second.text();
+  assert.deepEqual(facts, [reply.status(), reply.headers()['content-type']], 'Another reply for ' + reply.url());
+  replies++;
+  if (text.includes('private-')) secrets++;
+}
 async function open(origin, javaScriptEnabled = true) {
   const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  const log = [], checks = [];
+  const log = [], checks = [], unread = [];
   page.on('response', reply => {
     const type = reply.request().resourceType();
     if (type !== 'document' && type !== 'fetch') return;
@@ -66,19 +76,9 @@ async function open(origin, javaScriptEnabled = true) {
     checks.push(reply.text().then(text => {
       replies++;
       if (text.includes('private-')) secrets++;
-    }, () => unread.push(new URL(reply.url()).pathname)));
+    }, () => unread.push(reply)));
   });
-  return { page, log, close: async () => { await Promise.all(checks); await context.close(); } };
-}
-
-// Chrome does not give the driver the bytes of a stream, or of a failed visit that became
-// a document load. Ask for the same reply outside the browser while the failure lasts.
-async function probe(origin, path) {
-  const headers = native ? { Accept: 'text/html', 'Redweft-Stream': '1' } : { RSC: '1' };
-  const text = await (await fetch(origin + path, { headers, signal: AbortSignal.timeout(20_000) })).text();
-  replies++;
-  if (text.includes('private-')) secrets++;
-  probed.add(path);
+  return { page, log, close: async () => { await Promise.all(checks); for (const reply of unread) await again(reply); await context.close(); } };
 }
 
 // Visit one address directly, without scripts, and from the start page.
@@ -114,7 +114,6 @@ async function soft(origin, link, path) {
   await page.waitForLoadState('networkidle');
   const seen = await stable(page, text => !text.startsWith('Start'));
   const result = [log.join(', '), seen, 'notes ' + (await notes(page) ? 'kept' : 'lost'), 'focus ' + await focus(page)];
-  await probe(origin, path);
   await close();
   return result;
 }
@@ -178,7 +177,6 @@ async function stream(origin, label, path, fails, scripts, from) {
   await page.waitForTimeout(300);
   const robots = await page.locator('meta[name=robots]').first().getAttribute('content', { timeout: 200 }).catch(() => null);
   record(label, [log.filter(line => line.endsWith(path)).join(', '), before, await stable(page), ...robots ? ['robots ' + robots] : [], ...from ? ['notes ' + (await notes(page) ? 'kept' : 'lost')] : []]);
-  await probe(origin, path);
   await close();
   broken(false);
 }
@@ -255,13 +253,11 @@ async function visitRoot(origin) {
   await page.waitForURL(origin + '/berths/7/');
   await page.waitForLoadState('networkidle');
   record('failed root layout, soft', [log.join(', '), await stable(page, text => !text.startsWith('Start')), 'notes ' + (await notes(page) ? 'kept' : 'lost')]);
-  await probe(origin, '/berths/7/');
   await close();
 }
 assert(!existsSync(project));
 console.log(JSON.stringify(report, null, 1));
 // The error texts contain `private-`. No page, script data or router reply may have them.
-assert.deepEqual(unread.filter(path => !probed.has(path)), [], 'Some replies were not read');
 assert(replies > 50, 'Only ' + replies + ' replies were read');
 assert.equal(secrets, 0, 'An error text reached the browser');
 assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');
