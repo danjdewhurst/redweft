@@ -23,6 +23,7 @@ priv fn guides() -> Vec<Guide> {
         Guide { file: "docs/app-navigation.md", title: "Persistent layouts" },
         Guide { file: "docs/streaming.md", title: "Streaming" },
         Guide { file: "docs/revalidation.md", title: "Caching and revalidation" },
+        Guide { file: "docs/tracing.md", title: "Tracing" },
         Guide { file: "docs/tracker.md", title: "Issue tracker" },
         Guide { file: "docs/form-example.md", title: "HTML forms" },
         Guide { file: "docs/json-example.md", title: "JSON requests" },

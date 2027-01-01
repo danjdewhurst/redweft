@@ -1,0 +1,88 @@
+namespace redweft
+
+priv layer ProbeLog(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log needs { std.Log } {
+    fn enabled(_level: std.log.Level, target: str) -> bool { target == "redweft.http" }
+    fn emit(level: std.log.Level, _target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let line = "$level $msg"
+        if ctx is .Some(parent) { line.push(" ${parent.to_traceparent()}") }
+        for field in fields {
+            match field {
+                .Str(key, value) => line.push(" $key=$value"),
+                .Uint(key, value) => line.push(" $key=$value"),
+                .Bool(key, value) => line.push(" $key=$value"),
+                _ => line.push(" unexpected"),
+            }
+        }
+        std.sync.Shared.with_mutex(lines, { mut saved => saved.push(move line) })
+    }
+    ..
+}
+
+priv layer ProbeRoutes: http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Post, "/sheets/{id}", 1)?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        if req.header("X-Block").is_some() { return .Reply(http.Response.status(403)) }
+        .Proceed
+    }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        .Reply(http.Response.text(200, "private-response"))
+    }
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) {
+        if head.status == 200 { head.status = 503 }
+    }
+}
+
+priv const PROBE_PARENT: str = "00-00000000000000000000000000000007-0000000000000009-01"
+
+test "instrumentation observes the final status and never records request or response values" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { std.sys.Clock.Fixed, std.Log.Null, ProbeLog(lines), ProbeRoutes, TraceRequests } {
+        let request = http.TestReq.post("/sheets/private-path?private-query")
+            .header("Cookie", "id=private-cookie").bearer("private-token")
+            .header("traceparent", PROBE_PARENT).body_text("private-body")
+        let reply = http.call_exchange(request)
+        assert reply.status == 503 && reply.body_text()? == "private-response"
+    }
+    let saved = std.sync.Shared.with_mutex(lines, { events => events.clone() })
+    assert saved.len() == 3
+    assert saved[0].contains("method=POST route=/sheets/{id}")
+    assert saved[1].contains("status=503")
+    for line in saved {
+        assert line.contains(PROBE_PARENT) && !line.contains("private")
+    }
+}
+
+priv layer ProbeStreams: http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Get, "/watch/{status}/", 1)? }
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        .Pull { head: http.ResponseHead.new(if (req.param(0) ?? "") == "bad" { 503 } else { 200 }) }
+    }
+}
+
+priv layer ProbeSpans(failed: std.sync.Shared<std.sync.Mutex<Vec<bool>>>): std.Log needs { std.Log } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        let id = std.log.SpanId.from_u64(1) ?? return .None
+        let trace = std.log.TraceId.from_u64s(0, 1) ?? return .None
+        .Some(std.log.SpanOpen.new(std.log.SpanContext { trace_id: trace, span_id: id, flags: 1 }, .None, 0))
+    }
+    fn end_span(move open: std.log.SpanOpen, status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = open.into_parts()
+        std.sync.Shared.with_mutex(failed, { mut saved => saved.push(status == .Error) })
+    }
+    ..
+}
+
+test "instrumentation marks a stream that starts with a server error" {
+    let failed = std.sync.Shared.new_mutex<Vec<bool>>([])
+    defer std.sync.Shared.release_mutex(move failed)
+    provide { std.sys.Clock.Fixed, std.Log.Null, ProbeSpans(failed), ProbeStreams, TraceRequests } {
+        assert http.call_exchange(http.TestReq.get("/watch/good/")).status == 200
+        assert http.call_exchange(http.TestReq.get("/watch/bad/")).status == 503
+    }
+    assert std.sync.Shared.with_mutex(failed, { saved => saved.clone() }) == [false, true]
+}
