@@ -117,7 +117,7 @@ export const expected = {
     'Redweft adapter, build': [
       'exit 1',
       '⨯ Failed to run onBuildComplete from Redweft',
-      'AssertionError [ERR_ASSERTION]: adapter_router  Use the App Router without Proxy.',
+      'AssertionError [ERR_ASSERTION]: adapter_router  The adapter does not serve pages/404.jsx. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page',
     ],
     'locales, build': ['exit 0'],
     'locales, direct requests': {

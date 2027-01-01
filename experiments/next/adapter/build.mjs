@@ -7,6 +7,7 @@ import { run, serve } from '../servers.mjs';
 import { rows, seed } from './fixture.mjs';
 import { digest, files } from './isolation.mjs';
 import { inspect } from './manifest.mjs';
+import { refusePages } from './next.mjs';
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '..');
@@ -90,6 +91,7 @@ function stage(binary, project, assets) {
 async function compile(source, project, mode) {
   const binary = mode === 'production' ? assetTool() : null;
   const versions = tools();
+  refusePages(source);
   const entries = readdirSync(source, { withFileTypes: true });
   const supported = item => item.name === 'app' ? item.isDirectory() : item.isFile() && configFiles.includes(item.name);
   assert.ok(entries.length === configFiles.length + 1 && entries.every(supported),

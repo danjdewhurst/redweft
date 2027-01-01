@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { createRequire } from 'node:module';
 
 const pin = createRequire(import.meta.url)('../package.json').dependencies.next;
+
+// Name the first file of a Pages Router. Next.js reads only one of these folders and
+// does not report the other. Without a list of extensions, each file counts.
+export function refusePages(project, extensions) {
+  const counts = name => !extensions || (extensions.some(extension => name.endsWith('.' + extension)) && !name.endsWith('.d.ts'));
+  const first = ['pages', 'src/pages'].filter(name => existsSync(join(project, name)))
+    .flatMap(name => readdirSync(join(project, name), { recursive: true, withFileTypes: true })
+      .filter(entry => !entry.isDirectory()).map(entry => relative(project, join(entry.parentPath, entry.name))).sort())
+    .find(counts);
+  assert.ok(!first, 'adapter_router  The adapter does not serve ' + first +
+    '. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page');
+}
 
 // NEXT_ADAPTER_PATH opts in without adding a Redweft import to the application.
 export default {
@@ -16,7 +28,8 @@ export default {
     return config;
   },
 
-  onBuildComplete({ outputs, routing, distDir, buildId }) {
+  onBuildComplete({ outputs, routing, distDir, buildId, projectDir, config }) {
+    refusePages(projectDir, config.pageExtensions);
     assert.ok(!outputs.pages.length && !outputs.pagesApi.length && !outputs.middleware,
       'adapter_router  Use the App Router without Proxy.');
     const routes = [];
