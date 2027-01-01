@@ -18,6 +18,8 @@ priv struct Edition {
     snapshot: str = "/guide.json",
     /// A deliberate neighbour for a page, as (method, path, operation).
     extra: Option<(http.Method, str, str)> = .None,
+    /// Add endpoints that declare HEAD and OPTIONS themselves.
+    signals: bool = false,
 }
 
 priv fn edition(name: str) -> Option<Edition> {
@@ -25,6 +27,8 @@ priv fn edition(name: str) -> Option<Edition> {
         "initial" => .Some(Edition {}),
         "moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json" }),
         "removed" => .Some(Edition { group: "", snapshot: "" }),
+        "signals" => .Some(Edition { signals: true }),
+        "signals-moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json", signals: true }),
         "collision" => .Some(Edition { extra: .Some((.Get, "/", "cover")) }),
         "overlap" | "apart" => .Some(Edition { extra: .Some((.Get, "/log/{day}/", "day")) }),
         "write" => .Some(Edition { extra: .Some((.Post, "/log/{day}/", "day")) }),
@@ -41,6 +45,13 @@ priv fn endpoints(book: Edition) -> http.ApiContract {
         http.EndpointContract { operation: "close", method: .Post, path, max_body: .Some(256) },
         http.EndpointContract { operation: "latest", method: .Get, path: "${book.group}/latest" },
     ]
+    if book.signals {
+        for (name, url) in [("signal", "${book.group}/signal"), ("lamp", "${book.group}/{id}/signal")] {
+            contract.endpoints.push(http.EndpointContract { operation: name.clone(), method: .Get, path: url.clone() })
+            contract.endpoints.push(http.EndpointContract { operation: "${name}_probe", method: .Head, path: url.clone() })
+            contract.endpoints.push(http.EndpointContract { operation: "${name}_choices", method: .Options, path: url.clone() })
+        }
+    }
     if book.extra is .Some((method, url, operation)) {
         contract.endpoints.push(http.EndpointContract { operation: operation.clone(), method, path: url.clone() })
     }
@@ -105,6 +116,16 @@ priv fn reading(mut gate: Gate, req: http.Request) -> http.Response {
     http.Response.json(200, Reading { gate: if gate.closed { "closed" } else { "open" } })
 }
 
+// Each declared method names itself in X-Lock.
+priv fn signal(method: http.Method) -> http.Response {
+    let (reply, name) = match method {
+        .Options => (http.Response.no_content().with_header("Allow", "GET, HEAD, OPTIONS"), "choices"),
+        .Head => (http.Response.json(200, Selector { id: "signal" }), "probe"),
+        _ => (http.Response.json(200, Selector { id: "signal" }), "signal"),
+    }
+    reply.with_header("X-Lock", name).with_header("Cache-Control", "no-store")
+}
+
 priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex<Gate>>): http.App {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { plan.routes(mut builder)? }
 
@@ -120,6 +141,7 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
         if row.id == "canal.latest" || row.id == "canal.cover" || row.id == "canal.day" {
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
+        if row.path.ends_with("/signal") { return signal(req.method()) }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
         // Return the query that arrived, so a check can see what a redirect or rewrite passed on.
         let query = std.text.from_utf8_slice(req.query()) ?? ""
@@ -214,14 +236,28 @@ priv fn serve_slashes(book: Edition, rules: redweft.RouteRules)
     }
 }
 
+// The same application with one added layer.
+priv fn serve_methods(book: Edition)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, redweft.PageDiagnostic, http.RouteConflict } {
+    let plan = redweft.Deployment.open("release", endpoints(book))?
+    let app = redweft.discover_app("app")?
+    let title = std.sys.Fs.read_text("app/page.md")?
+    let state = std.sync.Shared.new_mutex<Gate>(Gate {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Guide(book, title.trim().clone()), Locks(plan, state), redweft.WithPages(app), redweft.AnswerOptions() } {
+        redweft.serve_local()?
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let slashes = (args.len() == 3 || args.len() == 4) && args[0] == "slashes"
             && (args[2] == "keep" || args[2] == "remove" || args[2] == "add" || args[2] == "both")
         let book: Option<Edition> = if args.len() == 2 || slashes { edition(args[1]) } else { .None }
-        if book.is_none() || (!slashes && args[0] != "build" && args[0] != "check" && args[0] != "inspect" && args[0] != "serve") {
-            std.sys.Stdio.eprintln("usage  Choose build, check, inspect or serve, then an edition such as initial, moved, removed or collision.")
+        if book.is_none() || (!slashes && args[0] != "build" && args[0] != "check" && args[0] != "inspect" && args[0] != "serve" && args[0] != "methods") {
+            std.sys.Stdio.eprintln("usage  Choose build, check, inspect, serve or methods, then an edition such as initial, moved, removed or collision.")
             std.sys.Stdio.eprintln("usage  Choose slashes, an edition, then keep, remove, add or both. A base path is optional.")
             return 2
         }
@@ -232,6 +268,7 @@ pub fn main() -> u8 {
                 serve_slashes(selected, slash_rules(selected, args[2], base)?)?
             }
             else if args[0] == "serve" { serve(selected)? }
+            else if args[0] == "methods" { serve_methods(selected)? }
             else if args[0] == "check" {
                 let api = redweft.Api { contract: endpoints(selected), handler: "integration.endpoints.Locks" }
                 api.check_pages(redweft.discover_app("app")?)?

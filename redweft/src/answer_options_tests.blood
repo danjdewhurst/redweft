@@ -1,0 +1,103 @@
+namespace redweft
+
+priv layer OptionsApp(calls: std.sync.Shared<std.sync.Mutex<u64>>): http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Post, "/locks/{id}", 0)?
+        builder.add(.Get, "/locks/{id}", 1)?
+        builder.add(.Get, "/locks/latest", 2)?
+        builder.add(.Get, "/signal", 3)?
+        builder.add(.Head, "/signal", 4)?
+        builder.add(.Options, "/signal", 5)?
+        builder.add(.Query, "/search", 6)?
+        builder.add(.Options, "/refused", 7)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(reply) { return move reply }
+        std.sync.Shared.with_mutex(calls, { mut count => count += 1 })
+        if req.route_id == 7 { return http.Response.wrong_method("GET") }
+        http.Response.text(200, "reply").with_header("X-Row", "${req.route_id}")
+    }
+}
+
+priv layer OptionsPage(): AppRenderer {
+    fn render(_hit: AppMatch, _req: http.Request) -> PageResult { .Ready(html"<h1>Lock</h1>") }
+}
+
+test "AnswerOptions lists the methods of a path and runs no handler" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { OptionsApp(calls) } {
+        // The default stays a refusal.
+        let plain = http.call(.Options, "/locks/7")
+        assert plain.status == 405 && plain.header("Allow") == .Some("GET, HEAD, POST")
+        provide { AnswerOptions() } {
+            for (path, allow) in [
+                ("/locks/7?from=log", "GET, HEAD, POST, OPTIONS"), ("/locks/latest", "GET, HEAD, OPTIONS"),
+                ("/search", "OPTIONS, QUERY"),
+            ] {
+                let reply = http.call(.Options, path)
+                assert reply.status == 204 && reply.header("Allow") == .Some(allow.clone())
+                assert reply.content_type.is_empty() && reply.body is .Empty
+                let refused = http.call(.Delete, path)
+                assert refused.status == 405 && refused.header("Allow") == .Some(allow.clone())
+                assert refused.content_type == "text/plain"
+            }
+            let missing = http.call(.Options, "/gates/7")
+            assert missing.status == 404 && missing.header("Allow").is_none()
+            assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+        }
+    }
+}
+
+test "AnswerOptions leaves declared OPTIONS and HEAD routes to their handlers" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { OptionsApp(calls), AnswerOptions() } {
+        for (method, row) in [(http.Method.Get, "3"), (.Head, "4"), (.Options, "5")] {
+            let reply = http.call(method, "/signal")
+            assert reply.status == 200 && reply.header("X-Row") == .Some(row.clone())
+        }
+        // An undeclared HEAD runs the GET handler.
+        assert http.call(.Head, "/locks/7").header("X-Row") == .Some("1")
+        let put = http.call(.Put, "/signal")
+        assert put.status == 405 && put.header("Allow") == .Some("GET, HEAD, OPTIONS")
+        // A handler that refuses on purpose keeps its own reply.
+        let refused = http.call(.Options, "/refused")
+        assert refused.status == 405 && refused.header("Allow") == .Some("GET")
+    }
+}
+
+test "AnswerOptions covers pages, mounted rules and their headers" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/log/[day]")?
+        std.sys.Fs.write("$root/log/[day]/page.md", [])?
+        let app = discover_app(root)?
+        let calls = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move calls)
+        let rules = RouteRules.compile([
+            RouteRule { source: "/old/{id}", action: .BeforeFiles("/locks/{id}") },
+            RouteRule { source: "/locks/{id}", action: .Header { name: "X-Yard", value: "north" } },
+        ], "/canal")?
+        provide { OptionsPage(), OptionsApp(calls), ConfiguredPages(rules, app), AnswerOptions() } {
+            for (path, allow) in [
+                ("/canal/locks/7", "GET, HEAD, POST, OPTIONS"), ("/canal/old/7", "GET, HEAD, POST, OPTIONS"),
+                ("/canal/log/4/", "GET, HEAD, OPTIONS"),
+            ] {
+                let reply = http.call(.Options, path)
+                assert reply.status == 204 && reply.header("Allow") == .Some(allow.clone())
+            }
+            assert http.call(.Options, "/canal/locks/7").header("X-Yard") == .Some("north")
+            assert http.call(.Options, "/canal/log/4/").header("Cache-Control") == .Some("private, no-store")
+            for path in ["/locks/7", "/canal/log/4/5/"] { assert http.call(.Options, path).status == 404 }
+            assert http.call(.Post, "/canal/log/4/").header("Allow") == .Some("GET, HEAD, OPTIONS")
+            assert http.call(.Options, "/canal/signal").header("X-Row") == .Some("5")
+        }
+        provide { OptionsPage(), OptionsApp(calls), WithPages(app), AnswerOptions() } {
+            assert http.call(.Options, "/log/4/").header("Allow") == .Some("GET, HEAD, OPTIONS")
+            assert http.call(.Options, "/locks/7").status == 204
+        }
+    }
+}

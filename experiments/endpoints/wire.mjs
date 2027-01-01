@@ -21,7 +21,7 @@ function request(origin, path, method = 'GET', headers = {}, body) {
 
 // Fetch hides any bytes following HEAD and 204 headers. Repeat only
 // those safe requests over HTTP/1.1 and read through the server's close.
-async function emptyResponse(origin, method, path, status, label) {
+export async function emptyResponse(origin, method, path, status, label) {
   const { host, hostname, port } = new URL(origin);
   assert.equal(hostname, '127.0.0.1');
   assert(['HEAD', 'OPTIONS'].includes(method));

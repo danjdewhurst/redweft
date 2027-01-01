@@ -1,0 +1,42 @@
+namespace redweft
+
+// Put OPTIONS where Blood lists it for a declared route.
+priv fn with_options(allow: str) -> str {
+    let names = Set.new<str>()
+    for part in allow.split(",") { names.insert(part.trim().clone()) }
+    names.insert("OPTIONS")
+    let out = ""
+    for method in http.Method.values() {
+        let name = http.method_name(method)
+        if !names.contains(name) { continue }
+        if !out.is_empty() { out.push(", ") }
+        out.push(name)
+    }
+    out
+}
+
+/// Answer OPTIONS with 204 and Allow on each path that the inner application
+/// declares, including a page under WithPages or ConfiguredPages. Without this
+/// layer the reply is 405. Provide it after those layers and WithPages.
+///
+/// A declared OPTIONS route still runs its own handler. An unknown path stays
+/// 404. No other handler runs. The reply has no CORS headers, so a browser
+/// still refuses a cross-origin preflight.
+pub layer AnswerOptions(): http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let declared = req.match_status == 200
+        let reply = http.App.handle(mut req)
+        if declared || reply.status != 405 { return move reply }
+        let allow = reply.header("Allow") ?? return move reply
+        // List OPTIONS on every other refusal too, now that the path accepts it.
+        reply = reply.with_header("Allow", with_options(allow))
+        if req.method() != .Options { return move reply }
+        // Keep the other fields, such as Cache-Control and a configured header.
+        reply.status = 204
+        reply.content_type = ""
+        reply.body = .Empty
+        reply
+    }
+}
