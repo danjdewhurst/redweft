@@ -88,7 +88,7 @@ See the [comparison and limits](../experiments/astro/sessions/README.md) for the
 
 ### Replace an application that had its own session cookie
 
-Visitors can arrive with the cookie of the old application, for example Astro's `astro-session`. Redweft never reads its value. Use `OldCookie` to clear it.
+Visitors can arrive with the cookie of the old application, for example Astro's `astro-session`. Redweft never uses its value. Use `OldCookie` to clear it.
 
 ```blood
 test "a visitor arrives with the cookie of the old shop" {
@@ -111,7 +111,7 @@ test "a visitor arrives with the cookie of the old shop" {
 3. **Call `old.retire(req, move reply)` on every private reply**, in place of `session_response`. Do not use it for public files or cached pages.
 4. **Expect an empty session on the first visit.** The first save issues a new random ID. A request that carries both cookies opens only the Redweft one.
 
-A successful reply clears the old cookie on each request that still sends it, so a lost reply can repeat. Redweft leaves the cookie if the request has a malformed or repeated `Cookie` field. A reply with a status of 400 or more also leaves it. If the switch fails and you go back, those visitors still have their old cookie. It works only while the old store still has their session. Redweft sends the cookie with `Secure`, so browsers accept the change only over HTTPS or on a local address.
+A successful reply clears the old cookie on each request that still sends it, so a lost reply can repeat. Redweft leaves the cookie if the request repeats the `Cookie` field. A reply with a status of 400 or more also leaves it. If the switch fails and you go back, those visitors still have their old cookie. It works only while the old store still has their session. Redweft sends the cookie with `Secure`, so browsers accept the change only over HTTPS or on a local address.
 
 **The deadline is different.** Astro accepts a session at its exact deadline and can use an expired ID again. Redweft retires the session at the deadline, and a later save gets a new ID.
 

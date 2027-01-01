@@ -139,7 +139,8 @@ test "an old cookie is cleared after success and never opens a session" {
                 assert failed.header("Set-Cookie") is .None && failed.header("Cache-Control") == .Some("private, no-store")
             }
         }
-        for headers in ["", "Cookie: other=astro-session\r\n", "Cookie: Astro-Session=$uuid\r\n", "Cookie: $SESSION_COOKIE=$uuid\r\n"] {
+        for headers in ["", "Cookie: other=astro-session\r\n", "Cookie: Astro-Session=$uuid\r\n", "Cookie: astro-session-id=$uuid\r\n",
+            "Cookie: astro-session=$uuid\r\nCookie: other=1\r\n", "Cookie: $SESSION_COOKIE=$uuid\r\n"] {
             let reply = old.retire(basket_request(headers)?, http.Response.status(303))
             assert reply.header("Set-Cookie") is .None && reply.header("Cache-Control") == .Some("private, no-store")
         }

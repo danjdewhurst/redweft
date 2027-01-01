@@ -168,11 +168,12 @@ pub fn OldCookie.new(name: str, path: str = "/", domain: str = "") -> OldCookie 
 
 /// Clear the old cookie on a successful reply to a request that sent it. Use
 /// this in place of session_response, only on private routes. The value is
-/// never read, so it cannot identify a visitor or restore old data. A failed
-/// reply leaves the cookie, so that an interrupted cutover can go back.
+/// never used, so it cannot identify a visitor or restore old data. A failed
+/// reply or a repeated Cookie field leaves the cookie, so that an interrupted
+/// cutover can go back.
 pub fn OldCookie.retire(old: OldCookie, req: http.Request, move reply: http.Response) -> http.Response {
     let sent = req.header("Cookie") ?? ""
-    if reply.status < 400 && http.Cookie.get(sent, old.name) is .Some(_) {
+    if reply.status < 400 && single_header(req, "Cookie", sent) && http.Cookie.get(sent, old.name) is .Some(_) {
         reply = reply.with_added_header("Set-Cookie", old.clear)
     }
     session_response(move reply)
