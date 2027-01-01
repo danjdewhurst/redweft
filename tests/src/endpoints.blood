@@ -16,6 +16,12 @@ priv struct Horn { horn: str = "ready" }
 priv struct Sounded { handler: str = "fallback", method: str, sounded: u64 }
 @derive(Copy, std.Json)
 priv struct Tally { sounded: u64 }
+@derive(Copy, std.Json)
+priv struct Runs { runs: u64 }
+@derive(std.Json)
+priv struct Position { gate: str }
+@derive(std.Json)
+priv struct Asked { query: str, reader: str }
 @derive(std.Json)
 priv struct Selector { id: str = "latest" }
 
@@ -28,6 +34,8 @@ priv struct Edition {
     signals: bool = false,
     /// Add /horn with one handler for several methods, beside GET or instead of it.
     horn: Option<bool> = .None,
+    /// Add endpoints that read a counter, the gate and the request. See modes.mjs.
+    modes: bool = false,
 }
 
 priv fn edition(name: str) -> Option<Edition> {
@@ -37,6 +45,7 @@ priv fn edition(name: str) -> Option<Edition> {
         "removed" => .Some(Edition { group: "", snapshot: "" }),
         "horn" => .Some(Edition { horn: .Some(true) }),
         "horn-fallback" => .Some(Edition { horn: .Some(false) }),
+        "modes" => .Some(Edition { modes: true }),
         "signals" => .Some(Edition { signals: true }),
         "signals-moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json", signals: true }),
         "collision" => .Some(Edition { extra: .Some((.Get, "/", "cover")) }),
@@ -63,6 +72,11 @@ priv fn endpoints(book: Edition) -> http.ApiContract {
         // Blood has no ALL. Name each method. Leave out HEAD, so that it reads through GET.
         for (method, name) in [(http.Method.Post, "post"), (.Put, "put"), (.Patch, "patch"), (.Delete, "delete"), (.Options, "options")] {
             contract.endpoints.push(http.EndpointContract { operation: "horn_fallback_$name", method, path: "/horn" })
+        }
+    }
+    if book.modes {
+        for name in ["runs", "gate", "asked"] {
+            contract.endpoints.push(http.EndpointContract { operation: name.clone(), method: .Get, path: "/$name.json" })
         }
     }
     if book.signals {
@@ -106,6 +120,7 @@ priv layer Guide(book: Edition, title: str): redweft.AppRenderer {
 priv struct Gate {
     closed: bool = false,
     sounded: u64 = 0,
+    runs: u64 = 0,
     first: Map<u64, str> = Map.new(),
 }
 
@@ -162,6 +177,17 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
         if row.path.ends_with("/signal") { return signal(row.id) }
+        if row.id == "canal.runs" {
+            return http.Response.json(200, Runs { runs: std.sync.Shared.with_mutex(state, { mut gate => gate.runs += 1; gate.runs }) })
+        }
+        if row.id == "canal.gate" {
+            let closed = std.sync.Shared.with_mutex(state, { gate => gate.closed })
+            return http.Response.json(200, Position { gate: if closed { "closed" } else { "open" } })
+        }
+        if row.id == "canal.asked" {
+            let query = std.text.from_utf8_slice(req.query()) ?? ""
+            return http.Response.json(200, Asked { query, reader: req.header("X-Reader") ?? "" })
+        }
         if row.id == "canal.tally" {
             let sounded = std.sync.Shared.with_mutex(state, { gate => gate.sounded })
             return http.Response.json(200, Tally { sounded }).with_header("Cache-Control", "no-store")
