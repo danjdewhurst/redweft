@@ -48,7 +48,9 @@ Both Astro versions gave the same results.
 | The region fails, direct visit | The heading, and sometimes the text "Internal server error". The reply breaks off with status 200 | The heading, "No frame count" and the line after the region. The reply is complete |
 | The region fails, link | The router loads the document again. The region now fails at once, and the reader gets a page with only "Internal server error". **The notes are lost.** The visit, the prefetch and the document make 3 runs on the server | "No frame count" in the region. The notes stay |
 
-The private text of the error was in no view, no wire probe and no reply that the page asked for. Chrome does not give the body of the prefetch.
+The private text of the error was in no view that the driver looked at, no wire probe and no captured reply of the report. Chrome does not give the body of the prefetch.
+
+Astro ends a broken page with the words "Internal server error". Chrome gets them only sometimes. So the driver leaves them out of these views and replies, and lists what it saw under `lastWords` in the report. Everywhere else they fail the comparison.
 
 ## What this means for a port
 

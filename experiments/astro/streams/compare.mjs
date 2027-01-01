@@ -30,11 +30,10 @@ function record(label, found) {
   try { assert.deepEqual(found, expected[name][label], label); } catch (error) { wrong.push(error.message); }
 }
 
-// What a reader sees and where they are. Astro ends a failed page with the words below and
-// breaks the connection. Chrome shows them only sometimes, so leave them out.
+// What a reader sees and where they are.
 const sketch = () => {
   const main = document.querySelector('main');
-  const shown = (main?.innerText ?? '').split('\n').map(line => line.trim()).filter(line => line && line !== 'Internal server error');
+  const shown = (main?.innerText ?? '').split('\n').map(line => line.trim()).filter(Boolean);
   const notes = document.querySelector('header input');
   const at = document.activeElement;
   return [location.pathname, main ? shown.join(' / ') || 'empty' : 'only ' + (document.body?.innerText.trim() || 'an empty page'), 'title ' + document.title, 'notes ' + (notes?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName),
@@ -48,8 +47,8 @@ async function until(wanted, ask) {
   return 'after the limit: ' + await ask();
 }
 // Wait for the expected view. Then look again five times in 300 ms, and record any other view.
-async function view(page, wanted) {
-  const look = () => page.evaluate(sketch).catch(() => 'no page');
+async function view(page, wanted, tidy) {
+  const look = async () => tidy(await page.evaluate(sketch).catch(() => 'no page'));
   const found = await until(wanted, look);
   for (let i = 0; i < 5 && found === wanted; i++) {
     await delay(60);
@@ -77,9 +76,9 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
   const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), seen = [], log = [];
   page.setDefaultTimeout(10_000);
-  const report = request => new URL(request.url()).pathname === '/hive/';
+  const hive = request => new URL(request.url()).pathname === '/hive/';
   // Astro's router also prefetches a link that keeps the focus for 80 ms. Only the report is slow enough for that.
-  const prefetch = request => request.resourceType() === 'other' && report(request);
+  const prefetch = request => request.resourceType() === 'other' && hive(request);
   const kind = request => (prefetch(request) ? 'prefetch' : request.resourceType()) + ' ' + new URL(request.url()).pathname;
   const ours = request => ['document', 'fetch'].includes(request.resourceType()) || prefetch(request);
   page.on('request', request => { if (ours(request)) log.push(kind(request)); });
@@ -90,25 +89,33 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
   const text = data => Buffer.from(data ?? '', 'base64').toString();
   session.on('Network.responseReceived', ({ requestId, response, type }) => {
     if (new URL(response.url).pathname !== '/hive/') return;
-    const reply = { text: '', state: 'open', type };
+    const reply = { text: '', state: 'open', type, lost: false, reading: true };
     replies.set(requestId, reply);
     session.send('Network.streamResourceContent', { requestId }).then(({ bufferedData }) => { reply.text = text(bufferedData) + reply.text; }, async () => {
       // The reply ended before the capture started.
       const whole = await session.send('Network.getResponseBody', { requestId }).catch(() => undefined);
       whole ? reply.text = whole.base64Encoded ? text(whole.body) : whole.body : reply.lost = true;
-    });
+    }).finally(() => { reply.reading = false; });
   });
   session.on('Network.dataReceived', ({ requestId, data }) => { if (replies.has(requestId)) replies.get(requestId).text += text(data); });
   session.on('Network.loadingFinished', ({ requestId }) => { if (replies.has(requestId)) replies.get(requestId).state = 'complete'; });
   session.on('Network.loadingFailed', ({ requestId }) => { if (replies.has(requestId)) replies.get(requestId).state = 'ended early'; });
   await session.send('Network.enable');
   const wanted = step => expected[name][label]?.[seen.length]?.slice(step.length + 3);
-  const see = async step => seen.push(step + ' → ' + await view(page, wanted(step)));
+  // Astro ends a failed page with the words below and breaks the connection. Chrome gets and shows them
+  // only sometimes. Leave them out after the failure, and write in the report that they were there.
+  const broken = text => {
+    if (native || held || !label.startsWith('fails')) return text;
+    const rest = text.replace(/( \/|,) Internal server error(?= \||$)/, '');
+    const words = (report.lastWords ??= {})[label] ??= [];
+    if (rest !== text && !words.includes(text)) words.push(text);
+    return rest;
+  };
+  const see = async step => seen.push(step + ' → ' + await view(page, wanted(step), broken));
   // Chrome gives no body for a prefetch, and no end if its page has gone. Redweft's router stops
   // reading after the last part, so Chrome can call the same whole reply complete or cancelled.
-  // Chrome does not always get the last words of a page that Astro breaks off.
   const told = ({ type, lost, text, state }) => type === 'Other' ? 'body not read'
-    : (lost ? 'not captured' : parts(text).replace(/, Internal server error$/, '')) + '; ' + (native && type === 'Fetch' && state !== 'open' ? 'ended' : state);
+    : (lost ? 'not captured' : state === 'ended early' ? broken(parts(text)) : parts(text)) + '; ' + (native && type === 'Fetch' && state !== 'open' ? 'ended' : state);
   // The newest reply that the page itself asked for.
   const hear = async step => seen.push(step + ' → ' + await until(wanted(step), () => {
     const reply = [...replies.values()].filter(({ type }) => type !== 'Other').at(-1);
@@ -117,8 +124,10 @@ async function reader(origin, label, run, javaScriptEnabled = true) {
   const link = async text => { await page.getByRole('link', { name: text, exact: true }).focus(); await page.keyboard.press('Enter'); };
   // A page that waits for its region never fires load, so do not wait for it.
   await run({ page, see, hear, link, note: line => seen.push(line), open: path => page.goto(origin + path, { waitUntil: 'commit' }) });
-  // Each reply that the page asked for must end.
-  await until(false, () => [...replies.values()].some(({ type, state }) => type !== 'Other' && state === 'open'));
+  // Each reply that the page asked for must end, and the driver must have its text.
+  const asked = [...replies.values()].filter(({ type }) => type !== 'Other');
+  await until(false, () => asked.some(({ state, reading }) => state === 'open' || reading));
+  for (const reply of asked) if (reply.reading) reply.lost = true;
   seen.push('all replies → ' + [...replies.values()].map(reply => (reply.type === 'Other' ? 'Prefetch' : reply.type) + ': ' + told(reply)).join(' // '));
   seen.push('history ' + await page.evaluate(() => history.length).catch(() => '?'), 'requests ' + log.join(', '),
     'the server started the region ' + readFileSync(join(work, 'started'), 'utf8').length + ' times');
