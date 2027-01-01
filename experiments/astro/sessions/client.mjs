@@ -34,7 +34,7 @@ function cookieOf(response, native, clearing) {
   return pair;
 }
 
-export function client({ origin, native }, { defaultFetchMetadata = false } = {}) {
+export function client({ origin, native }, { defaultFetchMetadata = false, guarded = false } = {}) {
   const action = native ? '/basket/change' : '/_actions/change';
   const success = native ? 303 : 204;
   // A shared cache keyed only by path. A hit skips the origin entirely.
@@ -55,10 +55,10 @@ export function client({ origin, native }, { defaultFetchMetadata = false } = {}
     const policy = response.headers.get('Cache-Control');
     if (path === '/bakery.css' || path === '/menu.json') {
       assert.equal(policy, 'public, max-age=60');
-    } else if (!native && defaultFetchMetadata && status === 403) {
+    } else if (!native && !guarded && defaultFetchMetadata && status === 403) {
       // The upgrade can refuse this POST before the application middleware.
       assert.equal(policy, null);
-    } else if (status === 500 && !native) {
+    } else if (status === 500 && !native && !guarded) {
       // An Astro finalization failure replaces the middleware response.
       assert.equal(policy, null);
       assert.equal(text.length, 0);

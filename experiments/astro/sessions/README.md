@@ -53,9 +53,47 @@ Node 26.15.1 omitted `Sec-Fetch-Site` by default. The [configuration](astro.conf
 
 The [native storage tests](../../../tests/src/session_store_tests.blood) interrupt creation, editing, rotation and logout at each simulated disk failure point. Before any retry the store held either the complete earlier state or the complete committed state. A rotation always left exactly one live ID. Repeating a completed storage operation with the same stale snapshot returned a conflict without changing the result.
 
-Only `menu.json` and `bakery.css` appeared in either public build. The tests check the complete inventory, exact prices and stylesheet bytes. A path-only test cache reused both public files across visitors. The page, endpoint and action responses used `private, no-store` except for the Node 403 and the empty Astro finalization errors above. The native tests also try to export the populated basket and commit it to a [shared page cache](../../../redweft/src/shared_page_cache.blood) after a public refresh was claimed. Both operations refused the private output.
+Only `menu.json` and `bakery.css` appeared in either public build. The tests check the complete inventory, exact prices and stylesheet bytes. A path-only test cache reused both public files across visitors. The page, endpoint and action responses used `private, no-store` except for the Node 403 and the empty Astro finalization errors above. A [host policy](#keep-adapter-errors-out-of-shared-caches) covers those too. The native tests also try to export the populated basket and commit it to a [shared page cache](../../../redweft/src/shared_page_cache.blood) after a public refresh was claimed. Both operations refused the private output.
 
 Chrome submitted both choices, reloaded the saved basket and logged out using Tab and Enter. The tests check focus, scrolling, horizontal overflow and the browser cookie jar at 320 px with scripts disabled and 1024 px with scripts enabled. Native captures show [After, empty](../../../tests/astro/basket-empty-after.png), [After, 320 px](../../../tests/astro/basket-after-320.png) and [After, 1024 px](../../../tests/astro/basket-after-1024.png).
+
+## Keep adapter errors out of shared caches
+
+Astro middleware cannot set a policy on every reply. The adapter can refuse a request before the middleware runs. A failed session save can replace the reply after it. Those replies have no `Cache-Control`. Many shared caches let an operator give such a reply a default lifetime, and then one visitor can get another visitor's error.
+
+[`private-by-default.mjs`](private-by-default.mjs) is an optional policy of about 40 lines for a Node host. Put it around the whole request handler. It adds no package.
+
+```js
+import { createServer } from 'node:http';
+import { handler } from './dist/server/entry.mjs';
+import { privateByDefault } from './private-by-default.mjs';
+
+createServer(privateByDefault((req, res) =>
+  handler(req, res, () => { res.writeHead(404); res.end(); })));
+```
+
+A reply stays public only if the application asks for it: a GET or HEAD with a status from 200 to 399, `public` in `Cache-Control` and no `Set-Cookie`. Every other reply gets `private, no-store`. It also loses `Expires` and the fields that a proxy can prefer, such as `CDN-Cache-Control`, `Surrogate-Control` and `X-Accel-Expires`.
+
+[errors.mjs](errors.mjs) puts an eager shared cache in front of each host. It ignores cookies and keeps every GET unless the reply refuses storage. Two visitors save a basket, and then the store fails.
+
+| Reply | Adapter default | With the policy | Blood |
+| --- | --- | --- | --- |
+| Node's default POST | 7.5.5 answered 403 without a policy. 7.3.3 saved the basket. | 403 with `private, no-store`. 7.3.3 is the same. | Saved the basket, as above. |
+| A failed save on POST | 500 without a policy or a cookie. The basket kept its contents. | Same, with `private, no-store`. | 503 with `private, no-store`. |
+| A failed save on GET | 500 without a policy. **After the store recovered, the other visitor still got this 500 from the cache.** | Never stored. The other visitor got 200. | Not in this run. Opening a session does not save it. |
+| An unknown path | 404 without a policy. The cache kept it. | `private, no-store`. | Not in this run. |
+| `/menu.json` and `/bakery.css` | `public, max-age=60`. Both visitors shared one copy. | Same. | Same. |
+| The page and the endpoint | `private, no-store` from the middleware. | Same. | Same. |
+
+Blood applies the same rule inside the application. The native fixture passes every private reply, also each error, through [`session_response`](../../../docs/app-pages.md#request-scoped-sessions) in its outer layer.
+
+The policy has limits:
+
+- It trusts the word `public`. If a personal page says `public`, the policy lets it through.
+- It covers the final reply to a request that reaches your handler. It does not cover informational replies such as 103. Node itself can answer 400 to a request that it cannot parse.
+- It acts before the headers leave. If a public body then fails, the policy cannot change it.
+- It accepts headers as an object, which the adapter uses, and throws for the array form.
+- The test cache reads only `Cache-Control`. No run covers a real CDN or proxy.
 
 ## Negative controls
 

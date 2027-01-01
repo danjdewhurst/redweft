@@ -3,6 +3,7 @@ import { existsSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compare } from '../fixture.mjs';
 import { checkExport, client } from './client.mjs';
+import { checkErrors, checkPolicy } from './errors.mjs';
 import { serve } from './server.mjs';
 import { visit } from './visit.mjs';
 
@@ -218,14 +219,16 @@ async function compareBaskets({ binary, work, astro, native: run, browser, captu
     await visit({ ...server, browser, capture: native ? capture : undefined });
     return current;
   });
+  for (const guarded of native ? [false] : [false, true]) await checkErrors(app, pin, guarded);
   await checkDisconnectedStore(app, astro, saved);
-  console.log(native ? '  Blood' : '  Astro', 'separation, restart, expiry, concurrent edits, logout and provider checks passed');
+  console.log(native ? '  Blood' : '  Astro', 'separation, restart, expiry, concurrent edits, logout, error policy and provider checks passed');
 }
 
 await compare({
   source: 'sessions', entry: 'integration.sessions.main', prebuilt: process.env.BASKET_BINARY,
   target: process.argv[2],
 }, async fixture => {
+  await checkPolicy();
   await compareBaskets({ ...fixture, binary: undefined });
   await compareBaskets(fixture);
 });
