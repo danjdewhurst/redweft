@@ -52,8 +52,8 @@ async function inspect(origin, who, specific) {
       assert.equal(reply.headers.get(name), value ?? null, label + ' ' + name);
     }
     assert.deepEqual(Buffer.from(await reply.arrayBuffer()), Buffer.from(method === 'HEAD' ? '' : want.text), label);
-    if (method === 'HEAD') {
-      // This sends the same request again on a socket, so the fallback runs again.
+    if (method === 'HEAD' || want.status === 204) {
+      // Fetch hides stray bytes, so send the same request again on a socket. The fallback runs again.
       await emptyResponse(origin, method, '/horn', want.status, label);
       if (handler === 'fallback') sounded += 1;
     }

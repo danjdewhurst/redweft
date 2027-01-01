@@ -172,12 +172,15 @@ The [fallback runner](all.mjs) adds `/horn`. Its GET handler only reads. Its `AL
 
 After the GET handler is removed, GET and HEAD run the fallback in both products. No reply from the fallback has an `Allow` header unless the handler sets one.
 
-**Name the methods.** Blood has no `ALL`. Register the same handler for each method that it supports, as the [`horn` edition](../../tests/src/endpoints.blood) does.
+**Name the methods.** Blood has no `ALL`. Register the same handler for each method that it supports. The [`horn` edition](../../tests/src/endpoints.blood) shows the syntax.
+
+**Do not copy the tally.** The fixture counts every call, including GET, HEAD and OPTIONS, to show which handler ran. In an application, those three methods must not write. A preflight or a link checker can send them, and [`serve_local`](../../docs/cli.md#serve-the-same-routes-locally) does not check their origin.
 
 1. List only the methods that the handler means to accept. Blood answers the others with 405 and `Allow`.
-2. Leave HEAD out if GET exists. A link checker or a cache can send HEAD, and it must not write.
-3. In Astro, export `HEAD` beside `GET` and `ALL` if `ALL` can write.
-4. If the `ALL` handler accepts WebDAV or other extension methods, keep it on its current server. Blood 0.0.25 refuses a method that it does not know.
+2. Split a handler that both reads and writes. Register the write for POST, PUT, PATCH or DELETE only.
+3. Leave HEAD out if GET exists and only reads. Blood runs GET for HEAD.
+4. In Astro, export `HEAD` and `OPTIONS` beside `GET` if `ALL` can write.
+5. If the `ALL` handler accepts WebDAV or other extension methods, keep it on its current server. Blood 0.0.25 refuses a method that it does not know.
 
 ## Serve a prerendered file
 
