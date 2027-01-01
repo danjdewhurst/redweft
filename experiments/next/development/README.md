@@ -20,11 +20,11 @@ node experiments/next/development/compare.mjs redweft
 
 Both commands work offline and listen on loopback only. Each one copies the files into a new folder, edits the copy, prints a JSON report and compares it with the [expected results](expected.mjs). The Redweft command also builds the [Blood fixture](../../../tests/src/development.blood) three times, and one of these builds must fail.
 
-The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1 and Chrome 159 with a window of 320 by 380 px. Next.js used the App Router, Turbopack, React 19.3.1 and `cacheComponents: false`.
+The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1 and Chrome 159 with a window of 320 by 380 px. Next.js used the App Router, Turbopack and `cacheComponents: false`. The App Router runs the React that Next.js contains, `19.3.0-canary-89d7b2b4-20261123`, and not the installed 19.3.1.
 
 ## Results
 
-"Kept" means that the tab kept its document, the text in the field, the focus and the scroll position.
+"Kept" means that the tab kept its document, the text in the field, the focus and the scroll position. "Reloaded" means one new document, and the driver counts them. After each edit the driver waits 2.5 s, then the view must stay the same for 2 s more. So "no change" means no change for about 4.5 s. Redweft's page asks for changes each second.
 
 | Edit | Next.js | Redweft |
 | --- | --- | --- |
@@ -36,8 +36,9 @@ The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1 and Chrome 159 with a w
 | Valid value again | **The error stayed** until a second reload by hand | The pages had never changed, and kept |
 | Syntax error in a component | An error over all four tabs, also over the two that do not show the component. The page below kept its text and lost the focus | The old page stayed and kept. Only the terminal told the file and the byte |
 | Repair | The error went away without a reload. The text was still there | Kept |
-| Extra `}` in the stylesheet | An error over all tabs | No message. Redweft does not check CSS, and the browser ignored it |
-| Page file removed and restored | The open tab showed a 404, then the page again. The others kept | Same, and the start page reloaded because its link went away and came back |
+| One more edit after each repair | Changed and kept. For the data file, again only after a reload by hand | The pages that use the file reloaded. The stylesheet changed and kept |
+| Extra `}` in the stylesheet | An error over all tabs. They keep the last valid stylesheet | No message. Redweft does not check CSS. The tabs got the brace, and the browser ignored it |
+| Page file removed and restored | The open tab showed a 404, then the page again. The others kept. The start page still had its link, which is written by hand | Same for the open tab. The start page makes its links from the pages, so it reloaded without the link, and then with it |
 | Request-time page | Changed and kept | **Needs a build and a new process.** See below |
 | Client component | Changed and kept. With one more hook, React reset the text and the focus | No equivalent. A module is a browser asset, and an edit reloads the page |
 | Client component that throws | An error page in place of the content. After the repair, one automatic full reload | No equivalent |

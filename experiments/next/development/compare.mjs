@@ -22,6 +22,9 @@ assert.equal(require('next/package.json').version, '16.5.3');
 const env = { ...process.env, BLOOD_OFFLINE: '1', NEXT_TELEMETRY_DISABLED: '1', TZ: 'UTC' };
 // Next.js finds its packages from a folder inside the project.
 const work = mkdtempSync(native ? join(tmpdir(), 'yard-') : join(project, '.yard-'));
+// Also after an interruption. A server stops before its folder goes.
+process.on('exit', () => rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
 const read = path => readFileSync(join(work, path), 'utf8');
 // Replace a file in one step, as an editor does.
 function write(path, text) {
@@ -39,6 +42,14 @@ const wrong = [];
 const tabs = {}, paths = { home: '/', visit: '/visit/', note: '/notes/ash/', desk: '/desk/?shift=late' };
 const label = 'Test tile 27';
 
+const plain = text => stripVTControlCharacters(text).replaceAll(work, '.').replace(/\.yard-\w+\//g, '');
+const reload = async only => { await Promise.all(only.map(tab => tabs[tab].reload())); };
+function record(title, found) {
+  report.cases[title] = found;
+  try { assert.deepEqual(found, expected[name][title], title); } catch (error) { wrong.push(error.message); }
+}
+
+const loads = new Map();
 // The state that a developer cares about, and what the tab shows.
 const look = page => page.evaluate(label => {
   const field = document.querySelector('#sample');
@@ -48,7 +59,7 @@ const look = page => page.evaluate(label => {
   // Keep the kind, the message and the place. Leave out the code below them.
   const code = words.findIndex(line => /^(Error:|>? *\d+ *\|)/.test(line));
   const kept = [window.yardDocument && 'document', field?.value === label && 'label', document.activeElement === field && field && 'focus', scrollY === 110 && 'scroll'].filter(Boolean);
-  const text = [...document.querySelectorAll('h1, strong, section p, label')].filter(node => node.checkVisibility()).map(node => node.innerText.trim()).join(' / ') || document.body.innerText.trim().replace(/\s+/g, ' ').slice(0, 80) || 'blank';
+  const text = [...document.querySelectorAll('h1, strong, section p, label, nav a')].filter(node => node.checkVisibility()).map(node => node.innerText.trim()).join(' / ') || document.body.innerText.trim().replace(/\s+/g, ' ').slice(0, 80) || 'blank';
   return {
     kept: kept.length === 4 ? 'all' : kept.join(', ') || 'nothing',
     text, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || 'none',
@@ -57,43 +68,60 @@ const look = page => page.evaluate(label => {
 }, label).then(({ kept, text, accent, overlay }) => plain(`kept ${kept} | ${text} | ${accent}${overlay ? ' | overlay: ' + overlay : ''}`), () => 'no page');
 
 async function prepare(page) {
+  loads.set(page, 0);
   await page.evaluate(() => { window.yardDocument = true; });
   const field = page.locator('#sample');
   if (await field.count()) { await field.fill(label); await field.focus(); }
   await page.evaluate(() => window.scrollTo(0, 110));
 }
 
-// Make one change, and record each tab. Give a late reload time to come before
-// the first look. Then wait for the expected line.
-let log = '';
+
+// Make one change, and record all tabs. Give a late reload time to come before the first look.
+// Then wait for the expected view. It must stay for two more seconds, which is two polls of Redweft.
+let log = '', address = '';
 async function step(title, change, { only = Object.keys(tabs), fresh = true } = {}) {
   if (fresh) for (const tab of only) await prepare(tabs[tab]);
+  else for (const tab of only) loads.set(tabs[tab], 0);
   log = '';
-  await change();
+  const more = await change() ?? {};
   await delay(2500);
-  const found = {};
-  for (const tab of only) {
-    const wanted = expected[name][title]?.[tab];
-    let now = await look(tabs[tab]);
-    for (let i = 0; i < 60 && now !== wanted; i++) { await delay(100); now = await look(tabs[tab]); }
-    found[tab] = now;
+  const wanted = expected[name][title];
+  const views = async () => Object.fromEntries(await Promise.all(only.map(async tab => [tab, await look(tabs[tab]) + (loads.get(tabs[tab]) ? ` | loaded ${loads.get(tabs[tab])}x` : '')])));
+  const same = now => only.every(tab => now[tab] === wanted?.[tab]);
+  let now = await views();
+  for (let i = 0; i < 60 && wanted && !same(now); i++) { await delay(100); now = await views(); }
+  for (let i = 0; i < 10; i++) {
+    await delay(200);
+    const next = await views();
+    if (wanted && !same(next)) { now = next; break; }
+    if (!wanted) now = next;
   }
-  if (process.env.CAPTURE_DIR && title === 'broken component') await tabs.home.screenshot({ path: join(process.env.CAPTURE_DIR, `yard-broken-${name}.png`) });
   const lines = plain(log).split('\n').map(line => line.trim());
   const told = [...new Set(lines.filter(line => /^(⨯|⚠|\w+_\w+ {2}|Error:|\.\/)|Found a change|Restarting/.test(line)))];
-  if (told.length) found.terminal = told;
-  report.cases[title] = found;
-  try { assert.deepEqual(found, expected[name][title], title); } catch (error) { wrong.push(error.message); }
+  if (process.env.CAPTURE_DIR && title === 'broken component') await tabs.home.screenshot({ path: join(process.env.CAPTURE_DIR, `yard-broken-${name}.png`) });
+  // What a new reader gets from the server at this moment.
+  for (const [key, ask] of Object.entries(more)) now[key] = await ask();
+  if (told.length) now.terminal = told;
+  record(title, now);
 }
-const plain = text => stripVTControlCharacters(text).replaceAll(work, '.').replace(/\.yard-\w+\//g, '');
-const reload = only => Promise.all(only.map(tab => tabs[tab].reload()));
+const fetched = path => async () => {
+  const reply = await fetch(address + path, { signal: AbortSignal.timeout(15_000) });
+  return reply.status + ' ' + ((await reply.text()).replaceAll('<!-- -->', '').match(/(Evening|Night) shift|Open on \w+/)?.[0] ?? 'no text');
+};
+// Did the browser get the stylesheet with the extra brace?
+const sheets = () => tabs.home.evaluate(async () => {
+  const texts = await Promise.all([...document.styleSheets].filter(sheet => sheet.href).map(async sheet => (await fetch(sheet.href)).text()));
+  return texts.some(text => text.includes('margin: 0; } }')) ? 'has the extra brace' : 'is valid';
+});
 
 let browser;
 async function open(origin) {
+  address = origin;
   const context = await browser.newContext({ viewport: { width: 320, height: 380 } });
   for (const [tab, path] of Object.entries(paths)) {
     await tabs[tab]?.close();
     tabs[tab] = await context.newPage();
+    tabs[tab].on('domcontentloaded', page => loads.set(page, (loads.get(page) ?? 0) + 1));
     tabs[tab].setDefaultTimeout(15_000);
     await tabs[tab].goto(origin + path);
     await tabs[tab].waitForLoadState(native ? 'load' : 'networkidle');
@@ -102,7 +130,8 @@ async function open(origin) {
 
 async function serve(program, args, exercise) {
   const child = spawn(program, args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const exit = once(child, 'exit');
+  const exit = once(child, 'exit'), kill = () => child.kill('SIGKILL');
+  process.prependListener('exit', kill);
   let all = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { all += data; log += data; });
   try {
@@ -116,6 +145,7 @@ async function serve(program, args, exercise) {
     const force = setTimeout(() => child.kill('SIGKILL'), 5000);
     await exit;
     clearTimeout(force);
+    process.off('exit', kill);
   }
 }
 
@@ -130,10 +160,14 @@ async function shared({ sheet, seal, visit }) {
   if (!native) await step('invalid data, reload by hand', () => reload(['home', 'note']), { only: ['home', 'note'] });
   await step('repaired data', () => edit('notes/ash.md', 'draft: unknown', 'draft: false'), { fresh: native });
   if (!native) await step('repaired data, reload by hand', () => reload(['home', 'note']), { only: ['home', 'note'], fresh: false });
+  await step('next edit of the data', () => edit('notes/ash.md', 'Green glaze', 'Blue glaze'));
+  if (!native) await step('next edit of the data, reload by hand', () => reload(['home', 'note']), { only: ['home', 'note'] });
   await step('broken component', () => edit(seal, '</strong>', '</strng>'));
   await step('repaired component', () => edit(seal, '</strng>', '</strong>'), { fresh: false });
-  await step('broken stylesheet', () => edit(sheet, 'body { margin: 0; }', 'body { margin: 0; } }'));
-  await step('repaired stylesheet', () => edit(sheet, 'body { margin: 0; } }', 'body { margin: 0; }'), { fresh: false });
+  await step('next edit of the component', () => edit(seal, 'Autumn firing', 'Winter firing'));
+  await step('broken stylesheet', () => { edit(sheet, 'body { margin: 0; }', 'body { margin: 0; } }'); return { stylesheet: sheets }; });
+  await step('repaired stylesheet', () => { edit(sheet, 'body { margin: 0; } }', 'body { margin: 0; }'); return { stylesheet: sheets }; }, { fresh: false });
+  await step('next edit of the stylesheet', () => edit(sheet, '#185998', '#2f7a4f'));
 }
 
 async function next(origin) {
@@ -148,8 +182,8 @@ async function next(origin) {
   await step('client component, no longer throws', () => edit(sample, "  if (text !== '') throw new Error('Test failure');\n", ''), { fresh: false });
   await step('request-time page', () => edit('app/desk/page.jsx', 'Evening', 'Night'));
   const page = read('app/visit/page.jsx');
-  await step('route removed', () => rmSync(join(work, 'app/visit/page.jsx')));
-  await step('route restored', () => write('app/visit/page.jsx', page), { fresh: false });
+  await step('route removed', () => { rmSync(join(work, 'app/visit/page.jsx')); return { 'new request for /visit/': fetched('/visit/') }; });
+  await step('route restored', () => { write('app/visit/page.jsx', page); return { 'new request for /visit/': fetched('/visit/') }; }, { fresh: false });
   await step('configuration', () => edit('next.config.mjs', 'devIndicators: false', 'devIndicators: false, poweredByHeader: false'));
 }
 
@@ -162,17 +196,15 @@ async function redweft(origin) {
   await open(origin);
   await shared({ sheet: 'src/yard.css', seal: 'src/Seal.html', visit: 'pages/visit.md' });
   const page = read('pages/visit.md');
-  await step('route removed', () => rmSync(join(work, 'pages/visit.md')));
-  await step('route restored', () => write('pages/visit.md', page), { fresh: false });
-  // Blood code needs a build and a new process.
-  const code = 'source/tests/src/development.blood';
-  await step('request-time page', () => edit(code, '"Evening shift" }', '"Night shift" }'));
-  edit(code, '"Night shift" }', '"Night shift }');
-  report.cases['broken Blood code, build'] = build();
-  await step('broken Blood code, old server', () => {});
-  edit(code, '"Night shift }', '"Night shift" }');
-  report.cases['repaired Blood code, build'] = build();
-  await step('repaired Blood code, old server', () => {});
+  await step('route removed', () => { rmSync(join(work, 'pages/visit.md')); return { 'new request for /visit/': fetched('/visit/') }; });
+  await step('route restored', () => { write('pages/visit.md', page); return { 'new request for /visit/': fetched('/visit/') }; }, { fresh: false });
+  // Blood code needs a build and a new process. The tabs stay open during each build.
+  const code = 'source/tests/src/development.blood', desk = { 'new request for /desk/': fetched(paths.desk) };
+  await step('request-time page', () => { edit(code, '"Evening shift" }', '"Night shift" }'); return desk; });
+  await step('broken Blood code', () => { edit(code, '"Night shift" }', '"Night shift }'); record('broken Blood code, build', build()); return desk; });
+  await step('repaired Blood code', () => { edit(code, '"Night shift }', '"Night shift" }'); record('repaired Blood code, build', build()); return desk; });
+  // Mark the tabs now, before the server stops.
+  for (const tab of Object.values(tabs)) await prepare(tab);
 }
 
 try {
@@ -186,11 +218,13 @@ try {
       mkdirSync(dirname(join(work, 'source', file)), { recursive: true });
       cpSync(join(repository, file), join(work, 'source', file));
     }
-    report.cases.build = build();
+    record('build', build());
     assert.equal(report.cases.build[0], 0, report.cases.build.join('\n'));
     await serve(join(work, 'yard'), ['dev'], redweft);
+    const old = address;
     await serve(join(work, 'yard'), ['dev'], async origin => {
-      await step('new server, old tabs', () => {});
+      address = origin;
+      await step('new server, old tabs', () => ({ address: () => origin === old ? 'the same' : 'another port', 'new request for /desk/': fetched(paths.desk) }), { fresh: false });
       await open(origin);
       await step('new server, new tabs', () => {});
     });
@@ -202,7 +236,6 @@ try {
   }
 } finally {
   await browser?.close();
-  rmSync(work, { recursive: true, force: true });
 }
 console.log(JSON.stringify(report, null, 2));
 assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');
