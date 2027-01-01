@@ -34,9 +34,9 @@ export async function checkTraps(app, { build, preview, refused, discard }) {
 }
 `);
     build();
-    // The process says that it is ready and keeps running. Every page fails.
+    // The process says that it is ready and keeps running. Every page fails, without a cache policy.
     const log = await preview(async origin => {
-      for (const path of ['/', '/api/stock']) await response(origin, path, 500, clean, /./);
+      for (const path of ['/', '/api/stock']) await response(origin, path, 500, clean, null);
     });
     assert.match(log, /PRESS_FEED is missing/);
     rmSync(hook);

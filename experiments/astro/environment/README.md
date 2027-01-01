@@ -131,7 +131,7 @@ Both policies name the setting on stderr. Neither prints its value, and the 503 
 Without one of these policies you get a different failure. [traps.mjs](traps.mjs) repeats each one:
 
 - **An import at the top of an Astro endpoint** gives an empty 500 without a cache policy. A shared cache can then keep it. `validateSecrets` does not help here, because it checks the build and not the server.
-- **An error in Next.js `instrumentation.js`** does not stop the process. It prints `Ready`, and then every page gives 500, also the prerendered one.
+- **An error in Next.js `instrumentation.js`** does not stop the process. It prints `Ready`, and then every page gives 500 without `Cache-Control`, also the prerendered one.
 - **An error in `next.config.mjs` during `next start`** stops the process with exit 1, but only after it prints `Ready`. Do not use that line as a readiness signal.
 
 ## Versions and limits
