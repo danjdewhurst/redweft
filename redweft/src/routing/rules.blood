@@ -20,6 +20,9 @@ pub enum RouteAction {
     /// supplies the whole query. Only 307 and 308 keep the method and body.
     Redirect { to: str, status: u16, keep_query: bool = true },
     Hook(fn(http.Request, str) -> HookResult),
+    /// Like Hook, but it also receives the effective query and the fields
+    /// that earlier entries set for this request.
+    EntryHook(fn(http.Request, HookEntry) -> HookResult),
     BeforeFiles(str),
     AfterFiles(str),
     Fallback(str),
@@ -50,7 +53,7 @@ pub struct RouteRules {
     priv limits: http.ConnLimits,
     priv headers: Vec<(str, RuleMatcher)>,
     priv redirects: Vec<RedirectRule>,
-    priv hooks: Vec<(RuleMatcher, fn(http.Request, str) -> HookResult)>,
+    priv hooks: Vec<(RuleMatcher, HookCall)>,
     priv before_files: Vec<RuleMatcher>,
     priv after_files: Vec<RuleMatcher>,
     priv fallback: Vec<RuleMatcher>,
@@ -179,7 +182,8 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
             .Temporary(text) => result.redirects.push(redirect_rule(rule, text, 307, true)?),
             .Permanent(text) => result.redirects.push(redirect_rule(rule, text, 308, true)?),
             .Redirect { to, status, keep_query } => result.redirects.push(redirect_rule(rule, to, status, keep_query)?),
-            .Hook(run) => result.hooks.push((compile_rule(rule, "", true)?, run)),
+            .Hook(run) => result.hooks.push((compile_rule(rule, "", true)?, .Path(run))),
+            .EntryHook(run) => result.hooks.push((compile_rule(rule, "", true)?, .Entry(run))),
             .BeforeFiles(text) => result.before_files.push(compile_rule(rule, text, false)?),
             .AfterFiles(text) => result.after_files.push(compile_rule(rule, text, false)?),
             .Fallback(text) => result.fallback.push(compile_rule(rule, text, false)?),

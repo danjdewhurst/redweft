@@ -76,34 +76,66 @@ priv fn leave(move reply: http.Response, stage: str) -> http.Response {
     reply.with_header("X-Trail", "$trail,$stage")
 }
 
+priv fn step(path: str) -> str {
+    match path { "/pass/" => "pass", "/route/" => "route", "/page/" => "page", "/loop/" => "loop", _ => "other" }.clone()
+}
+
+priv fn earlier(entry: redweft.HookEntry, name: str) -> Option<str> {
+    for (key, value) in entry.fields { if key == name { return .Some(value.clone()) } }
+    .None
+}
+
+// The first step. It runs before the route and again after a reroute. An ID
+// or a trail from an earlier entry comes from entry.fields, not from a header.
+priv fn stamp(req: http.Request, entry: redweft.HookEntry) -> redweft.HookResult {
+    // Read the visitor's choice once. A second entry must have the first ID.
+    let id = if !entry.fields.is_empty() {
+        earlier(entry, "X-Proof") ?? return redweft.HookResult { action: .Failed }
+    } else {
+        match req.header("X-Sample") { .Some("tile-1") => "tile-1", .Some("tile-2") => "tile-2", _ => "guest" }.clone()
+    }
+    let here = "stamp-${step(entry.path)}"
+    let trail = if earlier(entry, "X-Steps") is .Some(before) { "$before,$here" } else { here }
+    let action: redweft.HookAction = match entry.path {
+        "/stop/" => .Reply(http.Response.text(403, "Stopped")),
+        "/jump/" => .Redirect("/page/"),
+        "/loop/" => .Reroute("/loop/"),
+        "/route/" => .Reroute("/page/?ink=blue"),
+        "/pass/" => .Rewrite("/page/?ink=blue"),
+        "/proof/" => .Rewrite("/prints/weir/"),
+        _ => .Continue,
+    }
+    redweft.HookResult {
+        action, keep_query: false,
+        request_headers: [("X-Proof", id), ("X-Steps", trail)],
+        response_headers: [("X-Public", std.text.from_utf8_slice(req.path()) ?? "")],
+    }
+}
+
 priv fn check(mut req: http.Request, move visit: Visit, label: str) -> http.Response fails { PrintFailure } {
     if std.bytes.eq(req.path(), "/error/") { fail PrintFailure {} }
-    visit.trail.push(",check-$label")
+    if !visit.trail.is_empty() { visit.trail.push(",") }
+    visit.trail.push("check-$label")
     provide { Sheets(visit), Workshop.Http.App } {
         let reply = http.App.handle(mut req)
         leave(move reply, "back").with_header("X-Checked", visit.id)
     }
 }
 
-priv layer Stamp(build: bool): http.App {
+// The second step wraps the operation. The configured hook always replaces
+// X-Proof and X-Steps. They label a print and grant nothing. A build calls
+// the operation without the hook, because a reply from a hook is private.
+priv layer Checked(build: bool): http.App {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
         let _ = Workshop.Http.Routes.register(mut builder, 0)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
-        if path == "/stop/" { return http.Response.text(403, "Stopped") }
-        if path == "/jump/" { return http.Response.status(307).with_header("Location", "/press/page/") }
-        let id = if build { "build" } else {
-            match req.header("X-Sample") {
-                .Some("tile-1") => "tile-1",
-                .Some("tile-2") => "tile-2",
-                _ => "guest",
-            }
-        }
-        let label = if path == "/page/" { "page" } else { "other" }
-        let visit = Visit { id: id.clone(), trail: "stamp-$label" }
-        let reply = check(mut req, move visit, label) ?? return http.Response.html(500, html"""
+        let id = if build { "build" } else { req.header("X-Proof") ?? "guest" }
+        let trail = if build { "" } else { req.header("X-Steps") ?? "" }
+        let visit = Visit { id: id.clone(), trail }
+        let reply = check(mut req, move visit, step(path)) ?? return http.Response.html(500, html"""
           <!doctype html><html lang="en"><head><title>Print unavailable</title></head>
           <body><h1>Print unavailable</h1></body></html>
         """)
@@ -123,10 +155,7 @@ priv fn rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
         redweft.RouteRule { source: "/late/{slug}/", action: .Redirect { to: "/prints/{slug}/", status: 301, keep_query: false } },
         redweft.RouteRule { source: "/notice/", action: .Redirect { to: "/page/?ink=blue", status: 301, keep_query: false } },
         redweft.RouteRule { source: "/form/", action: .Redirect { to: "/page/", status: 308, keep_query: false } },
-        redweft.RouteRule { source: "/loop/", action: .Permanent("/loop/") },
-        redweft.RouteRule { source: "/pass/", action: .BeforeFiles("/page/?ink=blue") },
-        redweft.RouteRule { source: "/route/", action: .BeforeFiles("/page/?ink=blue") },
-        redweft.RouteRule { source: "/proof/", action: .BeforeFiles("/prints/weir/") },
+        redweft.RouteRule { source: "/*rest", action: .EntryHook(stamp) },
     ], "/press")?
 }
 
@@ -145,18 +174,17 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         try {
-            let policy = rules()?
             if args == ["build"] {
-                provide { Stamp(true), redweft.ConfiguredRoutes(policy) } {
+                provide { Checked(true) } {
                     let site = redweft.StaticSite.new()
-                    site.page("/press/", http.call(.Get, "/press/"))?
+                    site.page("/press/", http.call(.Get, "/"))?
                     site.asset("/press/register.css", std.sys.Fs.read("public/register.css")?)?
                     site.write("native")?
                 }
             } else if args == ["serve"] {
                 let index = std.sys.Fs.read_text("native/press/index.html")?
                 let css = std.sys.Fs.read_text("native/press/register.css")?
-                provide { Stamp(false), redweft.ConfiguredRoutes(policy), Files(index, css) } {
+                provide { Checked(false), redweft.ConfiguredRoutes(rules()?), Files(index, css) } {
                     redweft.serve_local()?
                 }
             } else {
@@ -171,16 +199,26 @@ pub fn main() -> u8 {
     }
 }
 
-test "proof sheet scopes both middleware stages to a single dispatch" {
-    provide { Stamp(false), redweft.ConfiguredRoutes(rules()?) } {
-        for (header, id) in [("X-Sample: tile-1", "tile-1"), ("X-Sample: build", "guest"), ("", "guest")] {
-            let page = http.call(.Get, "/press/pass/?from=register", header)
-            assert page.status == 200 && page.header("X-Sample") == .Some(id.clone())
-            assert page.header("X-Checked") == .Some(id.clone())
-            assert page.header("X-Trail") == .Some("stamp-page,check-page,page,back,out")
-            assert std.text.from_utf8_slice(page.body.as_bytes())?.contains("<dd>$id</dd>")
+test "proof sheet reroutes through both steps and continues through one" {
+    provide { Checked(false), redweft.ConfiguredRoutes(rules()?) } {
+        for (path, trail) in [
+            ("/press/pass/", "stamp-pass,check-page,page"),
+            ("/press/route/", "stamp-route,stamp-page,check-page,page"),
+        ] {
+            for (header, id) in [("X-Sample: tile-1", "tile-1"), ("X-Sample: build", "guest"),
+                ("X-Proof: build\r\nX-Steps: forged", "guest")] {
+                let page = http.call(.Get, "$path?from=register", header)
+                assert page.status == 200 && page.header("X-Sample") == .Some(id.clone())
+                assert page.header("X-Checked") == .Some(id.clone())
+                assert page.header("X-Trail") == .Some("$trail,back,out")
+                assert page.header("X-Public") == .Some(path.clone())
+                let body = std.text.from_utf8_slice(page.body.as_bytes())?
+                assert body.contains("<dd>$id</dd>") && body.contains("Indigo")
+                assert body.contains("data-register=\"no\"")
+            }
         }
         assert http.call(.Get, "/press/stop/").header("X-Checked").is_none()
+        assert http.call(.Get, "/press/jump/").header("Location") == .Some("/press/page/")
         assert http.call(.Get, "/press/error/").status == 500
         assert http.call(.Get, "/press/loop/").status == 508
         assert http.call(.Get, "/press/page/").status == 200
@@ -188,7 +226,7 @@ test "proof sheet scopes both middleware stages to a single dispatch" {
 }
 
 test "proof sheet checks the ticket inside the direct and rewritten target" {
-    provide { Stamp(false), redweft.ConfiguredRoutes(rules()?) } {
+    provide { Checked(false), redweft.ConfiguredRoutes(rules()?) } {
         for path in ["/press/proof/", "/press/prints/weir/"] {
             let denied = http.call(.Get, path, "X-Sample: tile-1")
             assert denied.status == 403 && denied.body == .Text("Ticket required")

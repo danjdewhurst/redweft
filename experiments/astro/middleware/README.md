@@ -4,7 +4,7 @@
 
 The workshop prints a public sheet at build time. A visitor can request an indigo proof or fetch the print record with a synthetic ticket. Each operation records the steps that reached it. The outgoing headers record the return path.
 
-The [Astro middleware](src/middleware.js) uses `sequence` and `context.locals`. The [Blood example](../../../tests/src/proof_sheet.blood) passes a typed `Visit` to the second step and installs `Sheets` for that request. The example owns those two steps. Redweft supplies the configured routes, static exporter and loopback host. Neither framework needs a process-wide “current visitor”.
+The [Astro middleware](src/middleware.js) uses `sequence` and `context.locals`. The [Blood example](../../../tests/src/proof_sheet.blood) runs the first step as a [request hook](../../../docs/routing.md#enter-the-hooks-again). The second step is a layer. It passes a typed `Visit` to `Sheets` for that request. The example owns those two steps. Redweft supplies the configured routes, static exporter and loopback host. Neither framework needs a process-wide “current visitor”.
 
 ## Run the comparison
 
@@ -30,18 +30,18 @@ For a manual native visit, copy [public](public) into that empty project next to
 
 ## What ran
 
-The [checks](check.mjs) use Astro 7.3.3 and 7.5.5 with `@astrojs/node` 11.1.15 in middleware mode. Each production build starts a fresh adapter process. The [host](../platform/reference.mjs) serves the built index and stylesheet under `/press`. It passes all other paths to the adapter without enforcing the mount. Blood 0.0.25 ran in development and release mode. The native build calls the same two steps through `http.call` and publishes only the body and stylesheet. Serving those files bypasses the steps. The local server disables caching.
+The [checks](check.mjs) use Astro 7.3.3 and 7.5.5 with `@astrojs/node` 11.1.15 in middleware mode. Each production build starts a fresh adapter process. The [host](../platform/reference.mjs) serves the built index and stylesheet under `/press`. It passes all other paths to the adapter without enforcing the mount. Blood 0.0.25 ran in development and release mode. The native build calls the second step directly through `http.call` and publishes only the body and stylesheet. It skips the hook, because Redweft marks every reply from a hook as private and does not export it. Serving those files bypasses the steps. The local server disables caching.
 
-The runs used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 on Linux x86-64. The [fixture commit](https://github.com/danjdewhurst/redweft/commit/32bb2369b57218c67788b5801f0af98981f40ca7) uses the configured rules from [#330](https://github.com/danjdewhurst/redweft/pull/330).
+The runs used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 on Linux x86-64.
 
 | Operation | Both Astro pins | Native Blood |
 | --- | --- | --- |
-| Build `/press/` | Stamp, check, page. The proof says `build`. A live request cannot inject a different ID. | Same. The generated file stayed byte-identical through all requests. |
+| Build `/press/` | Stamp, check, page. The proof says `build`. A live request cannot inject a different ID. | Check, page. The hook does not run. The proof also says `build`, and the file stayed byte-identical through all requests. |
 | Live `/press/page/` | Stamp and check see the page. The response unwinds through check, then stamp. | Same. `X-Checked` and `X-Sample` identify the request. `X-Trail` includes the return steps. |
-| `/press/pass/?from=register` | `next(target)` stamps the source, checks the page and replaces the query with `ink=blue`. | The configured rewrite applies before both steps. Both see the destination. `from=register` survives beside `ink=blue`. |
-| `/press/route/?from=register` | `context.rewrite(target)` stamps the source, stamps the page again with the same locals, checks once and unwinds through both stamps. | The configured rewrite runs each step once. Both native links keep their public URL. |
+| `/press/pass/?from=register` | `next(target)` stamps the source, checks the page and replaces the query with `ink=blue`. | Same with `.Rewrite` and `keep_query: false`. |
+| `/press/route/?from=register` | `context.rewrite(target)` stamps the source, stamps the page again with the same locals, checks once and unwinds through both stamps. | Same with `.Reroute` up to the page. The hook runs twice and keeps the ID. The response returns through the outer layer once. |
 | Direct print and `/press/proof/` | The endpoint checks the cookie on both paths. A missing ticket yields 403. | Same. The ticket and request ID are independent test inputs. Neither is a real credential. |
-| Stop, jump, loop | 403 before check, 307 to the page, 508 from an application guard on the second entry. | Same statuses. The native loop uses the configured redirect cycle detector. |
+| Stop, jump, loop | 403 before check, 307 to the page, 508 from an application guard on the second entry. | Same statuses. Redweft stops the loop itself with `reroute_loop`. |
 | Error in the second step | [The explicit error page](src/pages/500.astro) returns 500. Removing it and rebuilding let [the broad endpoint](src/pages/%5Bother%5D.js) answer the error lookup with 200. | A typed failure reaches the outer step and returns 500. The next valid request succeeds. |
 
 Each run issued 18 concurrent calls across two visitor IDs, an invalid ID, authorised and denied cookies, and direct and rewritten URLs. No response used another visitor’s data. The test checks overlapping calls from the client. It makes no claim about scheduling inside the hosts.
@@ -76,11 +76,27 @@ The first three rows use the default `.Temporary` and `.Permanent` rules. The ne
 
 The configured 302 on `/moved/` never appeared on the wire. Both pins sent 301 or 308.
 
+### Port a rewrite
+
+Astro restarts the chain or goes on, depending on which function you call. Choose the Blood action in the same way.
+
+| Astro | Blood hook |
+| --- | --- |
+| `next(target)` | `.Rewrite(target)` with `keep_query: false` |
+| `context.rewrite(target)` | `.Reroute(target)` with `keep_query: false` |
+| `context.url` after the change | `entry.path` and `entry.query` |
+| `context.originPathname`, without the base path | `req.path()`, with the base path |
+| `context.locals` in middleware | `request_headers` to write, `entry.fields` to read |
+
+1. Write destinations without the base path. Use `/page/`, not `/press/page/`.
+2. Leave `keep_query` out if the operation needs the query of the visitor. Blood then keeps the keys that the target does not name.
+3. Put the code that follows `await next()` in an `http.App` layer. It runs once per request, also after a reroute.
+4. Remove the guard against recursion. Redweft returns 508 for a repeated target and after 16 entries.
+
 ## Porting limits
 
-Move the typed check into the target operation. A rewrite is never proof of permission. Carry the synthetic identifier in the provider scope. Choose whether to keep the incoming query and whether the first step needs to see the new target. The examples do not run unchanged Astro middleware in Blood.
+Move the typed check into the target operation. A rewrite is never proof of permission. A request field can label a print but must not grant access. A call that skips the hook can carry any header. The examples do not run unchanged Astro middleware in Blood.
 
-- [#283](https://github.com/danjdewhurst/redweft/issues/283) covers a reusable matched request hook. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks the two continuation modes and replacement queries.
 - [#306](https://github.com/danjdewhurst/redweft/issues/306) covers error recovery across visits. The accidental 200 is an observed hazard. Do not use it as the intended error response.
 
 Other adapters, unguarded recursion, streamed request bodies, external destinations, screen-reader speech and production hosting remain untested here.

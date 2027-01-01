@@ -52,7 +52,7 @@ Each invocation sets `X-Gate-Route` from its input path. The header distinguishe
 | Hook rewrite from `/gate/ink/` to `/api/ink/` | direct | front |
 | Same API rewrite with the destination excluded by `X-Skip` | front | front |
 
-Next.js re-enters Proxy for matching destinations of these Proxy rewrites. The Blood hook runs once. Keep permission checks inside the operation. [Issue #338](https://github.com/danjdewhurst/redweft/issues/338) tracks an explicit reroute that enters the hook again.
+Next.js re-enters Proxy for matching destinations of these Proxy rewrites. This Blood hook uses `.Rewrite`, so it runs once. To enter the hook again at the destination, [use `.Reroute`](../../../docs/routing.md#enter-the-hooks-again). This comparison does not run it. Keep permission checks inside the operation.
 
 Prefetch was off for both links. Tab and Enter made one request and set the HttpOnly, SameSite=Lax arrival cookie. With scripts off the browser scrolled to the link and loaded a [new document at 320 px](../../../tests/next/After-press-320.png). With scripts on, it fetched the page and kept the [original document at 1024 px](../../../tests/next/After-press-1024.png). Both kept the public URL, focused the return link on Tab and returned home on Back. The two frameworks produced identical screenshots at each width.
 
