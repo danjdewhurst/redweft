@@ -7,6 +7,26 @@ const water = '/tags/water/';
 const assets = ['/feed.xml', '/journal.css', '/search.json', '/sitemap-0.xml', '/sitemap-index.xml'];
 const file = path => path.endsWith('/') ? path + 'index.html' : path;
 const read = (root, path) => readFileSync(join(root, file(path)), 'utf8');
+const sample = `// Count the rushes & print "<b>" as text.
+const label = '<script>alert("reeds")</script>';
+console.log(label.length > 3 && 1 < 2);`;
+
+// Old addresses of the marsh article, and of the ferry while it is published.
+function moves(phase) {
+  const current = `/posts/marsh/${phase === 'initial' ? 'rushes' : 'bend'}/`;
+  return {
+    '/posts/marsh/reeds/': current,
+    ...(phase !== 'initial' && { '/posts/marsh/rushes/': current }),
+    ...(['initial', 'rename'].includes(phase) && { '/posts/landing/': '/posts/ferry/' }),
+  };
+}
+
+// The Markdown names these files. Only the marsh article and the ferry are published.
+const cards = {
+  'Rushes & ripples': ['marsh/reeds.png', 'Pale reeds above dark green water'],
+  'The old ferry': ['landing.png', 'A grey sky above the landing'],
+};
+const bytes = (root, path) => readFileSync(join(root, path));
 
 // Do not derive these expectations from either generator or the current content directory.
 function records(phase) {
@@ -32,6 +52,8 @@ async function markup(page, files) {
     const contents = root => Array.from(root.childNodes, node => {
       if (node.nodeType === Node.TEXT_NODE) return node.textContent.trim().replace(/\s+/g, ' ');
       if (node.nodeType !== Node.ELEMENT_NODE) return null;
+      // Each highlighter has its own spans. The code must be the same text.
+      if (node.localName === 'pre') return ['pre', node.textContent.trimEnd()];
       const href = node.getAttribute('href');
       return [node.localName, node.id, href && new URL(href, origin).href,
         node.getAttribute('datetime'),
@@ -43,6 +65,9 @@ async function markup(page, files) {
       const doc = parse(html);
       return {
         path, title: doc.title, lang: doc.documentElement.lang,
+        meta: Object.fromEntries(all(doc, 'meta[property], meta[name=description]')
+          .map(el => [el.getAttribute('property') ?? el.name, el.content])),
+        code: all(doc, 'pre').map(el => [el.dataset.language, el.textContent.trimEnd()]), scripts: all(doc, 'script').length,
         canonical: all(doc, 'link[rel=canonical]').map(el => el.getAttribute('href')),
         headings: text(doc, 'main h1'), articles: all(doc, 'main article').length,
         list: all(doc, 'main li a').map(el => el.getAttribute('href')),
@@ -58,11 +83,21 @@ async function markup(page, files) {
     }));
     const maps = text(parse(files.maps, 'application/xml'), 'sitemapindex > sitemap > loc');
     const urls = text(parse(files.urls, 'application/xml'), 'urlset > url > loc').sort();
-    return { pages, feed, maps, urls };
+    const moved = files.moved.map(([path, html]) => {
+      const doc = parse(html);
+      return {
+        path, refresh: all(doc, 'meta[http-equiv=refresh]').map(el => el.content),
+        robots: all(doc, 'meta[name=robots]').map(el => el.content),
+        canonical: all(doc, 'link[rel=canonical]').map(el => el.getAttribute('href')),
+        links: all(doc, 'a').map(el => el.getAttribute('href')),
+      };
+    });
+    return { pages, feed, maps, urls, moved };
   }, { files, origin });
 }
 
-export async function inspect(browser, root, phase, side) {
+// `source` has the posts. `leaks` names the card of each draft that Astro 7.3.3 publishes.
+export async function inspect(browser, root, phase, side, source, leaks = []) {
   const label = `${side}/${phase}`;
   const posts = records(phase);
   const live = posts.filter(post => post.live);
@@ -73,18 +108,29 @@ export async function inspect(browser, root, phase, side) {
     assert(entry.isFile(), `${label} unexpected file type ${entry.name}`);
     return join(entry.parentPath, entry.name).slice(root.length);
   });
-  assert.deepEqual(files.sort(), [...urls.map(file), ...assets].sort(), `${label} inventory`);
+  const redirects = Object.entries(moves(phase));
+  const images = files.filter(path => path.endsWith('.png'));
+  assert.deepEqual(files.filter(path => !images.includes(path)).sort(),
+    [...urls, ...redirects.map(([from]) => from)].map(file).concat(assets).sort(), `${label} inventory`);
+  const shown = live.filter(post => cards[post.title]).map(post => cards[post.title][0]);
+  const same = (path, name) => bytes(root, path).equals(bytes(source, name));
+  const wanted = [...shown, ...leaks];
+  assert.equal(images.length, wanted.length, `${label} images ${images}`);
+  for (const name of wanted) assert(images.some(path => same(path, name)), `${label} has no copy of ${name}`);
   const forbidden = posts.filter(post => !post.live).flatMap(post => [post.path, post.title, post.term]);
   if (phase !== 'initial') forbidden.push('/posts/marsh/rushes/');
   for (const path of files) {
-    const bytes = read(root, path);
+    const text = read(root, path);
     for (const marker of forbidden) {
-      assert(!bytes.includes(marker), `${label} ${path} contains unpublished or stale ${marker}`);
+      // A redirect can name its own old address.
+      if (path === file(marker)) continue;
+      assert(!text.includes(marker), `${label} ${path} contains unpublished or stale ${marker}`);
     }
   }
   const page = await browser.newPage({ javaScriptEnabled: false });
   const result = await markup(page, {
     pages: urls.map(path => [path, read(root, path)]),
+    moved: redirects.map(([path]) => [path, read(root, path)]),
     feed: read(root, '/feed.xml'), maps: read(root, '/sitemap-index.xml'), urls: read(root, '/sitemap-0.xml'),
   });
   await page.close();
@@ -93,6 +139,11 @@ export async function inspect(browser, root, phase, side) {
   assert.deepEqual(result.feed.map(item => item.links), paths.map(path => [origin + path]), `${label} RSS`);
   const sentence = 'The reeds stood still until a kingfisher crossed the bend.';
   assert(JSON.stringify(result.feed[0].body).includes(sentence), `${label} /feed.xml sentence`);
+  for (const [i, [from, to]] of redirects.entries()) {
+    assert.deepEqual(result.moved[i], { path: from, refresh: ['0;url=' + to], robots: ['noindex'],
+      canonical: [origin + to], links: [to] }, `${label} redirect ${from}`);
+    assert(paths.includes(to), `${label} ${from} leads to a missing page`);
+  }
   for (const [i, item] of result.feed.entries()) {
     assert.deepEqual(item.guid, item.links);
     assert.deepEqual(item.titles, [live[i].title]);
@@ -107,8 +158,24 @@ export async function inspect(browser, root, phase, side) {
     assert.deepEqual(doc.headings, [title]);
     assert.equal(doc.articles, post ? 1 : 0);
     if (post === live[0]) assert(JSON.stringify(doc.body).includes(sentence), `${label} ${doc.path} sentence`);
-    if (post) assert(JSON.stringify(doc.body).includes(post.term));
-    else assert.deepEqual(doc.list, live.filter(p => doc.path !== water || p.wet).map(p => p.path));
+    assert.equal(doc.scripts, 0, `${label} ${doc.path} has a script`);
+    assert.deepEqual(doc.code, post === live[0] ? [['js', sample]] : [], `${label} ${doc.path} code`);
+    const card = cards[post?.title];
+    const image = doc.meta['og:image'];
+    assert.deepEqual(doc.meta, post ? {
+      description: doc.meta.description, 'og:title': post.title, 'og:description': doc.meta.description,
+      'og:site_name': 'Alder & Reed', 'og:type': 'article', 'og:url': origin + post.path,
+      ...(card && { 'og:image': image, 'og:image:alt': card[1], 'og:image:type': 'image/png', 'og:image:width': '1200', 'og:image:height': '630' }),
+    } : {}, `${label} ${doc.path} metadata`);
+    if (card) {
+      assert(image.startsWith(origin + '/') && same(image.slice(origin.length), card[0]), `${label} ${doc.path} card`);
+      // Each side gives the image its own name. Its bytes are the same.
+      doc.meta['og:image'] = card[0];
+    }
+    if (post) {
+      assert(doc.meta.description.length > 0);
+      assert(JSON.stringify(doc.body).includes(post.term));
+    } else assert.deepEqual(doc.list, live.filter(p => doc.path !== water || p.wet).map(p => p.path));
     for (const href of doc.links) assert([...urls, '/feed.xml'].includes(href), `${label} broken link ${href}`);
   }
   const index = JSON.parse(read(root, '/search.json'));
@@ -149,10 +216,16 @@ export async function exercise(browser, root, capture) {
     await page.keyboard.press('Enter');
     await page.waitForURL(origin + '/posts/marsh/rushes/');
     assert.equal(await page.locator('article strong').innerText(), 'kingfisher');
+    assert.equal(await page.locator('pre').innerText(), sample);
+    if (capture) await page.screenshot({ path: join(capture, `After-journal-article-${width}.png`), fullPage: true });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator('article a').click();
     await page.waitForURL(origin + water);
     assert.equal(await page.locator('li').count(), 2);
+    // An old address still opens the article, also without scripts.
+    await page.goto(origin + '/posts/marsh/reeds/', { waitUntil: 'commit' });
+    await page.waitForURL(origin + '/posts/marsh/rushes/');
+    assert.equal(await page.locator('h1').innerText(), 'Rushes & ripples');
     assert.deepEqual(errors, []);
     await page.close();
   }

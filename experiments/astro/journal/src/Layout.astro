@@ -1,5 +1,7 @@
 ---
-const { title } = Astro.props;
+const { title, post } = Astro.props;
+const url = new URL(Astro.url.pathname, Astro.site);
+const card = post?.data.social;
 ---
 <!doctype html>
 <html lang="en">
@@ -7,7 +9,22 @@ const { title } = Astro.props;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title} · Alder &amp; Reed</title>
-    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="canonical" href={url} />
+    {post && <Fragment>
+      <meta name="description" content={post.data.summary} />
+      <meta property="og:title" content={title} />
+      <meta property="og:description" content={post.data.summary} />
+      <meta property="og:site_name" content="Alder & Reed" />
+      <meta property="og:type" content="article" />
+      <meta property="og:url" content={url} />
+    </Fragment>}
+    {card && <Fragment>
+      <meta property="og:image" content={new URL(card.src, Astro.site)} />
+      <meta property="og:image:alt" content={post.data.social_alt} />
+      <meta property="og:image:type" content="image/png" />
+      <meta property="og:image:width" content={card.width} />
+      <meta property="og:image:height" content={card.height} />
+    </Fragment>}
     <link rel="stylesheet" href="/journal.css" />
   </head>
   <body>

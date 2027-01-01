@@ -9,7 +9,7 @@ export async function getStaticPaths() {
 const { post } = Astro.props;
 const { Content } = await render(post);
 ---
-<Layout title={post.data.title}>
+<Layout title={post.data.title} post={post}>
   <article>
     <time datetime={post.data.published}>{post.data.published.slice(0, 10)}</time>
     <h1>{post.data.title}</h1>
