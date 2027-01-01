@@ -1,6 +1,7 @@
 namespace redweft
 
-/// An endpoint whose pattern covers every URL of a page, so the page cannot render.
+/// An endpoint whose pattern covers the whole page pattern. WithPages sends
+/// those URLs to the endpoint.
 /// The page is relative to the app root. Pass the operation to
 /// `locate --operation` to find the handler's file.
 @derive(std.Json, Show)
