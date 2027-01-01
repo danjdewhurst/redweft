@@ -16,12 +16,16 @@ export function privateByDefault(handler) {
     res.writeHead = function (status, reason, headers) {
       if (typeof reason !== 'string') [reason, headers] = [undefined, reason ?? headers];
       if (Array.isArray(headers)) throw new TypeError('Pass headers as an object');
-      for (const [name, value] of Object.entries(headers ?? {})) res.setHeader(name, value);
+      // Keep every value of a name that comes twice in different letter cases.
+      const fields = Object.groupBy(Object.entries(headers ?? {}), ([name]) => name.toLowerCase());
+      for (const same of Object.values(fields)) {
+        res.setHeader(same[0][0], same.length > 1 ? same.flatMap(([, value]) => value) : same[0][1]);
+      }
       // A quoted value can contain any word, so it never counts as public.
       const policy = String(res.getHeader('Cache-Control') ?? '').toLowerCase();
       const asked = policy.split(',').map(part => part.trim());
-      const shared = ['GET', 'HEAD'].includes(req.method) && status < 400 && !res.hasHeader('Set-Cookie') &&
-        asked.includes('public') && !/private|no-store|"/.test(policy);
+      const shared = ['GET', 'HEAD'].includes(req.method) && status >= 200 && status < 400 &&
+        !res.hasHeader('Set-Cookie') && asked.includes('public') && !/private|no-store|"/.test(policy);
       if (!shared) {
         for (const name of res.getHeaderNames()) if (OVERRIDES.test(name)) res.removeHeader(name);
         res.setHeader('Cache-Control', 'private, no-store');

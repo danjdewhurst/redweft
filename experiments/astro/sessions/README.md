@@ -72,7 +72,7 @@ createServer(privateByDefault((req, res) =>
   handler(req, res, () => { res.writeHead(404); res.end(); })));
 ```
 
-A reply stays public only if the application asks for it: a GET or HEAD with a status below 400, `public` in `Cache-Control` and no `Set-Cookie`. Every other reply gets `private, no-store`. It also loses `Expires` and the fields that a proxy can prefer, such as `CDN-Cache-Control`, `Surrogate-Control` and `X-Accel-Expires`.
+A reply stays public only if the application asks for it: a GET or HEAD with a status from 200 to 399, `public` in `Cache-Control` and no `Set-Cookie`. Every other reply gets `private, no-store`. It also loses `Expires` and the fields that a proxy can prefer, such as `CDN-Cache-Control`, `Surrogate-Control` and `X-Accel-Expires`.
 
 [errors.mjs](errors.mjs) puts an eager shared cache in front of each host. It ignores cookies and keeps every GET unless the reply refuses storage. Two visitors save a basket, and then the store fails.
 
@@ -90,7 +90,7 @@ Blood applies the same rule inside the application. The native fixture passes ev
 The policy has limits:
 
 - It trusts the word `public`. If a personal page says `public`, the policy lets it through.
-- It covers a reply that reaches your handler. Node itself can answer 400 to a request that it cannot parse.
+- It covers the final reply to a request that reaches your handler. It does not cover informational replies such as 103. Node itself can answer 400 to a request that it cannot parse.
 - It acts before the headers leave. If a public body then fails, the policy cannot change it.
 - It accepts headers as an object, which the adapter uses, and throws for the array form.
 - The test cache reads only `Cache-Control`. No run covers a real CDN or proxy.

@@ -70,7 +70,7 @@ export async function checkErrors(app, pin, guarded) {
       // Without the policy, one visitor's failure now reaches the other one.
       const other = await visit('/api/visit', { cookie: second });
       check(other, ...(guarded ? [200, secret, { cookies: 1 }] : [500, null, { hit: true }]));
-      assert.equal(other.text, guarded ? 'Welcome back' : '');
+      assert(other.text === (guarded ? 'Welcome back' : ''), 'the reply shows no other text');
       // The host's own reply for an unknown path has no policy either.
       check(await visit('/api/vist'), 404, lost);
       check(await visit('/api/vist'), 404, lost, { hit: !guarded });
@@ -115,6 +115,9 @@ export async function checkPolicy() {
     '/late': [secret, res => res.writeHead(503, undefined, { 'Cache-Control': open })],
     '/quoted': [secret, res => res.writeHead(200, { 'Cache-Control': 'max-age=60, extension="one, public, two"' })],
     '/cookie': [secret, res => res.writeHead(200, { 'Cache-Control': open, 'Set-Cookie': ['a=1', 'b=2'] })],
+    '/twice': [secret, res => res.writeHead(200, { 'Cache-Control': secret, 'cache-control': open })],
+    '/again': [secret, res => res.writeHead(200, { 'cache-control': open, 'Cache-Control': secret })],
+    '/cookies': [secret, res => res.writeHead(200, { 'Set-Cookie': 'a=1', 'set-cookie': ['b=2'], 'Cache-Control': open })],
     '/mixed': [secret, res => res.writeHead(200, { 'Cache-Control': 'public, no-store' })],
     '/default': [secret, res => res.writeHead(200, { 'Cache-Control': 'max-age=60', ...overrides })],
   };
@@ -129,7 +132,7 @@ export async function checkPolicy() {
         for (const name of Object.keys(overrides)) {
           assert.equal(headers.has(name), method !== 'POST' && path === '/asset', method + ' ' + path + ' ' + name);
         }
-        assert.equal(headers.getSetCookie().length, path === '/cookie' ? 2 : 0);
+        assert.equal(headers.getSetCookie().length, path.startsWith('/cookie') ? 2 : 0);
       }
     }
   } finally {
