@@ -17,6 +17,7 @@ blood lint --frozen
 blood test --frozen -k canal
 mkdir -p build
 blood build integration.endpoints.main --release --frozen -o ./build/canal
+blood build integration.endpoints.main --dev --frozen -o ./build/canal-dev
 export CAPTURE_DIR="$(mktemp -d)"
 node experiments/endpoints/check.mjs baseline ./build/canal
 node experiments/endpoints/check.mjs upgrade ./build/canal
@@ -27,6 +28,10 @@ node experiments/endpoints/slashes.mjs next ./build/canal
 node experiments/endpoints/methods.mjs baseline ./build/canal
 node experiments/endpoints/methods.mjs upgrade ./build/canal
 node experiments/endpoints/methods.mjs next ./build/canal
+node experiments/endpoints/files.mjs baseline ./build/canal
+node experiments/endpoints/files.mjs upgrade ./build/canal
+node experiments/endpoints/files.mjs next ./build/canal
+node experiments/endpoints/files.mjs next ./build/canal-dev
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -150,6 +155,40 @@ No refused request changed the gate, before or after a real write closed it. The
 3. Do not read 200 from a page as a successful write. Astro and Next.js return the page to a POST. Blood refuses it.
 4. `AnswerOptions` adds no CORS headers. If another origin calls the endpoint, set them on the OPTIONS reply and on the real response.
 
+## Serve a prerendered file
+
+A build writes the bytes of `/guide.json`. The server decides the methods and headers. The [file runner](files.mjs) asks each server for the same record with seven methods. Every write carries the role and a valid change.
+
+| Server | GET and HEAD headers | OPTIONS | POST, PUT, PATCH or DELETE |
+| --- | --- | --- | --- |
+| Astro dev | As the handler set them | 204, no `Allow` | 403 on 7.3.3. 404 on 7.5.5. |
+| Astro standalone build | **Replaced.** `public, max-age=0`, no `X-Lock` | **200 and the record** | **200 and the record** |
+| Next dev | As the handler set them | 204, `GET, HEAD, OPTIONS` | 405, no `Allow` |
+| Next build | As the handler set them | 405, `GET, HEAD` | 405, `GET, HEAD` |
+| Blood, development and release builds | As the handler set them | 405, `GET, HEAD` | 405, `GET, HEAD` |
+| [File host](file-host.mjs) with [rules](file-rules.json) | As the rules set them | 405, `GET, HEAD` | 405, `GET, HEAD` |
+
+The runner hashes each public directory after every request. No request changed, added or removed a file. Every GET returned the same 24 bytes. The 200 from the Astro build means only that the file exists.
+
+**Keep a visitor's headers out of a build.** The runner adds `/ledger.json`, whose handler sets a new random `Set-Cookie` each time it runs, `X-Desk` and `Cache-Control: private, no-store`.
+
+- **A Next.js build stores those headers. Two visitors got the same cookie.**
+- The Astro build drops them and serves the record with `public, max-age=0`.
+- Both development servers run the handler for each request, so each visitor gets a new cookie. Development does not show the problem.
+- An exported file has no headers. Its body is still public.
+- The file host returns 404, because the rules do not list the file.
+
+**Use one policy with any adapter.**
+
+1. Generate the files. Do not put a cookie, a token or a private record in a prerendered handler.
+2. Write the public URLs and their headers in a file that the build does not produce, such as [`file-rules.json`](file-rules.json). Review it like code.
+3. Serve only those URLs. Accept GET and HEAD. Answer other methods with 405 and `Allow: GET, HEAD`.
+4. For Astro, build the Node adapter with `mode: 'middleware'` and send every other URL to its handler. The runner checks a page, a refused write and a real write through that host. In standalone mode the adapter serves the files itself.
+5. For a Next.js server, its own file policy is enough if step 1 holds. For a static export, use the host.
+6. In Blood, set the headers in the handler, as [`Locks`](../../tests/src/endpoints.blood) does. `release/public` holds bytes only, so an external host needs the rules.
+
+The file host is a small reference for loopback. It reads each listed file once at startup and has no compression, ranges or validators.
+
 ## Collisions and edits
 
 The runner first puts an endpoint and a page on the same URL. It builds each row for production in a new project. Then it makes the same edits in order in one project and keeps the earlier build output. Both passes gave these results.
@@ -209,8 +248,6 @@ done
 ```
 
 ## Limits
-
-Follow the remaining work on [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356).
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 

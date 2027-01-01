@@ -561,6 +561,8 @@ runtime declarations before serving an immutable release. This example runs
 on loopback. Public hosting still depends on
 [production verification](https://github.com/danjdewhurst/redweft/issues/262).
 
+An exported file has no method or header rules. Give a separate host [an explicit list of URLs and headers](../experiments/endpoints/README.md#serve-a-prerendered-file), and refuse every method except GET and HEAD.
+
 ## Check a build
 
 - `invalid_static_response` means a page needs an HTTP 200 `text/html`

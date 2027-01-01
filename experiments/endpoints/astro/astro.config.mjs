@@ -5,7 +5,10 @@ import node from '@astrojs/node';
 const exporting = process.env.CANAL_EXPORT === '1';
 export default defineConfig({
   output: exporting ? 'static' : 'server',
-  adapter: exporting ? undefined : node({ mode: 'standalone' }),
+  adapter: exporting ? undefined : node({
+    // files.mjs puts its own file host in front. The default is the adapter's server.
+    mode: process.env.CANAL_HOST === '1' ? 'middleware' : 'standalone',
+  }),
   // slashes.mjs selects these. The defaults are both spellings and no base path.
   trailingSlash: { remove: 'never', add: 'always' }[process.env.CANAL_SLASH] ?? 'ignore',
   base: process.env.CANAL_BASE || '/',

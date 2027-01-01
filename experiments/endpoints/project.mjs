@@ -19,7 +19,7 @@ export function reference(pin, binary) {
   const require = createRequire(join(project, 'package.json'));
   const env = {
     ...process.env, RAYON_NUM_THREADS: '2', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1',
-    HOST: '127.0.0.1', PORT: '0', CANAL_EXPORT: '0', CANAL_SLASH: '', CANAL_BASE: '', TZ: 'UTC',
+    HOST: '127.0.0.1', PORT: '0', CANAL_EXPORT: '0', CANAL_SLASH: '', CANAL_BASE: '', CANAL_HOST: '', TZ: 'UTC',
   };
   const cli = join(project, 'node_modules', next ? 'next/dist/bin/next' : 'astro/bin/astro.mjs');
 
@@ -48,7 +48,7 @@ export function reference(pin, binary) {
         lines.on('line', raw => {
           const line = stripVTControlCharacters(raw);
           origin ??= line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-          if (origin && (program === binary || !next || line.includes('Ready in'))) resolve(origin);
+          if (origin && (program === binary || !next || args[0] !== cli || line.includes('Ready in'))) resolve(origin);
         });
         AbortSignal.timeout(30_000).onabort = () => reject(Error('No loopback origin from ' + program));
       });
