@@ -65,6 +65,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Keep Notes through a soft visit, Back, Forward and a sibling link | All three | Verified | [Browser checks](pages.mjs). The [native layout](native/layout.html) keeps the input outside the replaced outlet. Next uses a shared layout and Link. |
 | Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
 | Interrupted visits and scroll position [#379](https://github.com/danjdewhurst/redweft/issues/379) | All three | Partial | [Interrupted visits](#interrupted-visits). The newer page, history, scroll positions and Notes matched. Focus and the view during a slow Back differ. |
+| Slots and intercepted routes [#380](https://github.com/danjdewhurst/redweft/issues/380) | Production, App Router | Partial | [Seed drawer](slots/README.md) compared a tray and a sheet beside a list: direct entry (also without scripts), visits, refresh, defaults, Back and Forward. Opening and closing the sheet, a pick in the list, and the text kept by both matched. In Redweft, only marked links open the sheet. A link to another seed inside it shows the full page, and the text in the list is lost. Focus after other visits and titles also differ. See the [checks](slots/compare.mjs). |
 | Navigation transport | All three | Partial | [Response results](#response-results). Native HTML and Flight differ. The [optional Node.js adapter](adapter/flight.md) exercises Flight independently. |
 | Pending and optimistic forms [#291](https://github.com/danjdewhurst/redweft/issues/291) | Production, default | Partial | [Issue desk](forms/README.md) compared a pending edit, refusals, a conflict, lost replies and late replies, with scripts on and off. Rows, cached lists, messages and focus matched. Status codes, transport and redirects differ. |
 | Browser router cache [#281](https://github.com/danjdewhurst/redweft/issues/281) | Production, default and Cache Components | Partial | [Request counts, form state and remaining differences](router-cache/README.md) from the [browser checks](router-cache/browser.mjs). The [Blood port](../../tests/src/router_cache.blood) opts public prints into single-outlet reuse and [refreshes after writes](router-cache/actions.js). Private history always refetches. |
@@ -190,7 +191,7 @@ node compare.mjs production --inject=duplicate-write
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
 - Errors with [other runtimes and browser components](errors/README.md#limits).
-- Navigation includes slots and intercepts.
+- Navigation includes [other kinds of slots and intercepts](slots/README.md#limits).
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
 - Publishing includes [fonts with live providers, the Pages Router and deployment caches](../fonts/README.md#limits).
 - Runtime work includes [tracing](instrumentation/README.md#limits) and [`after()`](after/README.md#limits) on other runtimes.

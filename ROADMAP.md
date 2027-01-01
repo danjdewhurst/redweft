@@ -31,7 +31,7 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Pages and navigation | [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
+| Pages and navigation | [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
 | Endpoints | [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |

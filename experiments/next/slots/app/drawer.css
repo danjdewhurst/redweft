@@ -1,0 +1,14 @@
+body { margin: 0 auto; padding: 0 5vw 2rem; max-width: 46rem; background: #f6f4ec; color: #2b3a24; font: 1.125rem/1.5 system-ui, sans-serif }
+header, nav { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem 1.2rem; padding: 1rem 0; border-bottom: 1px solid #9aa88c }
+nav { justify-content: flex-start }
+h1 { font-size: clamp(1.9rem, 6vw, 2.8rem); line-height: 1.15; margin: 1.5rem 0 1rem }
+ul { padding: 0; list-style: none }
+li { display: flex; gap: 1.2rem; padding: .4rem 0 }
+aside { margin-top: 1.5rem; padding: .2rem 1rem 1rem; border: 1px solid #9aa88c; border-radius: .25rem; background: #fffdf6 }
+main.alone + aside { display: none }
+input, button { max-width: 11rem; padding: .45rem .6rem; border: 1px solid #66764f; border-radius: .25rem; background: #fff; color: inherit; font: inherit }
+dialog { width: min(24rem, 84vw); padding: 1.2rem 1.5rem 1.5rem; border: 1px solid #66764f; border-radius: .4rem; background: #fffdf6; color: inherit }
+dialog a { display: block; margin-bottom: 1rem }
+a { color: #3c5f1f }
+main:focus { outline: none }
+:focus-visible { outline: 3px solid #a8431a; outline-offset: 3px }
