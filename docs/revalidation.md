@@ -122,7 +122,8 @@ test "a page and its JSON share one cache" {
 
 1. Check that the request is a GET that everyone receives the same answer to.
    If it has a query, a cookie or a header that changes the reply, run the
-   handler without the cache.
+   handler without the cache. To store filters or units, [declare the public
+   variants](#store-public-variants).
 2. Call `begin` with the path. Use `/prints.json` for an endpoint and `/prints/`
    for a page.
 3. Run the handler outside the lock and call `commit`. Call `cancel` on failure.
@@ -140,6 +141,92 @@ Each path is a separate entry. `invalidate_path("/prints/")` leaves
 
 Other media types, compressed bodies, streams and a store that several
 processes share are not supported.
+
+### Store public variants
+
+Some public replies depend on a filter or a header. Declare each input and all
+its values with `redweft.PublicVariants`. Call `key` **before** the lookup.
+`.None` means that the handler must run without the cache.
+
+```blood
+@derive(http.Api)
+pub service Walks {
+    @http.get(path: "/walks.json")
+    @http.request(req)
+    fn list(view: Option<str>, req: http.Request) -> http.Response
+}
+
+pub struct WalkStore { cache: redweft.ReplyCache, variants: redweft.PublicVariants }
+
+priv fn walk_list(view: Option<str>, req: http.Request) -> http.Response {
+    // The synthetic X-Member header stands in for your session check.
+    if req.header("X-Member") is .Some(name) { return http.Response.json(200, "Walks for $name") }
+    let units = req.header("X-Units") ?? "km"
+    http.Response.json(200, "${view ?? "all"} walks in $units")
+}
+
+pub layer WalkHandlers(store: std.sync.Shared<std.sync.Mutex<WalkStore>>): Walks {
+    fn list(view: Option<str>, req: http.Request) -> http.Response {
+        let access: redweft.PageVisibility = if req.header("X-Member") is .Some(_) { .Private } else { .Public }
+        let policy = redweft.PagePolicy { fresh_ms: 60000, tags: ["walks"] }
+        // One lock covers this short handler. Run a slow one outside it.
+        let reply = std.sync.Shared.with_mutex(store, { mut walks =>
+            let .Some(key) = walks.variants.key("/walks.json", req, access) else { return walk_list(view, req) }
+            let read = walks.cache.begin_variant(key, policy, 0) ?? return http.Response.status(500)
+            if read.reply is .Some(saved) { return saved.with_header("X-Saved", "yes") }
+            let made = walk_list(view, req)
+            if read.refresh is .Some(token) { let _ = walks.cache.commit(token, made, 0) }
+            made
+        })
+        reply.with_header("Vary", "X-Units")
+    }
+}
+
+test "a member never reads the guest copy of a warm URL" {
+    let store = std.sync.Shared.new_mutex(WalkStore {
+        cache: redweft.ReplyCache.new(64, 262144)?,
+        variants: redweft.PublicVariants.new(
+            [redweft.PublicInput { name: "view", values: ["short"] }],
+            [redweft.PublicInput { name: "X-Units", values: ["mi"] }],
+            ["utm_source"],
+        )?,
+    })
+    defer std.sync.Shared.release_mutex(move store)
+    provide { WalkHandlers(store), Walks.Http.App } {
+        assert http.call(.Get, "/walks.json?view=short").header("X-Saved").is_none()
+        assert http.call(.Get, "/walks.json?utm_source=guide&view=short").header("X-Saved").is_some()
+        for query in ["?view=short", "?view=long", "?token=a"] {
+            let member = http.call(.Get, "/walks.json$query", "X-Member: iris")
+            assert member.header("X-Saved").is_none()
+            assert member.body == .Text("\"Walks for iris\"")
+        }
+    }
+}
+```
+
+| Request | Result |
+| --- | --- |
+| Declared values, in any order | One entry for each combination. A missing input is its own variant. |
+| A parameter in the third argument, such as `utm_source` | Ignored. The handler must not read it. |
+| An unknown parameter, or a value that you did not list | Bypass. |
+| A repeated parameter or header, even with one value | Bypass. |
+| `Cookie`, `Authorization` or `Proxy-Authorization` | Always bypass. |
+| `.Private`, `.Draft`, or a method other than GET | Bypass. |
+
+- **Decide on privacy yourself.** Pass `.Private` if a session, an API key header
+  or any other credential can change the reply. Check the permission in the
+  handler too.
+- Read only declared inputs when you build a public reply. Redweft cannot see an
+  input that the handler reads and you did not declare.
+- Send `variants.vary()` as `Vary` on every reply from the URL, also after a
+  bypass.
+- `invalidate_path` removes every variant of the path. `invalidate_tag` removes
+  every variant with the tag.
+- A declaration can have at most 256 combinations. A name or a value can have 64
+  bytes. The capacity of the cache still applies. Redweft removes the least
+  recently used entry first.
+- A key contains only the path and declared values. An unknown value is never
+  stored.
 
 ## Cache data and components
 

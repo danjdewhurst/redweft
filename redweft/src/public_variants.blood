@@ -1,0 +1,100 @@
+namespace redweft
+
+/// An input and every value that can select a different public reply.
+pub struct PublicInput {
+    pub name: str,
+    pub values: Vec<str>,
+}
+
+/// The public replies of one URL. Redweft stores nothing for a request that
+/// is outside this set, so a client cannot create a cache entry.
+pub struct PublicVariants {
+    priv query: Vec<PublicInput>,
+    priv headers: Vec<PublicInput>,
+    priv ignore: Vec<str>,
+}
+
+/// A path and its declared inputs. It never holds another request value.
+pub struct ReplyKey { priv path: str, priv inputs: str }
+
+priv fn variant_error(advice: str) -> Diagnostic { Diagnostic { code: "public_variants", message: advice.clone() } }
+
+// Return the number of combinations so far. A missing input is one choice.
+priv fn check_inputs(inputs: Vec<PublicInput>, header: bool, count: u64) -> u64 fails { Diagnostic } {
+    let names = Set.new<str>()
+    let total = count
+    for input in inputs {
+        let name = if header { std.text.ascii_lower_str(input.name) } else { input.name.clone() }
+        if name.is_empty() || name.len() > 64 || !names.insert(name.clone()) {
+            fail variant_error("Give each public input a unique name of 1 through 64 bytes.")
+        }
+        // A session or a credential can never select a public reply.
+        if header && (name == "cookie" || name == "authorization" || name == "proxy-authorization") {
+            fail variant_error("Use .Private for a request with a cookie or a credential.")
+        }
+        let values = Set.new<str>()
+        if input.values.is_empty() { fail variant_error("List the public values of '${input.name}'.") }
+        for value in input.values {
+            if value.len() > 64 || (header && !http.is_valid_header(name, value)) || !values.insert(value.clone()) {
+                fail variant_error("List each value of '${input.name}' once, in at most 64 bytes.")
+            }
+        }
+        total *= input.values.len() + 1
+        if total > 256 { fail variant_error("Declare at most 256 combinations of public inputs.") }
+    }
+    total
+}
+
+/// Declare every query parameter and header that changes the public reply.
+/// List tracking parameters in ignore. The handler must not read those.
+pub fn PublicVariants.new(query: Vec<PublicInput>, headers: Vec<PublicInput> = [], ignore: Vec<str> = [])
+    -> PublicVariants fails { Diagnostic } {
+    let count = check_inputs(query, false, 1)?
+    let _ = check_inputs(headers, true, count)?
+    for name in ignore {
+        if name.is_empty() || (query.any { input => input.name == name }) {
+            fail variant_error("Ignore only a parameter that is not also a public input.")
+        }
+    }
+    PublicVariants { query: query.clone(), headers: headers.clone(), ignore: ignore.clone() }
+}
+
+/// Send this as Vary on every reply from the URL, including a bypassed one.
+pub fn PublicVariants.vary(variants: PublicVariants) -> Option<str> {
+    if variants.headers.is_empty() { return .None }
+    .Some(std.text.join([input.name.clone() for input in variants.headers], ", "))
+}
+
+/// Call this before the lookup. None means run the handler without the cache.
+/// The caller decides visibility from its own session or permission check.
+/// A cookie or a credential always bypasses, even for .Public. So does a
+/// repeated, unknown or undeclared input. Parameter order has no effect.
+pub fn PublicVariants.key(variants: PublicVariants, path: str, req: http.Request, visibility: PageVisibility)
+    -> Option<ReplyKey> {
+    if visibility != .Public || req.method() != .Get { return .None }
+    for name in ["Cookie", "Authorization", "Proxy-Authorization"] {
+        if req.header(name) is .Some(_) { return .None }
+    }
+    let query = std.text.from_utf8_slice(req.query()) ?? return .None
+    let pairs = http.parse_query_pairs(query) ?? return .None
+    let chosen = Map.new<str, str>()
+    for (name, value) in pairs {
+        if variants.ignore.contains(name) { continue }
+        if !(variants.query.any { input => input.name == name && input.values.contains(value) }) { return .None }
+        if chosen.contains(name) { return .None }
+        let _ = chosen.put(name.clone(), value.clone())
+    }
+    let inputs = ""
+    for input in variants.query {
+        let value = chosen.get_cloned(input.name) ?? continue
+        inputs.push("&")
+        std.url.push_query(mut inputs, input.name, value, .Percent)
+    }
+    for input in variants.headers {
+        let value = req.header(input.name) ?? continue
+        if !single_header(req, input.name, value) || !input.values.contains(value) { return .None }
+        inputs.push("\n")
+        std.url.push_query(mut inputs, std.text.ascii_lower_str(input.name), value, .Percent)
+    }
+    .Some(ReplyKey { path: path.clone(), inputs })
+}

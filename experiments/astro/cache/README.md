@@ -28,11 +28,11 @@ The [configuration](astro.config.mjs) uses `output: 'server'` with `@astrojs/nod
 | --- | --- |
 | No adapter, memory provider configured | The build exited 1 with `NoAdapterInstalled`. |
 | Node adapter, no cache provider | `cache.enabled` was false. Two reads ran each handler twice. The second read saw the source change immediately. |
-| Node adapter and `cache: { provider: memoryCache() }` | The [listing](src/pages/walks.astro) uses `routeRules`. The [endpoint](src/pages/walks.json.js) calls `context.cache.set()`. Both returned a `MISS` then a `HIT`. |
+| Node adapter and `cache: { provider: memoryCache({ max: 8 }) }` | The [listing](src/pages/walks.astro) uses `routeRules`. The [endpoint](src/pages/walks.json.js) calls `context.cache.set()`. Both returned a `MISS` then a `HIT`. |
 
 The [adapter host](reference.mjs) changes `Date.now` only inside the test process. Astro's built-in memory provider owns lookup, storage and background refresh. The [application](src/walks.js) supplies the source, permissions, response variants and failure policy. The [control route](src/pages/control.js) moves the clock, changes the source, pauses a render after it reads the title and calls `cache.invalidate()` on request.
 
-The [Blood fixture](../../../tests/src/astro_cache.blood) keeps the page and the JSON in one [ReplyCache](../../../redweft/src/reply_cache.blood) with the same elapsed milliseconds. Each opts in with its path and the tag `walks`. The fixture calls `begin` for a plain public GET, `commit` for a successful reply and `cancel` for a failed one. It runs refreshes inline unless the test holds a completed reply until the next release signal. The [native tests](../../../tests/src/astro_cache_tests.blood) check that a tag purge rejects both delayed commits and that a path purge rejects only the page.
+The [Blood fixture](../../../tests/src/astro_cache.blood) keeps the page and the JSON in one [ReplyCache](../../../redweft/src/reply_cache.blood) with the same elapsed milliseconds. Each opts in with its path and the tag `walks`. It [declares its public variants](../../../docs/revalidation.md#store-public-variants): two views, one order and one unit. The fixture calls `begin_variant` for those requests, `commit` for a successful reply and `cancel` for a failed one. It runs refreshes inline unless the test holds a completed reply until the next release signal. The [native tests](../../../tests/src/astro_cache_tests.blood) check that a tag purge rejects both delayed commits and that a path purge rejects only the page.
 
 ## Observed results
 
@@ -44,12 +44,13 @@ Each case starts a [fresh process](server.mjs). The [client](client.mjs) checks 
 | Two stale reads at 2,001 ms with refresh held | 7.3.3 started two refreshes per route. 7.5.5 started one each. Releasing the renders made South bank a hit. | One refresh per route remained in progress across all three stale reads. The next hit showed South bank. |
 | Failed refresh | The handler disabled storage for its 503. Both routes still served the original through 3,000 ms and returned 503 at 3,001 ms. | Cancellation retained both replies through 2,999 ms. The 3,000 ms read returned 503. |
 | Retry | Repair after expiry gave a miss then a hit. Repair inside a second stale window served the old value once and refreshed it to Towpath. | Same. |
-| Query and header keys | Reordering `view=short&order=late` reused the filtered result. `utm_source` reused the bare URL. `Vary: X-Units` separated miles and kilometres. | The application bypassed the cache for any query or units header. |
-| Edit and purge | Purging `/walks/` removed both header variants. The filtered query and JSON still showed Reed beds. Purging `walks` after another edit refreshed all three keys on both routes. | The path purge removed the page and kept its JSON. The tag purge removed both. Bypassed requests already showed the edited source. |
+| Query and header keys | Reordering `view=short&order=late` reused the filtered result. `utm_source` reused the bare URL. `Vary: X-Units` separated miles and kilometres. | Same. Any other query or units value bypassed the store. |
+| Edit and purge | Purging `/walks/` removed both header variants. The filtered query and JSON still showed Reed beds. Purging `walks` after another edit refreshed all three keys on both routes. | The path purge also removed the filtered query. It kept the JSON. The tag purge refreshed all three keys on both routes. |
 | Edit during held refresh | Both routes first returned and cached South bank after the tag purge. Releasing the older Delayed render restored Delayed on both routes. Repeating the purge recovered South bank. | Both routes kept South bank after release. Neither invalidated token could publish Delayed. |
-| Cookie variants | A preference cookie alone reused the public hit. Responses with `Vary: Cookie` or `Set-Cookie` had no cache marker. Each request ran the handler. | A cookie or query bypassed storage. The public hit stayed unchanged. |
-| Private views | `?view=mine` disabled caching on every request. Iris and Jay saw separate walks. Missing permission gave 403 before and after their visits. | Same responses. The query bypassed lookup before the permission check. |
-| Deliberately mixed URL | At `?view=optional`, a cold member request skipped storage. After a guest populated that key, a member received the public listing. The hit skipped the handler's `cache.set(false)`. | The member still saw the personal walk. Neither implementation sent a guest the private copy. |
+| Cookie variants | A preference cookie alone reused the public hit. Responses with `Vary: Cookie` or `Set-Cookie` had no cache marker. Each request ran the handler. | Every cookie bypassed storage, also a preference cookie. The public hit stayed unchanged. |
+| Private views | `?view=mine` disabled caching on every request. Iris and Jay saw separate walks. Missing permission gave 403 before and after their visits. | Same responses. The fixture treats a test access header as private and bypasses the lookup. |
+| Deliberately mixed URL | At `?view=optional`, a cold member request skipped storage. After a guest populated that key, both members received the public listing. **So did a visitor without permission, in place of 403.** The hit skipped the handler's `cache.set(false)`. | Each member saw their own walk between guest hits. The visitor without permission got 403. Neither implementation sent a guest the private copy. |
+| Store of eight replies | The least recently used variant left first. Eight `?token=` queries then removed every public entry. | Same order. Unknown queries never entered the store, and the public entry stayed. |
 
 ### Counts
 
@@ -59,8 +60,9 @@ Each pair is **HTML / JSON**. The table gives render attempts, including failure
 | --- | ---: | ---: | ---: | ---: |
 | Freshness and overlap | 7 | 3 / 3 | 2 / 2 | 2 / 2 |
 | Failure and retry | 10 | 8 / 8 | 8 / 8 | 8 / 8 |
-| Variants and purges | 15 | 8 / 6 | 8 / 6 | 12 / 11 |
-| Cookies and private views | 18 | 13 / 13 | 13 / 13 | 16 / 16 |
+| Variants and purges | 15 | 8 / 6 | 8 / 6 | 9 / 6 |
+| Eviction and unknown queries | 19 | 15 / 15 | 15 / 15 | 14 / 14 |
+| Cookies and private views | 22 | 13 / 13 | 13 / 13 | 17 / 17 |
 | Edit during refresh | 7 | 4 / 4 | 4 / 4 | 4 / 4 |
 
 ## HTTP policy and controls
@@ -81,6 +83,6 @@ The [Chrome test](visit.mjs) checks a cold read, reload, edit and reload again. 
 
 ## Limits
 
-Track [bounded variants and private bypass](https://github.com/danjdewhurst/redweft/issues/350), [expiry policy](https://github.com/danjdewhurst/redweft/issues/351), [late adapter refreshes](https://github.com/danjdewhurst/redweft/issues/352) and [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
+Track [expiry policy](https://github.com/danjdewhurst/redweft/issues/351), [late adapter refreshes](https://github.com/danjdewhurst/redweft/issues/352) and [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
 
-Bounded public query or header variants remain unproven in Blood. `ReplyCache` refuses media types other than JSON and HTML, so no run covers them. Preserving Astro's inclusive time boundaries would require a policy decision. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, eviction, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).
+`ReplyCache` refuses media types other than JSON and HTML, so no run covers them. Preserving Astro's inclusive time boundaries would require a policy decision. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).

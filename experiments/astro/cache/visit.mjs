@@ -38,7 +38,7 @@ export async function visit({ browser, origin, native, capture }) {
       const filtered = page.waitForResponse(origin + '/walks/?view=short');
       await page.keyboard.press('Enter');
       await page.waitForURL(origin + '/walks/?view=short');
-      await check(await filtered, native ? undefined : 'MISS', 'Short walks', [revised[0], revised[2]]);
+      await check(await filtered, 'MISS', 'Short walks', [revised[0], revised[2]]);
       await page.keyboard.press('Tab');
       assert(await link.evaluate(a => a === document.activeElement));
       await page.keyboard.press('Enter');

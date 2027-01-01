@@ -1,0 +1,92 @@
+namespace redweft
+
+priv fn walk_variants() -> PublicVariants fails { Diagnostic } {
+    PublicVariants.new([
+        PublicInput { name: "view", values: ["short", "optional"] },
+        PublicInput { name: "order", values: ["late"] },
+    ], [PublicInput { name: "X-Units", values: ["mi", "km"] }], ["utm_source"])?
+}
+
+// Call the real request parser. Report the key, or none for a bypass.
+priv layer ShowKey(variants: PublicVariants, visibility: PageVisibility): http.App {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        for (id, method) in [(0u32, http.Method.Get), (1, .Head), (2, .Post)] { builder.add(method, "/walks/", id, http.RoutePolicy {})? }
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let .Some(key) = variants.key("/walks/", req, visibility) else { return http.Response.text(200, "bypass") }
+        http.Response.text(200, "${key.path}${key.inputs}")
+    }
+}
+
+priv fn key_of(query: str, headers: str = "") -> str needs { http.App } {
+    std.text.from_utf8_slice(http.call(.Get, "/walks/$query", headers).body.as_bytes()) ?? ""
+}
+
+test "public variants give equal requests one key and bypass every other request" {
+    provide { ShowKey(walk_variants()?, .Public) } {
+        assert key_of("") == "/walks/"
+        for query in ["?view=short&order=late", "?order=late&view=short", "?utm_source=a&order=late&utm_source=b&view=short", "?view=%73hort&order=late"] {
+            assert key_of(query) == "/walks/&view=short&order=late"
+        }
+        assert key_of("?utm_source=private-token") == "/walks/"
+        assert key_of("", "x-units: mi") == "/walks/\nx-units=mi"
+        assert key_of("?view=short", "X-Units: km") == "/walks/&view=short\nx-units=km"
+        // Unknown, undeclared, repeated and differently spelled inputs.
+        for query in ["?view=mine", "?view=", "?view=Short", "?VIEW=short", "?token=a", "?view=short&view=short",
+            "?view=short&view=mine", "?UTM_source=a", "?view"] { assert key_of(query) == "bypass" }
+        for headers in ["X-Units: furlong", "X-Units: mi\r\nX-Units: mi", "X-Units: mi\r\nX-Units: km",
+            "Cookie: units=mi", "Cookie: ", "Authorization: Basic synthetic", "Proxy-Authorization: Basic synthetic"] {
+            assert key_of("", headers) == "bypass" && key_of("?view=short", headers) == "bypass"
+        }
+        for method in [http.Method.Head, .Post] { assert http.call(method, "/walks/").body != .Text("/walks/") }
+    }
+    for visibility in [PageVisibility.Private, .Draft] {
+        provide { ShowKey(walk_variants()?, visibility) } { assert key_of("") == "bypass" && key_of("?view=optional") == "bypass" }
+    }
+    assert walk_variants()?.vary() == .Some("X-Units")
+    assert PublicVariants.new([])?.vary().is_none()
+}
+
+test "public variants refuse an unbounded or ambiguous declaration" {
+    let many: Vec<str> = ["$n" for n in 0..256u64]
+    let query: Vec<Vec<PublicInput>> = [
+        [PublicInput { name: "", values: ["a"] }],
+        [PublicInput { name: "view", values: [] }],
+        [PublicInput { name: "view", values: ["a", "a"] }],
+        [PublicInput { name: "view", values: ["a"] }, PublicInput { name: "view", values: ["b"] }],
+        [PublicInput { name: "view", values: [std.text.repeat("a", 65)] }],
+        [PublicInput { name: "view", values: many.clone() }],
+        [PublicInput { name: "utm_source", values: ["a"] }],
+    ]
+    for inputs in query {
+        let .Err(problem) = try PublicVariants.new(inputs, [], ["utm_source"]) else { assert false; return }
+        assert problem.code == "public_variants"
+    }
+    for name in ["Cookie", "authorization", "Proxy-Authorization", "X Units", "X-Units"] {
+        let inputs: Vec<PublicInput> = [PublicInput { name: "x-units", values: ["mi"] }, PublicInput { name: name.clone(), values: ["a"] }]
+        let .Err(problem) = try PublicVariants.new([], inputs) else { assert false; return }
+        assert problem.code == "public_variants"
+    }
+    let _ = many.pop()?
+    let _ = PublicVariants.new([PublicInput { name: "view", values: many }])?
+}
+
+test "a reply cache separates variants and removes them by path or tag" {
+    let cache = ReplyCache.new(3, 100)?
+    let policy = PagePolicy { fresh_ms: 10, tags: ["walks"] }
+    let keys = [ReplyKey { path: "/walks/", inputs: "" }, ReplyKey { path: "/walks/", inputs: "&view=short" },
+        ReplyKey { path: "/walks/short/", inputs: "" }]
+    for key in keys {
+        let token = cache.begin_variant(key, policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(token, saved_json("\"${key.path}${key.inputs}\""), 0)
+    }
+    for key in keys { assert replays(cache.begin_variant(key, policy, 1)?, saved_json("\"${key.path}${key.inputs}\"")) }
+    assert replays(cache.begin("/walks/", policy, 1)?, saved_json("\"/walks/\""))
+    assert cache.invalidate_path("/walks/")? == 2
+    assert cache.begin("/walks/short/", policy, 1)?.reply is .Some(_)
+    // A render that began before the purge cannot restore a variant.
+    let late = cache.begin_variant(keys[1], policy, 2)?.refresh ?? fail std.Malformed { at: 1 }
+    assert cache.invalidate_tag("walks") == 2
+    assert !cache.commit(late, saved_json("{}"), 3)
+    for key in keys { assert cache.begin_variant(key, policy, 4)?.reply is .None }
+}
