@@ -154,6 +154,38 @@ test "a redirect that turns a POST into a GET can match once on a body header" {
     }
 }
 
+test "a redirected POST keeps its own headers but loses Origin in the loop check" {
+    for (header, missing, status) in [
+        ("Origin", false, 303u16), ("Content-Length", false, 303), ("Content-Variant", false, 508), ("X-Draft", false, 508),
+        // Absent on the POST, so the rule matches both times or not at all.
+        ("X-Other", true, 508), ("X-Draft", true, 405),
+    ] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header(header.clone()), missing }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status: 303 }, conditions },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let headers = "Origin: http://127.0.0.1\r\nContent-Variant: blue\r\nX-Draft: yes"
+            assert http.call(.Post, "/card/", headers, "a=1").status == status
+        }
+    }
+}
+
+priv fn post_gate(_req: http.Request, _path: str) -> HookResult { HookResult { action: .Redirect("/card/") } }
+
+test "a hook redirect keeps the POST until a later rule turns it into a GET" {
+    for (status, expected) in [(303u16, 307u16), (308, 508)] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header("Content-Type") }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/gate/", action: .Hook(post_gate) },
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status }, conditions },
+        ])?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            assert http.call(.Post, "/gate/", "Content-Type: text/plain", "a=1").status == expected
+        }
+    }
+}
+
 test "a redirect rule rejects an unsupported status or a target outside the mount" {
     for status in [200u16, 300, 304, 305, 306, 309, 399] {
         let .Err(problem) = try RouteRules.compile([
