@@ -3,8 +3,9 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { buildNative, compare, stopPreview } from '../fixture.mjs';
@@ -22,6 +23,9 @@ const originals = {
   'src/pages/index.astro': '9a9de0da95769c1d27ea507031796750ed88e4dbaa0c5d9af0966d7b4bb420a3',
   'src/pages/prints/[slug].astro': 'bf773572dec17c1c4819da32fe922fbf668dd890292dbbb41e87508728f30561',
   'src/store.ts': '2d447b5428109fd3611852efb0fbc223566faea98580f9ce191d8e1e2927ccc3',
+  'src/pages/state.ts': 'e030a0cbc82ebbc290fe269c6544f38d3e83371f10ba492737a3c85e2a6a1fd9',
+  'src/Frame.astro': '0e541fad3a2613873814e16b450e44a9d41bfcfe4fa4ed97a4684b449772243a',
+  'src/editor.js': 'e48dd7af8a8d2c6788e09cabb74ae5c8e70cf3f4433e812b56a7ca45c349e3ec',
   'src/client.ts': 'c3a92112dd5bd44b5ae26ffcb5052296e2e597fddf48616eaca69de0146f8594',
   'astro.config.mjs': 'cebf15e3b8885760377a4b3be52828bb8f084a02d07d4d1eabeb08b876fe7da9',
   'reference.mjs': '0e3edbd00ac782a8913cde203f0c5fdd5fa4ccc94ac4bd489ff0f56b0353c6e4',
@@ -184,8 +188,20 @@ async function conversions(app) {
   }
 }
 
+// `fetch` would resolve the dot segments before it sends the path.
+async function raw(origin, path, method = 'GET') {
+  const sent = request(origin, { path, method, signal: AbortSignal.timeout(8000) });
+  sent.end();
+  const [reply] = await once(sent, 'response');
+  return { status: reply.statusCode, length: Number(reply.headers['content-length']), body: Buffer.concat(await reply.toArray()) };
+}
+
 // Blood receives each request. Astro runs the action and keeps the rows and the cache.
 async function behind(context, front, parse) {
+  // `src/action-types.ts` is the type test of this script. Astro does not load it.
+  const sources = readdirSync(join(context.work, 'src'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile()).map(entry => relative(context.work, join(entry.parentPath, entry.name)));
+  assert.deepEqual(sources.sort(), [...Object.keys(originals).filter(name => name.startsWith('src/')), 'src/action-types.ts'].sort());
   for (const [name, hash] of Object.entries(originals)) {
     assert.equal(createHash('sha256').update(readFileSync(join(context.work, name))).digest('hex'), hash, name + ' changed');
   }
@@ -208,6 +224,14 @@ async function behind(context, front, parse) {
           },
         });
         assert.equal(forged.status, 403);
+        // Astro alone reads these paths as `/studio.css`, which Blood serves itself.
+        for (const path of ['/prints/../studio.css', '/prints/%2e%2e/studio.css']) {
+          assert.equal((await raw(address, path)).status, 200, 'Astro no longer resolves ' + path);
+          assert.equal((await raw(origin, path)).status, 400, 'Blood passed on ' + path);
+        }
+        const page = await raw(origin, '/prints/ebb/'), head = await raw(origin, '/prints/ebb/', 'HEAD');
+        assert.ok(page.body.length > 0);
+        assert.deepEqual([head.status, head.length, head.body.length], [200, page.body.length, 0]);
         const style = () => fetch(origin + '/studio.css', { signal: AbortSignal.timeout(8000) });
         const css = await (await style()).text();
         assert.equal(css, readFileSync(join(context.work, 'public/studio.css'), 'utf8'));

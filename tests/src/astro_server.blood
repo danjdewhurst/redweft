@@ -20,6 +20,16 @@ priv fn owns(server: AstroServer, path: str) -> bool {
     server.routes.any { route => if route.ends_with("/*") { path.starts_with(route[0..route.len() - 1]) } else { path == route } }
 }
 
+// Astro resolves dot segments and decodes the path after Blood has chosen the
+// route. Refuse a path that could name another route there.
+priv fn plain_path(path: str) -> bool {
+    let text = std.text.ascii_lower_str(path)
+    while text.contains("%25") { text = text.replace("%25", "%") }
+    text = text.replace("%2e", ".")
+    for part in ["\\", "%5c", "%2f", "//"] { if text.contains(part) { return false } }
+    !(text.split("/").any { part => part == "." || part == ".." })
+}
+
 // These fields belong to one connection, or Blood sets them again.
 priv fn own_field(name: str, named: [str]) -> bool {
     let key = std.text.ascii_lower_str(name)
@@ -30,10 +40,10 @@ priv fn own_field(name: str, named: [str]) -> bool {
     }
 }
 
-// Connection can name more fields that stop here.
-priv fn stopped(connection: Option<str>) -> Vec<str> {
+// Connection can name more fields that stop here. A message can repeat it.
+priv fn stopped(connections: [str]) -> Vec<str> {
     let names: Vec<str> = []
-    for name in (connection ?? "").split(",") { names.push(std.text.ascii_lower_str(name.trim())) }
+    for value in connections { for name in value.split(",") { names.push(std.text.ascii_lower_str(name.trim())) } }
     names
 }
 
@@ -43,11 +53,18 @@ priv fn forwarded(server: AstroServer, req: http.Request) -> http.ClientRequest 
     let query = std.bytes.to_str(req.query())?
     let target = "${std.bytes.to_str(req.path())?}${if query.is_empty() { "" } else { "?$query" }}"
     let timeout = http.ClientTimeout { connect_ms: 2_000, headers_ms: server.timeout_ms, total_ms: server.timeout_ms, idle_ms: server.timeout_ms }
-    let next = http.ClientRequest.new(req.method(), "${server.address}$target").with_timeout(timeout)
+    // HEAD needs the length of the whole page, and Astro does not always send it.
+    let method: http.Method = if req.method() == .Head { .Get } else { req.method() }
+    let next = http.ClientRequest.new(method, "${server.address}$target").with_timeout(timeout)
         .with_header("X-Forwarded-Host", server.authority)?.with_header("X-Forwarded-Proto", server.scheme)?
-    let dropped = stopped(req.header("Connection"))
     let span = req.head.headers
     let fields = http.text(req.rx.view_of(), span.off.to_u64(), span.off.to_u64() + span.len.to_u64())?
+    let connections: Vec<str> = []
+    for line in fields.split("\r\n") {
+        let field = line.split_once(":") ?? continue
+        if field.before.eq_ignore_ascii_case("Connection") { connections.push(field.after.clone()) }
+    }
+    let dropped = stopped(connections)
     for line in fields.split("\r\n") {
         let field = line.split_once(":") ?? continue
         if !own_field(field.before, dropped) { next = next.with_added_header(field.before, field.after.trim())? }
@@ -61,7 +78,9 @@ pub layer AstroRoutes(server: AstroServer): http.App needs { http.App, http.Clie
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
         if req.header("Host") != .Some(server.authority.clone()) { return http.Response.status(403) }
-        if !owns(server, std.bytes.to_str(req.path()) ?? "") { return http.App.handle(mut req) }
+        let path = std.bytes.to_str(req.path()) ?? return http.Response.status(400)
+        if !owns(server, path) { return http.App.handle(mut req) }
+        if !plain_path(path) { return http.Response.status(400) }
         match req.method() { .Get | .Head | .Post => {}, _ => return http.Response.status(405).with_header("Allow", "GET, HEAD, POST") }
         let next = forwarded(server, req) ?? return http.Response.status(400)
         let reply = match (try http.Client.execute(next)) {
@@ -69,10 +88,11 @@ pub layer AstroRoutes(server: AstroServer): http.App needs { http.App, http.Clie
             .Err(.Request { kind: .Timeout { .. }, .. }) => return unavailable(504),
             .Err(_) => return unavailable(502),
         }
-        let dropped = stopped(reply.headers.get("Connection"))
-        let size = std.num.parse_u64(reply.headers.get("Content-Length") ?? "") ?? 0
-        let body: http.Body = if req.method() == .Head { .SizedEmpty(size) } else { .Bytes(reply.body.clone()) }
-        let answer = http.Response { status: reply.status, content_type: "", headers: "", body }.with_content_type(reply.headers.get("Content-Type") ?? "")
+        let dropped = stopped(reply.headers.get_all("Connection"))
+        let content_type = if dropped.any({ name => name == "content-type" }) { "" } else { reply.headers.get("Content-Type") ?? "" }
+        let length = reply.body.len()
+        let body: http.Body = if req.method() == .Head { .SizedEmpty(length) } else { .Bytes(reply.body.clone()) }
+        let answer = http.Response { status: reply.status, content_type: "", headers: "", body }.with_content_type(content_type)
         for field in reply.headers.entries() {
             if own_field(field.name, dropped) || field.name.eq_ignore_ascii_case("Content-Type") { continue }
             answer = answer.with_added_header(field.name, std.bytes.to_str(field.value) ?? return unavailable(502))
@@ -132,7 +152,7 @@ priv fn told(reply: http.Response) -> str { std.text.from_utf8_slice(reply.body.
 test "Astro keeps its routes and Blood serves the rest" {
     let found = http.ClientHeaders.new()
     for (name, value) in [("Content-Type", "text/html"), ("Set-Cookie", "a=1"), ("Set-Cookie", "b=2"), ("X-Astro-Cache", "HIT"),
-        ("Connection", "close, x-hop"), ("X-Hop", "1"), ("Transfer-Encoding", "chunked"), ("Content-Length", "4")] {
+        ("Connection", "close, x-hop"), ("Connection", "X-Later"), ("X-Hop", "1"), ("X-Later", "1"), ("Transfer-Encoding", "chunked"), ("Content-Length", "4")] {
         found.append(name, value)?
     }
     let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Ok { status: 200, headers: found, body: std.bytes.of_str("Ebb\n") } }]
@@ -145,15 +165,15 @@ test "Astro keeps its routes and Blood serves the rest" {
         assert http.call(.Put, "/", host).status == 405
         assert http.ClientStubCtrl.request_count() == 0
 
-        let fields = "$host\r\nOrigin: http://press.test\r\nCookie: id=7\r\nX-Role: editor\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nX-Forwarded-Host: other.test\r\nForwarded: host=other.test\r\nContent-Type: application/x-www-form-urlencoded"
+        let fields = "$host\r\nOrigin: http://press.test\r\nCookie: id=7\r\nX-Role: editor\r\nConnection: keep-alive, X-Secret\r\nX-Secret: 1\r\nX-Later: 1\r\nConnection: X-Later\r\nX-Forwarded-Host: other.test\r\nForwarded: host=other.test\r\nContent-Type: application/x-www-form-urlencoded"
         let reply = http.call(.Post, "/?_action=label&tag=a%20b", fields, "caption=Bay+%26+reed")
         assert reply.status == 200 && told(reply) == "Ebb\n" && reply.content_type == "text/html"
         assert reply.headers == "Set-Cookie: a=1\r\nSet-Cookie: b=2\r\nX-Astro-Cache: HIT\r\n"
         let head = http.call(.Head, "/prints/ebb/", host)
-        assert head.status == 200
+        assert head.status == 200 && head.body == .SizedEmpty(4)
 
         let sent = http.ClientStubCtrl.requests()
-        assert sent.len() == 2
+        assert sent.len() == 2 && sent[1].method == .Get
         assert sent[0].url == "http://127.0.0.1:4321/?_action=label&tag=a%20b" && sent[0].method == .Post
         assert sent[0].body is .Bytes(data) && data == std.bytes.of_str("caption=Bay+%26+reed")
         let names: Vec<str> = []
@@ -174,5 +194,32 @@ test "Blood sends a failed Astro request only once" {
             assert http.ClientStubCtrl.request_count() == 1
             assert http.call(.Get, "/studio.css", "Host: press.test").status == 200
         }
+    }
+}
+
+test "Blood refuses a path that Astro could read as another route" {
+    let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Ok { status: 200, headers: http.ClientHeaders.new(), body: std.bytes.of_str("Ebb") } }]
+    provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
+        AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
+        for path in ["/prints/../other", "/prints/..", "/prints/./ebb", "/prints/%2e%2E/other", "/prints/.%2e/other", "/prints/%252e%252e/other",
+            "/prints/%25252e./other", "/prints/..%2fother", "/prints/..%5Cother", "/prints/..\\other", "/prints//other", "/_actions/../other"] {
+            assert http.call(.Get, path, "Host: press.test").status == 400
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+        for path in ["/prints/ebb/", "/prints/a..b", "/prints/...", "/prints/caf%C3%A9", "/prints/50%25", "/_astro/page.B2x.js"] {
+            assert http.call(.Get, path, "Host: press.test").status == 200
+        }
+        assert http.ClientStubCtrl.request_count() == 6
+    }
+}
+
+test "a field that Connection names does not reach the visitor" {
+    let found = http.ClientHeaders.new()
+    for (name, value) in [("Content-Type", "text/html"), ("Connection", "close"), ("Connection", "Content-Type")] { found.append(name, value)? }
+    let routes: Vec<http.StubRoute> = [http.StubRoute { matcher: .Any, reply: .Ok { status: 200, headers: found, body: std.bytes.of_str("Ebb") } }]
+    provide { http.Client.Stub(http.ClientStubConfig { routes }), FrontHandlers("a {}"), Front.Http.App,
+        AstroRoutes(front("http://127.0.0.1:4321", "press.test")) } {
+        let reply = http.call(.Get, "/", "Host: press.test")
+        assert reply.status == 200 && reply.content_type == "" && reply.headers == ""
     }
 }

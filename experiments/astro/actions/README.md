@@ -105,7 +105,7 @@ The layer needs an HTTP client that can reach a private address. The `main` func
 
 Start Astro on a loopback address, for example with `HOST=127.0.0.1 PORT=4321 node dist/server/entry.mjs`. List your public host in [`security.allowedDomains`](astro.config.mjs) of the Astro project, because Astro compares it with `Origin`. The fixture had that setting before this test.
 
-The [comparison](check.mjs) checks the SHA-256 of the action, form page, print page, store, browser caller and configuration. They are the files from #302. No source changed. On both pins the same checks as for Astro alone pass through Blood: the script-free form and its redirect, the typed caller, permissions, field errors, stale edits, reload, Back, and a lost reply with a retry. The stored rows, writes and render counts are equal.
+The [comparison](check.mjs) checks the SHA-256 of every file in `src`, the configuration and the server script. They are the files from #302. No source changed. On both pins the same checks as for Astro alone pass through Blood: the script-free form and its redirect, the typed caller, permissions, field errors, stale edits, reload, Back, and a lost reply with a retry. The stored rows, writes and render counts are equal.
 
 | Part | Runs in |
 | --- | --- |
@@ -119,6 +119,9 @@ Know these limits:
 - **Waiting.** Blood waits for Astro and serves nothing else during that time. With a reply that took 1.5 seconds, a request for `/studio.css` waited too. Astro gets 10 seconds by default (`timeout_ms`), and then the visitor gets a 504.
 - **Failure.** If Astro is down, its routes answer 502 with `no-store`. The native routes continue. Blood sends a POST only once. It can repeat a GET or HEAD if the connection closes before a reply. After a 502 or 504 the action can have run, so a retry must be safe.
 - **Size.** Blood holds the whole reply in memory and does not stream it. A reply above 8 MiB gives 502.
+- **Paths.** Astro resolves dot segments and decodes the path. Blood answers 400 for a path in the list that contains a dot segment, a backslash, an encoded slash or two slashes together. Otherwise `/prints/../other` could reach a route that you did not list.
+- **Actions.** An Astro page runs any action that `?_action=` names. If you list one page, you expose every action to the permission check in that action.
+- **HEAD.** Blood sends a GET to Astro and returns the headers and the length of that reply.
 - **Headers.** Cookies, `Origin` and your own request headers pass through. Blood replaces each `X-Forwarded-*` field that a visitor sends. `Astro.clientAddress` is the address of Blood.
 
 ### Choose how to move an action
