@@ -4,12 +4,18 @@ namespace integration.astro_caller
 // Astro or Node on the server. The native route still checks the body and the
 // permission. This file changes only the address and the reply.
 
-/// Send `/_actions/NAME/` to the native path of each action. Astro's default
-/// configuration adds the last slash. `trailingSlash: 'never'` removes it.
-pub fn caller_rules(actions: [(str, str)]) -> redweft.RouteRules fails { redweft.Diagnostic } {
+/// Name the address that Astro's script calls and the native path that answers.
+/// The address is `/_actions/NAME`, after the Astro `base` if you set one.
+pub struct CalledAction { pub address: str, pub path: str }
+
+/// Astro's default configuration adds a last slash. `trailingSlash: 'never'`
+/// removes it. Accept both.
+pub fn caller_rules(actions: [CalledAction]) -> redweft.RouteRules fails { redweft.Diagnostic } {
     let rules: Vec<redweft.RouteRule> = []
-    for (name, path) in actions {
-        for end in ["", "/"] { rules.push(redweft.RouteRule { source: "/_actions/$name$end", action: .BeforeFiles(path.clone()) }) }
+    for call in actions {
+        for end in ["", "/"] {
+            rules.push(redweft.RouteRule { source: "${call.address}$end", action: .BeforeFiles(call.path.clone()) })
+        }
     }
     redweft.RouteRules.compile(rules)?
 }
@@ -65,8 +71,26 @@ priv fn member(value: std.json.Value, name: str) -> Option<str> {
     found.as_str()
 }
 
+// These fields describe the bytes of the native reply. The others still apply.
+priv fn describes_body(line: str) -> bool {
+    let name = std.text.ascii_lower_str(line.split(":")[0].trim())
+    let fields: Vec<str> = ["etag", "last-modified", "content-encoding", "content-range", "accept-ranges", "digest", "content-digest",
+        "repr-digest", "content-md5"]
+    fields.contains(name)
+}
+
 priv fn replaced(move reply: http.Response, status: u16, content_type: str, move body: str) -> http.Response {
-    http.Response { status, content_type: content_type.clone(), headers: reply.headers.clone(), body: .Text(body) }
+    let headers = ""
+    for line in reply.headers.split("\r\n") {
+        if !line.is_empty() && !describes_body(line) { headers.push("$line\r\n") }
+    }
+    http.Response { status, content_type: content_type.clone(), headers, body: .Text(body) }
+}
+
+priv fn failure(move reply: http.Response, status: u16, message: str) -> http.Response {
+    let known = if action_code(status) is .Some(_) { status } else { 500 }
+    let fault = ActionFault { code: action_code(known) ?? "INTERNAL_SERVER_ERROR", status: known, message: message.clone() }
+    replaced(move reply, known, "application/json", std.json.encode(fault))
 }
 
 priv fn action_reply(move reply: http.Response) -> http.Response {
@@ -75,30 +99,33 @@ priv fn action_reply(move reply: http.Response) -> http.Response {
         .Ok(value) => .Some(value), .Err(_) => .None,
     }
     if reply.status == 200 {
-        // The caller cannot read a page or a file.
-        let value = json ?? return http.Response.status(500)
+        // The caller cannot read a page, a file or a compressed body.
+        let value = json ?? return failure(move reply, 500, "The action did not return JSON.")
         return replaced(move reply, 200, "application/json+devalue", devalue(value))
     }
     let problem: std.json.Value = json ?? .Null
     // The handler gives a message. Blood's decoder says what it expected.
     let message = member(problem, "message")
-    if (reply.status == 400 || reply.status == 422) && member(problem, "field") is .Some(field) {
+    if (reply.status == 400 || reply.status == 422) && member(problem, "field") is .Some(field) && !field.is_empty() {
         let text = message ?? (if member(problem, "expected") is .Some(wanted) { "Expected $wanted." } else { "Check this field." })
         let fault = InputFault { issues: [Issue { path: [field], message: text }] }
         return replaced(move reply, 400, "application/json", std.json.encode(fault))
     }
-    let status = if action_code(reply.status) is .Some(_) { reply.status } else { 500 }
-    let fault = ActionFault { code: action_code(status) ?? "INTERNAL_SERVER_ERROR", status, message: message ?? "The action failed (HTTP ${reply.status})." }
-    replaced(move reply, status, "application/json", std.json.encode(fault))
+    let status = reply.status
+    failure(move reply, status, message ?? "The action failed (HTTP $status).")
 }
 
-/// Put this outside `redweft.ConfiguredRoutes(caller_rules(...)?)`.
-pub layer AstroCaller: http.App needs { http.App } {
+/// Put this outside `redweft.ConfiguredRoutes(caller_rules(actions)?)`, with the
+/// same list. Put a layer that compresses or signs a reply outside this one.
+pub layer AstroCaller(actions: Vec<CalledAction>): http.App needs { http.App } {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
     fn handle(mut req: http.Request) -> http.Response {
-        let called = (std.bytes.to_str(req.path()) ?? "").starts_with("/_actions/")
-        let reply = http.App.handle(mut req)
-        if called { action_reply(move reply) } else { reply }
+        let path = std.bytes.to_str(req.path()) ?? ""
+        let called = actions.any { call => path == call.address || path == "${call.address}/" }
+        if !called { return http.App.handle(mut req) }
+        // The native path can have a GET handler too. Never reach it from here.
+        if req.method() != .Post { return http.Response.status(405).with_header("Allow", "POST") }
+        action_reply(http.App.handle(mut req))
     }
 }
 
@@ -108,4 +135,19 @@ test "Astro's caller reads JSON values from a flat list" {
         (r#"[]"#, "[[]]"), ("null", "[null]"), ("7", "[7]"),
         (r#"{"a":[1,{"b":"[\"Date\"]"}],"":null}"#, r#"[{"a":1,"":5},[2,3],1,{"b":4},"[\"Date\"]",null]"#),
     ] { assert devalue(std.json.Value.parse(json)?) == flat }
+}
+
+test "Astro's caller gets a reply without the old body's fields" {
+    let kept = "Cache-Control: no-store\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"
+    for (status, body, result, text) in [
+        (200u16, "{}", 200u16, "[{}]"), (204, "", 204, ""),
+        (200, "<h1>Page</h1>", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action did not return JSON."}"#),
+        (201, "{}", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action failed (HTTP 201)."}"#),
+        (400, r#"{"field":"","message":"Try again."}"#, 400, r#"{"type":"AstroActionError","code":"BAD_REQUEST","status":400,"message":"Try again."}"#),
+        (422, r#"{"field":""}"#, 422, r#"{"type":"AstroActionError","code":"UNPROCESSABLE_CONTENT","status":422,"message":"The action failed (HTTP 422)."}"#),
+    ] {
+        let headers = if status == 204 { kept.clone() } else { "ETag: \"1\"\r\n$kept${"content-encoding: gzip\r\n"}" }
+        let reply = action_reply(http.Response { status, content_type: "application/json", headers, body: .Text(body.clone()) })
+        assert reply.status == result && reply.headers == kept && std.text.from_utf8_slice(reply.body.as_bytes())? == text
+    }
 }

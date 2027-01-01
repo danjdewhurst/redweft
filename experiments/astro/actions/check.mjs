@@ -101,6 +101,13 @@ async function direct(app) {
     });
     assert.equal(reply.headers.get('content-type'), 'application/json');
     assert.deepEqual(await reply.json(), rows[1]);
+    const read = await fetch(origin + json, { headers: editor });
+    assert.deepEqual([read.status, read.headers.get('allow')], [405, 'POST']);
+    // The listener refuses this body before any layer can translate the reply.
+    const huge = await fetch(origin + json, {
+      method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' }, body: 'x'.repeat(1048577),
+    });
+    assert.deepEqual([huge.status, await huge.text()], [413, 'Content Too Large\n']);
   }
   await verify(app, 1);
   // An exact replay must still check permission before returning the row.

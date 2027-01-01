@@ -208,6 +208,10 @@ priv layer Requests(authority: str, checks: redweft.BodyChecks): http.App needs 
     }
 }
 
+priv fn called() -> Vec<integration.astro_caller.CalledAction> {
+    [integration.astro_caller.CalledAction { address: "/_actions/save", path: Prints.Http.Url {}.save() }]
+}
+
 priv fn serve(listener: std.os.Fd, signals: std.sys.SignalWatcher)
     needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
     http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
@@ -233,8 +237,8 @@ pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, s
         provide { Handlers(state, css, js, save_path), Prints.Http.App, Requests(authority, checks) } {
             std.sys.Stdio.write_out("http://$authority/\n")?
             if built {
-                let rules = integration.astro_caller.caller_rules([("save", Prints.Http.Url {}.save())])?
-                provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller } { serve(listener, signals)? }
+                let rules = integration.astro_caller.caller_rules(called())?
+                provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(called()) } { serve(listener, signals)? }
             } else { serve(listener, signals)? }
         }
     }
@@ -309,12 +313,12 @@ test "label forms from the old application need a port and keep their permission
 test "Astro's caller reaches the native label operation" {
     let state = std.sync.Shared.new_mutex<Studio>(studio()?)
     defer std.sync.Shared.release_mutex(move state)
-    let rules = integration.astro_caller.caller_rules([("save", Prints.Http.Url {}.save())])?
+    let rules = integration.astro_caller.caller_rules(called())?
     let json = "Host: press.test\r\nOrigin: http://press.test\r\nContent-Type: application/json"
     let role = "$json\r\nX-Test-Role: editor"
     let edit = r#"{"expected":"1","caption":"Bay & reed","featured":true}"#
     provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", api().body_checks()?),
-        redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller } {
+        redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(called()) } {
         for (path, header, body, status, reply) in [
             ("/_actions/save/", json.clone(), edit.clone(), 403u16, r#"{"type":"AstroActionError","code":"FORBIDDEN","status":403,"message":"Editor access required."}"#),
             ("/_actions/save/", role.clone(), edit.replace("Bay & reed", " "), 400,
@@ -323,8 +327,8 @@ test "Astro's caller reaches the native label operation" {
                 r#"{"type":"AstroActionInputError","issues":[{"code":"custom","path":["featured"],"message":"Expected bool."}]}"#),
             ("/_actions/save/", "$json\r\nOrigin: http://press.test", edit.clone(), 403,
                 r#"{"type":"AstroActionError","code":"FORBIDDEN","status":403,"message":"The action failed (HTTP 403)."}"#),
-            ("/_actions/other/", role.clone(), edit.clone(), 404,
-                r#"{"type":"AstroActionError","code":"NOT_FOUND","status":404,"message":"The action failed (HTTP 404)."}"#),
+            // An address that is not in the list keeps the native reply.
+            ("/_actions/other/", role.clone(), edit.clone(), 404, "Not Found\n"),
             ("/_actions/save/", role.clone(), edit.clone(), 200, r#"[{"slug":1,"caption":2,"featured":3,"revision":4},"ebb","Bay & reed",true,"2"]"#),
             // The trailing slash depends on the Astro configuration. A replay does not write.
             ("/_actions/save", role.clone(), edit.clone(), 200, r#"[{"slug":1,"caption":2,"featured":3,"revision":4},"ebb","Bay & reed",true,"2"]"#),
@@ -335,5 +339,9 @@ test "Astro's caller reaches the native label operation" {
             assert result.status == status && std.text.from_utf8_slice(result.body.as_bytes())? == reply
         }
         assert std.sync.Shared.with_mutex(state, { store => store.data.writes }) == 1
+        for method in [http.Method.Get, .Head, .Put] {
+            let refused = http.call(method, "/_actions/save/", role)
+            assert refused.status == 405 && refused.header("Allow") == .Some("POST")
+        }
     }
 }

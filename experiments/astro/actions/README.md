@@ -53,13 +53,16 @@ The [check](check.mjs) sends each form as a reader and then as an editor, to bot
 You can move the operation to Blood first and keep the browser code. Astro still builds the script, and `actions.save(...)` stays in your source without a change. Two layers in [`astro_caller.blood`](../../../tests/src/astro_caller.blood) connect it. Copy that file into your application. It is not part of the Redweft package.
 
 ```blood
-let rules = integration.astro_caller.caller_rules([("save", Prints.Http.Url {}.save())])?
-provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller } {
+let actions: Vec<integration.astro_caller.CalledAction> = [
+    integration.astro_caller.CalledAction { address: "/_actions/save", path: Prints.Http.Url {}.save() },
+]
+let rules = integration.astro_caller.caller_rules(actions)?
+provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller(actions.clone()) } {
     // Start your server here, inside your other layers.
 }
 ```
 
-The first layer sends `/_actions/save/` to the native route. The second one translates the reply. Validation, permission and the write stay in the native operation. `POST /save` still answers with ordinary JSON.
+The first layer sends `/_actions/save/` to the native route. The second one accepts only a POST to a listed address and translates the reply. Other addresses keep their native reply. If Astro has a `base`, put it before `/_actions/`. Validation, permission and the write stay in the native operation. `POST /save` still answers with ordinary JSON.
 
 | Native result | What the generated caller gets |
 | --- | --- |
@@ -67,7 +70,7 @@ The first layer sends `/_actions/save/` to the native route. The second one tran
 | 204 | Neither `data` nor `error` |
 | 400 or 422 that names a field | `isInputError(error)` is true. `error.fields` has the field. The status is 400. |
 | 401, 403, 404, 405, 409, 413, 415, 429, 503, and 400 or 422 without a field | `error` with the same status, its Astro code, and the message of the handler |
-| Any other status | `error` with status 500 |
+| Any other status, or a 200 without JSON | `error` with status 500 |
 
 The [comparison](check.mjs) takes the script that Astro built, serves the same bytes from Blood and repeats the direct and Chrome journeys on both pins. They cover the address, the saved row, pending controls, a field error, a denial, a conflict, an oversized body, an outage, and a lost reply with a retry. The stored rows, writes and render counts match Astro.
 
@@ -76,7 +79,8 @@ Know these limits:
 - **Types.** The caller gets its TypeScript types from the Astro action definition. Nothing compares them with the Blood record. If you change one, change the other, and keep the definition in the Astro project for the build.
 - **Values.** Only JSON values cross. `Date`, `Map`, `Set`, `URL` and `undefined` do not. An integer above 2^53 loses precision in the browser. Send it as text.
 - **Input.** An extra field or a wrong type gives an input error, because the native rules stay strict. An action with `accept: 'form'` that the script calls sends multipart data. Blood answers 415.
-- **Messages.** A refusal before the handler has the text `The action failed (HTTP 413).` Astro names the limit.
+- **Messages.** A refusal before the handler has the text `The action failed (HTTP 413).` Astro names the limit. The Blood listener has its own limit, 1 MiB by default. It refuses a larger body in plain text before any layer runs, and the caller then reports status 500 with the text `Content Too Large`.
+- **Headers.** Cookies and the cache policy pass through. `ETag`, `Content-Encoding` and other fields about the native bytes do not. Put a layer that compresses replies outside `AstroCaller`.
 - **Runtime.** The browser needs the Astro script, which contains devalue. The server needs neither Node nor Astro. Build the script again after an Astro upgrade, and repeat this comparison, because Astro does not document the wire format.
 
 To remove the layers later, replace `actions.save` with the [`fetch` caller](src/editor.js) and delete the file.
