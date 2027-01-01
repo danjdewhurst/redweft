@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkCounts } from './counts.mjs';
 import { guard, inventory, response, visit } from './inspect.mjs';
+import { checkTraps } from './traps.mjs';
 
 const here = import.meta.dirname;
 const pins = { baseline: '7.3.3', upgrade: '7.5.5', next: '16.5.3', native: '0.0.25' };
@@ -63,6 +64,7 @@ function prepare({ work, engine, project }) {
     symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
     cpSync(join(here, '../actions/reference.mjs'), join(work, 'reference.mjs'));
   }
+  cpSync(join(here, 'required.mjs'), join(work, 'required.mjs'));
   const config = engine + '.config.mjs';
   cpSync(join(source, config), join(work, config));
   for (const file of next ? ['app/layout.jsx', 'app/page.jsx', 'app/stock.jsx', 'app/api/stock/route.js']
@@ -116,6 +118,13 @@ async function builds(app, settings, count, server) {
     discard: () => rmSync(output, { recursive: true, force: true }),
   });
 
+  await checkTraps(app, {
+    build: () => run(app, build, { PRESS_EDITION: 'Ebb' }),
+    preview: check => preview(app, {}, check),
+    refused: () => run(app, app.serve, {}, 1),
+    discard: () => rmSync(output, { recursive: true, force: true }),
+  });
+
   const result = run(app, build, settings);
   if (engine === 'native') assert.equal(result.stdout, '');
   return inventory(app);
@@ -151,7 +160,7 @@ async function preview(app, settings, check) {
     assert.equal(signal, null);
     assert.equal(code, engine === 'next' ? 143 : 0, stderr);
   }
-  return stderr;
+  return { stdout, stderr };
 }
 
 async function exercise(app) {
@@ -179,26 +188,35 @@ async function exercise(app) {
     [{ PRESS_FEED: 'wrong-' + markers[3] }, /PRESS_FEED.*(startsWith|must start with)/],
     [{ ...good, PRESS_STOCK: markers[3] }, /PRESS_STOCK.*(boolean|true or false)/],
   ]) {
-    if (engine === 'native') {
-      const { stdout, stderr } = run(app, app.serve, settings, 1);
-      assert.equal(stdout, '');
-      assert.match(stderr, /^(missing|invalid)_setting  /);
-      assert.match(stderr, diagnostic);
-    } else {
-      const log = await preview(app, settings, async origin => {
-        await checkPage(origin);
-        const body = await response(origin, '/api/stock', engine === 'next' ? 503 : 500, app.clean);
-        assert.equal(body, '');
-      });
-      assert.match(log, diagnostic);
-    }
+    // One policy refuses to start. Nothing listens, and stdout stays empty.
+    const { stdout, stderr } = run({ ...app, command: app.strict.command }, app.strict.serve, settings, 1);
+    assert.equal(stdout, '');
+    assert.equal(stderr.split('\n').length, 2, 'Expected one diagnostic line');
+    assert.match(stderr, diagnostic);
+    // The other one serves the pages. Only the stock is unavailable.
+    const log = await preview(app, settings, async origin => {
+      await checkPage(origin);
+      for (let i = 0; i < 2; i++) {
+        const body = await response(origin, '/api/stock', 503, app.clean);
+        assert.ok(!body.includes('PRESS_'), 'A visitor can read the name of a setting');
+      }
+    });
+    assert.match(log.stderr, diagnostic);
+    assert.ok(!log.stdout.includes('PRESS_'), 'The diagnostic belongs on stderr');
+    // Blood checks once at the start. The others check on each request.
+    if (engine === 'native') for (const text of [stderr, log.stderr]) assert.match(text, /^(missing|invalid)_setting  .*\n$/);
     assert.deepEqual(inventory(app), original, 'A failed configuration changed the public release');
   }
-  for (const [settings, available] of [[good, false], [changed, true]]) {
-    await preview(app, settings, async origin => {
+  // Correct the settings and start the same build again. Both policies must
+  // accept every valid flag. An empty one means the default.
+  const starts = [[good, false], [{ ...good, PRESS_STOCK: '' }, false], [changed, true]]
+    .flatMap(([settings, available]) => [[settings, available, false], [settings, available, true]]);
+  for (const [settings, available, strict] of starts) {
+    const { stderr } = await preview(strict ? { ...app, ...app.strict } : app, settings, async origin => {
       await checkPage(origin);
       const body = await response(origin, '/api/stock', 200, app.clean);
       assert.deepEqual(JSON.parse(body), { available });
+      if (strict) return;
       const capture = available && process.env.CAPTURE_DIR;
       await visit(app, origin, { available, capture });
       if (available) {
@@ -206,6 +224,7 @@ async function exercise(app) {
         await visit(app, origin, { available, scripts: false });
       }
     });
+    assert.ok(!stderr.includes('PRESS_'), 'A valid start has no diagnostic');
     assert.deepEqual(inventory(app), original, 'The public release changed across restarts');
   }
   // A forgotten file outside the asset manifest must trip the same scan.
@@ -247,10 +266,13 @@ async function compare(target) {
   try {
     const browser = await require('playwright').chromium.launch({ channel: 'chrome', chromiumSandbox: true, env });
     try {
+      const serve = native ? ['serve', '--optional-stock']
+        : next ? [cli, 'start', '--hostname', '127.0.0.1', '--port', '0'] : ['reference.mjs'];
       await exercise({
         engine: native ? 'native' : next ? 'next' : 'astro', target, project, command, work, browser, markers,
         clean: guard(markers), build: native ? ['build'] : [cli, 'build'],
-        serve: native ? ['serve'] : next ? [cli, 'start', '--hostname', '127.0.0.1', '--port', '0'] : ['reference.mjs'],
+        serve, strict: native ? { command, serve: ['serve'] }
+          : { command: '/bin/sh', serve: ['-c', 'node required.mjs && exec node "$@"', 'start', ...serve] },
       });
     } finally { await browser.close(); }
   } finally { rmSync(work, { recursive: true, force: true }); }

@@ -36,7 +36,7 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 | Publishing | [Self-hosted fonts on live routes and soft visits](https://github.com/danjdewhurst/redweft/issues/382), [Astro journal redirects, social cards and syntax highlighting](https://github.com/danjdewhurst/redweft/issues/385), [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
 | Forms and actions | [Pending and optimistic state](https://github.com/danjdewhurst/redweft/issues/291), [Astro input conversion](https://github.com/danjdewhurst/redweft/issues/345), [the generated Astro caller](https://github.com/danjdewhurst/redweft/issues/346), [unchanged Astro actions](https://github.com/danjdewhurst/redweft/issues/347) |
 | Endpoints | [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381) |
-| Settings | [Missing server settings](https://github.com/danjdewhurst/redweft/issues/360), [server-only imports](https://github.com/danjdewhurst/redweft/issues/361) |
+| Settings | [Server-only imports](https://github.com/danjdewhurst/redweft/issues/361) |
 | Running code | [Instrumentation and tracing](https://github.com/danjdewhurst/redweft/issues/292), [work after a response](https://github.com/danjdewhurst/redweft/issues/307) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
 
