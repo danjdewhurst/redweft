@@ -16,7 +16,7 @@ blood test --frozen
 node experiments/astro/actions/check.mjs
 ```
 
-Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each run. The conversions run sends one distinct edit for each case in [Port a form](#port-a-form). Blood repeats the direct and conversions runs with `ported` as its argument, and the direct and client runs with the script from Astro. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
+Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each run. The conversions run sends one distinct edit for each case in [Port a form](#port-a-form). Blood repeats the direct and conversions runs with `ported` as its argument, and the direct and client runs with the script from Astro. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. For the run with Astro behind Blood, do the same with `integration.astro_server.main` and `ASTRO_FRONT_BINARY`. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
 
 Tested on Linux x86-64 with Redweft `8aad1e0451a7670b3a297031def85bc1812dd47d` plus this fixture and Blood 0.0.25. Both [Astro builds](astro.config.mjs) use server output, `@astrojs/node` 11.1.15 in standalone mode and `memoryCache()`. The tests read the locked devalue packages (5.9.4 and 6.0.4). Blood needs neither package. No feature flag is needed. Node 26.15.1, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 run the comparison.
 
@@ -84,6 +84,56 @@ Know these limits:
 
 To remove the layer later, replace `actions.save` with the [`fetch` caller](src/editor.js) and delete the file.
 
+### Keep the action in Astro
+
+Blood cannot run an Astro action. `defineAction`, Zod, `cache.invalidate` and `Astro.getActionResult` need Node. If you do not want to change them yet, keep Astro as a private process and put Blood in front of it. Blood then serves the routes that you have moved and sends the others to Astro.
+
+[`astro_server.blood`](../../../tests/src/astro_server.blood) has the `AstroRoutes` layer and a small server that uses it. Copy it into your application. It is not part of the Redweft package.
+
+```blood
+let server = integration.astro_server.AstroServer {
+    address: "http://127.0.0.1:4321",
+    authority: "press.example",
+    routes: ["/", "/_actions/*", "/_astro/*", "/prints/*", "/state"],
+}
+provide { integration.astro_server.AstroRoutes(server) } {
+    // Start your server here, inside your other layers and an HTTP client.
+}
+```
+
+The layer needs an HTTP client that can reach a private address. The `main` function of the file sets `allow_http` and `allow_private_ips` for it. Use that client only for this layer.
+
+Start Astro on a loopback address, for example with `HOST=127.0.0.1 PORT=4321 node dist/server/entry.mjs`. List your public host in [`security.allowedDomains`](astro.config.mjs) of the Astro project, because Astro compares it with `Origin`. The fixture had that setting before this test.
+
+The [comparison](check.mjs) checks the SHA-256 of every file in `src`, the configuration and the server script. They are the files from #302. No source changed. On both pins the same checks as for Astro alone pass through Blood: the script-free form and its redirect, the typed caller, permissions, field errors, stale edits, reload, Back, and a lost reply with a retry. The stored rows, writes and render counts are equal.
+
+| Part | Runs in |
+| --- | --- |
+| Validation, permission, action, rows | Astro |
+| Page cache and `cache.invalidate` | Astro |
+| The choice of route, `/studio.css`, and a refusal of a wrong `Host` | Blood |
+
+Know these limits:
+
+- **Cache.** Do not put a Blood page cache in front of these routes. It does not see `cache.invalidate`.
+- **Waiting.** Blood waits for Astro and serves nothing else during that time. With a reply that took 1.5 seconds, a request for `/studio.css` waited too. Astro gets 10 seconds by default (`timeout_ms`), and then the visitor gets a 504.
+- **Failure.** If Astro is down, its routes answer 502 with `no-store`. The native routes continue. Blood sends a POST only once. It can repeat a GET or HEAD if the connection closes before a reply. After a 502 or 504 the action can have run, so a retry must be safe.
+- **Size.** Blood holds the whole reply in memory and does not stream it. A reply above 8 MiB gives 502.
+- **Paths.** Astro resolves dot segments and decodes the path. Blood answers 400 for a path in the list that contains a dot segment, a backslash, an encoded slash, an encoded percent sign or two slashes together. Otherwise `/prints/../other` could reach a route that you did not list.
+- **Actions.** An Astro page runs any action that `?_action=` names. If you list one page, you expose every action to the permission check in that action.
+- **HEAD.** Blood sends a GET to Astro and returns the headers and the length of that reply. It does not send `Range`.
+- **Headers.** Cookies, `Origin` and your own request headers pass through. Blood replaces each `X-Forwarded-*` field that a visitor sends. `Astro.clientAddress` is the address of Blood.
+
+### Choose how to move an action
+
+| Choice | Server runtime | Change in the Astro source | Choose it if |
+| --- | --- | --- | --- |
+| [Keep the action in Astro](#keep-the-action-in-astro) | Blood and Node | None | You move other routes first. |
+| [Keep Astro's generated caller](#keep-astros-generated-caller) | Blood | None in the browser code. The operation is native. | The server must stop using Node, and the browser code can wait. |
+| Port the operation and the caller | Blood | The native version replaces both. | You want typed Blood records, offline tests and no Astro build. |
+
+The third choice does not use either file, and this fixture runs it without an Astro process. Move one action at a time. An action and the rows that it writes must stay in one runtime.
+
 Pending controls, focus and retry policy are application code. The [Chrome checks](visit.mjs) hold a POST before delivery. The original document stays in place. The enhanced form disables its controls and announces **Saving…**. The script-free form uses document navigation. A simulated 503 keeps the draft and focuses **Save label**. The enhanced success shows the returned caption and flag. Enter on **View print** opens the same result as the redirect. Reloading the saved print and going Back and Forward between GET pages issue no further POST.
 
 In script-free Chrome, going Back from the saved print directly to the preceding 503 entry **repeated the rejected POST**. The outage had ended. The retry matched the stored revision's values and redirected to the same print. The tests check the exact replayed bytes, stored rows and cache counts. Applications must check permission on every submission and handle retries.
@@ -100,4 +150,4 @@ After captures show the editor at [320](../../../tests/astro/After-labels-320.pn
 
 ## Porting limits
 
-Replace `defineAction`, Zod, the Astro form result and the generated proxy with Blood records, HTTP routes, typed HTML and a hand-written, type-checked `fetch` caller. You can [keep the generated caller](#keep-astros-generated-caller) for a time. Track [unchanged server definitions](https://github.com/danjdewhurst/redweft/issues/347) separately. The role and outage headers are test inputs anyone can send. Never deploy this fixture. Its rows and caches live in one process. A replay succeeds while the row still matches the edit. There is no durable retry key. Blood uses fixed fixture time. Crashes, concurrent edits, multipart uploads and real authentication are untested. [#291](https://github.com/danjdewhurst/redweft/issues/291) covers optimistic updates and reconciliation. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers wider cache behaviour.
+Replace `defineAction`, Zod, the Astro form result and the generated proxy with Blood records, HTTP routes, typed HTML and a hand-written, type-checked `fetch` caller. You can [keep the generated caller](#keep-astros-generated-caller) for a time. You can also [keep the action in Astro](#keep-the-action-in-astro). Blood does not run `defineAction` itself. The role and outage headers are test inputs anyone can send. Never deploy this fixture. Its rows and caches live in one process. A replay succeeds while the row still matches the edit. There is no durable retry key. Blood uses fixed fixture time. Crashes, concurrent edits, multipart uploads and real authentication are untested. [#291](https://github.com/danjdewhurst/redweft/issues/291) covers optimistic updates and reconciliation. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers wider cache behaviour.

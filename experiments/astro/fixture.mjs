@@ -25,7 +25,7 @@ export async function stopPreview(child, exit, limit = 12000) {
   }
 }
 
-function buildNative(scratch, entry, prebuilt) {
+export function buildNative(scratch, entry, prebuilt) {
   if (prebuilt) return resolve(prebuilt);
   const version = run('blood', ['--version'], root).trim();
   assert.match(version, /^blood 0\.0\.25\b/);
