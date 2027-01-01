@@ -121,7 +121,9 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
-        reply.with_header("X-Lock", "live").with_header("Vary", "Accept").with_header("Cache-Control", "no-store")
+        // Return the query that arrived, so a check can see what a redirect or rewrite passed on.
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        reply.with_header("X-Query", query).with_header("X-Lock", "live").with_header("Vary", "Accept").with_header("Cache-Control", "no-store")
     }
 }
 
@@ -161,6 +163,25 @@ priv layer Watch(authority: str, state: std.sync.Shared<std.sync.Mutex<Gate>>): 
     }
 }
 
+// The lock endpoints have no final slash. The log endpoint and every page have
+// one. A policy picks the public spelling. A rewrite then finds the declaration.
+// The rules use the group of the edition, so they move with the endpoints.
+priv fn slash_rules(book: Edition, policy: str, base: str) -> redweft.RouteRules fails { redweft.Diagnostic } {
+    let add = policy == "add"
+    let remove = policy == "remove"
+    let rules: Vec<redweft.RouteRule> = []
+    if (add || policy == "both") && !book.group.is_empty() {
+        rules.push(redweft.RouteRule { source: "${book.group}/{id}/", action: .BeforeFiles("${book.group}/{id}") })
+    }
+    // .Add also redirects /log/4.5/ to /log/4.5, because that looks like a file name.
+    if policy != "keep" {
+        rules.push(redweft.RouteRule { source: "/log/{day}", action: .BeforeFiles("/log/{day}/") })
+        rules.push(redweft.RouteRule { source: "/diary/{day}", action: .BeforeFiles("/diary/{day}/") })
+    }
+    let slash: redweft.TrailingSlash = if add { .Add } else if remove { .Remove } else { .Preserve }
+    redweft.RouteRules.compile(rules, base, slash)?
+}
+
 priv fn serve(book: Edition) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, redweft.PageDiagnostic, http.RouteConflict } {
     let plan = redweft.Deployment.open("release", endpoints(book))?
@@ -178,17 +199,39 @@ priv fn serve(book: Edition) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std
     }
 }
 
+// No lane for streams here. Blood 0.0.25 cannot lower ConfiguredPages around
+// serve_exchange_on, so this command answers text/plain with one whole line.
+priv fn serve_slashes(book: Edition, rules: redweft.RouteRules)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, redweft.PageDiagnostic, http.RouteConflict } {
+    let plan = redweft.Deployment.open("release", endpoints(book))?
+    let app = redweft.discover_app("app")?
+    let title = std.sys.Fs.read_text("app/page.md")?
+    let state = std.sync.Shared.new_mutex<Gate>(Gate {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Guide(book, title.trim().clone()), Locks(plan, state), redweft.ConfiguredPages(rules, app) } {
+        redweft.serve_local()?
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let book: Option<Edition> = if args.len() == 2 { edition(args[1]) } else { .None }
-        if book.is_none() || (args[0] != "build" && args[0] != "check" && args[0] != "inspect" && args[0] != "serve") {
+        let slashes = (args.len() == 3 || args.len() == 4) && args[0] == "slashes"
+            && (args[2] == "keep" || args[2] == "remove" || args[2] == "add" || args[2] == "both")
+        let book: Option<Edition> = if args.len() == 2 || slashes { edition(args[1]) } else { .None }
+        if book.is_none() || (!slashes && args[0] != "build" && args[0] != "check" && args[0] != "inspect" && args[0] != "serve") {
             std.sys.Stdio.eprintln("usage  Choose build, check, inspect or serve, then an edition such as initial, moved, removed or collision.")
+            std.sys.Stdio.eprintln("usage  Choose slashes, an edition, then keep, remove, add or both. A base path is optional.")
             return 2
         }
         let selected = book ?? return 2
         try {
-            if args[0] == "serve" { serve(selected)? }
+            if slashes {
+                let base = if args.len() == 4 { args[3].clone() } else { "" }
+                serve_slashes(selected, slash_rules(selected, args[2], base)?)?
+            }
+            else if args[0] == "serve" { serve(selected)? }
             else if args[0] == "check" {
                 let api = redweft.Api { contract: endpoints(selected), handler: "integration.endpoints.Locks" }
                 api.check_pages(redweft.discover_app("app")?)?
@@ -289,6 +332,65 @@ test "canal endpoints check Host on streams and Origin on writes" {
             let closed = http.call_exchange(watch.host(host))
             assert closed.status == 200 && closed.body_text()? == CLOSED_LINE
             assert std.sync.Shared.with_mutex(state, { gate => gate.first.len() }) == 0
+        }
+    }
+}
+
+test "canal slash policies reach the same handler, keep the query and still check the role" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/diary/[day]")?
+        std.sys.Fs.write("$root/page.md", [])?
+        std.sys.Fs.write("$root/diary/[day]/page.md", [])?
+        let app = redweft.discover_app(root)?
+        let book = edition("apart") ?? { assert false; return }
+        let query = "?from=log&tag=a&tag=b%26c"
+        let json = "Content-Type: application/json"
+        let input = r#"{"gate":"closed"}"#
+        for base in ["", "/canal"] {
+            // Each row holds a policy, the spelling it publishes and the one it redirects.
+            for (policy, good, other) in [("remove", "", "/"), ("add", "/", "")] {
+                let state = std.sync.Shared.new_mutex<Gate>(Gate {})
+                defer std.sync.Shared.release_mutex(move state)
+                provide { Guide(book, "Reed Lock"), Locks(publication(book, [])?, state),
+                    redweft.ConfiguredPages(slash_rules(book, policy, base)?, app) } {
+                    for path in ["/locks/7", "/locks/latest", "/log/4", "/diary/4"] {
+                        let moved = http.call(.Get, "$base$path$other$query")
+                        assert moved.status == 308 && moved.header("Location") == .Some("$base$path$good$query")
+                        assert http.call(.Get, "$base$path$good$query").status == 200
+                    }
+                    for path in ["/log/4.5", "/diary/4.5"] {
+                        let moved = http.call(.Get, "$base$path/")
+                        assert moved.status == 308 && moved.header("Location") == .Some("$base$path")
+                        assert http.call(.Get, "$base$path").status == 200
+                    }
+                    let file = http.call(.Get, "$base/guide.json/$query")
+                    assert file.status == 308 && file.header("Location") == .Some("$base/guide.json$query")
+                    assert http.call(.Get, "$base/guide.json$query").status == 200
+                    for path in ["/gates/7", "/locks/7/8"] { assert http.call(.Get, "$base$path$good").status == 404 }
+                    let live = "$base/locks/7$good$query"
+                    let keeper = "$json\r\nX-Role: keeper"
+                    // The redirect must not run the write, whoever asks.
+                    assert http.call(.Post, "$base/locks/7$other$query", keeper, input).status == 308
+                    let denied = http.call(.Post, live, json, input)
+                    assert denied.status == 403 && denied.header("X-Query") == .Some("from=log&tag=a&tag=b%26c")
+                    assert !std.sync.Shared.with_mutex(state, { gate => gate.closed })
+                    assert http.call(.Post, live, keeper, input).status == 200
+                    assert std.sync.Shared.with_mutex(state, { gate => gate.closed })
+                }
+            }
+            for (name, policy) in [("moved", "add"), ("moved", "both"), ("removed", "add"), ("removed", "both")] {
+                let later = edition(name) ?? { assert false; return }
+                let state = std.sync.Shared.new_mutex<Gate>(Gate {})
+                defer std.sync.Shared.release_mutex(move state)
+                provide { Guide(later, "Reed Lock"), Locks(publication(later, [])?, state),
+                    redweft.ConfiguredPages(slash_rules(later, policy, base)?, app) } {
+                    assert http.call(.Get, "$base/locks/7/").status == 404
+                    assert http.call(.Get, "$base/gates/7/").status == (if name == "moved" { 200 } else { 404 })
+                }
+            }
         }
     }
 }

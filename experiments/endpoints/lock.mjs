@@ -34,7 +34,14 @@ function watch(id) {
   return new Response(body, { headers: { ...headers, 'Content-Type': 'text/plain; charset=utf-8' } });
 }
 
+// Return the query that arrived, so a check can see what a redirect or rewrite passed on.
 export async function reading(request, id) {
+  const reply = await answer(request, id);
+  reply.headers.set('X-Query', new URL(request.url).search.slice(1));
+  return reply;
+}
+
+async function answer(request, id) {
   if (id === '9') {
     return Response.json({ code: 'gate_offline' }, { status: 503, headers: { ...headers, 'Retry-After': '30' } });
   }
