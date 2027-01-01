@@ -21,7 +21,7 @@ The recorded runs used Ubuntu 26.04 x86-64, the App Router, Turbopack, the Node.
 
 ## Results
 
-In each case the reader had the complete reply before the work was done.
+When the work takes 400 ms, the script checks that the reader has the complete reply before the work is done.
 
 | Case | Redweft | Next.js |
 | --- | --- | --- |
@@ -32,10 +32,10 @@ In each case the reader had the complete reply before the work was done.
 | Stream | The work starts after the last part | Same |
 | The reader leaves a stream | The work starts soon after. The job says that the reader left | The work starts soon after. Nothing says that the reader left |
 | Two pieces of work | One after the other | Both start at once, so the shorter one ends first |
-| The first of two fails | The second runs. The log gets `after_failed` with the request ID | The second runs. The server prints the error |
-| Work of 2.5 s with a limit of 1 s | Cancelled after 1 s | It runs to its end. `next start` does not apply `maxDuration` |
-| `SIGTERM` during work of 0.4 s | The server waits for it | Same |
-| `SIGTERM` during work of 2.5 s | Cancelled after the configured 0.6 s | The server waits 2.5 s |
+| The first of two fails | The second runs. The log gets `after_failed` | The second runs. The server prints the error. I saw this in the output, and the script does not check it |
+| Work of 2.5 s with a limit of 1 s | Cancelled, with `after_timeout` in the log. The next job runs | It runs to its end. `next start` did not apply `maxDuration` |
+| `SIGTERM` during work of 0.4 s | The server waits for it and exits with 0 | The server waits for it and exits with 143, its normal code for this signal |
+| `SIGTERM` during work of 2.5 s | Cancelled after the configured 0.6 s. The server exits with 0 | The server waits 2.5 s and exits with 143 |
 | `SIGKILL` during work | The work is lost. A new process does not run it | Same |
 | Build | No such work | The work of a static page runs in `next build`, without a request |
 | Static page that is revalidated | Not applicable | The work runs when the page renders again. A request for a saved page does not run it |
@@ -44,8 +44,8 @@ In each case the reader had the complete reply before the work was done.
 
 **Order.** Redweft runs all jobs of a server one at a time. Next.js gives no order between two callbacks.
 
-**Stop.** Redweft always stops after `stop_ms`, if the job reacts to its cancellation. Next.js waits for its callbacks without a limit of its own, so the service manager must set one.
+**Stop.** When the HTTP server has ended, Redweft waits for `stop_ms` and then cancels the job. A job that ignores the cancellation delays the stop. Next.js waited for its callback for 2.5 s. I found no limit in its stop code, and the script does not test a longer callback. Set one in your service manager.
 
 ## Limits
 
-This is partial parity. It does not cover a serverless platform and its `waitUntil`, the Edge runtime, the Pages Router, `next dev`, Cache Components, `after()` in `generateMetadata` or Proxy, a nested `after()`, `after()` with a promise, or `cookies()` and `headers()` inside a callback. In Redweft the work gets only its `data` and never the request. The script does not test an upgraded connection or a full queue. The [unit tests](../../../redweft/src/after_tests.blood) do.
+This is partial parity. It does not cover a serverless platform and its `waitUntil`, the Edge runtime, the Pages Router, `next dev`, Cache Components, `after()` in `generateMetadata` or Proxy, a nested `after()`, `after()` with a promise, or `cookies()` and `headers()` inside a callback. In Redweft the work gets only its `data` and never the request. The script does not test an upgraded connection, a full queue or a call from the wrong place. The [unit tests](../../../redweft/src/after_tests.blood) do.

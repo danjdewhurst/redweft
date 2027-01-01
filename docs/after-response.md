@@ -6,7 +6,7 @@ Use this only for work that you can lose. The queue is in memory. A crash, a har
 
 ## Add the queue
 
-`AfterWork` is your code for the work. `AfterQueue.beside` runs it on one worker thread next to the server. Install `redweft.AfterResponses` outside every layer that calls `queue.add`.
+`AfterWork` is your code for the work. `AfterQueue.beside` runs it on one worker thread next to the server. Install `redweft.AfterResponses` outside every layer that calls `queue.add`. Use one queue for each server.
 
 ```blood
 priv layer Notices: redweft.AfterWork needs { std.sys.Fs } {
@@ -50,6 +50,8 @@ pub fn main() -> u8 {
 }
 ```
 
+Call `queue.add` from `handle`, `pull` or `on_close`, with the `meta` of that call. Anywhere else it returns `false`, because Redweft could not know when that response ends. A `WorkerHandler` cannot use the queue, and the compiler refuses it.
+
 The request is gone when the work runs. Put everything that the work needs in `data`, and check permissions in the handler. Do not put a cookie or a token there.
 
 ## What you can rely on
@@ -63,8 +65,8 @@ The request is gone when the work runs. Put everything that the work needs in `d
 | Two jobs, or two responses | One job runs at a time, in the order of the responses. In one request, the order is the order of `add` |
 | A job returns `false` | The log gets `after_failed`. The next job runs. The response and the saved data stay as they are |
 | A job runs longer than `job_ms` | Redweft cancels it, and the log gets `after_timeout` |
-| `max_jobs` jobs wait or run | `add` returns `false`. The response does not change |
-| The server stops | It takes no more jobs and waits up to `stop_ms` for the others. Then it cancels the running job and drops the rest |
+| `max_jobs` jobs are open, wait or run | `add` returns `false`. The response does not change |
+| The server stops | First Blood ends the open responses, within its own limit. Then the queue takes no more jobs and waits up to `stop_ms` for the others. It cancels the running job, which logs `after_cancelled`, and drops the rest |
 
 - **Delivery.** A job runs at most once. `AfterQueue.close` returns how many jobs finished, failed, ran too long, were cancelled or were dropped.
 - **Time.** "The response has ended" means that the server has put a complete reply in its send buffer. It does not prove that the reader got it.
@@ -72,6 +74,6 @@ The request is gone when the work runs. Put everything that the work needs in `d
 - **Logs.** Events go to `std.Log` with the target `redweft.after`. They have the name of the job and the request ID, and never `data`.
 - **Static files.** A page that you generate as a file has no response, so it has no such work.
 
-Test the handler and the work together through `http.call_exchange`, as in the [unit tests](../redweft/src/after_tests.blood).
+Test the handler and the work together through `http.call_exchange`, as in the [unit tests](../redweft/src/after_tests.blood). A live event stream has no end in this kind of test, so its work is dropped.
 
 [Compare this with `after()` in Next.js](../experiments/next/after/README.md).

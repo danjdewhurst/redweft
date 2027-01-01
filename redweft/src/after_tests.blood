@@ -14,9 +14,17 @@ priv layer AfterDesk(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mut
         if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
         let name = req.param(0) ?? ""
         let accepted = queue.add(meta, name, "first") && queue.add(meta, "done", "second")
+        // Another request's ID does not belong to this one.
+        assert !queue.add(http.RequestMeta { request_id: meta.request_id + 1 }, "other", "")
         if name == "abort" { return .Abort }
+        if name == "live" { return .Sse { head: http.ResponseHead.new(200) } }
         if name == "upgrade" { return .Upgrade { head: http.ResponseHead.new(101) } }
         .Reply(http.Response.text(if name == "fail" { 500 } else { 200 }, "$accepted"))
+    }
+    // The request can still fail after this hook, and then it has no end.
+    fn check_head(meta: http.RequestMeta, _req: http.Request) -> http.ExchangeHeadVerdict {
+        assert !queue.add(meta, "early", "")
+        .Proceed
     }
     fn on_close(_meta: http.RequestMeta, _reason: http.StreamCloseReason) {
         std.sync.Shared.with_mutex(lines, { mut saved => saved.push("sent") })
@@ -83,4 +91,25 @@ test "work after a response does not keep a stopping server waiting" {
     }
     let totals = queue.close()
     assert totals == AfterTotals { cancelled: 1, dropped: 1 }
+}
+
+test "work after a response never runs for another request with the same ID" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                // Each call is a new session, so both requests have the ID 1.
+                // An event stream has no end in this kind of call.
+                assert http.call_exchange(post("live")).status == 200
+                assert (http.call_exchange(post("save")).body_text() ?? "") == "true"
+            }
+            // The handler is not running, so its request cannot ask any more.
+            assert !queue.add(http.RequestMeta { request_id: 1 }, "late", "")
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 2, dropped: 2 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert !(saved.any { line => line.starts_with("live") || line.starts_with("late") })
 }
