@@ -1,0 +1,9 @@
+body { margin: 0 auto; padding: 0 5vw 2rem; max-width: 44rem; background: #fbf6e6; color: #3b2c12; font: 1.125rem/1.5 system-ui, sans-serif }
+header, nav { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; padding: 1rem 0; border-bottom: 1px solid #c6a95c }
+header { justify-content: space-between }
+h1 { margin: 1.5rem 0 1rem; font-size: clamp(1.9rem, 6vw, 2.8rem); line-height: 1.15 }
+input { max-width: 11rem; padding: .45rem .6rem; border: 1px solid #7d6426; border-radius: .25rem; background: #fff; color: inherit; font: inherit }
+a { color: #6b4a00 }
+main:focus { outline: none }
+:focus-visible { outline: 3px solid #a8431a; outline-offset: 3px }
+[data-redweft-loading]:has(+ [data-redweft-ready], + [data-redweft-error]) { display: none }

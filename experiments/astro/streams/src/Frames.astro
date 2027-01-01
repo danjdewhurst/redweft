@@ -1,0 +1,8 @@
+---
+// The driver holds and releases this region with files in the server's folder.
+import { existsSync } from 'node:fs';
+import { setTimeout as wait } from 'node:timers/promises';
+while (!existsSync('release')) await wait(10);
+if (existsSync('broken')) throw new Error('private-frames');
+---
+<p>Nine frames of brood</p>

@@ -1,0 +1,69 @@
+namespace integration.hives
+
+// The hive report, the Blood side of experiments/astro/streams. Both sides
+// hold the region until the file `release` exists and fail it if `broken` does.
+priv fn is(name: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(name) ?? false }
+
+priv layer Notes: redweft.AppRenderer {
+    fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        match hit.source {
+            "page.md" => .Ready(html"<h1>Start</h1>"),
+            "shed/page.md" => .Ready(html"<h1>Shed</h1>"),
+            _ => .Missing,
+        }
+    }
+}
+
+priv layer Frames: redweft.AppBoundary needs { std.sys.Fs } {
+    fn render(_meta: http.RequestMeta) -> redweft.AppChunk {
+        if !is("release") { return .Pending }
+        if is("broken") { return .Failed(html"<p>No frame count</p>") }
+        .Ready(html"<p>Nine frames of brood</p>")
+    }
+}
+
+priv layer Hives(app: redweft.AppRouter, authority: str, style: str): http.Exchange
+    needs { redweft.AppRenderer, redweft.AppBoundary, std.sys.Fs } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/navigation.js", 1)?
+        builder.add(.Get, "/hive.css", 2)?
+        builder.add(.Get, "/hive/", 3)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !redweft.local_request(req, authority) { return .Reply(http.Response.status(403)) }
+        if meta.route_id == 1 { return .Reply(http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")) }
+        if meta.route_id == 2 { return .Reply(http.Response.ok(style.clone()).with_content_type("text/css")) }
+        if meta.route_id == 3 {
+            let hit = app.resolve("/hive/") ?? return .Reply(http.Response.status(404))
+            let (open, close) = hit.layout_parts(app.root) ?? return .Reply(http.Response.status(500))
+            let stream = redweft.AppStream.new(
+                html.Html.raw_trusted("$open<h1>Hive report</h1>"),
+                html"<p>Counting the frames</p>",
+                html.Html.raw_trusted("<p>Next visit on Friday</p>$close"),
+            )
+            return streams.respond(meta, req, move stream)
+        }
+        .Reply(app.respond(req))
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { streams.pull(meta, flight, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { streams.on_close(meta) }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict, redweft.PageDiagnostic } {
+    provide { std.sys.Host } {
+        let app = redweft.discover_app("templates")?
+        let style = std.sys.Fs.read_text("hive.css")?
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        std.sys.Stdio.write_out("http://$authority/\n")?
+        provide { Notes, Frames, Hives(app, authority, style), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+            http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(10) })?
+        }
+    }
+}

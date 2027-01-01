@@ -1,0 +1,17 @@
+---
+import { ClientRouter } from 'astro:transitions';
+const { title } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title}</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/hive.css">
+    <ClientRouter />
+  </head>
+  <body>
+    <header transition:persist><strong>Hive notes</strong><label>Notes <input autocomplete="off"></label></header>
+    <nav><a href="/">Start</a> <a href="/hive/">Hive report</a> <a href="/shed/">Shed</a></nav>
+    <main><slot /></main>
+  </body>
+</html>

@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { reference } from '../../endpoints/project.mjs';
+import { expected } from './expected.mjs';
+
+const [name, binary] = process.argv.slice(2);
+const native = name === 'redweft';
+if (!Object.hasOwn(expected, name) || process.argv.length !== (native ? 4 : 3)) {
+  console.error('usage  node experiments/astro/streams/compare.mjs baseline | upgrade | redweft PATH_TO_SERVER');
+  process.exit(2);
+}
+const root = import.meta.dirname;
+// Redweft uses only the browser driver of this installation.
+const { project, require, env, cli, serve } = reference(native ? 'baseline' : name, native ? resolve(binary) : '');
+const work = mkdtempSync(join(tmpdir(), 'hives-'));
+let held = false;
+const flag = (file, on) => {
+  if (file === 'release') held = !on;
+  on ? writeFileSync(join(work, file), '') : rmSync(join(work, file), { force: true });
+};
+const report = { version: 1, name, node: process.versions.node, cases: {} };
+const wrong = [];
+function record(label, found) {
+  report.cases[label] = found;
+  try { assert.deepEqual(found, expected[name][label], label); } catch (error) { wrong.push(error.message); }
+}
+
+// What a reader sees and where they are. Astro ends a failed page with the words below and
+// breaks the connection. Chrome shows them only sometimes, so leave them out.
+const describe = page => page.evaluate(() => {
+  const shown = (document.querySelector('main')?.innerText ?? '').split('\n').map(line => line.trim()).filter(line => line && line !== 'Internal server error');
+  const notes = document.querySelector('header input');
+  const at = document.activeElement;
+  return [location.pathname, shown.join(' / ') || 'empty', 'title ' + document.title, 'notes ' + (notes?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName)].join(' | ');
+});
+// Wait up to five seconds for the expected view. Then look again five times in
+// 300 ms, and record any other view. A later change is not seen.
+async function view(page, wanted) {
+  const look = () => describe(page).catch(() => 'no page');
+  for (let i = 0; i < 50; i++, await delay(100)) {
+    if (await look() !== wanted) continue;
+    for (let j = 0; j < 5; j++) {
+      await delay(60);
+      const now = await look();
+      if (now !== wanted) return now;
+    }
+    return wanted;
+  }
+  return (wanted ? 'after the limit: ' : '') + await look();
+}
+
+let browser;
+async function reader(origin, label, run, javaScriptEnabled = true) {
+  flag('release', false);
+  const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
+  const page = await context.newPage(), seen = [], log = [];
+  page.setDefaultTimeout(10_000);
+  const kind = request => request.resourceType() + ' ' + new URL(request.url()).pathname;
+  const ours = request => ['document', 'fetch'].includes(request.resourceType());
+  page.on('request', request => { if (ours(request)) log.push(kind(request)); });
+  // Only a request that stops while the region is held says that the reader left.
+  page.on('requestfailed', request => { if (held && ours(request)) log.push('stopped ' + kind(request)); });
+  const see = async step => seen.push(step + ' → ' + await view(page, expected[name][label]?.[seen.length]?.slice(step.length + 3)));
+  const link = async text => { await page.getByRole('link', { name: text, exact: true }).focus(); await page.keyboard.press('Enter'); };
+  // A page that waits for its region never fires load, so do not wait for it.
+  await run({ page, see, link, open: path => page.goto(origin + path, { waitUntil: 'commit' }) });
+  seen.push('history ' + await page.evaluate(() => history.length).catch(() => '?'), 'requests ' + log.join(', '));
+  record(label, seen);
+  flag('release', true);
+  await context.close();
+}
+
+// Read the bytes as they arrive. The region is held until the first part has come or 500 ms are over.
+async function wire(origin, headers = {}) {
+  flag('release', false);
+  let before = '', after = '', released = false, ended = 'complete';
+  await new Promise((done, fail) => {
+    const request = get(origin + '/hive/', { headers, timeout: 20_000 }, reply => {
+      before = reply.statusCode + ' ' + reply.headers['content-type'] + '\n';
+      reply.setEncoding('utf8');
+      reply.on('data', text => { if (released) after += text; else before += text; });
+      reply.on('error', () => { ended = 'broken off'; done(); });
+      reply.on('end', done);
+    });
+    request.on('error', fail);
+    delay(500).then(() => { released = true; flag('release', true); });
+  });
+  const parts = text => ['Hive report</h1>', 'Counting the frames', 'Nine frames', 'No frame count', 'Next visit', '</html>', 'private-', 'Internal server error']
+    .filter(part => text.includes(part)).map(part => part.replace(/<.*>/, match => match === '</h1>' ? '' : 'end of page'));
+  return [before.split('\n')[0], 'before the release: ' + (parts(before).join(', ') || 'nothing'), 'after: ' + (parts(after).join(', ') || 'nothing'), ended];
+}
+
+const release = () => flag('release', true);
+// Pictures for a reader of the report. Set HIVE_SHOTS to an existing folder to keep them.
+async function shots(origin) {
+  if (!process.env.HIVE_SHOTS) return;
+  for (const width of [320, 1024]) {
+    flag('release', false);
+    const page = await browser.newPage({ viewport: { width, height: 420 }, reducedMotion: 'reduce' });
+    await page.goto(origin + '/');
+    await page.getByLabel('Notes').fill('smoke the hive');
+    await page.getByRole('link', { name: 'Hive report' }).click();
+    await delay(700);
+    await page.screenshot({ path: join(process.env.HIVE_SHOTS, `hives-${name}-${width}.png`) });
+    release();
+    await page.close();
+  }
+}
+
+async function inspect(origin) {
+  await shots(origin);
+  for (const fails of [false, true]) {
+    flag('broken', fails);
+    const label = fails ? 'fails, ' : '';
+    record(label + 'wire, document', await wire(origin, { Accept: 'text/html' }));
+    if (native) record(label + 'wire, soft visit', await wire(origin, { Accept: 'text/html', 'Redweft-Stream': '1' }));
+    for (const scripts of [true, false]) await reader(origin, label + (scripts ? 'direct' : 'direct, no scripts'), async ({ see, open }) => {
+      await open('/hive/');
+      await see('held');
+      release();
+      await see('released');
+    }, scripts);
+    await reader(origin, label + 'soft visit, Back and Forward', async ({ page, see, link, open }) => {
+      await open('/');
+      await page.getByLabel('Notes').fill('smoke the hive');
+      await link('Hive report');
+      await see('held');
+      release();
+      await see('released');
+      await page.goBack({ waitUntil: 'commit' });
+      await see('Back');
+      flag('release', false);
+      await page.goForward({ waitUntil: 'commit' }).catch(() => {});
+      await see('Forward, held');
+      release();
+      await see('Forward, released');
+    });
+    await reader(origin, label + 'leave before the release', async ({ page, see, link, open }) => {
+      await open('/');
+      await page.getByLabel('Notes').fill('smoke the hive');
+      await link('Hive report');
+      await see('held');
+      await link('Shed');
+      await see('left');
+      release();
+      await delay(700);
+      await see('released');
+      await page.goBack({ waitUntil: 'commit' });
+      await see('Back');
+    });
+  }
+}
+
+try {
+  const { chromium } = require('playwright');
+  browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true });
+  report.browser = browser.version();
+  if (native) {
+    cpSync(join(root, 'templates'), join(work, 'templates'), { recursive: true });
+    cpSync(join(root, 'public/hive.css'), join(work, 'hive.css'));
+    await serve(resolve(binary), [], work, inspect);
+  } else {
+    for (const entry of ['src', 'public', 'astro.config.mjs']) cpSync(join(root, entry), join(work, entry), { recursive: true });
+    cpSync(join(project, 'package.json'), join(work, 'package.json'));
+    symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
+    execFileSync(process.execPath, [cli, 'build'], { cwd: work, env, stdio: ['ignore', 2, 2], timeout: 180_000 });
+    await serve(process.execPath, ['dist/server/entry.mjs'], work, inspect);
+  }
+} finally {
+  await browser?.close();
+  rmSync(work, { recursive: true, force: true });
+}
+console.log(JSON.stringify(report, null, 2));
+assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');
+assert.equal(wrong.length, 0, wrong.join('\n'));

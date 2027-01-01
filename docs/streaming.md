@@ -139,6 +139,9 @@ a traversal leaves it or the browser hides the document. A download, a
 interrupted shell after a traversal fetches it again. Use `on_close` to stop
 application work as well.
 
+Astro's `<ClientRouter />` waits for the complete reply before it changes the
+page. See [the comparison](../experiments/astro/streams/README.md).
+
 ## Verify offline
 
 With Blood 0.0.25 and locked dependencies available, run from the workspace root.

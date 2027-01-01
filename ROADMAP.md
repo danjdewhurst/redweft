@@ -31,7 +31,6 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Pages and navigation | [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
 
