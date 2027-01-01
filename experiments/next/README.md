@@ -12,7 +12,7 @@ Fetch dependencies once from the repository root. Only this step needs network a
 
 ```sh
 blood --version
-blood pkg fetch --frozen
+blood pkg fetch
 cd experiments/next
 node --version
 npm --version

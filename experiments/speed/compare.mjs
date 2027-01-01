@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { cpus, loadavg, tmpdir, totalmem } from 'node:os';
+import { cpus, homedir, loadavg, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
@@ -110,8 +110,14 @@ function redweft() {
     writeFileSync(join(work, 'tides.json'), data);
   };
   // The packages are ready before the clock starts, like node_modules on the other sides.
+  // Take only the packages that `blood pkg fetch` installed, and no compiled code.
+  const installed = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'blood/v1/pkgs');
+  if (!existsSync(installed)) throw Error('Run blood pkg fetch in the repository root first');
+  // Blood uses another folder if its cache is open to other users.
+  mkdirSync(join(cache, 'blood/v1'), { recursive: true, mode: 0o700 });
+  cpSync(installed, join(cache, 'blood/v1/pkgs'), { recursive: true });
   sources();
-  for (const step of ['lock', 'fetch']) execFileSync('blood', ['pkg', step], { cwd: work, env, stdio: 'pipe' });
+  execFileSync('blood', ['pkg', 'lock', '--offline'], { cwd: work, env: { ...env, BLOOD_OFFLINE: '1' }, stdio: 'pipe' });
   const lock = readFileSync(join(work, 'package.lock'));
   cpSync(cache, packages, { recursive: true });
   return {
@@ -180,22 +186,24 @@ async function serve(side, check) {
 
 // 64 addresses for each kind of work. No two of them have the same reply.
 const some = Array.from({ length: 64 }, (_, i) => ({ port: ports[i * 4], day: i % 28 + 1 }));
-const workloads = {
-  static: some.map(({ port }) => ({ path: `/ports/${port.id}/`, text: wanted(port) })),
-  page: some.map(({ port, day }) => ({ path: `/live/${port.id}/?day=${day}`, text: wanted(port, day) })),
-  json: some.map(({ port, day }) => ({
+const requests = {
+  static: ({ port }) => ({ path: `/ports/${port.id}/`, text: wanted(port) }),
+  page: ({ port, day }) => ({ path: `/live/${port.id}/?day=${day}`, text: wanted(port, day) }),
+  json: ({ port, day }) => ({
     path: `/api/ports/${port.id}/?day=${day}`,
     text: JSON.stringify({ id: port.id, name: port.name, day, tides: port.tides.filter(tide => tide.day === day) }),
-  })),
+  }),
 };
 const refused = ['/ports/nowhere/', '/live/nowhere/?day=3', '/live/' + ports[0].id + '/?day=29', '/live/' + ports[0].id + '/', '/api/ports/nowhere/?day=3', '/api/ports/' + ports[0].id + '/?day=0'];
 
 // Ask twice for each address. The replies must be right, and the same bytes, before the load starts.
+// Then ask the same port for its next day, so that a reply stored under the port alone is found.
 async function verify(origin) {
   const targets = {}, bytes = {};
-  for (const [kind, list] of Object.entries(workloads)) {
+  for (const [kind, request] of Object.entries(requests)) {
     targets[kind] = [];
-    for (const { path, text } of list) {
+    for (const { port, day } of some) for (const extra of kind === 'static' ? [0] : [0, 1]) {
+      const { path, text } = request({ port, day: (day - 1 + extra) % 28 + 1 });
       const bodies = [];
       for (let turn = 0; turn < 2; turn++) {
         const reply = await fetch(origin + path, { headers: { 'Accept-Encoding': 'identity' } });
@@ -207,9 +215,9 @@ async function verify(origin) {
       const body = bodies[0];
       assert(body.equals(bodies[1]), path + ' changed its bytes');
       assert.equal(kind === 'json' ? body.toString() : shown(body.toString()), text, path);
-      targets[kind].push({ path, body: body.toString('base64') });
+      if (!extra) targets[kind].push({ path, body: body.toString('base64') });
     }
-    bytes[kind] = Math.round(targets[kind].reduce((sum, { body }) => sum + Buffer.byteLength(body, 'base64'), 0) / list.length);
+    bytes[kind] = Math.round(targets[kind].reduce((sum, { body }) => sum + Buffer.byteLength(body, 'base64'), 0) / some.length);
   }
   for (const path of refused) {
     const reply = await fetch(origin + path);
@@ -264,12 +272,12 @@ if (command === 'measure') {
   }
   for (let round = 0; round < plan.rounds; round++) for (const side of turn(round)) await serve(side, async (origin, pid) => {
     const { targets } = await verify(origin);
-    for (const kind of Object.keys(workloads)) for (const count of connections) {
+    for (const kind of Object.keys(requests)) for (const count of connections) {
       const before = load1(), found = await load(origin, pid, targets[kind], count);
       report.loads.push({ round, side: side.name, kind, connections: count, ...found, load: before });
       progress(`load ${round + 1} ${side.name} ${kind} ${count} ${JSON.stringify(found)}`);
     }
   });
-  writeFileSync(output, JSON.stringify(report, null, 1).replace(/\n {2,}|\n(?= [}\]])/g, ' ') + '\n');
   console.log(table(report));
+  writeFileSync(output, JSON.stringify(report, null, 1).replace(/\n {2,}|\n(?= [}\]])/g, ' ') + '\n', { flag: 'wx' });
 }

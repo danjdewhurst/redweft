@@ -36,6 +36,14 @@ function reply(data) {
   }
 }
 
+// Report whether the headers already show another status or a shorter body.
+function short(data, wanted) {
+  const head = data.indexOf('\r\n\r\n');
+  if (head < 0) return false;
+  const text = data.latin1Slice(0, head).toLowerCase(), length = text.match(/\r\ncontent-length: *(\d+)/);
+  return !text.startsWith('http/1.1 200') || length && Number(length[1]) !== wanted;
+}
+
 function open() {
   return new Promise((done, fail) => {
     const socket = connect(port, '127.0.0.1');
@@ -52,7 +60,11 @@ function open() {
       held.push(part);
       size += part.length;
       // Do not join the parts again for each packet of a reply that cannot be whole yet.
-      if (size < job.body.length) return;
+      if (size < job.body.length) {
+        // A short error reply never gets that long. Find it in the first packet.
+        if (held.length === 1 && short(part, job.body.length)) fail(Error('The load got a wrong reply'));
+        return;
+      }
       const data = held.length === 1 ? part : Buffer.concat(held);
       held = [data];
       const found = reply(data);
@@ -80,7 +92,9 @@ measuring = false;
 process.send?.('stop');
 const span = Number(process.hrtime.bigint() - start) / 1e9, used = process.cpuUsage(cpu);
 stopped = true;
+const late = setTimeout(() => { console.error('A reply took more than 10 seconds'); process.exit(1); }, 10_000);
 await all;
+clearTimeout(late);
 times.sort((a, b) => a - b);
 const at = share => Math.round(times[Math.min(times.length - 1, Math.floor(times.length * share))]);
 console.log(JSON.stringify({

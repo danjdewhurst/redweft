@@ -21,8 +21,8 @@ Each site reads the same `tides.json`. It is made from a [formula](tides.mjs), a
 Before a measurement, the driver checks that all sides did the same work:
 
 - After each build, it compares the title and the `main` element of all 301 files with the data.
-- At each server start, it asks for 64 addresses of each kind two times. Status, media type and content must be right, and both replies must have the same bytes. Six wrong addresses must give 404.
-- During the load, each reply must have status 200 and exactly those bytes. One wrong reply stops the run.
+- At each server start, it asks for 64 addresses of each kind two times. Status, media type and content must be right, and both replies must have the same bytes. For the live pages and JSON it also asks each port for the next day, so a reply stored under the port alone is found. Six wrong addresses must give 404.
+- During the load, each reply must have status 200 and exactly those bytes. One wrong reply, or a reply that takes more than 10 seconds to end, stops the run.
 
 ## Settings
 
@@ -76,7 +76,8 @@ Each cell shows the median of six rounds, then the lowest and highest round in b
 ## How to read this
 
 - **The Redweft build time is compiler time.** The release build starts with an empty compiler cache and compiles the framework, its packages and the site. The export of 301 pages took 0.8 seconds. This test does not say how long a second build takes.
-- **The client limits Redweft.** For built pages and JSON, the client used almost a full processor. The server can send more than the table shows. The server time for each reply does not have this limit: 11 µs with Redweft, 128 and 132 µs with Astro, and 518 µs with Next.js for a built page.
+- **The client can limit Redweft.** For built pages and JSON, the client used 96% and 83% of one processor in the median round. A faster client could possibly get more replies. We did not test that. The server time for each reply depends less on the client: 11 µs with Redweft, 128 and 132 µs with Astro, and 518 µs with Next.js for a built page.
+- **Redweft sends built pages from memory.** It reads the whole release when it starts. Next.js and Astro used their own servers with their normal settings.
 - **Each server used about one processor** of its four. Several Node.js processes could use the others. We did not test that.
 - **The Next.js pages are larger.** Next.js adds the component data for the browser and its script links, which this site does not need. Its built page has 39,493 bytes and Astro's has 7,538. The JSON replies have the same size, so they compare the servers more directly.
 - **Other programs used the machine.** The system load was between 4 and 19, with a median of 8. This makes the slowest replies uncertain. With one connection, the ranges for the 99th percentile of Redweft and Astro overlap, so do not rank those two by it.
@@ -84,7 +85,7 @@ Each cell shows the median of six rounds, then the lowest and highest round in b
 
 ## Run it
 
-Install the pinned packages for [Next.js](../next/README.md#reproduce-the-comparison) and for [both Astro versions](../astro/README.md#reproduce-the-journal). Use Linux with at least eight processors and `taskset`. Stop other work on the machine. Start at the repository root. Blood can download five packages in the first step. All later steps work offline.
+Install the pinned packages for [Next.js](../next/README.md#reproduce-the-comparison) and for [both Astro versions](../astro/README.md#reproduce-the-journal). Use Linux with at least eight processors and `taskset`. Stop other work on the machine. Start at the repository root. Both guides start with `blood pkg fetch`. After the installation, all commands work offline.
 
 ```sh
 node experiments/speed/compare.mjs check
@@ -94,7 +95,7 @@ node experiments/speed/table.mjs ./speed.json
 
 `check` builds each site once and compares all content. `measure` takes about 30 minutes and refuses to replace a file. Both stop their servers and remove their folders, also after Ctrl+C.
 
-Two controls must fail. Change `tide.day == day` to `tide.day <= day` in the Blood port, and the check stops at the first live page. Change one byte of an expected reply in the load client, and the measurement stops with `The load got a wrong reply`.
+Three controls must fail. Change `tide.day == day` to `tide.day <= day` in the Blood port, and the check stops at the first live page. Change one byte of an expected reply in the load client, and the measurement stops with `The load got a wrong reply`. Keep the rows of an Astro live page in a `Map` under the port alone, and the check stops at the second day of the first port.
 
 ## Limits
 

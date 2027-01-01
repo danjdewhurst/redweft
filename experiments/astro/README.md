@@ -13,7 +13,7 @@ Use a disposable checkout without credentials or private data. These historical 
 Fetch dependencies once. The [baseline lock](baseline/package-lock.json) pins Astro 7.3.3 and the [upgrade lock](upgrade/package-lock.json) pins 7.5.5. Both use `@astrojs/rss` 4.0.20, `@astrojs/sitemap` 3.7.8 and Playwright 1.66.1. These tools stay outside the Blood runtime.
 
 ```sh
-blood pkg fetch --frozen
+blood pkg fetch
 npm ci --prefix experiments/astro/baseline --ignore-scripts --no-audit --no-fund
 npm ci --prefix experiments/astro/upgrade --ignore-scripts --no-audit --no-fund
 ```
