@@ -164,6 +164,7 @@ priv fn read_shared_page(store: SharedPageCache, path: str, policy: PagePolicy, 
     if visibility != .Public { return PageRead {} }
     update_pages(store, { mut table =>
         let now = page_time(table)?
+        validate_cache_path(path)?
         let read = lookup_page(mut table, path, policy, now, queue)?
         let result = PageRead { refresh: read.refresh }
         if read.body is .Some(file) {
@@ -243,7 +244,10 @@ pub fn SharedPageCache.cancel(store: SharedPageCache, move token: PageRefresh)
 
 pub fn SharedPageCache.invalidate_path(store: SharedPageCache, path: str)
     -> u64 needs { std.sys.Fs } fails { Diagnostic } {
-    update_pages(store, { mut table => invalidate_page_path(mut table, path)? })?
+    update_pages(store, { mut table =>
+        validate_cache_path(path)?
+        invalidate_page_path(mut table, path)
+    })?
 }
 
 pub fn SharedPageCache.invalidate_tag(store: SharedPageCache, tag: str)

@@ -1,0 +1,106 @@
+namespace redweft
+
+priv fn saved_json(text: str) -> http.Response {
+    http.Response { status: 200, content_type: "application/json", headers: "", body: .Text(text.clone()) }
+}
+
+priv fn typed_json(content_type: str) -> http.Response {
+    http.Response { status: 200, content_type: content_type.clone(), headers: "", body: .Text("{}") }
+}
+
+priv fn replays(read: ReplyRead, want: http.Response) -> bool {
+    let .Some(reply) = read.reply else { return false }
+    reply.status == want.status && reply.content_type == want.content_type &&
+        reply.headers == want.headers && reply.body == want.body
+}
+
+test "a reply cache repeats the exact bytes and media type" {
+    let cache = ReplyCache.new(4, 100)?
+    let policy = PagePolicy { fresh_ms: 10, stale_ms: 5, tags: ["walks"] }
+    let binary = http.Response { status: 200, content_type: "application/json; charset=utf-8", headers: "",
+        body: .Bytes([0xefu8, 0xbb, 0xbf, 0x7b, 0x7d]) }
+    let replies = [
+        ("/walks.json", saved_json("{\"title\": \"Søndag\" }\n")),
+        ("/bom.json", binary),
+        ("/walks/", http.Response.html(200, html"<p>Walks</p>")),
+    ]
+    for (path, reply) in replies {
+        let token = cache.begin(path, policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.begin(path, policy, 0)?.reply is .None
+        assert cache.commit(token, reply, 0)
+    }
+    for (path, reply) in replies {
+        let hit = cache.begin(path, policy, 9)?
+        assert hit.refresh is .None && replays(hit, reply)
+    }
+    // One call removes the page and its JSON, and revokes a run in progress.
+    let late = cache.begin("/walks.json", policy, 10)?
+    assert late.reply is .Some(_)
+    let token = late.refresh ?? fail std.Malformed { at: 1 }
+    assert cache.invalidate_tag("walks") == 3
+    assert !cache.commit(token, saved_json("{}"), 11)
+    for path in ["/walks.json", "/walks/"] { assert cache.begin(path, policy, 11)?.reply is .None }
+}
+
+test "a reply cache refuses private replies, failures and dropped headers" {
+    let cache = ReplyCache.new(1, 16)?
+    let policy = PagePolicy { fresh_ms: 0, stale_ms: 100 }
+    let token = cache.begin("/walks.json", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(token, saved_json("{\"ok\":1}"), 0)
+    let refused: Vec<http.Response> = [
+        http.Response.json(503, "offline"),
+        http.Response.json(201, "made"),
+        http.Response.status(204),
+        http.Response.text(200, "plain"),
+        http.Response { status: 200, content_type: "", headers: "", body: .Text("{}") },
+        http.Response { status: 200, content_type: "application/json", headers: "", body: .SizedEmpty(2) },
+        saved_json("{\"large\": \"entry\"}"),
+        typed_json("application/json; note=${std.text.repeat("a", 111)}"),
+        typed_json("application/json; note=\u{1}"),
+        typed_json("application/json\r\nX-Inject: yes"),
+        saved_json("{}").with_header("Set-Cookie", "units=mi"),
+        saved_json("{}").with_header("Cache-Control", "private"),
+        saved_json("{}").with_header("Vary", "X-Units"),
+        saved_json("{}").with_header("Content-Encoding", "gzip"),
+    ]
+    let now = 0u64
+    for reply in refused {
+        now += 1
+        let read = cache.begin("/walks.json", policy, now)?
+        // The last good reply stays, and the refusal releases the token.
+        assert replays(read, saved_json("{\"ok\":1}"))
+        assert !cache.commit(read.refresh ?? fail std.Malformed { at: now }, reply, now)
+    }
+    let last = cache.begin("/walks.json", policy, 99)?
+    assert last.reply is .Some(_) && cache.cancel(last.refresh ?? fail std.Malformed { at: 99 })
+    let expired = cache.begin("/walks.json", policy, 100)?
+    assert expired.reply is .None && expired.refresh is .Some(_)
+}
+
+test "a reply cache accepts a reply at each limit" {
+    let cache = ReplyCache.new(1, 2)?
+    let policy = PagePolicy { fresh_ms: 10 }
+    let reply = typed_json("application/json; note=${std.text.repeat("a", 105)}")
+    assert reply.content_type.len() == 128
+    let token = cache.begin("/walks.json", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+    assert cache.commit(token, reply, 0)
+    assert replays(cache.begin("/walks.json", policy, 1)?, reply)
+}
+
+test "a reply cache bounds its entries and checks each path" {
+    let .Err(limits) = try ReplyCache.new(1, 0) else { assert false; return }
+    assert limits.code == "reply_cache_limits"
+    let cache = ReplyCache.new(2, 16)?
+    let policy = PagePolicy { fresh_ms: 100 }
+    for path in ["", "walks.json", "/walks.json?view=short", "//walks.json", "/../walks.json", "/%77alks.json"] {
+        let .Err(problem) = try cache.begin(path, policy, 0) else { assert false; return }
+        assert problem.code == "reply_cache_path"
+        let .Err(purge) = try cache.invalidate_path(path) else { assert false; return }
+        assert purge.code == "reply_cache_path"
+    }
+    for (path, now) in [("/one.json", 0u64), ("/two.json", 1), ("/one.json", 2), ("/three.json", 3)] {
+        if cache.begin(path, policy, now)?.refresh is .Some(token) { assert cache.commit(token, saved_json("{}"), now) }
+    }
+    assert cache.invalidate_path("/two.json")? == 0
+    assert cache.invalidate_path("/one.json")? == 1 && cache.invalidate_path("/three.json")? == 1
+}

@@ -36,24 +36,26 @@ priv struct Walk { time: str, title: str, distance: str }
 @derive(std.Json)
 priv struct Listing { heading: str, walks: Vec<Walk> }
 
-priv struct Pending { token: redweft.PageRefresh, body: html.Html }
+priv struct Pending { token: redweft.PageRefresh, reply: http.Response }
 
 @derive(std.Json, Copy)
 priv struct Counts {
     page: u64 = 0,
     page_renders: u64 = 0,
     json: u64 = 0,
+    json_renders: u64 = 0,
     waiting: u64 = 0,
     rejected: u64 = 0,
 }
 
 priv struct Club {
-    cache: redweft.PageCache,
+    cache: redweft.ReplyCache,
     ms: u64 = 0,
     title: str = "Reed beds",
     mode: str = "live",
-    pending: Option<Pending> = .None,
-    serving_stale: bool = false,
+    pending: Vec<Pending> = [],
+    /// Paths with a held refresh.
+    serving_stale: Vec<str> = [],
     calls: Counts = Counts {},
 }
 
@@ -108,10 +110,10 @@ priv fn document(data: Listing, short: bool) -> html.Html {
     """
 }
 
-// PageCache accepts an app path and public HTML. JSON and request-specific
-// representations never enter it. Count each actual render, including retries.
+// A request-specific reply never enters the cache. Count each actual render,
+// including retries.
 priv fn uncached(mut club: Club, json: bool, selection: str, late: bool, req: http.Request) -> http.Response {
-    if json { club.calls.json += 1 } else { club.calls.page_renders += 1 }
+    count_render(mut club, json)
     let data = try { listing(club.title, selection, late, req)? } catch { err => return err.answer }
     if club.mode == "offline" { return http.Response.text(503, "Unavailable") }
     let reply = if json { http.Response.json(200, data) } else { http.Response.html(200, document(data, selection == "short")) }
@@ -121,37 +123,46 @@ priv fn uncached(mut club: Club, json: bool, selection: str, late: bool, req: ht
     reply.with_header("Vary", if selection == "cookie" { "Cookie" } else { "X-Units" })
 }
 
-priv fn page(mut club: Club, selection: str, late: bool, req: http.Request) -> http.Response {
-    club.calls.page += 1
+priv fn count_render(mut club: Club, json: bool) {
+    if json { club.calls.json_renders += 1 } else { club.calls.page_renders += 1 }
+}
+
+priv fn public_path(json: bool) -> str {
+    if json { Walks.Http.Url {}.endpoint(.None, .None) } else { Walks.Http.Url {}.page(.None, .None) }
+}
+
+// The listing and the endpoint opt in here. They share a cache and a tag.
+priv fn read(mut club: Club, json: bool, selection: str, late: bool, req: http.Request) -> http.Response {
+    if json { club.calls.json += 1 } else { club.calls.page += 1 }
     if req.method() != .Get || !req.query().is_empty() || req.header("Cookie") is .Some(_) ||
         req.header("X-Units") is .Some(_) || req.header("X-Test-Access") is .Some(_) {
-        return uncached(mut club, false, selection, late, req)
+        return uncached(mut club, json, selection, late, req)
     }
     let policy = redweft.PagePolicy { fresh_ms: 2000, stale_ms: 1000, tags: ["walks"] }
-    let path = Walks.Http.Url {}.page(.None, .None)
+    let path = public_path(json)
     let read = club.cache.begin(path, policy, club.ms) ?? return http.Response.status(500)
     if read.refresh is .Some(token) {
-        club.calls.page_renders += 1
+        count_render(mut club, json)
         if club.mode == "offline" {
             if !club.cache.cancel(token) { return http.Response.status(500) }
         } else {
             let data = listing(club.title, "", false, req) ?? return http.Response.status(500)
-            let body = document(data, false)
-            if read.body is .Some(_) && club.mode == "hold" {
-                club.pending = .Some(Pending { token, body })
-                club.serving_stale = true
-                club.calls.waiting = 1
+            let reply = if json { http.Response.json(200, data) } else { http.Response.html(200, document(data, false)) }
+            if read.reply is .Some(_) && club.mode == "hold" {
+                club.pending.push(Pending { token, reply })
+                club.serving_stale.push(path.clone())
+                club.calls.waiting += 1
             } else {
-                if !club.cache.commit(token, body.clone(), club.ms) { return http.Response.status(500) }
-                if read.body is .None {
-                    return http.Response.html(200, move body).with_header("X-Fixture-Read", "MISS").with_header("Vary", "X-Units")
+                if !club.cache.commit(token, reply, club.ms) { return http.Response.status(500) }
+                if read.reply is .None {
+                    return reply.with_header("X-Fixture-Read", "MISS").with_header("Vary", "X-Units")
                 }
             }
         }
     }
-    let saved = read.body ?? return http.Response.text(503, "Unavailable")
-    let result = if read.refresh is .Some(_) || club.serving_stale { "STALE" } else { "HIT" }
-    http.Response.html(200, move saved).with_header("X-Fixture-Read", result).with_header("Vary", "X-Units")
+    let saved = read.reply ?? return http.Response.text(503, "Unavailable")
+    let result = if read.refresh is .Some(_) || club.serving_stale.contains(path) { "STALE" } else { "HIT" }
+    saved.with_header("X-Fixture-Read", result).with_header("Vary", "X-Units")
 }
 
 priv fn change(mut club: Club, input: Change) -> http.Response {
@@ -164,14 +175,18 @@ priv fn change(mut club: Club, input: Change) -> http.Response {
     club.title = input.title.clone()
     club.mode = input.mode.clone()
     if input.purge == "path" {
-        let _ = club.cache.invalidate_path(Walks.Http.Url {}.page(.None, .None)) ?? return http.Response.status(500)
+        let path = public_path(false)
+        let _ = club.cache.invalidate_path(path) ?? return http.Response.status(500)
+        club.serving_stale.retain { held => held != path }
     }
     if input.purge == "tag" { let _ = club.cache.invalidate_tag("walks") }
-    if input.purge != "none" || club.mode != "hold" { club.serving_stale = false }
+    if input.purge == "tag" || club.mode != "hold" { club.serving_stale.clear() }
     // Invalidation must reject a render already in progress at the edit.
-    if club.mode != "hold" && std.mem.replace(mut club.pending, .None) is .Some(job) {
-        club.calls.waiting = 0
-        if !club.cache.commit(job.token, move job.body, club.ms) { club.calls.rejected += 1 }
+    if club.mode != "hold" {
+        for job in std.mem.take(mut club.pending) {
+            club.calls.waiting -= 1
+            if !club.cache.commit(job.token, job.reply, club.ms) { club.calls.rejected += 1 }
+        }
     }
     http.Response.status(204)
 }
@@ -179,12 +194,12 @@ priv fn change(mut club: Club, input: Change) -> http.Response {
 priv layer Guide(state: std.sync.Shared<std.sync.Mutex<Club>>, css: str): Walks {
     fn page(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
         std.sync.Shared.with_mutex(state, { mut club =>
-            page(mut club, selection ?? "", order == .Some("late"), req)
+            read(mut club, false, selection ?? "", order == .Some("late"), req)
         })
     }
     fn endpoint(selection: Option<str>, order: Option<str>, req: http.Request) -> http.Response {
         std.sync.Shared.with_mutex(state, { mut club =>
-            uncached(mut club, true, selection ?? "", order == .Some("late"), req)
+            read(mut club, true, selection ?? "", order == .Some("late"), req)
         })
     }
     fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
@@ -200,7 +215,7 @@ priv layer Guide(state: std.sync.Shared<std.sync.Mutex<Club>>, css: str): Walks 
 pub fn main() fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, http.RouteConflict } {
     provide { std.sys.Host } {
         let css = std.sys.Fs.read_text("public/walks.css")?
-        let state = std.sync.Shared.new_mutex(Club { cache: redweft.PageCache.new(1, 8192)? })
+        let state = std.sync.Shared.new_mutex(Club { cache: redweft.ReplyCache.new(2, 8192)? })
         defer std.sync.Shared.release_mutex(move state)
         provide { Guide(state, css), Walks.Http.App } { redweft.serve_local()? }
     }

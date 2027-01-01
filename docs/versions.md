@@ -146,7 +146,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Locale prefixes and language selection | `Locales` | [Choose a URL](../experiments/next/locales/README.md#choose-a-url) |
 | Streamed regions | `AppStream`, `AppStreams`, `stream_script` | [Streaming](streaming.md) |
 | Prerendered public shells | `AppShell` | [Public shell](../experiments/next/prerender/README.md#try-the-blood-example) |
-| Page, data and component caches | `PageCache`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
+| Page, data and component caches | `PageCache`, `ReplyCache`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
 | Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |
 | Independent widgets and private regions | `island`, `server_island` | [Widgets](static-sites.md#load-a-widget-independently), [regions](static-sites.md#personalise-a-region-of-a-static-page) |
 | Scoped styles, page modules and fingerprinted files | `AssetBundle`, `PageAssets`, `StaticSite.fingerprinted_asset` | [Page assets](static-sites.md#link-a-pages-styles-and-modules), [browser assets](static-sites.md#publish-browser-assets) |
