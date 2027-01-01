@@ -24,7 +24,8 @@ priv fn edition(title: Option<str>, paper: Option<str>, count: Option<str>) -> E
     }
     let digits = setting(count, "3")
     let inks = std.num.parse_u64(digits) ?? 0
-    if digits.len() != 1 || inks < 1 || inks > 9 {
+    // Compare the text again, so that 04 and +4 are not another way to write 4.
+    if "$inks" != digits || inks < 1 || inks > 9 {
         fail redweft.Diagnostic { code: "invalid_setting", message: "INK_COUNT must be 1 through 9." }
     }
     Edition { title: name, browser: Paper { paper: setting(paper, "Natural"), inks } }
@@ -148,6 +149,7 @@ test "environment defaults and overrides stay in their own phase" {
     assert page.contains("<h1>Ebb</h1>") && page.contains("src=\"/proof.js\"")
     let script = std.text.from_utf8_slice(site.lookup("/proof.js") ?? { assert false; return })?
     assert script.contains(r#"show({"paper":"Natural","inks":3});"#) && !script.contains("Ebb")
+    assert edition(.Some("Ebb"), .None, .Some(""))?.browser.inks == 3
     let second = edition(.Some("Flood"), .Some("Oyster"), .Some("7"))?
     assert second.title == "Flood" && second.browser.inks == 7
     assert std.json.encode(second.browser) == r#"{"paper":"Oyster","inks":7}"#
@@ -156,7 +158,7 @@ test "environment defaults and overrides stay in their own phase" {
 }
 
 test "environment rejects incomplete numbers and keeps invalid values out of diagnostics" {
-    for bad in ["0", "10", "4inks", "1.5", "-1"] {
+    for bad in ["0", "10", "4inks", "inks4", "1.5", "4.0", "4e0", "0x4", "-1", "+4", "04", " 4", "4 ", "  ", "٤", "18446744073709551620"] {
         let .Err(problem) = try edition(.Some("Ebb"), .None, .Some(bad.clone())) else { assert false; return }
         assert problem.code == "invalid_setting" && problem.message.contains("INK_COUNT")
     }

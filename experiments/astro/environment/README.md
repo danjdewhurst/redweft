@@ -40,10 +40,10 @@ The command returned version 1, operation `proof.stock`, method `GET` and path `
 | Purpose | Astro 7.3.3 and 7.5.5 | Next.js 16.5.3 App Router | Blood 0.0.25 |
 | --- | --- | --- | --- |
 | Build a title | The [schema](astro.config.mjs) requires `PRESS_EDITION`. The [prerendered page](src/pages/index.astro) reads it from the build process. | The [build configuration](../../next/environment/next.config.mjs) checks the value. A [Server Component](../../next/environment/app/page.jsx) renders it. | The build command accepts `Ebb` or `Flood` and writes typed HTML through `StaticSite`. |
-| Publish browser settings | `import.meta.env.PUBLIC_PAPER` uses the public prefix. `INK_COUNT` is a number from `astro:env/client` without that prefix. | The [Client Component](../../next/environment/app/stock.jsx) reads `NEXT_PUBLIC_PAPER` and `NEXT_PUBLIC_INK_COUNT` by name. | The build reads `PUBLIC_PAPER` and `INK_COUNT` explicitly. Only the typed `Paper` record goes into the [browser module](proof.js). |
+| Publish browser settings | `import.meta.env.PUBLIC_PAPER` uses the public prefix. `INK_COUNT` comes from `astro:env/client` without that prefix. The page converts it to a number. | The [Client Component](../../next/environment/app/stock.jsx) reads `NEXT_PUBLIC_PAPER` and `NEXT_PUBLIC_INK_COUNT` by name. | The build reads `PUBLIC_PAPER` and `INK_COUNT` explicitly. Only the typed `Paper` record goes into the [browser module](proof.js). |
 | Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server`. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. |
 
-1. A missing or unknown edition and an ink count of 10 failed the build on all four runs. Both Astro pins accepted `4inks` as 4. Next.js application code and Blood required a single digit from 1 to 9. A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
+1. A missing or unknown edition and a wrong ink count failed the build on all four runs. See [Check a whole number](#check-a-whole-number). A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
 2. Importing even the public edition from `astro:env/server` in the static page caused both Astro builds to fail without `PRESS_FEED`. Keeping the server import in the endpoint lets prerendering finish without a feed. A separate browser import of that module failed with `ServerOnlyModule`. Next.js rejected a Client Component import of the stock handler marked `server-only`. The runner restores the sources before the successful builds.
 3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
 4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. Astro returned an empty 500 on the stock request. The Next.js application returned an empty 503. Both still served the static page. Blood exited 1 before listening with `missing_setting` or `invalid_setting` on stderr and empty stdout.
@@ -63,9 +63,53 @@ The file counts include the map and Flight columns. Next.js includes public file
 
 At 320 and 1080 px, Tab and Enter reached the button and read the stock. The narrow page scrolled to the control without horizontal overflow. With scripts disabled at 320 px, the **Stock data** link opened the same JSON. The After captures at [320 px](../../../tests/astro/After-quay-320.png) and [1080 px](../../../tests/astro/After-quay-1080.png) matched across all four runs.
 
+## Check a whole number
+
+Astro's `envField.number` reads the start of the text and ignores the rest. A build with `4inks` succeeds and prints 4. If you move such a schema to Blood or Next.js with a strict check, a build that worked can fail. Decide which rule you want before you move.
+
+[counts.mjs](counts.mjs) builds the page with each value on all four runs. It checks the exit status, the number in the published script and the label in Chrome.
+
+| `INK_COUNT` | Astro 7.3.3 and 7.5.5 with `envField.number` | Strict, on all four builds |
+| --- | --- | --- |
+| `1`, `4`, `9` | The same number | The same number |
+| Missing or empty | The default, 3 | The default, 3 |
+| `04`, `+4`, `4` with a space before or after it | 4 | Build fails |
+| `4inks`, `4.0`, `4e0` | 4 | Build fails |
+| `0`, `10`, `-1`, `4.5`, `1e1`, `0x4`, `Infinity` | Build fails | Build fails |
+| `inks4`, two spaces, the Arabic digit `٤` | Build fails | Build fails |
+
+`0x4` fails in the first column because Astro reads it as 0. It reads `1e1` as 10.
+
+To refuse part of a number on both Astro pins, list the whole values:
+
+```js
+// astro.config.mjs
+const inks = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+INK_COUNT: envField.enum({ context: 'client', access: 'public', values: inks, default: '3' }),
+```
+
+```js
+// In the page
+import { INK_COUNT } from 'astro:env/client';
+const count = Number(INK_COUNT);
+```
+
+`INK_COUNT` is now a string, so change each place that uses it as a number. An error names the setting and lists the accepted values. Make the list with `Array.from` for a range such as 1 to 99. For a range that is too long to list, use `envField.string` and check the text in your own code.
+
+The [Next.js configuration](../../next/environment/next.config.mjs) tests the text with `/^[1-9]$/`. In Blood, parse the text and then compare it with the number. This works for any range of unsigned 64-bit numbers:
+
+```blood
+let inks = std.num.parse_u64(digits) ?? 0
+if "$inks" != digits || inks < 1 || inks > 9 {
+    fail redweft.Diagnostic { code: "invalid_setting", message: "INK_COUNT must be 1 through 9." }
+}
+```
+
+A diagnostic names the setting and not its value. To check this, the run puts a private marker in a wrong value for each schema. It then searches stdout, stderr and the output files.
+
 ## Versions and limits
 
-Follow the remaining differences in [numeric conversion](https://github.com/danjdewhurst/redweft/issues/359), [startup and request errors](https://github.com/danjdewhurst/redweft/issues/360) and [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
+Follow the remaining differences in [startup and request errors](https://github.com/danjdewhurst/redweft/issues/360) and [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
 
 Tested on Linux x86-64 with Redweft `6956492c749a78bf012bbdc75dd9ebed3ac7b4f6` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 

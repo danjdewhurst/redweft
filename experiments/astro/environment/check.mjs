@@ -8,6 +8,7 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { checkCounts } from './counts.mjs';
 import { guard, inventory, response, visit } from './inspect.mjs';
 
 const here = import.meta.dirname;
@@ -87,7 +88,6 @@ async function builds(app, settings, count, server) {
   }
   rejected({ ...settings, PRESS_EDITION: undefined }, /PRESS_EDITION is missing/);
   rejected({ ...settings, PRESS_EDITION: 'unknown' }, /PRESS_EDITION.*(Ebb|Flood)/);
-  rejected({ ...settings, [count]: '10' }, /INK_COUNT.*(max|1 through 9)/);
   if (astro) {
     // Loading the server module in a static page also validates its secrets.
     const path = join(work, 'src/pages/index.astro');
@@ -98,23 +98,23 @@ async function builds(app, settings, count, server) {
     writeFileSync(path, source.replace('<script>', "<script>\n      import 'astro:env/server';"));
     rejected(settings, /ServerOnlyModule/);
     writeFileSync(path, source);
-  } else {
-    rejected({ ...settings, [count]: '4inks' }, /INK_COUNT.*1 through 9/);
-    if (engine === 'next') {
-      const path = join(work, 'app/stock.jsx');
-      const source = readFileSync(path, 'utf8');
-      writeFileSync(path, source.replace("'use client';", "'use client';\nimport './api/stock/route';"));
-      rejected(settings, /'server-only' cannot be imported from a Client Component module/);
-      writeFileSync(path, source);
-    }
+  } else if (engine === 'next') {
+    const path = join(work, 'app/stock.jsx');
+    const source = readFileSync(path, 'utf8');
+    writeFileSync(path, source.replace("'use client';", "'use client';\nimport './api/stock/route';"));
+    rejected(settings, /'server-only' cannot be imported from a Client Component module/);
+    writeFileSync(path, source);
   }
-  // No feed or paper at build time. Only Astro parses a numeric prefix.
-  run(app, build, { PRESS_EDITION: 'Flood', [count]: astro ? '4inks' : '4' });
-  inventory(app, false);
-  await preview(app, server, origin => visit(app, origin, {
-    available: false, title: 'Flood', label: 'Natural · 4 inks',
-  }));
-  rmSync(output, { recursive: true });
+  // No feed or paper at build time.
+  await checkCounts(app, {
+    rejected: (value, diagnostic) => rejected({ ...settings, [count]: value }, diagnostic),
+    async built(value, label) {
+      run(app, build, { PRESS_EDITION: 'Flood', [count]: value });
+      inventory(app, false);
+      await preview(app, server, origin => visit(app, origin, { available: false, title: 'Flood', label }));
+    },
+    discard: () => rmSync(output, { recursive: true, force: true }),
+  });
 
   const result = run(app, build, settings);
   if (engine === 'native') assert.equal(result.stdout, '');
