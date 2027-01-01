@@ -15,6 +15,33 @@ Run `redweft.discover_app(root)?` on a trusted tree. Keep the tree stable until 
 
 The [renderer](../examples/app-pages/src/studio.blood) checks the source and record before rendering typed HTML. `.Ready(body)` gets the page's layouts. Return `.Missing` for absent or unpublished records and `.Failed` for unexpected failures. A page accepts GET and HEAD. Responses use `Cache-Control: private, no-store`.
 
+## Find a page that an endpoint hides
+
+With `WithPages` or `ConfiguredPages`, an endpoint owns its path for every method. A POST endpoint at `/times/` makes the page at `/times/` return 405. Check for this in a test. The check reads the declarations only. It runs no handler or renderer.
+
+```blood
+test "no endpoint hides a page" {
+    provide { std.sys.Host } {
+        api().check_pages(redweft.discover_app("app")?)?
+    }
+}
+```
+
+Use the same `redweft.Api` as your [CLI](cli.md#connect-a-service). On a collision the check fails with `page_collision` and names both declarations.
+
+```text
+page_collision  POST /times/ (ferry.amend in ferry.Handlers) hides page times/page.md at /times/. Change one path or remove one declaration.
+```
+
+Call `api.page_collisions(app)?` for the full list as JSON-ready records. Pass the operation ID to [`locate --operation`](cli.md#locate-a-layer-in-the-current-checkout) to find the handler's file.
+
+- The check compares URL patterns. It reports an endpoint whose pattern covers the whole page pattern. `/stops/{id}/` hides `stops/[stop]/page.md` and also `stops/about/page.md`.
+- It does not report an endpoint that takes only some of a page's URLs. Examples are `/stops/latest/` or `/stops/pier-{id}/` beside `stops/[stop]/page.md`, and `/help/` beside `help/[[...topic]]/page.md`.
+- Blood rejects a captured segment that ends in a dot. A page can still answer such a URL beside a reported endpoint.
+- It compares the paths inside the mount and does not apply [route rules](routing.md). `/times` and `/times/` are different URLs.
+
+The server does not run this check. An existing application keeps its endpoint and its page.
+
 ## Boundaries
 
 Put trusted UTF-8 fragments in the page directory, a route group or an ancestor. Redweft selects the closest file. Use public messages without request values, source paths or exception text.

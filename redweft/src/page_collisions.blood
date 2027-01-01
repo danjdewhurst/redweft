@@ -1,0 +1,90 @@
+namespace redweft
+
+/// An endpoint whose pattern covers the whole page pattern. WithPages sends
+/// those URLs to the endpoint.
+/// The page is relative to the app root. Pass the operation to
+/// `locate --operation` to find the handler's file.
+@derive(std.Json, Show)
+pub struct PageCollision {
+    pub method: str,
+    /// The endpoint's pattern.
+    pub path: str,
+    pub operation: str,
+    pub handler: str,
+    pub page: str,
+    /// The page's pattern.
+    pub page_path: str,
+}
+
+// Sample the URLs of a page. Endpoint patterns go through Blood's own matcher,
+// so this needs no second parser for them.
+priv fn page_probes(page: AppPage) -> Vec<str> {
+    let urls: Vec<str> = []
+    // A literal, prefix or suffix in an endpoint cannot match both words.
+    for word in ["aa", "zz"] {
+        let path = "/"
+        let tail = ""
+        for segment in page.segments {
+            match segment.kind {
+                .Literal => path.push("${segment.key}/"),
+                .Param => path.push("$word/"),
+                .Tail | .Optional => {
+                    if segment.kind is .Optional { urls.push(path.clone()) }
+                    path.push("$word/")
+                    tail = path.clone()
+                },
+            }
+        }
+        if !tail.is_empty() {
+            // A route holds at most 16 parameters, so only a catch-all also matches 17 more segments.
+            for _ in 0..17 { tail.push("$word/") }
+            urls.push(tail)
+        }
+        urls.push(path)
+    }
+    urls
+}
+
+/// List the endpoints that hide a discovered page, in page then declaration
+/// order. Runs neither a handler nor a renderer. WithPages gives an endpoint
+/// its path for every method, so a POST can hide a page too. An endpoint that
+/// takes only some of a page's URLs is ordinary precedence.
+pub fn Api.page_collisions(api: Api, app: AppRouter) -> Vec<PageCollision> fails { Diagnostic } {
+    let operations = validated_routes(api)?.operations
+    // Match each endpoint alone. In the shared table a more specific endpoint
+    // could answer a sample URL for a broader one.
+    let routers: Vec<http.Router> = []
+    for endpoint in api.contract.endpoints {
+        routers.push(http.Router.compile([http.route(.Get, endpoint.path)]) ?? fail Diagnostic {
+            code: "invalid_route", message: "Check the route pattern ${endpoint.path}.",
+        })
+    }
+    let found: Vec<PageCollision> = []
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    for page in app.pages {
+        let urls = page_probes(page)
+        for row in 0..operations.len() {
+            let hides = for url in urls {
+                if !(routers[row].match_bytes(.Get, url, mut spans) is .Found { .. }) { break false }
+            } else { true }
+            if !hides { continue }
+            let op = operations[row]
+            found.push(PageCollision {
+                method: op.method.clone(), path: op.path.clone(), operation: op.id.clone(),
+                handler: op.handler.clone(), page: page.source.clone(), page_path: page.pattern.clone(),
+            })
+        }
+    }
+    found
+}
+
+/// Fail a build or test on the first collision. Serving does not call this.
+pub fn Api.check_pages(api: Api, app: AppRouter) fails { Diagnostic } {
+    let found = api.page_collisions(app)?
+    if found.is_empty() { return }
+    let first = found[0]
+    fail Diagnostic {
+        code: "page_collision",
+        message: "${first.method} ${first.path} (${first.operation} in ${first.handler}) hides page ${first.page} at ${first.page_path}. Change one path or remove one declaration.",
+    }
+}

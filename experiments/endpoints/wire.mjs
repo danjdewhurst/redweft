@@ -132,6 +132,20 @@ export async function inspect(origin, pin, stage, book, dev = false) {
     await unsupported('POST', '/');
     return;
   }
+  if (['overlap', 'write', 'apart'].includes(stage)) {
+    const slash = native ? '/' : '';
+    const endpoint = '/log/4' + slash;
+    const view = async path => assert.match(await check('GET', path, 200, pageType), /<h1>Log page (<!-- -->)?4<\/h1>/);
+    if (stage === 'write') {
+      await check('POST', endpoint, 200, json, literal);
+      if (native) await check('GET', endpoint, 405, 'text/plain', { allow: 'POST' });
+      else await check('GET', endpoint, 404, pageType);
+      return;
+    }
+    await check('GET', endpoint, 200, json, literal);
+    if (stage === 'apart') await view('/diary/4' + slash);
+    return;
+  }
   const page = await check('GET', '/', 200, pageType);
   assert.match(page, /<h1>Reed Lock<\/h1>/);
   if (next) assert.match(page, /data-react="19\.3\.0-canary-89d7b2b4-20261123"/);

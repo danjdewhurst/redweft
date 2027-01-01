@@ -2,7 +2,7 @@
 
 [Issue #304](https://github.com/danjdewhurst/redweft/issues/304) · [Astro matrix](../astro/README.md#capability-matrix) · [Next.js matrix](../next/README.md#native-behaviour)
 
-**Partial native match.** A keeper closes a synthetic lock. The live JSON changes, the opening record stays fixed and an open HTTP stream reports the change. All three references and Blood passed that sequence. They differ on unsupported methods, response headers, trailing slashes and what happens when a page and an endpoint claim the same URL.
+**Partial native match.** A keeper closes a synthetic lock. The live JSON changes, the opening record stays fixed and an open HTTP stream reports the change. All three references and Blood passed that sequence. They differ on unsupported methods, response headers, trailing slashes and how they report a page and an endpoint that claim the same URL.
 
 ## Reproduce the comparison
 
@@ -66,7 +66,18 @@ The table describes production builds served locally. The unsupported requests h
 
 ## Collisions and edits
 
-The runner first adds GET `/` beside the page. Astro warns about both declarations. Both appear in the [resolved routes hook](astro/astro.config.mjs). GET returns the literal endpoint's JSON and POST returns 404. Next rejects the build and names both `/route` and `/page`. Blood selects the registered endpoint without a conflict diagnostic. Its POST returns 405 with `Allow: GET, HEAD`. Removing the endpoint restores the page in each project.
+The runner first puts an endpoint and a page on the same URL. It builds each row for production in a new project. Then it makes the same edits in order in one project and keeps the earlier build output. Both passes gave these results.
+
+| Declarations | Astro 7.3.3 and 7.5.5 | Next.js 16.5.3 | Blood |
+| --- | --- | --- | --- |
+| GET and a page at `/` | Warns and names both files. GET returns JSON. POST returns 404. | Rejects the build and names `/route` and `/page`. | `check` exits 1. GET returns JSON. POST returns 405 with `Allow: GET, HEAD`. |
+| GET and a page at `/log/[day]` | Warns and names both files. GET returns JSON. | Rejects the build and names both. | `check` exits 1. GET returns JSON. |
+| Only POST, and a page at `/log/[day]` | Warns. POST returns JSON. GET returns 404, not the page. | Rejects the build and names both. | `check` exits 1. POST returns JSON. GET returns 405 with `Allow: POST`. |
+| GET at `/log/[day]`, page renamed to `/diary/[day]` | No warning. Both URLs work. | Builds. Both URLs work. | `check` exits 0. Both URLs work. |
+
+Removing the endpoint restores the page at `/` in each project. The checks also fail on an Astro warning about a route that the edit removed. Blood page URLs end in a slash, so its endpoint is `/log/{day}/`. An endpoint at `/log/{day}` is a different URL and does not collide.
+
+**Choose when to fail.** Next.js always stops. Astro only warns. In Blood, call [`Api.check_pages`](../../docs/app-pages.md#find-a-page-that-an-endpoint-hides) from a test or a build command to stop. The fixture does this in `canal check`. The server does not call it, so an existing application keeps its endpoint. To migrate an Astro project that relies on the endpoint, remove the page. Otherwise move one of the two.
 
 The runner then renames `/guide.json` to `/chart.json`, moves the live pair from `/locks` to `/gates` and finally removes all three routes. It rebuilds the same reference project without clearing the output directory. The new paths pass the same HTTP checks. Old reads and writes return 404. The page links follow the move, then disappear.
 
@@ -113,7 +124,7 @@ done
 
 ## Limits
 
-Follow the remaining work on [page collisions](https://github.com/danjdewhurst/redweft/issues/354), [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355), [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356) and [trailing slashes](https://github.com/danjdewhurst/redweft/issues/357).
+Follow the remaining work on [method handling and Allow](https://github.com/danjdewhurst/redweft/issues/355), [static JSON headers and methods](https://github.com/danjdewhurst/redweft/issues/356) and [trailing slashes](https://github.com/danjdewhurst/redweft/issues/357).
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 
