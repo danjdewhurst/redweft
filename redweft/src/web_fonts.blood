@@ -1,0 +1,134 @@
+namespace redweft
+
+/// A trusted WOFF2 input registered with AssetBundle.add. Ranges are inclusive.
+/// Supply pre-subset files. A Unicode range controls selection in the browser.
+pub struct WebFontFace {
+    pub source: str,
+    pub weight: u16 = 400,
+    pub max_weight: Option<u16> = .None,
+    pub italic: bool = false,
+    pub unicode_range: Option<(u64, u64)> = .None,
+    pub preload: bool = false,
+}
+
+/// Percentages for a local fallback face, for example size_adjust: 107.12.
+/// Choose these for the particular web font and installed fallback pair.
+pub struct FontFallback {
+    pub local: str,
+    pub size_adjust: f64,
+    pub ascent: f64,
+    pub descent: f64,
+    pub line_gap: f64 = 0.0,
+}
+
+@derive(Copy)
+pub enum FontGeneric { SansSerif, Serif, Monospace }
+
+/// Give the family a stable application key. Axis settings apply to the
+/// generated class. Use CSS font-weight for a face's variable weight range.
+pub struct WebFont {
+    pub name: str,
+    pub faces: Vec<WebFontFace>,
+    pub generic: FontGeneric = .SansSerif,
+    pub fallback: Option<FontFallback> = .None,
+    pub axes: Vec<(str, f64)> = [],
+}
+
+priv struct FontStylesheet {
+    file: str,
+    css: str,
+}
+
+priv fn font_face(mut css: std.text.Builder, family: str, face: WebFontFace) fails { Diagnostic } {
+    if !asset_source(face.source) || !face.source.ends_with(".woff2") {
+        fail Diagnostic { code: "font_source", message: "Use a registered relative .woff2 filename for $family." }
+    }
+    let end = face.max_weight ?? face.weight
+    if face.weight == 0 || end > 1000 || end < face.weight {
+        fail Diagnostic { code: "font_weight", message: "Use increasing weights from 1 to 1000 for ${face.source}." }
+    }
+    let style = if face.italic { "italic" } else { "normal" }
+    css.push_str("@font-face { font-family: '$family'; src: url('${face.source}') format('woff2'); ")
+    css.push_str("font-display: swap; font-style: $style; font-weight: ${face.weight}")
+    if end != face.weight { css.push_str(" $end") }
+    if face.unicode_range is .Some((first, last)) {
+        if first > last || last > 0x10ffff {
+            fail Diagnostic { code: "font_range", message: "Use an ordered Unicode range up to U+10FFFF for ${face.source}." }
+        }
+        css.push_str("; unicode-range: U+")
+        css.push_hex(first, 4, .Upper)
+        if first != last {
+            css.push_str("-")
+            css.push_hex(last, 4, .Upper)
+        }
+    }
+    css.push_str("; }\n")
+}
+
+priv fn font_fallback(mut css: std.text.Builder, family: str, metrics: FontFallback) fails { Diagnostic } {
+    if metrics.local.trim().is_empty() ||
+        std.text.find_byte_from(metrics.local, 0, { b => b != ' ' && b != '-' && !std.text.is_ascii_alnum(b) }).is_some() {
+        fail Diagnostic { code: "font_local", message: "Use letters, digits, spaces or hyphens in the local fallback for $family." }
+    }
+    let percentages = [metrics.size_adjust, metrics.ascent, metrics.descent, metrics.line_gap]
+    if metrics.size_adjust == 0.0 || percentages.any({ value => !value.is_finite() || value < 0.0 }) {
+        fail Diagnostic { code: "font_metrics", message: "Use a positive size adjustment and finite nonnegative fallback percentages for $family." }
+    }
+    css.push_str("@font-face { font-family: '$family fallback'; src: local('${metrics.local}'); ")
+    css.push_str("size-adjust: ${metrics.size_adjust}%; ascent-override: ${metrics.ascent}%; ")
+    css.push_str("descent-override: ${metrics.descent}%; line-gap-override: ${metrics.line_gap}%; }\n")
+}
+
+priv fn font_rules(font: WebFont, family: str) -> str fails { Diagnostic } {
+    if font.faces.is_empty() {
+        fail Diagnostic { code: "font_faces", message: "Supply at least one face for $family." }
+    }
+    let css = std.text.Builder.new()
+    for face in font.faces { font_face(mut css, family, face)? }
+    if font.fallback is .Some(metrics) { font_fallback(mut css, family, metrics)? }
+    css.push_str(".$family { font-family: '$family', ")
+    if font.fallback.is_some() { css.push_str("'$family fallback', ") }
+    css.push_str(match font.generic {
+        .SansSerif => "sans-serif",
+        .Serif => "serif",
+        .Monospace => "monospace",
+    })
+    let tags = Set.new<str>()
+    for (tag, value) in font.axes {
+        if tag.len() != 4 || std.text.find_byte_from(tag, 0, { b => !std.text.is_ascii_alnum(b) }).is_some() ||
+            !value.is_finite() || !tags.insert(tag.clone()) {
+            fail Diagnostic { code: "font_axis", message: "Use unique four-character alphanumeric axis tags and finite values for $family." }
+        }
+        if tags.len() == 1 { css.push_str("; font-variation-settings: ") } else { css.push_str(", ") }
+        css.push_str("'$tag' $value")
+    }
+    css.push_str("; }\n")
+    css.finish()
+}
+
+/// Register this page's faces and return a CSS class for typed HTML. Repeated
+/// uses share a stylesheet and merge preload requests by source. No I/O.
+pub fn PageAssets.font_class(mut page: PageAssets, font: WebFont) -> str fails { Diagnostic } {
+    if !style_name(font.name) {
+        fail Diagnostic { code: "font_name", message: "Use letters, digits or hyphens for the font key." }
+    }
+    let family = "rw-font-${font.name}"
+    let file = "$family.css"
+    let css = font_rules(font, family)?
+    for previous in page.fonts {
+        // CSS matches font-family names without regard to case.
+        if !previous.file.eq_ignore_ascii_case(file) { continue }
+        if previous.css != css {
+            fail Diagnostic { code: "font_conflict", message: "Use one definition for ${font.name} on this page." }
+        }
+        break
+    } else {
+        page.fonts.push(FontStylesheet { file, css })
+    }
+    for face in font.faces {
+        if face.preload && !page.font_preloads.contains(face.source) {
+            page.font_preloads.push(face.source.clone())
+        }
+    }
+    family
+}

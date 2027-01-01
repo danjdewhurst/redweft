@@ -1,0 +1,23 @@
+---
+import { Font } from 'astro:assets';
+import '../assets/station.css';
+
+const { schedule = false } = Astro.props;
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{schedule ? 'On air' : 'Show notes'} | Tide FM</title>
+    <Font cssVariable="--station" preload={[{ subset: 'latin' }]} />
+    {schedule && <Font cssVariable="--dial" preload={[{ weight: 400, style: 'normal' }]} />}
+  </head>
+  <body>
+    <header id="top"><strong>Tide FM</strong>
+      {schedule ? <a href="/notes/">Show notes</a> : <a href="/">Schedule</a>}
+    </header>
+    <main><slot /></main>
+    <footer><span>91.8 FM</span><a href="#top">Back to top</a></footer>
+  </body>
+</html>
+<style>body { font-family: var(--station); }</style>
