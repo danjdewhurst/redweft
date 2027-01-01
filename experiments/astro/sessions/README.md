@@ -40,6 +40,8 @@ The runner checks the observed differences. Both Astro pins agreed except for th
 | Rotate one basket and edit another at 10 s | Rotation issued a new ID. The old ID was empty. The edited basket kept its ID, was still available at 60,001 ms and was empty at 70,001 ms. | Same. Rotation keeps the original deadline. Editing gives the basket another minute. |
 | Replay after expiry | Both concurrent reads at 60,000 ms still returned the basket. At 60,001 ms it was absent. Saving again reused the ID. | At 60,000 ms both reads returned an empty basket. One removed the expired record. A new save issued a fresh ID. Replaying the expired one still returned empty. |
 | Two overlapping edits | Both succeeded. The delayed edit replaced the newer basket. | The delayed edit got 409. The newer basket remained. |
+| Four processes hold one revision, then an edit, a rotation, a logout and an edit write at once | All four succeeded, in each of eight rounds. | One succeeded and three got 409 without a cookie, in each of eight rounds. The stored basket was the winner's. |
+| Four processes hold one revision, and the deadline passes before they write | Not compared. | Both edits started new baskets with their own IDs. The rotation got 400. The old ID stayed empty. |
 | Edit paused across rotation | The delayed save restored the old ID. Both the old and new IDs then read different baskets. | The delayed edit got 409. Only the new ID read a basket. |
 | Logout and replay | The cookie expired in 1970. A fresh read was empty. A subsequent save used a new ID. | Same effect with `Max-Age=0`. |
 | Logout paused while another request extended the same ID | The earlier logout cleared the basket. | The edit completed 1 ms before the old deadline. Resuming logout at that deadline returned 409 without a new cookie. The edit survived. Retrying logout emptied the basket. |
@@ -51,7 +53,7 @@ The runner checks the observed differences. Both Astro pins agreed except for th
 
 Node 26.15.1 omitted `Sec-Fetch-Site` by default. The [configuration](astro.config.mjs) uses Astro's default host policy. In separate disposable builds, adding `security: { allowedDomains: [{ hostname: '127.0.0.1', protocol: 'http' }] }` to `defineConfig` made both pins accept the same loopback POST. Browser submissions succeeded on both pins with the original configuration.
 
-The [native storage tests](../../../tests/src/session_store_tests.blood) interrupt creation, editing, rotation and logout at each simulated disk failure point. Before any retry the store held either the complete earlier state or the complete committed state. A rotation always left exactly one live ID. Repeating a completed storage operation with the same stale snapshot returned a conflict without changing the result.
+The [native storage tests](../../../tests/src/session_store_tests.blood) interrupt creation, editing, rotation and logout at each simulated disk failure point. Before any retry the store held either the complete earlier state or the complete committed state. A rotation always left exactly one live ID. Repeating a completed storage operation with the same stale snapshot returned a conflict without changing the result. Other tests stop each request before or after its commit, then retry it and check the basket, the status and the cookies.
 
 Only `menu.json` and `bakery.css` appeared in either public build. The tests check the complete inventory, exact prices and stylesheet bytes. A path-only test cache reused both public files across visitors. The page, endpoint and action responses used `private, no-store` except for the Node 403 and the empty Astro finalization errors above. A [host policy](#keep-adapter-errors-out-of-shared-caches) covers those too. The native tests also try to export the populated basket and commit it to a [shared page cache](../../../redweft/src/shared_page_cache.blood) after a public refresh was claimed. Both operations refused the private output.
 
@@ -135,6 +137,6 @@ In separate disposable copies, make one change below in this fixture. Repeat the
 
 ## Limits
 
-Follow [#342](https://github.com/danjdewhurst/redweft/issues/342) for reusable provider checks. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers cache behaviour, including early failures.
+[Check a session store](../../../docs/app-pages.md#check-a-session-store) covers other providers. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers cache behaviour, including early failures.
 
 This verifies a native port of one typed basket with one server-side deadline. It does not verify unchanged Astro source, several independently expiring keys, a remote or replicated store, clock rollback, browser restarts, a deployed TLS origin or an external caching proxy. The fixture tests simulated permission decisions. Real authentication and public runtime readiness remain outside this comparison. See [#302](https://github.com/danjdewhurst/redweft/issues/302) for action protocols and [#303](https://github.com/danjdewhurst/redweft/issues/303) for route caches.

@@ -140,7 +140,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Request-time pages, layouts and named slots | `AppPages`, `WithPages`, `AppRenderer` | [Serve pages](app-pages.md) |
 | A check for pages hidden by an endpoint | `Api.check_pages`, `Api.page_collisions` | [Find a hidden page](app-pages.md#find-a-page-that-an-endpoint-hides) |
 | Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
-| Sessions and draft previews | `Session`, `SessionStore`, `OldCookie`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
+| Sessions and draft previews | `Session`, `SessionStore`, `check_session_store`, `OldCookie`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
 | Redirects, rewrites, header rules and request hooks | `RouteRules`, `ConfiguredRoutes`, `ConfiguredPages`, `HookResult`, `HookEntry` | [Routing](routing.md) |
 | 204 and Allow for OPTIONS | `AnswerOptions`, `AppRouter.answer_options` | [Routing](routing.md#answer-options) |
 | Locale prefixes and language selection | `Locales` | [Choose a URL](../experiments/next/locales/README.md#choose-a-url) |

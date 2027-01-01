@@ -180,3 +180,108 @@ test "session HTML bypasses a shared page and cannot be published under an earli
         assert !std.sys.Fs.read_text(dir.join("pages.json")?)?.contains("Country pair")
     }
 }
+
+test "session store passes the contract check for any provider" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed } {
+        create_store(TEST_STORE)?
+        std.sys.write_text("clock", "100")?
+        provide { BasketClock, DiskSessions(TEST_STORE) } {
+            redweft.check_session_store({ => std.sys.write_text("clock", "1100") ?? () })?
+        }
+    }
+}
+
+// Stop a commit before the store saves it, or lose the answer after it did.
+@derive(Eq, Copy)
+priv enum Stop { Before, After }
+
+priv layer StoppedCommit(stop: Stop): redweft.SessionStore needs { redweft.SessionStore } {
+    fn load(key: str) -> Option<redweft.SessionRecord> fails { redweft.SessionError } { redweft.SessionStore.load(key)? }
+    fn commit(previous: Option<redweft.SessionRecord>, next: Option<redweft.SessionRecord>) fails { redweft.SessionError } {
+        if stop == .After { redweft.SessionStore.commit(previous, next)? }
+        fail .Unavailable
+    }
+}
+
+priv fn send(change: str, cookie: str = "") -> http.Response needs { http.App } {
+    let headers = "Content-Type: application/x-www-form-urlencoded\r\nX-Test-Access: edit\r\nOrigin: http://localhost"
+    http.call(.Post, Baskets.Http.Url {}.change(), if cookie.is_empty() { headers } else { "$headers\r\nCookie: $cookie" }, "change=$change")
+}
+
+priv fn issued(reply: http.Response) -> str { (reply.header("Set-Cookie") ?? "").split(";")[0].clone() }
+
+priv fn shown(cookie: str) -> str needs { http.App } {
+    let reply = http.call(.Get, Baskets.Http.Url {}.page(), "X-Test-Access: read\r\nCookie: $cookie")
+    let page = redweft.html_body(reply) ?? return "${reply.status}"
+    for name in ["Country pair", "Almond pair", "Your basket is empty"] { if page.contains(name) { return name.clone() } }
+    "unknown"
+}
+
+test "session requests recover from a commit that stopped before or after it was saved" {
+    let checks = basket_api().body_checks()?
+    let old = redweft.OldCookie.new("astro-session")?
+    for stop in [Stop.Before, .After] {
+        let saved = stop == .After
+        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, DiskSessions(TEST_STORE) } {
+            create_store(TEST_STORE)?
+            provide { Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                for (change, after, retried) in [
+                    // An edit that was saved is visible although the reply was lost.
+                    ("pastry", "Almond pair", "Almond pair"),
+                    // The new ID of a lost rotation never reached the browser.
+                    ("rotate", "Your basket is empty", "Country pair"),
+                    ("logout", "Your basket is empty", "Your basket is empty"),
+                ] {
+                    let cookie = issued(send("bread"))
+                    provide { StoppedCommit(stop), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                        let reply = send(change, cookie)
+                        assert reply.status == 503 && reply.header("Set-Cookie") is .None
+                        assert reply.header("Cache-Control") == .Some("private, no-store")
+                    }
+                    assert shown(cookie) == (if saved { after } else { "Country pair" })
+                    // Nothing restores a basket that a lost rotation moved.
+                    let again = send(change, cookie)
+                    assert again.status == (if saved && change == "rotate" { 400 } else { 303 })
+                    let next = issued(again)
+                    if change == "rotate" && !saved {
+                        assert next != cookie && shown(next) == retried && shown(cookie) == "Your basket is empty"
+                    } else { assert saved && change == "rotate" || shown(cookie) == retried }
+                }
+                // A first save that lost its reply leaves one record without an owner.
+                provide { StoppedCommit(stop), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                    let reply = send("bread")
+                    assert reply.status == 503 && reply.header("Set-Cookie") is .None
+                }
+                let cookie = issued(send("pastry"))
+                assert shown(cookie) == "Almond pair"
+            }
+        }
+    }
+}
+
+test "session creation on a duplicate key and a failed cleanup change nothing" {
+    let checks = basket_api().body_checks()?
+    let old = redweft.OldCookie.new("astro-session")?
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed } {
+        create_store(TEST_STORE)?
+        std.sys.write_text("clock", "100")?
+        provide { BasketClock, DiskSessions(TEST_STORE) } {
+            // Each scope starts the same random sequence again.
+            let first = provide { std.sys.Random.Fixed, Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } { issued(send("bread")) }
+            provide { std.sys.Random.Fixed, Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                let clash = send("pastry")
+                assert clash.status == 409 && clash.header("Set-Cookie") is .None
+                assert shown(first) == "Country pair"
+                std.sys.write_text("clock", "60100")?
+                let id = (first.split_once("=") ?? fail std.NotFound {}).after
+                let key = std.enc.hex_str(std.crypto.sha256(id))
+                provide { StoppedCommit(.Before), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                    assert shown(first) == "503"
+                }
+                assert redweft.SessionStore.load(key)? is .Some(_)
+                assert shown(first) == "Your basket is empty"
+                assert redweft.SessionStore.load(key)? is .None
+            }
+        }
+    }
+}

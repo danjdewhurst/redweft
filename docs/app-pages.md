@@ -86,6 +86,46 @@ Return `.Conflict` for a stale write and ask the caller to reload. Return `.Unav
 
 See the [comparison and limits](../experiments/astro/sessions/README.md) for the two Astro pins and the native checks.
 
+### Check a session store
+
+Run `redweft.check_session_store` in a test before you trust a store with a session. Give it an empty, disposable store and the clock that the store reads. It writes synthetic records, tries stale edits, rotations and deletions, and removes its records at the end. The first broken rule fails with the code `session_store_contract` and a message that names the rule.
+
+```blood
+test "the session store keeps the contract" {
+    provide { MyStore("sessions-test.db") } {
+        redweft.check_session_store({ => std.time.sleep(std.time.seconds(1)) })?
+    }
+}
+```
+
+The check runs in one process. Test these cases yourself, because it cannot show them:
+
+- **Writers in separate processes.** Let several processes read one revision, then write at the same time. Exactly one must succeed. The [comparison](../experiments/astro/sessions/contend.mjs) does this with four servers.
+- **A stop during a commit.** After a restart the store must hold either the complete old state or the complete new state. The [SQLite tests](../tests/src/session_store_tests.blood) stop at each simulated disk failure.
+
+A store needs all of these:
+
+- One transaction that covers the old key and the new key. A rotation in two steps can lose the basket or leave two live IDs.
+- A condition on the key and the revision in the same transaction. Reading first and then writing without a lock lets both writers win.
+- Reads that show the last commit. A delayed replica can show a basket after logout.
+- A clock that agrees with the clock of every server. Read it after you get the write lock.
+- Revisions as 64-bit integers. A JSON or Lua number loses precision above 2^53.
+
+Do not use a store that only has "get" and "set", one that lets the last writer win, or one that reports success before it saves. A store that can drop records early is safe, but visitors lose their basket.
+
+Let a writer wait a short time for the lock. Otherwise a stale write can answer `.Unavailable` in place of `.Conflict`. Both keep the winner's data.
+
+**A lost reply after a commit** has one of these results:
+
+| Operation | State after the commit | What the visitor sees |
+| --- | --- | --- |
+| First save | One record that no browser can name. | An empty basket. A second save starts a new one. |
+| Edit | The new basket. | The new basket after a reload. |
+| Rotation | The basket is under an ID that the browser never got. | An empty basket. Redweft cannot restore it. |
+| Logout | No record. | An empty basket. |
+
+Redweft does not remove records that nobody reads again. Delete expired records on a schedule.
+
 ### Replace an application that had its own session cookie
 
 Visitors can arrive with the cookie of the old application, for example Astro's `astro-session`. Redweft never uses its value. Use `OldCookie` to clear it.
