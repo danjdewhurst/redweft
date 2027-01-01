@@ -6,8 +6,8 @@ export function GET({ cache }) {
 
 export async function POST({ cache, request }) {
   if (request.headers.get('X-Test-Access') !== 'edit') return new Response(null, { status: 403 });
-  const { ms, title, mode, purge } = await request.json();
-  if (!Number.isSafeInteger(ms) || ms < (globalThis.walkTime ?? 0) ||
+  const { ms, title, mode, purge, rewind } = await request.json();
+  if (!Number.isSafeInteger(ms) || ms < (rewind ? 0 : globalThis.walkTime ?? 0) ||
       typeof title !== 'string' || !title.trim() || Buffer.byteLength(title) > 48 ||
       !['live', 'hold', 'offline'].includes(mode) || !['none', 'path', 'tag'].includes(purge)) {
     return new Response(null, { status: 400 });

@@ -246,6 +246,40 @@ test "a member never reads the guest copy of a warm URL" {
 - A key contains only the path and declared values. An unknown value is never
   stored.
 
+## Port an Astro cache lifetime
+
+Astro counts in seconds and includes the last millisecond of each period. A
+`PagePolicy` counts in milliseconds and ends just before it. To keep the exact
+Astro behaviour, give the same numbers to `PagePolicy.from_max_age`.
+
+```blood
+test "port an Astro route rule" {
+    // routeRules: { '/walks/': { maxAge: 2, swr: 1, tags: ['walks'] } }
+    let policy = redweft.PagePolicy.from_max_age(2, 1, ["walks"])?
+    assert policy.fresh_ms == 2001 && policy.stale_ms == 1000
+}
+```
+
+| Age of the reply | Astro and `from_max_age(2, 1)` | `PagePolicy { fresh_ms: 2000, stale_ms: 1000 }` |
+| ---: | --- | --- |
+| 1,999 ms | Fresh | Fresh |
+| 2,000 ms | Fresh | Stale |
+| 2,001 ms | Stale | Stale |
+| 2,999 ms | Stale | Stale |
+| 3,000 ms | Stale | Expired |
+| 3,001 ms | Expired | Expired |
+
+- **Zero.** Astro stores nothing for `maxAge: 0`, whatever `swr` is. The function
+  fails with `page_cache_lifetime`. Run that route without the cache.
+- **Very large values** stop at the limit of the millisecond counter.
+- **A clock that goes back.** Redweft refuses the lookup with
+  `page_cache_clock`. Render without the cache. This includes the time of a
+  commit that the cache refused. `cancel` takes no time, so the cache learns
+  nothing from it. Astro reads the wall clock and can serve an expired reply
+  again.
+
+Policies that you write in milliseconds keep their boundaries.
+
 ## Cache data and components
 
 `redweft.ScopeCache` stores the results of single data loads and rendered

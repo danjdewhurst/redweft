@@ -35,9 +35,9 @@ export function client({ origin, native, pin }, enabled = true) {
     return { status, headers, bytes, text, result };
   }
 
-  async function change(ms, title, { mode = 'live', purge = 'none', access = 'edit', status = 204 } = {}) {
+  async function change(ms, title, { mode = 'live', purge = 'none', rewind = false, access = 'edit', status = 204 } = {}) {
     const response = await request('/control', {
-      method: 'POST', body: JSON.stringify({ ms, title, mode, purge }),
+      method: 'POST', body: JSON.stringify({ ms, title, mode, purge, rewind }),
       headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Test-Access': access },
     });
     assert.equal(response.status, status, 'change ' + purge);

@@ -157,3 +157,74 @@ test "eviction respects access order within one millisecond" {
     assert cache.begin("/c/", policy, 5)?.body is .Some(_)
     assert cache.begin("/d/", policy, 5)?.body is .Some(_)
 }
+
+test "a ported max age includes the last millisecond of both periods" {
+    // The default boundaries of a PagePolicy stay one millisecond earlier.
+    for (policy, shift) in [(PagePolicy { fresh_ms: 2000, stale_ms: 1000 }, 0u64), (PagePolicy.from_max_age(2, 1)?, 1)] {
+        let cache = PageCache.new(1, 100)?
+        let first = cache.begin("/", policy, 50)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(first, html"Old", 100)
+        let fresh = cache.begin("/", policy, 100 + 1999 + shift)?
+        assert fresh.body == .Some(html"Old") && fresh.refresh is .None
+        for at in [2000 + shift, 2999 + shift] {
+            // Neither a cancelled nor a refused refresh moves the deadline.
+            let stale = cache.begin("/", policy, 100 + at)?
+            assert stale.body == .Some(html"Old")
+            let token = stale.refresh ?? fail std.Malformed { at }
+            if at == 2000 + shift { assert cache.cancel(token) }
+            else { assert !cache.commit(token, html.Html.raw_trusted(std.text.repeat("a", 101)), 100 + at) }
+        }
+        let expired = cache.begin("/", policy, 100 + 3000 + shift)?
+        assert expired.body is .None && expired.refresh is .Some(_)
+        // A clock that goes back cannot make the old page available again.
+        let .Err(clock) = try cache.begin("/", policy, 200) else { assert false; return }
+        assert clock.code == "page_cache_clock"
+        assert cache.begin("/", policy, 100 + 3000 + shift)?.body is .None
+    }
+}
+
+test "a ported max age handles zero and very large lifetimes" {
+    let .Err(zero) = try PagePolicy.from_max_age(0, 60) else { assert false; return }
+    assert zero.code == "page_cache_lifetime"
+    let only = PagePolicy.from_max_age(1)?
+    assert only.fresh_ms == 1001 && only.stale_ms == 0
+    let most = (std.u64.MAX - 1) / 1000
+    let exact = PagePolicy.from_max_age(most, most)?
+    assert exact.fresh_ms == most * 1000 + 1 && exact.stale_ms == most * 1000
+    for seconds in [most + 1, std.u64.MAX] {
+        let limit = PagePolicy.from_max_age(seconds, seconds)?
+        assert limit.fresh_ms == std.u64.MAX && limit.stale_ms == std.u64.MAX
+    }
+    let year = PagePolicy.from_max_age(31536000)?
+    for policy in [year.clone(), PagePolicy.from_max_age(std.u64.MAX)?] {
+        let cache = PageCache.new(1, 100)?
+        let token = cache.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }
+        assert cache.commit(token, html"Old", 0)
+        assert cache.begin("/", policy, 31536000000)?.refresh is .None
+        let after = cache.begin("/", policy, 31536000001)?
+        assert after.body.is_some() != (policy == year)
+        assert policy == year || cache.begin("/", policy, std.u64.MAX - 1)?.refresh is .None
+    }
+}
+
+test "a refused commit keeps its time when the clock goes back" {
+    let policy = PagePolicy.from_max_age(2, 1)?
+    let large = std.text.repeat("a", 101)
+    let pages = PageCache.new(2, 100)?
+    assert pages.commit(pages.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 0 }, html"Old", 0)
+    let page = pages.begin("/", policy, 2001)?.refresh ?? fail std.Malformed { at: 1 }
+    assert !pages.commit(page, html.Html.raw_trusted(large.clone()), 3001)
+    // A token that no longer owns the page has no effect on the clock.
+    assert !pages.commit(page, html.Html.raw_trusted(large), 9000)
+    let replies = ReplyCache.new(2, 100)?
+    assert replies.commit(replies.begin("/", policy, 0)?.refresh ?? fail std.Malformed { at: 2 }, saved_json("{}"), 0)
+    let reply = replies.begin("/", policy, 2001)?.refresh ?? fail std.Malformed { at: 3 }
+    assert !replies.commit(reply, http.Response.status(503), 3001)
+    for now in [2500u64, 3000] {
+        let .Err(page_clock) = try pages.begin("/", policy, now) else { assert false; return }
+        let .Err(reply_clock) = try replies.begin("/", policy, now) else { assert false; return }
+        assert page_clock.code == "page_cache_clock" && reply_clock.code == "page_cache_clock"
+    }
+    assert pages.begin("/", policy, 3001)?.body is .None
+    assert replies.begin("/", policy, 3001)?.reply is .None
+}

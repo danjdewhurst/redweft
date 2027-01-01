@@ -9,6 +9,8 @@ export async function listing(context, kind, headers) {
   club.calls[kind]++;
   const { cache, url, request, cookies } = context;
   const view = url.searchParams.get('view');
+  const life = url.searchParams.get('life');
+  if (life) cache.set({ maxAge: Number(life), swr: 0 });
   const reader = request.headers.get('X-Test-Access');
   // "optional" deliberately mixes public and personal reads at one URL.
   // A hit can skip this branch. "mine" has a separate, always-private URL.

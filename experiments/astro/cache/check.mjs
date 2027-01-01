@@ -16,7 +16,7 @@ async function freshness({ pair, change, stats, native, pin }) {
   await pair('HIT', initial);
   await stats(1, 1);
   await change(2000, revised, { mode: 'hold' });
-  await pair(native ? 'STALE' : 'HIT', initial);
+  await pair('HIT', initial);
   await change(2001, revised, { mode: 'hold' });
   await pair('STALE', initial);
   await pair('STALE', initial);
@@ -28,11 +28,11 @@ async function freshness({ pair, change, stats, native, pin }) {
   return stats(renders, renders);
 }
 
-async function failure({ pair, change, stats, native }) {
+async function failure({ pair, change, stats }) {
   await pair('MISS', initial);
   for (const [i, ms] of [2001, 2999, 3000, 3001].entries()) {
     await change(ms, revised, { mode: 'offline' });
-    const expired = native ? ms >= 3000 : ms > 3000;
+    const expired = ms > 3000;
     await pair(expired ? null : 'STALE', expired ? 503 : initial);
     await stats(2 + i, 2 + i);
   }
@@ -47,6 +47,33 @@ async function failure({ pair, change, stats, native }) {
   await pair('STALE', revised);
   await pair('HIT', 'Towpath');
   return stats(8, 8);
+}
+
+// Zero stores nothing. A year ends after its last millisecond.
+async function lifetimes({ pair, change, stats }) {
+  const year = { query: '?life=31536000' };
+  for (const title of [initial, revised]) {
+    await change(0, title);
+    await pair(null, title, { query: '?life=0' });
+  }
+  await pair('MISS', revised, year);
+  await change(31_536_000_000, 'Towpath');
+  await pair('HIT', revised, year);
+  await change(31_536_000_001, 'Towpath');
+  await pair('MISS', 'Towpath', year);
+  return stats(4, 4);
+}
+
+// The reply expired before the clock went back. Astro serves it again.
+async function rollback({ pair, change, stats, native }) {
+  await pair('MISS', initial);
+  await change(3001, revised, { mode: 'offline' });
+  await pair(null, 503);
+  await change(1000, revised, { mode: 'offline', rewind: true });
+  await pair(native ? null : 'HIT', native ? 503 : initial);
+  await change(3001, revised);
+  await pair('MISS', revised);
+  return stats(native ? 4 : 3, native ? 4 : 3);
 }
 
 async function variants({ pair, change, stats, native }) {
@@ -189,7 +216,7 @@ await compare({
   fixture.astro();
   for (const binary of [undefined, fixture.binary]) {
     const app = { ...fixture, binary };
-    for (const scenario of [freshness, failure, variants, eviction, repeats, privacy, lateEdit]) {
+    for (const scenario of [freshness, failure, lifetimes, rollback, variants, eviction, repeats, privacy, lateEdit]) {
       await serve(app, async server => {
         const test = client(server);
         const { page, json, page_renders = page, json_renders = json, rejected } = await scenario(test);
