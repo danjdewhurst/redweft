@@ -396,7 +396,8 @@ the signal when a swap removes the marker. A retained marker keeps its
 listeners. A started download can finish after the page has gone away. If
 a page leaves while a prerequisite is loading, its own script does not start.
 The loader looks for markers after a visit and when a dialog opens or closes.
-Keep markers out of [streamed regions](streaming.md), which arrive later.
+A marker in a [streamed region](streaming.md) waits for the next of those
+events, so keep markers outside those regions.
 
 A failed early script calls `onError()` and blocks the remaining early scripts.
 A failed file, rejected inline function or blocked prerequisite calls

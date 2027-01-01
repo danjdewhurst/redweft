@@ -111,12 +111,12 @@ export async function watchScripts(handlers = new Map()) {
         document.head.append(script);
       });
     } else {
-      const inline = handlers.get(item.id)?.inline;
-      if (!inline) {
+      const handler = handlers.get(item.id);
+      if (!handler?.inline) {
         reportError(new Error(`Supply an inline function for ${item.id}.`));
         return false;
       }
-      await inline();
+      await handler.inline();
     }
     return true;
   }

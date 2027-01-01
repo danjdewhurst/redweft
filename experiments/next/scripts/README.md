@@ -101,4 +101,5 @@ bundling, React hydration, CSP nonce handling or automatic retries.
 The comparison covers Chrome and the stated fixture. It does not measure
 performance or cover other browsers, Fast Refresh or Cache Components.
 Markers in dialogs and pages restored from the back/forward cache are
-untested. The loader does not see markers that arrive in a streamed region.
+untested. A marker that arrives in a streamed region starts only after the
+next visit or dialog change.

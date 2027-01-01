@@ -317,11 +317,12 @@ async function observers({ page }) {
     const { watchScripts } = await import('/loader.js');
     await watchScripts(new Map([
       ['notes', { async onReady() { window.events.push('ready:notes'); throw new Error('failed observer'); } }],
-      ['seal', { inline() {}, onReady: () => window.events.push('ready:seal') }],
+      ['seal', { name: 'seal', inline() { window.events.push('run:' + this.name); }, onReady: () => window.events.push('ready:seal') }],
     ]));
   });
   await reached(page, 'ready:notes', 2);
   await reached(page, 'ready:seal');
+  ordered(await trace(page), 'run:seal', 'ready:seal');
   await page.evaluate(() => new Promise(done => setTimeout(done)));
   assert.equal(await page.evaluate(() => window.unhandled), 0);
   return { events: await trace(page) };
@@ -380,7 +381,7 @@ export async function inspect(browser, origin, mode, stage) {
         bootstrap.push(message.args()[0]);
         return;
       }
-      if (['warning', 'error'].includes(message.type())) errors.push(message.text());
+      if (['warning', 'error'].includes(message.type())) errors.push('console ' + message.text());
     });
     try {
       await page.addInitScript(observe, options);
