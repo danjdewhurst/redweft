@@ -5,12 +5,15 @@ import { createRequire } from 'node:module';
 
 const pin = createRequire(import.meta.url)('../package.json').dependencies.next;
 
-// Name the first file of a Pages Router. Next.js looks for pages/ in the project, then in src/.
-export function refusePages(project, extensions = ['tsx', 'ts', 'jsx', 'js']) {
-  const directory = ['pages', 'src/pages'].find(name => existsSync(join(project, name)));
-  const first = directory && readdirSync(join(project, directory), { recursive: true }).sort()
-    .find(name => extensions.some(extension => name.endsWith('.' + extension)));
-  assert.ok(!first, 'adapter_router  The adapter does not serve ' + directory + '/' + first +
+// Name the first file of a Pages Router. Next.js reads only one of these folders and
+// does not report the other. Without a list of extensions, each file counts.
+export function refusePages(project, extensions) {
+  const counts = name => !extensions || (extensions.some(extension => name.endsWith('.' + extension)) && !name.endsWith('.d.ts'));
+  const first = ['pages', 'src/pages'].filter(name => existsSync(join(project, name)))
+    .flatMap(name => readdirSync(join(project, name), { recursive: true, withFileTypes: true })
+      .filter(entry => !entry.isDirectory()).map(entry => relative(project, join(entry.parentPath, entry.name))).sort())
+    .find(counts);
+  assert.ok(!first, 'adapter_router  The adapter does not serve ' + first +
     '. Move it to app/, or port it: https://github.com/danjdewhurst/redweft/blob/main/experiments/next/pages-router/README.md#port-a-page');
 }
 

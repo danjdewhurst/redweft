@@ -41,7 +41,7 @@ Keep the project private. Only `redweft-static/` contains the staged browser fil
 
 ## Recorded run
 
-All 15 [build tests](build.test.mjs) passed with the [locked compiler setup](../README.md#reproduce-the-comparison). They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
+All 16 [build tests](build.test.mjs) passed with the [locked compiler setup](../README.md#reproduce-the-comparison). They pin the source digest to `abf9bc19368c7266a3b36d390dda8696290664ca3e76b43590e3f35fc4a61503`. Use the same source for the remaining App Router checks.
 
 Both modes used the [existing lock](../package-lock.json), Node 26.15.1, npm 11.21.3, Next.js 16.5.3, React and React DOM 19.3.1 and TypeScript 5.9.3. Next.js bundled React and React DOM `19.3.0-canary-89d7b2b4-20261123` for the App Router. The [configuration](../app-router/next.config.mjs) uses Node.js, Turbopack, two workers and `cacheComponents: false`. The driver set `NEXT_TELEMETRY_DISABLED=1` and `RAYON_NUM_THREADS=2`. Blood 0.0.25 used the frozen workspace lock.
 

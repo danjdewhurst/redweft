@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { digest, files, inspectClient } from './isolation.mjs';
 import { inspect } from './manifest.mjs';
+import { refusePages } from './next.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const original = join(root, 'app-router');
@@ -231,6 +232,25 @@ test('a page or API route in pages/ stops the build and its first file is named'
     assert.doesNotMatch(refused, /Turbopack/);
     for (const name of ['pages', '.next']) rmSync(join(source, name), { recursive: true });
   }
+});
+
+test('the refusal finds a file in either folder and ignores folders and declarations', t => {
+  const source = copy(t), extensions = ['tsx', 'ts', 'jsx', 'js'];
+  const put = name => { mkdirSync(join(source, name, '..'), { recursive: true }); writeFileSync(join(source, name), ''); };
+  const named = list => { try { refusePages(source, list); } catch (error) { return error.message.match(/serve (\S+)\. Move/)[1]; } };
+  mkdirSync(join(source, 'pages/old.js'), { recursive: true });
+  put('pages/notes.txt');
+  put('pages/types.d.ts');
+  assert.equal(named(extensions), undefined);
+  // Next.js reads pages/ and says nothing about src/pages/.
+  put('src/pages/api/tide.js');
+  assert.equal(named(extensions), 'src/pages/api/tide.js');
+  put('pages/old.js/index.jsx');
+  assert.equal(named(extensions), 'pages/old.js/index.jsx');
+  put('pages/a.mdx');
+  assert.equal(named(['mdx']), 'pages/a.mdx');
+  // The build driver has no list, so it names each file.
+  assert.match(build(t, 'production', source, 1), /^FAIL production  adapter_router  The adapter does not serve pages\/a\.mdx\. /m);
 });
 
 test('direct action import exposes the original server module in the pinned dev map', t => {
