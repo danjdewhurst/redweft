@@ -23,8 +23,16 @@ const env = { ...process.env, BLOOD_OFFLINE: '1', NEXT_TELEMETRY_DISABLED: '1', 
 // Next.js finds its packages from a folder inside the project.
 const work = mkdtempSync(native ? join(tmpdir(), 'yard-') : join(project, '.yard-'));
 // Also after an interruption. A server stops before its folder goes.
-process.on('exit', () => rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
+process.on('exit', () => { if (server) group('SIGKILL'); rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+// Next.js runs its server in a second process, so a server here is a group of processes.
+let server;
+const group = signal => { try { process.kill(-server.pid, signal); } catch { /* It has stopped. */ } };
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => {
+  if (!server) process.exit(1);
+  server.once('exit', () => process.exit(1));
+  server.kill();
+  setTimeout(() => process.exit(1), 5000);
+});
 const read = path => readFileSync(join(work, path), 'utf8');
 // Replace a file in one step, as an editor does.
 function write(path, text) {
@@ -62,7 +70,7 @@ const look = page => page.evaluate(label => {
   const text = [...document.querySelectorAll('h1, strong, section p, label, nav a')].filter(node => node.checkVisibility()).map(node => node.innerText.trim()).join(' / ') || document.body.innerText.trim().replace(/\s+/g, ' ').slice(0, 80) || 'blank';
   return {
     kept: kept.length === 4 ? 'all' : kept.join(', ') || 'nothing',
-    text, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || 'none',
+    text, accent: (getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || 'none') + (getComputedStyle(document.body).getPropertyValue('--malformed') ? ' from the malformed stylesheet' : ''),
     overlay: words.slice(0, code < 0 ? 4 : code).join(' / '),
   };
 }, label).then(({ kept, text, accent, overlay }) => plain(`kept ${kept} | ${text} | ${accent}${overlay ? ' | overlay: ' + overlay : ''}`), () => 'no page');
@@ -76,26 +84,34 @@ async function prepare(page) {
 }
 
 
-// Make one change, and record all tabs. Give a late reload time to come before the first look.
+// Make one change, and record all tabs. Look at them from the change on, and give a late reload time to come.
 // Then wait for the expected view. It must stay for two more seconds, which is two polls of Redweft.
+// If a tab ends as it began, also record another view that it had for a moment.
 let log = '', address = '';
 async function step(title, change, { only = Object.keys(tabs), fresh = true } = {}) {
   if (fresh) for (const tab of only) await prepare(tabs[tab]);
   else for (const tab of only) loads.set(tabs[tab], 0);
+  const views = async () => Object.fromEntries(await Promise.all(only.map(async tab => [tab, await look(tabs[tab]) + (loads.get(tabs[tab]) ? ` | loaded ${loads.get(tabs[tab])}x` : '')])));
+  const before = await views(), moments = {};
+  const watch = async ms => {
+    await delay(ms);
+    const now = await views();
+    for (const tab of only) if (now[tab] !== before[tab]) moments[tab] ??= now[tab];
+    return now;
+  };
   log = '';
   const more = await change() ?? {};
-  await delay(2500);
+  for (const end = Date.now() + 2500; Date.now() < end;) await watch(50);
   const wanted = expected[name][title];
-  const views = async () => Object.fromEntries(await Promise.all(only.map(async tab => [tab, await look(tabs[tab]) + (loads.get(tabs[tab]) ? ` | loaded ${loads.get(tabs[tab])}x` : '')])));
   const same = now => only.every(tab => now[tab] === wanted?.[tab]);
-  let now = await views();
-  for (let i = 0; i < 60 && wanted && !same(now); i++) { await delay(100); now = await views(); }
+  let now = await watch(0);
+  for (let i = 0; i < 60 && wanted && !same(now); i++) now = await watch(100);
   for (let i = 0; i < 10; i++) {
-    await delay(200);
-    const next = await views();
+    const next = await watch(200);
     if (wanted && !same(next)) { now = next; break; }
     if (!wanted) now = next;
   }
+  for (const tab of only) if (now[tab] === before[tab] && moments[tab]) now[tab] += ' | for a moment: ' + moments[tab];
   const lines = plain(log).split('\n').map(line => line.trim());
   const told = [...new Set(lines.filter(line => /^(⨯|⚠|\w+_\w+ {2}|Error:|\.\/)|Found a change|Restarting/.test(line)))];
   if (process.env.CAPTURE_DIR && title === 'broken component') await tabs.home.screenshot({ path: join(process.env.CAPTURE_DIR, `yard-broken-${name}.png`) });
@@ -108,12 +124,6 @@ const fetched = path => async () => {
   const reply = await fetch(address + path, { signal: AbortSignal.timeout(15_000) });
   return reply.status + ' ' + ((await reply.text()).replaceAll('<!-- -->', '').match(/(Evening|Night) shift|Open on \w+/)?.[0] ?? 'no text');
 };
-// Did the browser get the stylesheet with the extra brace?
-const sheets = () => tabs.home.evaluate(async () => {
-  const texts = await Promise.all([...document.styleSheets].filter(sheet => sheet.href).map(async sheet => (await fetch(sheet.href)).text()));
-  return texts.some(text => text.includes('margin: 0; } }')) ? 'has the extra brace' : 'is valid';
-});
-
 let browser;
 async function open(origin) {
   address = origin;
@@ -129,9 +139,8 @@ async function open(origin) {
 }
 
 async function serve(program, args, exercise) {
-  const child = spawn(program, args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const exit = once(child, 'exit'), kill = () => child.kill('SIGKILL');
-  process.prependListener('exit', kill);
+  const child = server = spawn(program, args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const exit = once(child, 'exit');
   let all = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', data => { all += data; log += data; });
   try {
@@ -142,10 +151,11 @@ async function serve(program, args, exercise) {
     await exercise(all.match(/http:\/\/127\.0\.0\.1:\d+/)[0]);
   } finally {
     child.kill();
-    const force = setTimeout(() => child.kill('SIGKILL'), 5000);
+    const force = setTimeout(() => group('SIGKILL'), 5000);
     await exit;
     clearTimeout(force);
-    process.off('exit', kill);
+    group('SIGKILL');
+    server = undefined;
   }
 }
 
@@ -165,8 +175,10 @@ async function shared({ sheet, seal, visit }) {
   await step('broken component', () => edit(seal, '</strong>', '</strng>'));
   await step('repaired component', () => edit(seal, '</strng>', '</strong>'), { fresh: false });
   await step('next edit of the component', () => edit(seal, 'Autumn firing', 'Winter firing'));
-  await step('broken stylesheet', () => { edit(sheet, 'body { margin: 0; }', 'body { margin: 0; } }'); return { stylesheet: sheets }; });
-  await step('repaired stylesheet', () => { edit(sheet, 'body { margin: 0; } }', 'body { margin: 0; }'); return { stylesheet: sheets }; }, { fresh: false });
+  // The property shows which tabs use the file with the extra brace.
+  const sound = 'body { margin: 0; }', malformed = 'body { margin: 0; --malformed: 1; } }';
+  await step('broken stylesheet', () => edit(sheet, sound, malformed));
+  await step('repaired stylesheet', () => edit(sheet, malformed, sound), { fresh: false });
   await step('next edit of the stylesheet', () => edit(sheet, '#185998', '#2f7a4f'));
 }
 

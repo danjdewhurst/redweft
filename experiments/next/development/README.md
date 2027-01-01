@@ -24,7 +24,7 @@ The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1 and Chrome 159 with a w
 
 ## Results
 
-"Kept" means that the tab kept its document, the text in the field, the focus and the scroll position. "Reloaded" means one new document, and the driver counts them. After each edit the driver waits 2.5 s, then the view must stay the same for 2 s more. So "no change" means no change for about 4.5 s. Redweft's page asks for changes each second.
+"Kept" means that the tab kept its document, the text in the field, the focus and the scroll position. "Reloaded" means one new document, and the driver counts them. The driver looks at all tabs many times each second from the edit on. After 2.5 s the view must stay the same for 2 s more. So "no change" means that no look in about 4.5 s found a change. Redweft's page asks for changes each second.
 
 | Edit | Next.js | Redweft |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1 and Chrome 159 with a w
 | Edit the handler, server still runs | No change and no message. The server does not watch `.blood` files |
 | Build broken code | Exit 1. The compiler names the file. The old server and its four tabs go on |
 | Build repaired code | Exit 0. The old server still shows the old text |
-| Stop the old server and start the new one | The new server has another port. The old tabs kept their text, but they can never update |
+| Stop the old server and start the new one | The new server has another port. The old tabs kept their text. They went on asking the old address and did not get the new page |
 | Open the new address | The new text |
 
 ## What this means for your work
