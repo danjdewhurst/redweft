@@ -59,23 +59,54 @@ async function variants({ pair, change, stats, native }) {
   await pair('MISS', initial, miles);
   await pair('HIT', initial, miles);
   await pair('HIT', initial);
-  await stats(native ? 6 : 3, native ? 6 : 3);
+  await stats(3, 3);
 
-  // Path purge removes both header variants. The query and JSON keys survive.
+  // Path purge removes both header variants. Astro keeps the query variant.
   await change(1, revised);
   await pair('HIT', initial);
   await change(1, revised, { purge: 'path' });
-  await pair('MISS', revised, { json: initial, jsonResult: 'HIT' });
-  await pair('MISS', revised, { ...miles, json: native ? revised : initial, jsonResult: 'HIT' });
-  await pair('HIT', native ? revised : initial, short);
-  await stats(native ? 9 : 5, native ? 8 : 3);
+  const endpoint = { json: initial, jsonResult: 'HIT' };
+  await pair('MISS', revised, endpoint);
+  await pair('MISS', revised, { ...miles, ...endpoint });
+  await pair(native ? 'MISS' : 'HIT', native ? revised : initial, { ...short, ...endpoint });
+  await stats(native ? 6 : 5, 3);
 
   await change(2, 'Footbridge', { purge: 'tag' });
   await pair('MISS', 'Footbridge');
   await pair('MISS', 'Footbridge', short);
   await pair('MISS', 'Footbridge', miles);
   await pair('HIT', 'Footbridge');
-  return stats(native ? 12 : 8, native ? 11 : 6);
+  return stats(native ? 9 : 8, 6);
+}
+
+// The store holds eight replies, so four variants of both routes.
+async function eviction({ pair, stats, native }) {
+  const short = { query: '?view=short', short: true };
+  const late = { query: '?view=short&order=late', short: true, late: true };
+  const miles = { headers: { 'X-Units': 'mi' }, miles: true };
+  for (const variant of [{}, short, late, miles]) await pair('MISS', initial, variant);
+  await pair('HIT', initial);
+  await pair('MISS', initial, { ...short, ...miles });
+  for (const variant of [{}, late, miles]) await pair('HIT', initial, variant);
+  await pair('MISS', initial, short);
+  await stats(6, 6);
+  // Eight unknown queries fill the Astro store. Blood never stores them.
+  for (let i = 0; i < 8; i++) await pair('MISS', initial, { query: '?token=' + i, unknown: true });
+  for (const variant of [{}, short, late, miles]) await pair(native ? 'HIT' : 'MISS', initial, variant);
+  return stats(native ? 14 : 18, native ? 14 : 18);
+}
+
+// An ignored parameter can repeat. Astro stores a repeated filter as a new
+// key. The typed Blood route refuses it before the handler.
+async function repeats({ pair, stats, native }) {
+  const short = { query: '?view=short', short: true };
+  const twice = { query: '?view=short&view=short', short: true };
+  await pair('MISS', initial);
+  await pair('HIT', initial, { query: '?utm_source=a&utm_source=b' });
+  await pair('MISS', initial, short);
+  for (const result of ['MISS', 'HIT']) await pair(native ? null : result, native ? 400 : initial, twice);
+  await pair('HIT', initial, short);
+  return stats(native ? 2 : 3, native ? 2 : 3);
 }
 
 async function privacy({ pair, change, stats, native, forms }) {
@@ -104,9 +135,12 @@ async function privacy({ pair, change, stats, native, forms }) {
   const member = { ...optional, headers: { 'X-Test-Access': 'iris' } };
   await pair(null, revised, { ...member, reader: 'iris' });
   await pair('MISS', revised, optional);
-  await pair('HIT', revised, { ...member, reader: native ? 'iris' : undefined });
-  await pair('HIT', revised, optional);
-  return stats(native ? 16 : 13, native ? 16 : 13);
+  for (const reader of ['iris', 'zoe', 'jay']) {
+    const title = native && reader === 'zoe' ? 403 : revised;
+    await pair('HIT', title, { ...optional, headers: { 'X-Test-Access': reader }, reader: native ? reader : undefined });
+    await pair('HIT', revised, optional);
+  }
+  return stats(native ? 17 : 13, native ? 17 : 13);
 }
 
 async function lateEdit({ pair, change, stats, native }) {
@@ -155,7 +189,7 @@ await compare({
   fixture.astro();
   for (const binary of [undefined, fixture.binary]) {
     const app = { ...fixture, binary };
-    for (const scenario of [freshness, failure, variants, privacy, lateEdit]) {
+    for (const scenario of [freshness, failure, variants, eviction, repeats, privacy, lateEdit]) {
       await serve(app, async server => {
         const test = client(server);
         const { page, json, page_renders = page, json_renders = json, rejected } = await scenario(test);

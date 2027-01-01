@@ -50,13 +50,23 @@ priv struct Counts {
 
 priv struct Club {
     cache: redweft.ReplyCache,
+    variants: redweft.PublicVariants,
     ms: u64 = 0,
     title: str = "Reed beds",
     mode: str = "live",
     pending: Vec<Pending> = [],
-    /// Paths with a held refresh.
+    /// Variants with a held refresh.
     serving_stale: Vec<str> = [],
     calls: Counts = Counts {},
+}
+
+// Eight entries hold four variants of both routes. ?view=optional is public
+// for a guest and personal for a member. Every other view stays undeclared.
+priv fn club() -> Club fails { redweft.Diagnostic } {
+    Club { cache: redweft.ReplyCache.new(8, 8192)?, variants: redweft.PublicVariants.new([
+        redweft.PublicInput { name: "view", values: ["short", "optional"] },
+        redweft.PublicInput { name: "order", values: ["late"] },
+    ], [redweft.PublicInput { name: "X-Units", values: ["mi"] }], ["utm_source"])? }
 }
 
 priv fn listing(title: str, selection: str, late: bool, req: http.Request) -> Listing fails { http.Answered } {
@@ -132,37 +142,39 @@ priv fn public_path(json: bool) -> str {
 }
 
 // The listing and the endpoint opt in here. They share a cache and a tag.
+// Decide on privacy before the lookup, also when the URL has a stored reply.
 priv fn read(mut club: Club, json: bool, selection: str, late: bool, req: http.Request) -> http.Response {
     if json { club.calls.json += 1 } else { club.calls.page += 1 }
-    if req.method() != .Get || !req.query().is_empty() || req.header("Cookie") is .Some(_) ||
-        req.header("X-Units") is .Some(_) || req.header("X-Test-Access") is .Some(_) {
+    let visibility: redweft.PageVisibility = if req.header("X-Test-Access") is .Some(_) { .Private } else { .Public }
+    let .Some(key) = club.variants.key(public_path(json), req, visibility) else {
         return uncached(mut club, json, selection, late, req)
     }
     let policy = redweft.PagePolicy { fresh_ms: 2000, stale_ms: 1000, tags: ["walks"] }
-    let path = public_path(json)
-    let read = club.cache.begin(path, policy, club.ms) ?? return http.Response.status(500)
+    let variant = "$json $selection $late ${req.header("X-Units") ?? ""}"
+    let vary = club.variants.vary() ?? ""
+    let read = club.cache.begin_variant(key, policy, club.ms) ?? return http.Response.status(500)
     if read.refresh is .Some(token) {
         count_render(mut club, json)
         if club.mode == "offline" {
             if !club.cache.cancel(token) { return http.Response.status(500) }
         } else {
-            let data = listing(club.title, "", false, req) ?? return http.Response.status(500)
-            let reply = if json { http.Response.json(200, data) } else { http.Response.html(200, document(data, false)) }
+            let data = listing(club.title, selection, late, req) ?? return http.Response.status(500)
+            let reply = if json { http.Response.json(200, data) } else { http.Response.html(200, document(data, selection == "short")) }
             if read.reply is .Some(_) && club.mode == "hold" {
                 club.pending.push(Pending { token, reply })
-                club.serving_stale.push(path.clone())
+                club.serving_stale.push(variant.clone())
                 club.calls.waiting += 1
             } else {
                 if !club.cache.commit(token, reply, club.ms) { return http.Response.status(500) }
                 if read.reply is .None {
-                    return reply.with_header("X-Fixture-Read", "MISS").with_header("Vary", "X-Units")
+                    return reply.with_header("X-Fixture-Read", "MISS").with_header("Vary", vary)
                 }
             }
         }
     }
     let saved = read.reply ?? return http.Response.text(503, "Unavailable")
-    let result = if read.refresh is .Some(_) || club.serving_stale.contains(path) { "STALE" } else { "HIT" }
-    saved.with_header("X-Fixture-Read", result).with_header("Vary", "X-Units")
+    let result = if read.refresh is .Some(_) || club.serving_stale.contains(variant) { "STALE" } else { "HIT" }
+    saved.with_header("X-Fixture-Read", result).with_header("Vary", vary)
 }
 
 priv fn change(mut club: Club, input: Change) -> http.Response {
@@ -175,9 +187,8 @@ priv fn change(mut club: Club, input: Change) -> http.Response {
     club.title = input.title.clone()
     club.mode = input.mode.clone()
     if input.purge == "path" {
-        let path = public_path(false)
-        let _ = club.cache.invalidate_path(path) ?? return http.Response.status(500)
-        club.serving_stale.retain { held => held != path }
+        let _ = club.cache.invalidate_path(public_path(false)) ?? return http.Response.status(500)
+        club.serving_stale.retain { held => !held.starts_with("false ") }
     }
     if input.purge == "tag" { let _ = club.cache.invalidate_tag("walks") }
     if input.purge == "tag" || club.mode != "hold" { club.serving_stale.clear() }
@@ -215,7 +226,7 @@ priv layer Guide(state: std.sync.Shared<std.sync.Mutex<Club>>, css: str): Walks 
 pub fn main() fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, http.RouteConflict } {
     provide { std.sys.Host } {
         let css = std.sys.Fs.read_text("public/walks.css")?
-        let state = std.sync.Shared.new_mutex(Club { cache: redweft.ReplyCache.new(2, 8192)? })
+        let state = std.sync.Shared.new_mutex(club()?)
         defer std.sync.Shared.release_mutex(move state)
         provide { Guide(state, css), Walks.Http.App } { redweft.serve_local()? }
     }

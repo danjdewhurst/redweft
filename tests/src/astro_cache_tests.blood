@@ -20,7 +20,7 @@ priv fn check_page(title: str, result: str, query: str = "", headers: str = "") 
 }
 
 test "walk cache keeps failed refreshes only through the original stale window" {
-    let state = std.sync.Shared.new_mutex(Club { cache: redweft.ReplyCache.new(2, 8192)? })
+    let state = std.sync.Shared.new_mutex(club()?)
     defer std.sync.Shared.release_mutex(move state)
     provide { Guide(state, ""), Walks.Http.App } {
         assert check_page("Reed beds", "MISS") && check_json("Reed beds", "MISS")
@@ -44,7 +44,7 @@ test "walk cache keeps failed refreshes only through the original stale window" 
 
 test "walk cache guards an edit against a late render and rejects unauthorised changes" {
     for purge in ["tag", "path"] {
-        let state = std.sync.Shared.new_mutex(Club { cache: redweft.ReplyCache.new(2, 8192)? })
+        let state = std.sync.Shared.new_mutex(club()?)
         defer std.sync.Shared.release_mutex(move state)
         provide { Guide(state, ""), Walks.Http.App } {
             assert check_page("Reed beds", "MISS") && check_json("Reed beds", "MISS")
@@ -70,20 +70,47 @@ test "walk cache guards an edit against a late render and rejects unauthorised c
     }
 }
 
-test "walk cache bypasses variants and private views before lookup" {
-    let state = std.sync.Shared.new_mutex(Club { cache: redweft.ReplyCache.new(2, 8192)? })
+test "walk cache stores declared variants and bypasses every other request" {
+    let state = std.sync.Shared.new_mutex(club()?)
     defer std.sync.Shared.release_mutex(move state)
     provide { Guide(state, ""), Walks.Http.App } {
         assert check_page("Reed beds", "MISS") && check_json("Reed beds", "MISS")
+        for (query, headers) in [("?view=short&order=late", ""), ("?view=short", ""), ("", "X-Units: mi")] {
+            assert check_page("Reed beds", "MISS", query, headers)
+        }
         assert set(Change { ms: 1, title: "South bank" }).status == 204
-        assert check_page("South bank", "", "?view=short")
-        assert check_page("South bank", "", "", "X-Units: mi")
-        assert check_page("South bank", "", "", "Cookie: units=mi")
-        assert check_page("South bank", "", "?view=mine", "X-Test-Access: iris")
+        for (query, headers) in [("?order=late&view=short", ""), ("?view=short&utm_source=guide", ""), ("", "X-Units: mi")] {
+            assert check_page("Reed beds", "HIT", query, headers)
+        }
+        for (query, headers) in [("?token=a", ""), ("", "X-Units: furlong"), ("", "Cookie: units=mi"),
+            ("?view=mine", "X-Test-Access: iris")] { assert check_page("South bank", "", query, headers) }
         for path in ["/walks/?view=mine", "/walks.json?view=mine"] {
             assert http.call(.Get, path, "Cookie: units=mi").status == 403
         }
-        assert http.call(.Get, "/walks.json", "X-Units: mi").header("X-Fixture-Read").is_none()
         assert check_page("Reed beds", "HIT") && check_json("Reed beds", "HIT")
+        // One purge of the path removes all its variants and keeps the JSON.
+        assert set(Change { ms: 1, title: "South bank", purge: "path" }).status == 204
+        for (query, headers) in [("", ""), ("?view=short&order=late", ""), ("", "X-Units: mi")] {
+            assert check_page("South bank", "MISS", query, headers)
+        }
+        assert check_json("Reed beds", "HIT")
+    }
+}
+
+test "walk cache keeps a member and a guest apart at one warm URL" {
+    let state = std.sync.Shared.new_mutex(club()?)
+    defer std.sync.Shared.release_mutex(move state)
+    provide { Guide(state, ""), Walks.Http.App } {
+        for (access, status, text) in [("", 200u16, "Estuary walks"), ("iris", 200, "Iris’s walk"), ("", 200, "Estuary walks"),
+            ("zoe", 403, "Denied"), ("jay", 200, "Jay’s walk"), ("", 200, "Estuary walks")] {
+            let headers = if access.is_empty() { "" } else { "X-Test-Access: $access" }
+            for path in ["/walks/?view=optional", "/walks.json?view=optional"] {
+                let reply = http.call(.Get, path, headers)
+                assert reply.status == status && (std.text.from_utf8_slice(reply.body.as_bytes()) ?? "").contains(text)
+                assert reply.header("X-Fixture-Read").is_some() == access.is_empty()
+            }
+        }
+        let calls = std.sync.Shared.with_mutex(state, { club => club.calls })
+        assert calls.page_renders == 4 && calls.json_renders == 4
     }
 }

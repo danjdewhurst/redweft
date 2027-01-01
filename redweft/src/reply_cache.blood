@@ -32,8 +32,17 @@ priv fn validate_reply_path(path: str) fails { Diagnostic } {
 /// outside the lock. PageRead describes the four results.
 pub fn ReplyCache.begin(mut cache: ReplyCache, path: str, policy: PagePolicy, now_ms: u64)
     -> ReplyRead fails { Diagnostic } {
-    validate_reply_path(path)?
-    let read = lookup_page(mut cache.table, path, policy, now_ms, false)?
+    cache.begin_variant(ReplyKey { path: path.clone(), inputs: "" }, policy, now_ms)?
+}
+
+/// Read one of the public variants of a path. Take the key from
+/// PublicVariants.key, which refuses a private request before this lookup.
+pub fn ReplyCache.begin_variant(mut cache: ReplyCache, key: ReplyKey, policy: PagePolicy, now_ms: u64)
+    -> ReplyRead fails { Diagnostic } {
+    validate_reply_path(key.path)?
+    // A canonical path has no '?', so this separates a path from its inputs.
+    let entry = if key.inputs.is_empty() { key.path.clone() } else { "${key.path}?${key.inputs}" }
+    let read = lookup_page(mut cache.table, entry, policy, now_ms, false)?
     let result = ReplyRead { refresh: read.refresh }
     if read.body is .Some(saved) {
         result.reply = .Some(http.Response {
@@ -72,10 +81,20 @@ pub fn ReplyCache.cancel(mut cache: ReplyCache, move token: PageRefresh) -> bool
     cancel_refresh(mut cache.table, token)
 }
 
-/// Zero means no entry at that path. A page and its JSON have separate paths.
+/// Remove every variant of a path and return their number. Zero means no
+/// entry at that path. A page and its JSON have separate paths.
 pub fn ReplyCache.invalidate_path(mut cache: ReplyCache, path: str) -> u64 fails { Diagnostic } {
     validate_reply_path(path)?
-    invalidate_page_path(mut cache.table, path)
+    let removed = invalidate_page_path(mut cache.table, path)
+    let count = cache.table.pages.len()
+    for index in 0..count {
+        let i = count - index - 1
+        if cache.table.pages[i].path.starts_with("$path?") {
+            remove_page(mut cache.table, i)
+            removed += 1
+        }
+    }
+    removed
 }
 
 pub fn ReplyCache.invalidate_tag(mut cache: ReplyCache, tag: str) -> u64 {

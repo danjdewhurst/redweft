@@ -59,6 +59,7 @@ export function client({ origin, native, pin }, enabled = true) {
     const { status, bytes, text, result, headers: received } = await request(path, { headers });
     assert.equal(status, typeof title === 'number' ? title : 200, path + ' status');
     assert.equal(result, want, path + ' server cache');
+    if (status === 400) return assert.equal(JSON.parse(text).detail, "duplicate query parameter 'view'", path);
     reads[result ?? 'unmarked'][index]++;
     if (status !== 200) {
       assert.equal(text, status === 403 ? 'Denied' : 'Unavailable', path);
@@ -77,10 +78,11 @@ export function client({ origin, native, pin }, enabled = true) {
     if (!options.reader) assert(!/Iris|Jay/.test(text), path + ' leaked private copy');
   }
 
-  // The native cache stores the unvaried replies. Check the bypass of every
-  // other request on the wire, including when it sees a newer source.
+  // The native cache stores declared variants only. Check the bypass of a
+  // private or unknown request, including when it sees a newer source.
   async function pair(result, title, options = {}) {
-    const bypass = native && (options.query || options.headers);
+    const { Cookie, 'X-Test-Access': access } = options.headers ?? {};
+    const bypass = native && (Cookie || access || options.unknown);
     await read(0, bypass ? null : result, title, options);
     await read(1, bypass ? null : options.jsonResult ?? result, options.json ?? title, options);
   }
