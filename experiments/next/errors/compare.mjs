@@ -78,7 +78,12 @@ async function open(origin, javaScriptEnabled = true) {
       if (text.includes('private-')) secrets++;
     }, () => unread.push(reply)));
   });
-  return { page, log, close: async () => { await Promise.all(checks); for (const reply of unread) await again(reply); await context.close(); } };
+  // Call this before the server changes, so that a second request gets the same failure.
+  const drain = async () => {
+    await Promise.all(checks.splice(0));
+    for (const reply of unread.splice(0)) await again(reply);
+  };
+  return { page, log, drain, close: async () => { await drain(); await context.close(); } };
 }
 
 // Visit one address directly, without scripts, and from the start page.
@@ -122,12 +127,13 @@ const focus = page => page.evaluate(() => document.activeElement.localName);
 
 // Fail, try again while it still fails, repair it, and try again.
 async function retry(origin) {
-  const { page, log, close } = await open(origin);
+  const { page, log, drain, close } = await open(origin);
   await page.goto(origin + '/berths/7/');
   await page.getByLabel('Notes').fill('Ask about the rope');
   await page.getByLabel('Filter').fill('north');
   const go = async name => { await page.getByRole('link', { name, exact: true }).first().click(); await page.waitForLoadState('networkidle'); return stable(page); };
   const filter = async () => await page.getByLabel('Filter').count() && await page.getByLabel('Filter').inputValue() ? 'kept' : 'lost';
+  await drain();
   broken(true);
   const again = page.getByText('Try again', { exact: true });
   log.length = 0;
@@ -136,6 +142,7 @@ async function retry(origin) {
   await again.click();
   await page.waitForLoadState('networkidle');
   record('retry, still broken', [await stable(page)]);
+  await drain();
   broken(false);
   if (!native) {
     await page.getByText('Reset only', { exact: true }).click();
@@ -148,8 +155,10 @@ async function retry(origin) {
     'history ' + (await page.evaluate(() => history.length) - entries), log.join(', ')]);
 
   // The page fails again. Leave it, repair it, and go Back.
+  await drain();
   broken(true);
   record('leave a failed page', [await go('Berth 7'), await go('Berth 12'), await go('Berth 7')]);
+  await drain();
   broken(false);
   log.length = 0;
   await page.goBack();

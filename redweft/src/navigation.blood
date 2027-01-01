@@ -271,9 +271,10 @@ pub fn navigation_script() -> str {
     return seconds > 0 ? performance.now() + seconds * 1000 : 0;
   }
 
-  // A server can allow the browser to keep an error. Ask for these pages
-  // again without the HTTP cache until one succeeds.
-  const broken = new Set();
+  // A server can allow the browser to keep an error. While this document is
+  // open, ask for these pages without the HTTP cache until one succeeds.
+  let failure = performance.getEntriesByType('navigation')[0]?.responseStatus >= 400;
+  const broken = new Set(failure ? [page(location)] : []);
 
   async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
@@ -288,8 +289,10 @@ pub fn navigation_script() -> str {
       cache: caching() ? 'no-store' : broken.has(key) ? 'reload' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
     });
-    if (response.status >= 400) broken.add(key);
-    else broken.delete(key);
+    if (response.status >= 400) {
+      broken.add(key);
+      segments.delete(key);
+    } else broken.delete(key);
     const type = response.headers.get('Content-Type');
     const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
     const html = /^text\/html(?:;|$)/i.test(type);
@@ -581,7 +584,6 @@ pub fn navigation_script() -> str {
   // A cancelled region cannot finish in a retained outlet, and no outlet of
   // an error is worth keeping. Use the incoming default on a push, or restore
   // the saved source on a traversal.
-  let failure = performance.getEntriesByType('navigation')[0]?.responseStatus >= 400;
   const incomplete = outlet => failure || (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
 
   // A traversal can return to a composition whose active slots no longer

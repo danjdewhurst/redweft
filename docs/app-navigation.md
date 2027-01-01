@@ -47,7 +47,7 @@ An HTML reply with a status of 400 or more replaces the page like any other repl
 
 Any other failure loads the document: a reply from another shell, a type that is not HTML, a download, a redirect or a lost connection.
 
-A link with `data-redweft-refresh` to the current address asks for the page again in place. It does not use the browser's cache and adds no history entry. With an open dialog or a kept outlet it loads the document, as `redweft:refresh` does. Without the attribute, the browser loads the document.
+A link with `data-redweft-refresh` to the current address asks for the page again in place. It adds no history entry. After an error, the router does not use the browser's cache for that address until the page works or a new document loads. Send `Cache-Control: no-store` with an error that must never come back. With an open dialog or a kept outlet it loads the document, as `redweft:refresh` does. Without the attribute, the browser loads the document.
 
 ## Reuse a public outlet
 

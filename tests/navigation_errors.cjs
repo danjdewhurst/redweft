@@ -173,6 +173,41 @@ async function outlets(browser) {
   await page.close();
 }
 
+// A saved public page goes when the server refuses it, here for a dialog.
+async function revoked(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let answer = 200;
+  const room = title => `<!doctype html><html data-redweft-navigation="berths" data-redweft-cache><head><title>${title}</title>
+    <script defer src="/navigation.js"></script></head><body data-redweft-layout="harbour"><nav data-redweft-no-prefetch>
+    <a href="/">List</a> <a href="/berth/">Berth</a> <a href="/shed/">Shed</a></nav>
+    <main data-redweft-outlet="main"><h1>${title}</h1></main></body></html>`;
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/navigation.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    const status = path === '/berth/' ? answer : 200;
+    return route.fulfill({
+      status, contentType: 'text/html', headers: { 'Cache-Control': 'public, max-age=60', 'Redweft-Cache': 'outlet' },
+      body: room(status === 403 ? 'No access' : { '/': 'List', '/berth/': 'Berth', '/shed/': 'Shed' }[path]),
+    });
+  });
+  const go = async (name, title = name) => {
+    await page.getByRole('link', { name }).click();
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+  };
+  await page.goto(origin);
+  await go('Berth');
+  await go('List');
+  answer = 403;
+  // The router has the page, so an ordinary link still shows it. A dialog asks the server.
+  await page.getByRole('link', { name: 'Berth' }).evaluate(link => { link.dataset.redweftIntercept = 'sheet'; });
+  await go('Berth', 'No access');
+  await go('Shed');
+  await page.goBack();
+  await page.getByRole('heading', { name: 'No access', exact: true }).waitFor();
+  await page.close();
+}
+
 // A refusal is not a dialog, even if its page has a template for one.
 async function preview(browser) {
   const page = await browser.newPage();
@@ -263,6 +298,7 @@ async function cacheable(browser) {
     await run(browser, 'data-redweft-cache'); // A shell that saves public visits.
     await outlets(browser);
     await preview(browser);
+    await revoked(browser);
     await cacheable(browser);
   } finally {
     await browser.close();
