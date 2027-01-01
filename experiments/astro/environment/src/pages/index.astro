@@ -26,7 +26,7 @@ const edition = process.env.PRESS_EDITION;
       import { INK_COUNT } from 'astro:env/client';
       import { show } from '../../proof.js';
       if (import.meta.env.PRESS_FEED !== undefined) throw Error('Unexpected client input');
-      show({ paper: import.meta.env.PUBLIC_PAPER || 'Natural', inks: INK_COUNT });
+      show({ paper: import.meta.env.PUBLIC_PAPER || 'Natural', inks: Number(INK_COUNT) });
     </script>
   </body>
 </html>
