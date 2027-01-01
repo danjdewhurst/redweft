@@ -36,17 +36,22 @@ priv fn station_font(data: [u8]) -> redweft.WebFont fails { redweft.Diagnostic }
     }
 }
 
-priv fn schedule(mut page: redweft.PageAssets, shows: [Show]) -> html.Html fails { redweft.Diagnostic } {
-    let dial = redweft.WebFont {
+// A preload names one face. It does not change the stylesheet of the family.
+priv fn clock(preload: bool) -> redweft.WebFont {
+    redweft.WebFont {
         name: "dial", generic: .Monospace, axes: [("wdth", 80.0)],
         // Match the 850 / 150 vertical metrics in fixtures.py. The time
         // column leaves room for five full-width monospace characters.
         fallback: .Some(redweft.FontFallback { local: "DejaVu Sans Mono", size_adjust: 100.0, ascent: 85.0, descent: 15.0 }),
         faces: [
-            redweft.WebFontFace { source: "dial.woff2", preload: true },
+            redweft.WebFontFace { source: "dial.woff2", preload },
             redweft.WebFontFace { source: "dial-italic.woff2", italic: true, weight: 700 },
         ],
     }
+}
+
+priv fn schedule(mut page: redweft.PageAssets, shows: [Show]) -> html.Html fails { redweft.Diagnostic } {
+    let dial = clock(true)
     let items = Vec.new<html.Html>()
     for show in shows {
         let class_name = page.font_class(dial)?
@@ -78,7 +83,21 @@ priv fn notes() -> html.Html {
     """
 }
 
-priv fn layout(mut assets: redweft.AssetBundle, station: redweft.WebFont, shows: [Show], home: bool)
+// Soft navigation keeps the stylesheets of the first document. Shared links
+// both families on both pages. Split gives each page its own fonts and shell,
+// so a visit between them loads the document.
+@derive(std.Eq, Copy)
+priv enum Visits { Document, Shared, Split }
+
+priv fn shell(visits: Visits, home: bool) -> html.Html {
+    match visits {
+        .Document => html"<html lang=\"en\">",
+        .Shared => html"<html lang=\"en\" data-redweft-navigation=\"tide\">",
+        .Split => html"<html lang=\"en\" data-redweft-navigation=\"${if home { "schedule" } else { "notes" }}\">",
+    }
+}
+
+priv fn layout(mut assets: redweft.AssetBundle, station: redweft.WebFont, shows: [Show], home: bool, visits: Visits)
     -> http.Response fails { redweft.Diagnostic } {
     let page = redweft.PageAssets.new()
     page.include("station.css")
@@ -86,15 +105,17 @@ priv fn layout(mut assets: redweft.AssetBundle, station: redweft.WebFont, shows:
     let title = if home { "On air" } else { "Show notes" }
     let link = if home { html"<a href=\"/notes/\">Show notes</a>" } else { html"<a href=\"/\">Schedule</a>" }
     let body = if home { schedule(mut page, shows)? } else { notes() }
+    if visits == .Shared && !home { let _ = page.font_class(clock(false))? }
+    let script = if visits == .Document { html"" } else { html"<script defer src=\"/navigation.js\"></script>" }
     let head = assets.head(page)?
     let document = html"""
     <!doctype html>
-    <html lang="en">
+    ${shell(visits, home)}
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>$title | Tide FM</title>
-        $head
+        $head$script
       </head>
       <body class="$family">
         <header id="top"><strong>Tide FM</strong>$link</header>
@@ -106,27 +127,79 @@ priv fn layout(mut assets: redweft.AssetBundle, station: redweft.WebFont, shows:
     http.Response.html(200, move document)
 }
 
-priv fn build() needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
-    let station = station_font(std.sys.Fs.read("assets/inter.json")?)?
-    let shows = std.json.decode_bytes<Vec<Show>>(std.sys.Fs.read("assets/shows.json")?) ??
-        fail redweft.Diagnostic { code: "schedule", message: "Check the programme list in assets/shows.json." }
-    let assets = redweft.AssetBundle.new("/assets")?
-    for name in ["station.css", "latin.woff2", "latin-ext.woff2", "dial.woff2", "dial-italic.woff2"] {
-        assets.add(name, std.sys.Fs.read("assets/$name")?)?
+priv layer Station(visits: Visits): redweft.DevSource needs { std.sys.Fs } {
+    fn build(mut inputs: redweft.DevInputs) -> redweft.DevSite fails { redweft.Diagnostic } {
+        try {
+            let station = station_font(inputs.read("assets/inter.json")?)?
+            let shows = std.json.decode_bytes<Vec<Show>>(inputs.read("assets/shows.json")?) ??
+                fail redweft.Diagnostic { code: "schedule", message: "Check the programme list in assets/shows.json." }
+            let assets = redweft.AssetBundle.new("/assets")?
+            for name in ["station.css", "latin.woff2", "latin-ext.woff2", "dial.woff2", "dial-italic.woff2"] {
+                assets.add(name, inputs.read("assets/$name")?)?
+            }
+            let site = redweft.StaticSite.new()
+            site.page("/", layout(mut assets, station, shows, true, visits)?)?
+            site.page("/notes/", layout(mut assets, station, shows, false, visits)?)?
+            site.asset("/inter-license.txt", inputs.read("inter-license.txt")?)?
+            if visits != .Document { site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))? }
+            site.add_assets(move assets)?
+            redweft.DevSite { site }
+        } catch {
+            std.sys.IoError { path, .. } => fail redweft.Diagnostic { code: "asset_io", message: "Check access to $path." },
+            _ => ?,
+        }
     }
-    let site = redweft.StaticSite.new()
-    site.page("/", layout(mut assets, station, shows, true)?)?
-    site.page("/notes/", layout(mut assets, station, shows, false)?)?
-    site.asset("/inter-license.txt", std.sys.Fs.read("inter-license.txt")?)?
-    site.add_assets(move assets)?
-    site.write("native")?
 }
 
+// A fingerprinted file never changes at its address. A page can.
+priv layer Live(site: redweft.StaticSite, authority: str): http.App {
+    fn routes(mut _b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response {
+        if !redweft.local_request(req, authority) { return http.Response.status(403) }
+        if req.method() != .Get && req.method() != .Head { return http.Response.wrong_method("GET, HEAD") }
+        let path = std.bytes.to_str(req.path()) ?? return http.Response.status(400)
+        let bytes = site.lookup(path) ?? return http.Response.status(404)
+        let kind = match std.path.extension(path) ?? "" {
+            "css" => "text/css; charset=utf-8", "js" => "text/javascript; charset=utf-8", "woff2" => "font/woff2",
+            "txt" => "text/plain; charset=utf-8", _ => "text/html; charset=utf-8",
+        }
+        let cache = if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-store" }
+        http.Response.bytes(200, std.slice.to_vec(bytes)).with_content_type(kind).with_header("Cache-Control", cache)
+    }
+}
+
+// Without arguments, write the static export. `dev` and `start` serve it live.
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        try { build()?; 0 } catch {
+        let args = std.os.args()
+        let command = if args.is_empty() { "" } else { args[0].clone() }
+        let visits: Visits = if args.len() < 2 { .Document } else if args[1] == "split" { .Split } else { .Shared }
+        // `start` takes one more argument. Port 65536 stands for a wrong one.
+        let port = if command == "start" && args.len() == 3 { std.num.parse_u64(args[2]) ?? 65536 } else { 0 }
+        let known = args.is_empty() || args.len() == (if command == "start" { 3 } else { 2 }) &&
+            (command == "dev" || command == "start") && (args[1] == "shared" || args[1] == "split")
+        if !known || port > 65535 { std.sys.Stdio.eprintln("usage  Choose dev shared|split or start shared|split PORT."); return 2 }
+        try {
+            provide { Station(visits) } {
+                if command == "dev" { provide { redweft.NoRuntime } { redweft.develop()? }; return 0 }
+                let inputs = redweft.DevInputs.new()
+                let site = redweft.DevSource.build(mut inputs)?.site
+                if command == "" { site.write("native")?; return 0 }
+                let signals = std.sys.Signals.open([.Int, .Term])?
+                defer { std.sys.Signals.close(move signals) ?? () }
+                let listener = http.listen(port.to_u16())?
+                defer { std.sys.Net.close(move listener) ?? () }
+                let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+                provide { Live(site, authority) } {
+                    std.sys.Stdio.write_out("http://$authority/\n")?
+                    http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+                }
+            }
+            0
+        } catch {
             redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
             std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("asset_io  Check access to $path."); 1 },
+            _ => { std.sys.Stdio.eprintln("routes  Check the local listener."); 1 },
         }
     }
 }
@@ -143,4 +216,30 @@ test "web fonts reject missing, duplicate and undeclared provider subsets" {
     }
     let .Err(missing) = try station_font([]) else { assert false; return }
     assert missing.code == "font_provider"
+}
+
+test "web fonts link both families on shared pages and split the shell otherwise" {
+    let provider = Provider { family: "Inter", min: 100, max: 900, subsets: [
+        Subset { name: "latin", first: 0, last: 255 }, Subset { name: "latin-ext", first: 256, last: 383 },
+    ] }
+    let station = station_font(std.bytes.of_str(std.json.encode(provider)))?
+    let assets = redweft.AssetBundle.new("/assets")?
+    for name in ["station.css", "latin.woff2", "latin-ext.woff2", "dial.woff2", "dial-italic.woff2"] {
+        assets.add(name, std.bytes.of_str("$name"))?
+    }
+    let shows = [Show { time: "19:00", title: "Night watch", detail: "From the lightship" }]
+    let cases: Vec<(Visits, bool, u64, u64)> = [
+        (Visits.Document, true, 3, 2), (Visits.Document, false, 2, 1), (Visits.Split, false, 2, 1),
+        (Visits.Shared, true, 3, 2), (Visits.Shared, false, 3, 1),
+    ]
+    for (visits, home, sheets, preloads) in cases {
+        let site = redweft.StaticSite.new()
+        site.page("/", layout(mut assets, station, shows, home, visits)?)?
+        let page = std.text.from_utf8_slice(site.lookup("/") ?? { assert false; return })?
+        assert page.split("rel=\"stylesheet\"").len() == sheets + 1
+        assert page.split("rel=\"preload\"").len() == preloads + 1
+        assert page.contains("/navigation.js") == (visits != .Document)
+    }
+    assert shell(.Split, true).as_str() != shell(.Split, false).as_str()
+    assert shell(.Shared, true).as_str() == shell(.Shared, false).as_str()
 }

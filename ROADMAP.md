@@ -33,7 +33,7 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 | --- | --- |
 | Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
-| Publishing | [Self-hosted fonts on live routes and soft visits](https://github.com/danjdewhurst/redweft/issues/382), [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
+| Publishing | [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
 | Endpoints | [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381) |
 | Running code | [Instrumentation and tracing](https://github.com/danjdewhurst/redweft/issues/292), [work after a response](https://github.com/danjdewhurst/redweft/issues/307) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
