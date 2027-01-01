@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -119,10 +119,12 @@ async function lifetime(origin, work) {
   // Hold the data function. A reader who gets a page now does not wait for it.
   const held = async (label, path) => {
     writeFileSync(join(work, 'hold'), '');
+    rmSync(join(work, 'started'), { force: true });
     const readers = { [label]: read(path) }, late = [];
     await Promise.race([readers[label], delay(1500)]);
-    // Let the refresh begin before the second reader comes.
-    await delay(300);
+    // The second reader comes only after the run began.
+    for (let i = 0; i < 100 && !existsSync(join(work, 'started')); i++) await delay(50);
+    if (!existsSync(join(work, 'started'))) found[label + ', start'] = 'no run began';
     readers[label + ', second reader'] = read(path);
     for (const [key, reply] of Object.entries(readers)) {
       const now = await Promise.race([reply, delay(1500)]);

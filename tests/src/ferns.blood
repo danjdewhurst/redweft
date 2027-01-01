@@ -2,14 +2,17 @@ namespace integration.ferns
 
 // The fern house, the Blood side of experiments/next/pages-router. Both sides read
 // `house.json` in the current directory and add each run of a data function to `runs`.
-// The driver can hold each run with the file `hold`.
+// The driver can hold each run with the file `hold`. The file `started` says that a run began.
 @derive(std.Json)
 priv struct HouseData { ferns: Map<str, str>, walks: Map<str, str> }
 
 priv fn house(who: str) -> Option<HouseData> needs { std.sys.Fs, std.sys.Clock } {
+    std.sys.write_text("started", who) ?? return .None
     while std.sys.Fs.exists("hold") ?? false { std.sys.Clock.sleep(std.time.millis(10)) }
-    let before = std.sys.Fs.read_text("runs") ?? ""
-    std.sys.write_text("runs", "$before$who\n") ?? return .None
+    // A request and the worker can add a line at the same time.
+    let log = std.sys.Fs.open("runs", .Append) ?? return .None
+    defer { std.sys.Fs.close(move log) ?? () }
+    std.sys.Fs.write_all(log, std.bytes.of_str("$who\n")) ?? return .None
     let text = std.sys.Fs.read_text("house.json") ?? return .None
     if text.contains("\"closed\"") { return .None }
     let data: Option<HouseData> = try { std.json.decode<HouseData>(text)? }
@@ -61,8 +64,8 @@ priv fn visit(req: http.Request) -> redweft.PageResult needs { std.sys.Fs, std.s
 priv layer Pages(saved: view std.sync.Mutex<redweft.PageCache>): redweft.AppRenderer needs { std.sys.Fs, std.sys.Clock } {
     fn render(hit: redweft.AppMatch, req: http.Request) -> redweft.PageResult {
         if policy(hit.source) is .Some(rules) {
-            let now = std.sys.Clock.now() / 1_000_000
-            let found: Option<redweft.PageRead> = saved.with({ mut cache => try { cache.read_through(hit.path, rules, now)? } })
+            // Read the clock under the lock, so that the worker cannot move it on first.
+            let found: Option<redweft.PageRead> = saved.with({ mut cache => try { cache.read_through(hit.path, rules, std.sys.Clock.now() / 1_000_000)? } })
             let read = found ?? return .Failed
             if read.body is .Some(body) { return .Ready(move body) }
             let result = public_page(hit)
@@ -91,9 +94,8 @@ priv layer Pages(saved: view std.sync.Mutex<redweft.PageCache>): redweft.AppRend
 
 // Render one old page that a reader asked for. The server goes on at the same time.
 priv fn refresh(app: redweft.AppRouter, saved: std.sync.Mutex<redweft.PageCache>) needs { std.sys.Fs, std.sys.Clock } {
-    let now = std.sys.Clock.now() / 1_000_000
     let pending: Option<redweft.PageJob> = saved.with({ mut cache =>
-        let next: Option<Option<redweft.PageJob>> = try { cache.next_refresh(now)? }
+        let next: Option<Option<redweft.PageJob>> = try { cache.next_refresh(std.sys.Clock.now() / 1_000_000)? }
         next ?? .None
     })
     let job = pending ?? return

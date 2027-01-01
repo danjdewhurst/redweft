@@ -22,7 +22,7 @@ node experiments/next/pages-router/compare.mjs redweft ./build/ferns
 
 Both comparisons work offline and listen on loopback only. Each one copies the site into new folders, prints a JSON report and compares it with the [expected results](expected.mjs). The Next.js command makes 12 production builds, and six of them must fail. The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1, Next.js 16.5.3 with Turbopack, React 19.3.1 and Chrome 159.
 
-Each run of a data function adds a line to a file. So "the server ran it" is a count, not a guess. The driver can also hold a run. So "in the background" means that the reply came while the run had not ended.
+Each run of a data function adds a line to a file. So "the server ran it" is a count, not a guess. The driver can also hold a run, and it waits until the run began. So "in the background" means that the reply came while the run had not ended.
 
 ## Requests without a browser
 
@@ -39,7 +39,8 @@ Each run of a data function adds a line to a file. So "the server ran it" is a c
 | POST to a page with `getServerSideProps` | **200, and the function runs** | 405 |
 | API route, POST to a route for GET | The handler must answer 405 itself. It must also handle HEAD | 405 with `Allow`, and HEAD works, from the declaration |
 | Errors of an API route | The handler writes its own JSON | `{"code","message"}` from `http.Response.error_json` |
-| `Cache-Control` | `s-maxage` for a saved page, `no-store` for the others | `private, no-store` for all. Set a public policy in your handler |
+| `Cache-Control` of a page | `s-maxage` for a saved page, `no-store` for the others | `private, no-store`. Set a public policy in your handler |
+| `Cache-Control` of an API reply, or of the redirect to the final slash | None. Set it in the handler | None, and none for a redirect from a route rule. Set it in the handler |
 
 ## Saved pages
 
