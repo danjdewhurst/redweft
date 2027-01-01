@@ -1139,3 +1139,128 @@ test "configured rules cannot publish a private reply but can replace a public c
         }
     }
 }
+
+// Each entry adds its path to a trail. Only the fields of an earlier entry
+// count, so a client cannot supply the start of the trail.
+priv fn walk_hook(req: http.Request, entry: HookEntry) -> HookResult {
+    let earlier = ""
+    for (name, value) in entry.fields { if name == "X-Trail" { earlier = "$value," } }
+    let trail = "$earlier${entry.path}?${entry.query}"
+    let public = std.text.from_utf8_slice(req.path()) ?? ""
+    let action: HookAction = match entry.path {
+        "/walk/" | "/walk/fresh/" => .Reroute("/echo/ink/?tool=pen"),
+        "/walk/down/" | "/walk/down/fresh/" => .Rewrite("/echo/ink/?tool=pen"),
+        "/walk/limit/" => .Reroute("/limited/"),
+        "/walk/self/" => .Reroute("/walk/self/"),
+        "/walk/left/" => .Reroute("/walk/right/"),
+        "/walk/right/" => .Reroute("/walk/left/"),
+        "/walk/stop/" => .Reroute("/walk/stopped/"),
+        "/walk/stopped/" => .Reply(http.Response.text(503, "Paused").with_header("Set-Cookie", "reply=1")),
+        "/walk/break/" => .Reroute("/walk/broken/"),
+        "/walk/broken/" => .Failed,
+        "/walk/go/" => .Reroute("/walk/gone/"),
+        "/walk/gone/" => .Redirect("/card/"),
+        "/walk/back/" => .Reroute("/walk/returned/"),
+        "/walk/returned/" => .Redirect("/walk/back/"),
+        "/walk/escape/" => .Reroute("//other.invalid"),
+        "/walk/full/" => .Reroute("/walk/stopped/"),
+        _ => if entry.path.starts_with("/grow/") { .Reroute("${entry.path}a/") } else { .Continue },
+    }
+    let fields: Vec<(str, str)> = [("X-Trail", trail.clone()), ("X-Public", public.clone())]
+    if entry.path == "/walk/full/" { fields.push(("X-Large", std.text.repeat("a", http.MAX_HEAD))) }
+    HookResult {
+        action, keep_query: !entry.path.ends_with("/fresh/"), request_headers: fields,
+        response_headers: [("X-Last", entry.path.clone()), ("Set-Cookie", "at=${entry.path}")],
+    }
+}
+
+priv fn walk_rules() -> RouteRules fails { Diagnostic } {
+    RouteRules.compile([
+        RouteRule { source: "/*rest", action: .EntryHook(walk_hook) },
+        // A reroute is internal. It must not reach a configured redirect.
+        RouteRule { source: "/limited/", action: .Temporary("/card/") },
+    ], "/press", .Add, http.Config { max_body: 4 })?
+}
+
+priv layer ShowFields: http.App needs { http.App } {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let trail = req.header("X-Trail") ?? ""
+        let public = req.header("X-Public") ?? ""
+        http.App.handle(mut req).with_header("X-Seen", trail).with_header("X-From", public)
+    }
+}
+
+test "a reroute enters the hooks again and keeps its fields and the public URL" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ShowFields, ConfiguredRoutes(walk_rules()?) } {
+        for (path, echoed, trail) in [
+            ("/walk/", "/echo/ink/?tag=x&tag=y&tool=pen", "/walk/?tool=old&tag=x&tag=y,/echo/ink/?tag=x&tag=y&tool=pen"),
+            ("/walk/fresh/", "/echo/ink/?tool=pen", "/walk/fresh/?tool=old&tag=x&tag=y,/echo/ink/?tool=pen"),
+            ("/walk/down/", "/echo/ink/?tag=x&tag=y&tool=pen", "/walk/down/?tool=old&tag=x&tag=y"),
+            ("/walk/down/fresh/", "/echo/ink/?tool=pen", "/walk/down/fresh/?tool=old&tag=x&tag=y"),
+        ] {
+            let reply = http.call(.Get, "/press$path?tool=old&tag=x&tag=y", "X-Trail: forged\r\nx-public: /forged/")
+            assert rule_text(reply) == "GET ink $echoed"
+            assert reply.header("X-Seen") == .Some(trail.clone())
+            assert reply.header("X-From") == .Some("/press$path")
+            // The first entry has the last word on a header and on a cookie.
+            assert reply.header("X-Last") == .Some(path.clone())
+            assert reply.header("Cache-Control") == .Some("private, no-store")
+        }
+        let twice = http.call(.Get, "/press/walk/")
+        let inner = twice.headers.find("at=/echo/ink/")?
+        assert inner < twice.headers.find("at=/walk/")?
+    }
+}
+
+test "a reroute keeps the method and body and checks the destination" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(walk_rules()?) } {
+        for path in ["/press/walk/", "/press/echo/ink/"] {
+            assert http.call(.Post, path, "", "expected").status == 403
+            assert http.call(.Post, path, "X-Role: editor", "expected").status == 200
+        }
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 4
+        assert http.call(.Post, "/press/walk/limit/", "", "1234").status == 200
+        let refused = http.call(.Post, "/press/walk/limit/", "", "12345")
+        assert refused.status == 413 && refused.header("Set-Cookie").is_none()
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 5
+    }
+}
+
+test "a reroute cannot repeat a target or run without a bound" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    provide { RuleHandlers, RuleEndpoints.Http.App, CountRuleCalls(calls), ConfiguredRoutes(walk_rules()?) } {
+        for path in ["/walk/self/", "/walk/self/?ink=1", "/walk/left/", "/grow/"] {
+            let reply = http.call(.Get, "/press$path")
+            assert reply.status == 508
+            assert std.text.from_utf8_slice(reply.body.as_bytes())?.contains("reroute_loop")
+            assert reply.header("X-Last").is_none() && reply.header("Set-Cookie").is_none()
+            assert reply.header("Cache-Control") == .Some("private, no-store")
+        }
+        assert http.call(.Get, "/press/walk/escape/").status == 400
+        // The next entry must not see a client's field in place of one that did not fit.
+        let full = http.call(.Get, "/press/walk/full/")
+        assert full.status == 431 && full.header("Set-Cookie").is_none()
+        assert std.sync.Shared.with_mutex(calls, { count => count }) == 0
+        assert http.call(.Get, "/press/card/").status == 200
+    }
+}
+
+test "a later entry can reply, fail or redirect" {
+    provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(walk_rules()?) } {
+        let stopped = http.call(.Get, "/press/walk/stop/")
+        assert stopped.status == 503 && stopped.body == .Text("Paused")
+        assert stopped.header("X-Last") == .Some("/walk/stop/")
+        for cookie in ["reply=1", "at=/walk/stopped/", "at=/walk/stop/"] { assert stopped.headers.contains(cookie) }
+        let broken = http.call(.Get, "/press/walk/break/")
+        assert broken.status == 500 && broken.header("X-Last").is_none() && broken.header("Set-Cookie").is_none()
+        let gone = http.call(.Get, "/press/walk/go/?tag=x")
+        assert gone.status == 307 && gone.header("Location") == .Some("/press/card/")
+        // The browser is still at the public URL, so this redirect repeats it.
+        let back = http.call(.Get, "/press/walk/back/")
+        assert back.status == 508 && std.text.from_utf8_slice(back.body.as_bytes())?.contains("redirect_loop")
+    }
+}

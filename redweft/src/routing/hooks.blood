@@ -1,16 +1,36 @@
 namespace redweft
 
-/// A matched hook runs once, after redirects and before file rewrites.
-/// Rewrite changes only the internal target. Redirect sends a local 307.
-pub enum HookAction { Continue, Rewrite(str), Redirect(str), Reply(http.Response), Failed }
+/// A matched hook runs after redirects and before file rewrites. Rewrite
+/// changes the internal target and continues to the operation. Reroute
+/// changes it and matches the hooks again. Redirect sends a local 307.
+pub enum HookAction { Continue, Rewrite(str), Reroute(str), Redirect(str), Reply(http.Response), Failed }
 
 /// The hook receives the original request and the path inside the mount.
 /// Request overrides are application X- fields. Response cookies append.
 /// Check permissions inside each operation even if the hook was skipped.
 pub struct HookResult {
     pub action: HookAction = .Continue,
+    /// Rewrite and Reroute keep the incoming query. Set false to let the
+    /// destination supply the whole query.
+    pub keep_query: bool = true,
     pub request_headers: Vec<(str, str)> = [],
     pub response_headers: Vec<(str, str)> = [],
+}
+
+/// Where an EntryHook was entered. The request keeps the original URL. The
+/// path and query here are the effective target inside the mount.
+pub struct HookEntry {
+    pub path: str,
+    pub query: str,
+    /// Only the request overrides of earlier entries. A client cannot add
+    /// one. Empty on the first entry.
+    pub fields: Vec<(str, str)>,
+}
+
+@derive(Copy)
+priv enum HookCall {
+    Path(fn(http.Request, str) -> HookResult),
+    Entry(fn(http.Request, HookEntry) -> HookResult),
 }
 
 priv fn failed_hook() -> http.Response {
@@ -66,60 +86,135 @@ priv fn install_headers(mut req: http.Request, overrides: Vec<(str, str)>,
     true
 }
 
-priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
-    mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
-    for (matcher, run) in rules.hooks {
+// The first matching hook runs. None means that the request goes on.
+priv fn matched_hook(rules: RouteRules, mut target: RuleTarget, req: http.Request, fields: Vec<(str, str)>)
+    -> Option<HookResult> fails { http.Answered } {
+    for (matcher, call) in rules.hooks {
         if rule_value(matcher, mut target, req, .Track)?.is_none() { continue }
         target.varies = true
-        let result = run(req, target.path).clone()
-        // Validate before allowing a write. Never turn a successful write
-        // into a failed response because of an invalid hook header.
-        let cookies = http.HeaderBuf.new()
-        for (name, value) in result.response_headers {
-            if name.eq_ignore_ascii_case("Set-Cookie") {
-                if !cookies.push(name, value) { return failed_hook() }
-            } else if !rule_header(name, value) ||
-                (name.eq_ignore_ascii_case("Content-Type") && value.trim().is_empty()) {
-                return failed_hook()
-            }
+        return .Some(match call {
+            .Path(run) => run(req, target.path).clone(),
+            .Entry(run) => {
+                let entry = HookEntry { path: target.path.clone(), query: target.query.clone(), fields: fields.clone() }
+                run(req, entry).clone()
+            },
+        })
+    }
+    .None
+}
+
+// Validate before allowing a write. Never turn a successful write into a
+// failed response because of an invalid hook header.
+priv fn check_response_headers(result: HookResult) fails { http.Answered } {
+    let cookies = http.HeaderBuf.new()
+    for (name, value) in result.response_headers {
+        if name.eq_ignore_ascii_case("Set-Cookie") {
+            if !cookies.push(name, value) { fail http.Answered { answer: failed_hook() } }
+        } else if !rule_header(name, value) ||
+            (name.eq_ignore_ascii_case("Content-Type") && value.trim().is_empty()) {
+            fail http.Answered { answer: failed_hook() }
         }
-        let reply = match result.action {
-            .Failed => return failed_hook(),
-            .Reply(response) => response.clone(),
+    }
+}
+
+priv fn dispatch_hook(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
+    mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
+    if rules.hooks.is_empty() { return dispatch_after_redirects(rules, routes, pages, mut target, mut req)? }
+    let head = req.head
+    let size = req.rx.len()
+    let attempt = try run_hooks(rules, routes, pages, mut target, mut req)
+    req.head = head
+    req.rx.truncate(size)
+    match attempt { .Ok(value) => value, .Err(problem) => fail problem }
+}
+
+priv fn run_hooks(rules: RouteRules, routes: http.Router, pages: Option<view AppRouter>,
+    mut target: RuleTarget, mut req: http.Request) -> http.Response needs { http.App } fails { http.Answered } {
+    let head = req.head
+    let size = req.rx.len()
+    // The browser stays at this address however often the target changes.
+    let public = target_text(target)
+    let seen = Set.new<str>()
+    let _ = seen.insert(public.clone())
+    let fields: Vec<(str, str)> = []
+    let entered: Vec<Vec<(str, str)>> = []
+    let changing = false
+    let fit = true
+    let reply = http.Response.status(500)
+    loop {
+        let .Some(result) = matched_hook(rules, mut target, req, fields)? else {
+            reply = dispatch_after_redirects(rules, routes, pages, mut target, mut req, fit)?
+            break
+        }
+        check_response_headers(result)?
+        for (name, _) in result.response_headers {
+            if name.eq_ignore_ascii_case("Set-Cookie") { changing = true }
+        }
+        entered.push(result.response_headers.clone())
+        let again = false
+        match result.action {
+            .Failed => fail http.Answered { answer: failed_hook() },
+            .Reply(response) => { reply = response.clone(); break },
             .Redirect(text) => {
-                if !rule_destination(text) { return failed_hook() }
+                if !rule_destination(text) { fail http.Answered { answer: failed_hook() } }
                 // A new cookie may select an earlier redirect or hook, or
                 // make this hook stop matching on the next request.
-                let changing = !cookies.is_empty()
-                let original = if changing && target.cookie_decision { "" } else { target_text(target) }
+                let original = if changing && target.cookie_decision { "" } else { public.clone() }
                 target.query = ""
                 target.pairs = []
                 change_target(mut target, text)?
-                let redirect = redirect_response(rules, mut target, req, 307, original, changing)?
-                if redirect.status != 307 { return move redirect }
-                move redirect
+                reply = redirect_response(rules, mut target, req, 307, original, changing)?
+                if reply.status != 307 { fail http.Answered { answer: move reply } }
+                break
             },
-            .Continue | .Rewrite(_) => {
-                if result.action is .Rewrite(text) { change_target(mut target, text)? }
-                if result.request_headers.is_empty() {
-                    dispatch_after_redirects(rules, routes, pages, mut target, mut req)?
-                } else {
-                    let head = req.head
-                    let size = req.rx.len()
-                    // Classify an oversized target first. The operation
-                    // cannot run with fields that do not fit.
-                    let fit = install_headers(mut req, result.request_headers, rules.limits)?
-                    let attempt = try dispatch_after_redirects(rules, routes, pages, mut target, mut req, fit)
-                    req.head = head
-                    req.rx.truncate(size)
-                    match attempt { .Ok(value) => value, .Err(problem) => fail problem }
+            .Continue => {},
+            .Rewrite(text) | .Reroute(text) => {
+                if !result.keep_query {
+                    target.query = ""
+                    target.pairs = []
                 }
+                change_target(mut target, text)?
+                again = result.action is .Reroute(_)
             },
         }
-        for (name, value) in result.response_headers {
-            if !name.eq_ignore_ascii_case("Set-Cookie") { reply = reply.with_header(name.clone(), value.clone()) }
+        if !result.request_headers.is_empty() {
+            // A later entry replaces the field of an earlier one. Keep a
+            // repeated name within one result so that the check rejects it.
+            let merged: Vec<(str, str)> = []
+            for (name, value) in fields {
+                if !(result.request_headers.any { added => added.0.eq_ignore_ascii_case(name) }) {
+                    merged.push((name.clone(), value.clone()))
+                }
+            }
+            for (name, value) in result.request_headers { merged.push((name.clone(), value.clone())) }
+            fields = merged
+            req.head = head
+            req.rx.truncate(size)
+            // Classify an oversized target first. The operation cannot run
+            // with fields that do not fit.
+            fit = install_headers(mut req, fields, rules.limits)?
         }
-        return reply.with_headers(move cookies)
+        if !again {
+            reply = dispatch_after_redirects(rules, routes, pages, mut target, mut req, fit)?
+            break
+        }
+        // Another hook must not see the client's fields in place of these.
+        if !fit { fail rejected(431) }
+        if seen.len() == 16 || !seen.insert(target_text(target)) {
+            fail http.Answered { answer: http.Response.error_json(508, "reroute_loop", "Check the targets of the request hooks.") }
+        }
     }
-    dispatch_after_redirects(rules, routes, pages, mut target, mut req)?
+    // Unwind. The first hook has the last word, as with nested middleware.
+    for index in 0..entered.len() {
+        let cookies = http.HeaderBuf.new()
+        for (name, value) in entered[entered.len() - 1 - index] {
+            if name.eq_ignore_ascii_case("Set-Cookie") {
+                let _ = cookies.push(name, value)
+            } else {
+                reply = reply.with_header(name, value)
+            }
+        }
+        reply = reply.with_headers(move cookies)
+    }
+    reply
 }

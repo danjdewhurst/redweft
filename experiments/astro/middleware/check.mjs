@@ -12,7 +12,7 @@ const direct = '/press/page/?from=register';
 const live = 'stamp-page,check-page,page';
 const staticTrail = 'stamp-other,check-other,page';
 const endpoint = 'stamp-other,check-other,endpoint';
-const pathTrail = (path, native) => native || path.startsWith('/press/page/') ? live : path === reroute ?
+const pathTrail = path => path.startsWith('/press/page/') ? live : path === reroute ?
   'stamp-route,stamp-page,check-page,page' : 'stamp-pass,check-page,page';
 
 async function visit(origin, path, status = 200, { id = sample, ticket = false, method = 'GET' } = {}) {
@@ -23,7 +23,7 @@ async function visit(origin, path, status = 200, { id = sample, ticket = false, 
   assert.equal(result.status, status, method + ' ' + path + ' returned ' + result.status);
   const get = key => result.headers.get(key);
   return { body, trail: get('X-Trail'), checked: get('X-Checked'), id: get('X-Sample'),
-    location: get('Location'), cache: get('Cache-Control') };
+    public: get('X-Public'), location: get('Location'), cache: get('Cache-Control') };
 }
 
 function stamped(reply, id, trail, twice = false) {
@@ -42,10 +42,12 @@ async function requests(origin, native, built) {
   assert.equal((await visit(origin, '/press/register.css')).trail, null);
   for (const path of [direct, pass, reroute]) {
     const response = await visit(origin, path);
-    const trail = pathTrail(path, native);
+    const trail = pathTrail(path);
     stamped(response, sample, trail, !native && path === reroute);
+    // The original path survives a rewrite and a reroute. Astro reports it without the base path.
+    assert.equal(response.public, (native ? path : path.slice('/press'.length)).split('?')[0]);
     assert(response.body.includes('data-trail="' + trail + '"'));
-    assert(response.body.includes('data-register="' + (native || path === direct ? 'yes' : 'no') + '"'));
+    assert(response.body.includes('data-register="' + (path === direct ? 'yes' : 'no') + '"'));
   }
 
   // Give overlapping requests different identifiers, cookies and targets.
@@ -55,7 +57,7 @@ async function requests(origin, native, built) {
     const expected = id === 'build' ? 'guest' : id;
     for (const path of [pass, reroute]) {
       calls.push(visit(origin, path, 200, { id }).then(reply => {
-        stamped(reply, expected, pathTrail(path, native), !native && path === reroute);
+        stamped(reply, expected, pathTrail(path), !native && path === reroute);
         assert(reply.body.includes('<dd>' + expected + '</dd>'));
       }));
     }
@@ -80,7 +82,7 @@ async function requests(origin, native, built) {
   assert.equal(error.checked, null);
   assert.equal(error.trail, null);
   const loop = await visit(origin, '/press/loop/', 508);
-  if (native) assert.equal(JSON.parse(loop.body).code, 'redirect_loop');
+  if (native) assert.equal(JSON.parse(loop.body).code, 'reroute_loop');
   else assert.equal(loop.trail, 'stamp-loop,stamp-loop,out');
   assert.equal((await visit(origin, '/press/jump/', 307)).location, '/press/page/');
   stamped(await visit(origin, direct), sample, live);
@@ -148,7 +150,7 @@ async function browserVisit({ browser, capture }, origin, native, width, scripts
     await tab.waitForURL(origin + path);
     await tab.getByRole('heading', { name: 'Weir' }).waitFor();
     assert.deepEqual(await tab.locator('dd').allTextContents(), [ink, id]);
-    assert.equal(await tab.locator('main').getAttribute('data-trail'), id === 'build' ? staticTrail : pathTrail(path, native));
+    assert.equal(await tab.locator('main').getAttribute('data-trail'), id === 'build' ? staticTrail : pathTrail(path));
     assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   }
   try {

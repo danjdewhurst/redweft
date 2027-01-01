@@ -56,6 +56,7 @@ Install query and body checks inside the configured layer, so that they check th
 | `.Redirect { to, status, keep_query }` | [Choose the status and query](#choose-a-redirect-status). |
 | `.Header { name, value }` | Set a response header. |
 | `.Hook(run)` | [Run a function](#run-a-request-hook) before the route. |
+| `.EntryHook(run)` | The same, with [details of an earlier entry](#enter-the-hooks-again). |
 | `.BeforeFiles(destination)` | Rewrite before Redweft looks for an endpoint or page. |
 | `.AfterFiles(destination)` | Rewrite unless an endpoint or page without parameters owns the path. |
 | `.Fallback(destination)` | Rewrite only when nothing else matches. |
@@ -69,7 +70,7 @@ A destination is a local path with an optional query. Refer to a capture as `{na
 1. **Base path.** A path outside the base path returns 404.
 2. **Redirects.** The slash policy runs first. Then the first matching redirect ends the request. A chain of configured redirects that loops, or that exceeds 16 steps, returns 508 with `redirect_loop`.
 3. **Headers.** Redweft selects header rules from the original path. A rewrite never selects them again.
-4. **Hook.** Only the first matching hook runs.
+4. **Hook.** Only the first matching hook runs. If it [reroutes](#enter-the-hooks-again), Redweft looks for a matching hook again at the new path.
 5. **`.BeforeFiles`.** Every matching rule runs once in declaration order. Each sees the result of the previous rule.
 6. **Match.** An endpoint has priority over a page at the same path. An endpoint also owns its path for other methods, which return 405. A literal page or an endpoint without parameters ends rewriting.
 7. **`.AfterFiles`.** Rules run before a match with parameters. The first destination that exists ends rewriting.
@@ -271,19 +272,68 @@ test "a hook rewrites the entry URL and labels the request" {
 | `HookResult.action` | Effect |
 | --- | --- |
 | `.Continue` | Go on to the rewrites. This is the default. |
-| `.Rewrite(destination)` | Change the path that the rewrites see. Query keys stay unless replaced. |
+| `.Rewrite(destination)` | Change the path and go on to the rewrites. No other hook runs. |
+| `.Reroute(destination)` | Change the path and [match the hooks again](#enter-the-hooks-again). |
 | `.Redirect(destination)` | Send a local 307. The hook supplies the whole query. |
 | `.Reply(response)` | Answer without running the route. |
 | `.Failed` | Return 500 with `request_hook_failed` and no detail. |
 
+- `.Rewrite` and `.Reroute` keep the incoming query keys that the destination does not name. Set `keep_query: false` to use only the query of the destination.
 - `request_headers` can set only application `X-` fields. A value replaces every incoming field with that name. Duplicates, `X-Forwarded-*` and `X-Redweft-*` fail with `request_hook_failed`.
 - `response_headers` replace matching fields. `Set-Cookie` values append. Header rules apply after the hook.
-- Every response from a matched hook gets `private, no-store`.
-- A rejected rewrite or a redirect loop drops the hook's response headers and cookies.
+- Every response from a matched hook gets `private, no-store`. A [static export](static-sites.md) refuses such a response, so build the page without the hook.
+- A rejected rewrite, a reroute loop or a redirect loop drops the hook's response headers and cookies.
 
 **Keep the permission check in the operation.** A request can reach the operation without the hook. Never treat a match, an override or a cookie value as proof of identity.
 
 The loop check follows configured redirects only. When a hook redirects and sets a cookie, the check stops at the first rule that could depend on the new cookie. To redirect once to the same address, add a cookie condition that stops the hook from matching after the change.
+
+### Enter the hooks again
+
+Use `.Rewrite` when the work of the hook is done. Use `.Reroute` when the destination has its own hook. An `.EntryHook` receives a [`HookEntry`](../redweft/src/routing/hooks.blood) in place of the path.
+
+```blood
+priv fn desk(req: http.Request, entry: redweft.HookEntry) -> redweft.HookResult {
+    if entry.path == "/gate/night/" {
+        return redweft.HookResult {
+            action: .Reroute("/room/"),
+            keep_query: false,
+            request_headers: [("X-Office", "evening")],
+        }
+    }
+    // Read the earlier value from entry.fields. A client can send a header.
+    let office = "morning"
+    for (name, value) in entry.fields {
+        if name == "X-Office" { office = value.clone() }
+    }
+    redweft.HookResult { request_headers: [("X-Office", office)] }
+}
+
+test "the second entry keeps the office from the first" {
+    let rules = redweft.RouteRules.compile([
+        redweft.RouteRule { source: "/*rest", action: .EntryHook(desk) },
+    ], "", .Add)?
+    provide { PressHandlers, Press.Http.App, redweft.ConfiguredRoutes(rules) } {
+        let forged = "X-Office: forged"
+        assert http.call(.Get, "/gate/night/?old=1", forged).body == .Text("evening")
+        assert http.call(.Get, "/room/", forged).body == .Text("morning")
+    }
+}
+```
+
+| To read | Use |
+| --- | --- |
+| The address in the browser | `req.path()` and `req.query()`. They include the base path and never change. |
+| The effective target | `entry.path` and `entry.query`, without the base path. |
+| Values from earlier entries | `entry.fields`. It is empty on the first entry. |
+
+- The browser keeps its address. The method, headers and body stay the same.
+- A reroute does not run the redirects, the slash policy or the header rules again.
+- A later entry replaces a request field of the same name. The first entry has the last word on response headers, and its cookies come last.
+- A reroute to a target that the request has already used returns 508 with `reroute_loop`. So does a chain of more than 16 entries. The operation does not run.
+- If the fields do not fit the listener's limit, the request stops with 431 before the next entry.
+
+A hook cannot run code after the operation. To change the finished response, wrap the application in an `http.App` layer. The [Weir proof sheet](../experiments/astro/middleware/README.md) uses both.
 
 ## Fix a rejected rule
 
@@ -303,7 +353,6 @@ The loop check follows configured redirects only. When a hook redirects and sets
 
 - Rules need a running Redweft server. A [static export](static-sites.md) contains no redirects, rewrites or headers. Configure those on the file host.
 - A slash redirect always uses 308 and a hook redirect always uses 307.
-- A hook runs once per request. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks a reroute that enters it again.
 - Rules do not proxy to another origin and do not match regular expressions.
 
 See how [redirects and rewrites](../experiments/next/routing/README.md) and [request hooks](../experiments/next/proxy/README.md) compare with Next.js 16.5.3. The [framework tests](../redweft/src/routing/rules_tests.blood) cover the order, limits and failures above.
