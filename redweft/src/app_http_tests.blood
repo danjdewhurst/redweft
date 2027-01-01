@@ -57,3 +57,38 @@ test "HTTP dispatch shares discovery, escapes per-request data and isolates fail
         }
     }
 }
+
+priv layer TitledPages: AppRenderer {
+    fn render(hit: AppMatch, _req: http.Request) -> PageResult {
+        match hit.params.get_cloned("id") ?? "" {
+            "denied" => .Missing,
+            "broken" => .Failed,
+            "plain" => .Ready(html"<h1>Plain</h1>"),
+            id => .Ready(html"<title>Berth $id</title><h1>$id</h1>"),
+        }
+    }
+}
+
+test "missing and failed pages get the boundary title, and no record name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all("$root/berths/[id]")?
+        std.sys.Fs.write("$root/berths/[id]/page.md", [])?
+        std.sys.write_text("$root/layout.html", "<head><title>Harbour</title></head><body><!--children--></body>")?
+        std.sys.write_text("$root/not-found.html", "<title>No such berth</title><h1>None</h1>")?
+        std.sys.write_text("$root/error.html", "<h1>Closed</h1>")?
+        let app = discover_app(root)?
+        provide { TitledPages, AppPages(app) } {
+            let rows = [("/berths/7/", 200u16, "Berth 7", "7"), ("/berths/plain/", 200u16, "Harbour", "Plain"),
+                ("/berths/denied/", 404u16, "No such berth", "None"), ("/nowhere/", 404u16, "No such berth", "None"),
+                ("/berths/broken/", 500u16, "Harbour", "Closed")]
+            for (path, status, title, heading) in rows {
+                let reply = http.call(.Get, path)
+                assert reply.status == status
+                assert std.text.from_utf8_slice(reply.body.as_bytes())? == "<head><title>$title</title></head><body><h1>$heading</h1></body>"
+            }
+        }
+    }
+}

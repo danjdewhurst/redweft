@@ -3,11 +3,33 @@ namespace redweft
 /// Wrap an already-rendered page in the trusted layout files from discover_app.
 /// Keep the tree stable and put the marker in HTML content, outside attributes,
 /// scripts and styles. Neither the layouts nor the child are sanitised here.
+/// A <title> at the start of the body replaces the title of the layouts.
 pub fn AppMatch.wrap(hit: AppMatch, root: str, move body: html.Html) -> html.Html
     needs { std.sys.Fs } fails { PageDiagnostic } {
     if hit.layouts.is_empty() { return body }
     let (prefix, suffix) = hit.layout_parts(root)?
+    if page_title(hit, prefix, body)? is .Some((opening, content)) {
+        return html.Html.raw_trusted("$opening$content$suffix")
+    }
     html.Html.raw_trusted("$prefix${body.as_str()}$suffix")
+}
+
+// Move a leading title from the page into the head of the outer layout. Typed
+// HTML has already escaped its text. Return nothing for a page without one, and
+// for a slot, because the document belongs to its primary page.
+priv fn page_title(hit: AppMatch, prefix: str, body: html.Html) -> Option<(str, str)> fails { PageDiagnostic } {
+    let page = body.as_str().trim_start()
+    if hit.layouts.is_empty() || hit.source.contains("@") || !page.starts_with("<title>") { return .None }
+    let own = page.split_once("</title>") ?? return .None
+    let invalid = PageDiagnostic {
+        code: "layout_title", source: hit.layouts[0].clone(), path: .Some(hit.path.clone()),
+        message: "Put exactly one <title> before </head> in ${hit.layouts[0]}. The page for ${hit.path} sets its own title.",
+    }
+    let head = prefix.split_once("</head>") ?? fail invalid
+    let start = head.before.split_once("<title>") ?? fail invalid
+    let end = start.after.split_once("</title>") ?? fail invalid
+    if end.after.contains("<title>") { fail invalid }
+    .Some(("${start.before}${own.before}</title>${end.after}</head>${head.after}", own.after.clone()))
 }
 
 /// Build both sides before sending any bytes, including for streamed pages.

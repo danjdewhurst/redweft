@@ -65,6 +65,25 @@ See the [comparison with Next.js](../experiments/next/errors/README.md) for miss
 
 Buffered pages use `http.App`. To stream, use `http.Exchange`, validate access first and pass your loading fragment to `hit.stream(root, move loading)?`.
 
+## Give a page its own title
+
+Start the page with a `<title>`. Redweft moves it into the head of the outer layout, in place of the title there.
+
+```blood
+priv fn berth_page(name: str) -> redweft.PageResult {
+    .Ready(html"<title>$name · Harbour</title><h1>$name</h1>")
+}
+```
+
+- Blood escapes the value as text, as in all typed HTML.
+- A page without a title keeps the title of its layout. A `<title>` at another place in the body, such as in an SVG, stays there.
+- Start `not-found.html` or `error.html` with a title in the same way. These files are fixed, so they cannot show a record name. Without one, the reader gets the title of the layout.
+- A [saved page](revalidation.md) keeps its title, because the title is part of the body. Do not put private data in it.
+- For a [streamed page](streaming.md), start the loading fragment with the title. It goes out first, in the head. A later part cannot change it.
+- [Client-side navigation](app-navigation.md) shows the title of each page, also after Back and Forward.
+
+The outer `layout.html` must have exactly one `<title>` before `</head>`, both in lower case. Otherwise the page fails with `layout_title`, and the message names the layout. The title of a [named slot](#named-slots) is not used. In a route tree for `redweft build`, use [page metadata](../redweft-publication/README.md#page-metadata).
+
 ## Named slots
 
 With `shop/[slug]/page.md` as the primary page, put related content in `shop/@info/[id]/page.md`. Add `shop/@info/default.md` to supply a direct-load fallback. Slots accept Markdown or MDX. Use one named slot directory per source. A slot does not register its own public URL.

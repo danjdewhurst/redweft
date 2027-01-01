@@ -16,6 +16,7 @@ priv fn print_body(hit: redweft.AppMatch, copy: str, next: str) -> html.Html {
     let sky = if low { "#edcb91" } else { "#98c8cb" }
     let sun = if low { "450" } else { "174" }
     let body = html"""
+    <title>$title · Tidemark Press</title>
     <article>
       <svg viewBox="0 0 640 280" aria-hidden="true">
         <rect width="640" height="280" fill="$sky"/>

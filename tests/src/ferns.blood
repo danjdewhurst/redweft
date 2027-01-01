@@ -33,7 +33,7 @@ priv fn policy(source: str) -> Option<redweft.PagePolicy> {
 
 priv fn named(rows: Map<str, str>, id: str) -> redweft.PageResult {
     let name = rows.get_cloned(id) ?? return .Missing
-    .Ready(html"<h1>$name</h1>")
+    .Ready(html"<title>$name</title><h1>$name</h1>")
 }
 
 priv fn public_page(hit: redweft.AppMatch) -> redweft.PageResult needs { std.sys.Fs, std.sys.Clock } {
@@ -43,7 +43,7 @@ priv fn public_page(hit: redweft.AppMatch) -> redweft.PageResult needs { std.sys
     let rows: Vec<html.Html> = []
     for (id, name) in data.ferns.entries() { rows.push(html"<li><a href=\"/ferns/$id/\">$name</a></li>") }
     .Ready(html"""
-    <h1>Ferns under glass</h1><ul>$rows
+    <title>Start</title><h1>Ferns under glass</h1><ul>$rows
       <li><a href="/ferns/none/">Retired fern</a></li><li><a href="/walks/pond/">Pond walk</a></li>
       <li><a href="/broken/">Broken page</a></li></ul>
     """)
@@ -56,7 +56,7 @@ priv fn visit(req: http.Request) -> redweft.PageResult needs { std.sys.Fs, std.s
     for (key, value) in http.parse_query_pairs(query) ?? return .Failed { if key == "day" { day = value.clone() } }
     if day == "never" { return .Missing }
     .Ready(html"""
-    <h1>Visit on $day</h1><p>The address says <span data-day>$day</span></p>
+    <title>Visit</title><h1>Visit on $day</h1><p>The address says <span data-day>$day</span></p>
     <a href="/visit/?day=sunday" data-shallow>Sunday, shallow</a> <a href="/visit/?day=sunday">Sunday</a>
     """)
 }
@@ -79,7 +79,7 @@ priv layer Pages(saved: view std.sync.Mutex<redweft.PageCache>): redweft.AppRend
             "beds/[bed]/page.md" => {
                 let bed = hit.params.get_cloned("bed") ?? ""
                 if bed != "north" && bed != "south" { return .Missing }
-                .Ready(html"<h1>$bed bed</h1>")
+                .Ready(html"<title>$bed bed</title><h1>$bed bed</h1>")
             },
             "log/[...day]/page.md" => .Ready(html"<h1>Log ${(hit.params.get_cloned("day") ?? "").replace("/", " then ")}</h1>"),
             "shelf/[[...path]]/page.md" => {
