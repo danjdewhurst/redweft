@@ -14,16 +14,16 @@ blood --version
 git rev-parse HEAD
 blood check --frozen
 blood lint --frozen
-blood test --frozen -k 'canal endpoints'
+blood test --frozen -k canal
 mkdir -p build
 blood build integration.endpoints.main --release --frozen -o ./build/canal
 export CAPTURE_DIR="$(mktemp -d)"
 node experiments/endpoints/check.mjs baseline ./build/canal
 node experiments/endpoints/check.mjs upgrade ./build/canal
 node experiments/endpoints/check.mjs next ./build/canal
-for pin in baseline upgrade next; do
-  node experiments/endpoints/slashes.mjs "$pin" ./build/canal || break
-done
+node experiments/endpoints/slashes.mjs baseline ./build/canal
+node experiments/endpoints/slashes.mjs upgrade ./build/canal
+node experiments/endpoints/slashes.mjs next ./build/canal
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -74,13 +74,13 @@ The slash rows above show the defaults. The [slash runner](slashes.mjs) sets the
 | Public spelling | Astro `trailingSlash` | Next.js | Blood |
 | --- | --- | --- | --- |
 | No final slash | `'never'` | Default | `.Remove`. Rewrite `/log/{day}` and `/diary/{day}` to the declared path with a slash. |
-| Final slash | `'always'` | `trailingSlash: true` | `.Add`. Rewrite `/locks/{id}/` to `/locks/{id}`. |
+| Final slash | `'always'` | `trailingSlash: true` | `.Add` with all three rewrites. The last two cover a value with a dot. |
 | Both, no redirect | `'ignore'` (default) | `skipTrailingSlashRedirect: true` | `.Preserve` with all three rewrites. |
-| As declared, otherwise 404 | No equivalent | No equivalent | `.Preserve` (default) |
+| As declared, otherwise 404 | No equivalent | No equivalent | `.Preserve` (default). The root of a mount accepts both. |
 
 These results were the same in every product.
 
-- Each redirect kept the query byte for byte, including the repeated key and `%26`, and added the base path once. No request needed more than one redirect.
+- Each redirect kept the query byte for byte, including the repeated key and `%26`, and added the base path once. The live handler received the same query after the redirect and after the Blood rewrite. No request needed more than one redirect.
 - A POST without the role to the published spelling returned 403 and the gate stayed open.
 - `/gates/7` and `/locks/7/8` returned 404 in both spellings. After a rename to `/gates`, reads and writes to both old spellings returned 404.
 - With a final slash as the policy, `/guide.json` and `/lock.css` kept their plain names.
@@ -93,6 +93,7 @@ These results differed.
 | POST `/locks/7/`, policy is no final slash | 308, then the write runs | Same | Same |
 | POST `/locks/7`, policy is a final slash | **301. The client sends a GET, gets 200 and the gate stays open.** | 308, then the write runs | Same as Next.js |
 | `/guide.json/`, policy is a final slash | 404 | 308 to `/guide.json` | Same as Next.js |
+| `/log/4.5/`, policy is a final slash | 200. `/log/4.5` is 404. | 308 to `/log/4.5`, then 200 | Same as Next.js |
 | `/guide.json/`, both accepted | 404 | 200 | 404 |
 | `/locks/7` outside the `/canal` mount | 200 from the live endpoint | 404 | 404 |
 

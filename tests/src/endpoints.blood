@@ -121,7 +121,9 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
-        reply.with_header("X-Lock", "live").with_header("Vary", "Accept").with_header("Cache-Control", "no-store")
+        // Return the query that arrived, so a check can see what a redirect or rewrite passed on.
+        let query = std.text.from_utf8_slice(req.query()) ?? ""
+        reply.with_header("X-Query", query).with_header("X-Lock", "live").with_header("Vary", "Accept").with_header("Cache-Control", "no-store")
     }
 }
 
@@ -171,7 +173,8 @@ priv fn slash_rules(book: Edition, policy: str, base: str) -> redweft.RouteRules
     if (add || policy == "both") && !book.group.is_empty() {
         rules.push(redweft.RouteRule { source: "${book.group}/{id}/", action: .BeforeFiles("${book.group}/{id}") })
     }
-    if remove || policy == "both" {
+    // .Add also redirects /log/4.5/ to /log/4.5, because that looks like a file name.
+    if policy != "keep" {
         rules.push(redweft.RouteRule { source: "/log/{day}", action: .BeforeFiles("/log/{day}/") })
         rules.push(redweft.RouteRule { source: "/diary/{day}", action: .BeforeFiles("/diary/{day}/") })
     }
@@ -358,6 +361,11 @@ test "canal slash policies reach the same handler, keep the query and still chec
                         assert moved.status == 308 && moved.header("Location") == .Some("$base$path$good$query")
                         assert http.call(.Get, "$base$path$good$query").status == 200
                     }
+                    for path in ["/log/4.5", "/diary/4.5"] {
+                        let moved = http.call(.Get, "$base$path/")
+                        assert moved.status == 308 && moved.header("Location") == .Some("$base$path")
+                        assert http.call(.Get, "$base$path").status == 200
+                    }
                     let file = http.call(.Get, "$base/guide.json/$query")
                     assert file.status == 308 && file.header("Location") == .Some("$base/guide.json$query")
                     assert http.call(.Get, "$base/guide.json$query").status == 200
@@ -366,7 +374,8 @@ test "canal slash policies reach the same handler, keep the query and still chec
                     let keeper = "$json\r\nX-Role: keeper"
                     // The redirect must not run the write, whoever asks.
                     assert http.call(.Post, "$base/locks/7$other$query", keeper, input).status == 308
-                    assert http.call(.Post, live, json, input).status == 403
+                    let denied = http.call(.Post, live, json, input)
+                    assert denied.status == 403 && denied.header("X-Query") == .Some("from=log&tag=a&tag=b%26c")
                     assert !std.sync.Shared.with_mutex(state, { gate => gate.closed })
                     assert http.call(.Post, live, keeper, input).status == 200
                     assert std.sync.Shared.with_mutex(state, { gate => gate.closed })

@@ -19,7 +19,7 @@ export function reference(pin, binary) {
   const require = createRequire(join(project, 'package.json'));
   const env = {
     ...process.env, RAYON_NUM_THREADS: '2', ASTRO_TELEMETRY_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1',
-    HOST: '127.0.0.1', PORT: '0', CANAL_EXPORT: '0', TZ: 'UTC',
+    HOST: '127.0.0.1', PORT: '0', CANAL_EXPORT: '0', CANAL_SLASH: '', CANAL_BASE: '', TZ: 'UTC',
   };
   const cli = join(project, 'node_modules', next ? 'next/dist/bin/next' : 'astro/bin/astro.mjs');
 

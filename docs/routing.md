@@ -153,9 +153,9 @@ The policy applies to endpoints, files, pages and unknown paths. It does not cha
 
 | To publish | Policy | Add a `.BeforeFiles` rewrite for |
 | --- | --- | --- |
-| The declared spelling only. The other one returns 404. | `.Preserve` | Nothing |
+| The declared spelling only. The other one returns 404. The root of a mount accepts both. | `.Preserve` | Nothing |
 | No final slash | `.Remove` | Each page, and each endpoint declared with a slash |
-| A final slash | `.Add` | Each endpoint declared without a slash |
+| A final slash | `.Add` | Each endpoint declared without a slash. Also each page or endpoint that ends in a parameter, if a value can contain a dot. |
 | Both, without a redirect | `.Preserve` | Each other spelling that you accept |
 
 ```blood
@@ -187,6 +187,8 @@ test "a slash redirect keeps the query and leaves the check to the handler" {
 }
 ```
 
+- `X-Role` stands in for a signed-in role in this test. Any client can send a header. In an application, check an authenticated identity inside the operation.
+- `.Add` treats a last segment with a dot as a file name. It redirects `/log/4.5/` to `/log/4.5`. Rewrite `/log/{day}` to `/log/{day}/` to reach the page.
 - The redirect answers before the handler. The client sends the method and body again, and the handler checks permission then.
 - An unknown or retired path gets the same redirect and then returns 404. Build the rule and the endpoint path from one value, or a rename leaves the rule behind.
 - Publish one spelling. If you accept both, a cache or a path check in a proxy sees two URLs for one action.

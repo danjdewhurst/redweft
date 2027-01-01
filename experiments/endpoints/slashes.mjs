@@ -28,7 +28,7 @@ async function follow(origin, path, { method = 'GET', headers = {}, body } = {})
     const text = await reply.text();
     const location = reply.headers.get('Location');
     hops.push(location ? reply.status + ' ' + location : String(reply.status));
-    if (!location) return { hops, status: reply.status, method, text };
+    if (!location) return { hops, status: reply.status, method, text, query: reply.headers.get('X-Query') };
     assert.match(location, /^\/(?!\/)/, 'redirect off the origin from ' + url);
     if (method === 'POST' && reply.status < 307) {
       method = 'GET';
@@ -41,26 +41,30 @@ async function follow(origin, path, { method = 'GET', headers = {}, body } = {})
 }
 
 // The hops that one product gives one request. "slash" is the spelling the client sent.
-function expected(who, policy, base, method, path, slash, search) {
+function expected(who, policy, base, method, path, slash, search, { group = '/locks', granted = false } = {}) {
   const astro = who === 'astro';
-  const file = /\.\w+$/.test(path);
+  const file = ['/guide.json', '/lock.css'].includes(path);
   const home = path === '';
-  const known = file || home || /^\/(locks\/(7|latest)|log\/4|diary\/4)$/.test(path);
+  // A parameter with a dot looks like a file name to each redirect.
+  const plain = file || path.includes('.');
+  const known = file || home || [group + '/7', group + '/latest'].includes(path) || /^\/(log|diary)\/4(\.5)?$/.test(path);
   const end = verb => {
     if (!known) return '404';
     if (verb === 'PUT') return astro ? '404' : '405';
     if (verb === 'POST' && file) return astro ? '200' : '405';
-    return verb === 'POST' ? '403' : '200';
+    return verb === 'POST' && !granted ? '403' : '200';
   };
   // An HTTP client always sends at least one slash, so an unmounted home has one spelling.
   if (home && !base) return [end(method)];
-  const wanted = policy === 'add' && !file ? '/' : '';
+  const wanted = policy === 'add' && !plain ? '/' : '';
   if (policy === 'keep') {
     // Each URL has the one spelling of its declaration. The mount root accepts both.
     const declared = /^\/(log|diary)\//.test(path) ? '/' : '';
     return [home || slash === declared ? end(method) : '404'];
   }
   if (policy === 'both') return [file && slash && who !== 'next' ? '404' : end(method)];
+  // Astro keeps the slash on a parameter and never redirects it.
+  if (astro && policy === 'add' && plain && !file) return [slash ? end(method) : '404'];
   if (slash === wanted) return [end(method)];
   if (astro && policy === 'add' && file) return ['404'];
   const permanent = astro && (method === 'GET' || policy === 'add') ? 301 : 308;
@@ -70,18 +74,26 @@ function expected(who, policy, base, method, path, slash, search) {
 
 const gate = async (origin, path) => JSON.parse((await follow(origin, path)).text).gate;
 
-async function inspect(origin, who, policy, base) {
-  const check = async (method, path, slash, search, init = { method }) => {
+// Compare every hop, then the query that reached the live handler.
+function checker(origin, who, policy, base) {
+  return async (method, path, slash, search, init = { method }, options = {}) => {
     const reply = await follow(origin, base + path + slash + search, init);
-    assert.deepEqual(reply.hops, expected(who, policy, base, method, path, slash, search),
-      [who, policy, base, method, path + slash].join(' '));
+    const label = [who, policy, base, method, path + slash].join(' ');
+    assert.deepEqual(reply.hops, expected(who, policy, base, method, path, slash, search, options), label);
+    if (path === (options.group ?? '/locks') + '/7' && [200, 403].includes(reply.status)) {
+      assert.equal(reply.query, search.slice(1), label + ' query');
+    }
     return reply;
   };
+}
+
+async function inspect(origin, who, policy, base) {
+  const check = checker(origin, who, policy, base);
   const live = base + '/locks/7' + (policy === 'add' ? '/' : '');
   for (const slash of ['', '/']) {
     for (const search of ['', query]) {
       const known = { '/locks/7': '"gate":"open"', '/locks/latest': '{"id":"latest"}', '/log/4': '{"id":"latest"}',
-        '/guide.json': '{"id":"7","gate":"open"}', '/lock.css': 'max-width', '/diary/4': 'Log page', '': 'Reed Lock' };
+        '/guide.json': '{"id":"7","gate":"open"}', '/lock.css': 'max-width', '/diary/4': 'Log page', '/log/4.5': '{"id":"latest"}', '/diary/4.5': 'Log page', '': 'Reed Lock' };
       for (const [path, text] of Object.entries(known)) {
         const reply = await check('GET', path, slash, search);
         if (reply.status === 200) assert(reply.text.includes(text), path);
@@ -102,25 +114,25 @@ async function inspect(origin, who, policy, base) {
 
   // Send the real write to the redirected spelling first. Trust a fresh read, not the 200.
   const other = policy === 'add' ? '' : '/';
-  const first = await follow(origin, base + '/locks/7' + other + query, keeper);
+  const first = await check('POST', '/locks/7', other, query, keeper, { granted: true });
   const lost = who === 'astro' && policy === 'add';
-  assert.equal(first.status, policy === 'keep' ? 404 : 200);
   assert.equal(first.method, lost ? 'GET' : 'POST');
   assert.equal(await gate(origin, live), lost || policy === 'keep' ? 'open' : 'closed');
-  const second = await follow(origin, live + query, keeper);
+  const second = await check('POST', '/locks/7', live.endsWith('/') ? '/' : '', query, keeper, { granted: true });
   assert.deepEqual(JSON.parse(second.text), { id: '7', gate: 'closed', changed: lost || policy === 'keep' });
   assert.equal(await gate(origin, live), 'closed');
   assert.equal(JSON.parse((await follow(origin, base + '/guide.json')).text).gate, 'open');
 }
 
 // After the move, both old spellings are missing for reads and writes.
-async function retired(origin, base, group) {
-  for (const old of ['/locks', '/gates'].filter(path => path !== group)) {
-    for (const slash of ['', '/']) for (const init of [{}, keeper]) {
-      assert.equal((await follow(origin, base + old + '/7' + slash + query, init)).status, 404, old + slash);
-    }
+async function retired(origin, who, policy, base, group) {
+  const check = checker(origin, who, policy, base);
+  for (const path of ['/locks/7', '/gates/7']) for (const slash of ['', '/']) {
+    const reply = await check('GET', path, slash, query, undefined, { group });
+    assert.equal(reply.status, path === group + '/7' ? 200 : 404);
+    if (reply.status === 200) assert.equal(JSON.parse(reply.text).gate, 'open');
+    else await check('POST', path, slash, query, keeper, { group });
   }
-  if (group) for (const slash of ['', '/']) assert.equal(await gate(origin, base + group + '/7' + slash), 'open');
 }
 
 // The "apart" edition adds one endpoint and one page with a parameter.
@@ -144,9 +156,10 @@ async function visit(work, group, check) {
 }
 
 // Next needs its project inside the directory that holds node_modules.
+const who = next ? 'next' : 'astro';
 const scratch = mkdtempSync(join(next ? join(root, '../next') : tmpdir(), '.slash-'));
 try {
-  console.log(next ? 'next' : 'astro', pins[pin], 'Node', process.versions.node);
+  console.log(who, pins[pin], 'Node', process.versions.node);
   const native = edition => join(scratch, 'native', edition);
   for (const edition of ['apart', 'moved', 'removed']) {
     for (const dir of ['app', 'public']) cpSync(join(root, dir), join(native(edition), dir), { recursive: true });
@@ -163,16 +176,16 @@ try {
       console.log('redweft ·', at, 'passed');
       continue;
     }
-    await run('moved', origin => retired(origin, base, '/gates'));
-    await run('removed', origin => retired(origin, base, ''));
+    await run('moved', origin => retired(origin, 'redweft', policy, base, '/gates'));
+    await run('removed', origin => retired(origin, 'redweft', policy, base, ''));
     Object.assign(env, { CANAL_SLASH: policy, CANAL_BASE: base });
     const work = join(scratch, policy + (base && '-base'));
     prepare(work);
     addPair(work);
-    await visit(work, '/locks', origin => inspect(origin, next ? 'next' : 'astro', policy, base));
+    await visit(work, '/locks', origin => inspect(origin, who, policy, base));
     const pages = join(work, next ? 'app' : 'src/pages');
     renameSync(join(pages, 'locks'), join(pages, 'gates'));
-    await visit(work, '/gates', origin => retired(origin, base, '/gates'));
+    await visit(work, '/gates', origin => retired(origin, who, policy, base, '/gates'));
     console.log(pin, 'vs redweft ·', at, 'passed');
   }
 } finally {
