@@ -84,12 +84,12 @@ async function submit(page, app, edit, status, pending) {
   }
   if (!enhanced) assert.match(response.headers()['content-type'], /^text\/html/);
   else if (status === 200) {
-    assert.equal(response.headers()['content-type'].split(';')[0], app.native ? 'application/json' : 'application/json+devalue');
+    assert.equal(response.headers()['content-type'].split(';')[0], app.generated ? 'application/json+devalue' : 'application/json');
     assert.deepEqual(app.decode(await response.text()), app.rows[Number(edit.expected)]);
   } else if (status === 400) {
     const error = await response.json();
-    if (app.native) assert.deepEqual(error, { code: 'invalid_field', field: 'caption', message: 'Enter a caption.' });
-    else assert.deepEqual(error.fields.caption, ['Enter a caption.']);
+    if (!app.generated) assert.deepEqual(error, { code: 'invalid_field', field: 'caption', message: 'Enter a caption.' });
+    else assert.deepEqual(error.issues.map(({ path, message }) => [path, message]), [[['caption'], 'Enter a caption.']]);
   }
 }
 
@@ -180,6 +180,25 @@ export async function visit({ browser, capture }, app, enhanced, verify) {
     assert.equal(await page.locator('#caption').getAttribute('aria-invalid'), 'false');
     await verify(0);
 
+    if (enhanced) {
+      // The same client must explain a denial and a refused size.
+      for (const [role, edit, status, text] of [
+        ['reader', first, 403, 'Editor access required.'],
+        ['editor', { ...first, caption: 'x'.repeat(1025) }, 413, /413|1024/],
+      ]) {
+        await page.setExtraHTTPHeaders({ 'x-test-role': role });
+        await page.locator('#caption').focus();
+        await compose(page, edit);
+        await submit(page, app, edit, status);
+        await page.getByRole('status').filter({ hasText: text }).waitFor();
+        await focused(page, 'button');
+        assert.equal(await page.locator('#caption').inputValue(), edit.caption);
+        await verify(0);
+      }
+      await page.locator('#caption').focus();
+      await compose(page, first);
+    }
+
     await page.setExtraHTTPHeaders(app.editor);
     const stale = await context.newPage();
     await stale.goto(app.origin);
@@ -245,7 +264,7 @@ export async function visit({ browser, capture }, app, enhanced, verify) {
     await submit(retry, app, second, success);
     await saved(retry, app, 2);
     await verify(2);
-    assert.equal(posts.length, enhanced ? 6 : 7, 'account for the history replay without scripts');
+    assert.equal(posts.length, enhanced ? 8 : 7, 'account for the history replay without scripts');
     assert.equal(posts.at(-2), posts.at(-1), 'retry uses the same bytes and revision');
     assert.deepEqual(errors, []);
   } finally {

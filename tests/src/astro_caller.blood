@@ -1,0 +1,182 @@
+namespace integration.astro_caller
+
+// Answer the client that Astro generates for `actions.save(...)`, without
+// Astro or Node on the server. The native route still checks the body and the
+// permission. This file changes only the address and the reply.
+
+/// Name the address that Astro's script calls and the native path that answers.
+/// The address is `/_actions/NAME`, after the Astro `base` if you set one.
+pub struct CalledAction { pub address: str, pub path: str }
+
+// Astro's default configuration adds a last slash. `trailingSlash: 'never'`
+// removes it. Accept both.
+priv fn caller_rules(actions: [CalledAction]) -> redweft.RouteRules fails { redweft.Diagnostic } {
+    let rules: Vec<redweft.RouteRule> = []
+    for call in actions {
+        for end in ["", "/"] {
+            rules.push(redweft.RouteRule { source: "${call.address}$end", action: .BeforeFiles(call.path.clone()) })
+        }
+    }
+    redweft.RouteRules.compile(rules)?
+}
+
+// Astro reads a successful reply with devalue. Each list or object holds the
+// position of its members in one flat list. JSON needs none of the other types.
+priv fn flatten(value: std.json.Value, mut flat: Vec<str>) -> u64 {
+    let at = flat.len()
+    flat.push("")
+    flat[at] = match value {
+        .List { items } => {
+            let slots: Vec<str> = []
+            for i in 0..items.len() { slots.push("${flatten(items[i], mut flat)}") }
+            "[${std.text.join(slots, ",")}]"
+        },
+        .Object { keys, values } => {
+            let slots: Vec<str> = []
+            for i in 0..keys.len() { slots.push("${std.json.encode(keys[i])}:${flatten(values[i], mut flat)}") }
+            "{${std.text.join(slots, ",")}}"
+        },
+        _ => std.json.encode(value),
+    }
+    at
+}
+
+priv fn devalue(value: std.json.Value) -> str {
+    let flat: Vec<str> = []
+    let _ = flatten(value, mut flat)
+    "[${std.text.join(flat, ",")}]"
+}
+
+// Astro's caller throws on this key at any depth, also after a saved write.
+priv fn unreadable(value: std.json.Value) -> bool {
+    match value {
+        .List { items } => { for i in 0..items.len() { if unreadable(items[i]) { return true } } },
+        .Object { keys, values } => { for i in 0..keys.len() { if keys[i] == "__proto__" || unreadable(values[i]) { return true } } },
+        _ => {},
+    }
+    false
+}
+
+// Astro's caller collects messages in a plain object. A field with the name of
+// an inherited member makes it throw.
+priv fn inherited(field: str) -> bool {
+    match field {
+        "constructor" | "toString" | "toLocaleString" | "valueOf" | "hasOwnProperty" | "isPrototypeOf" | "propertyIsEnumerable" |
+        "__proto__" | "__defineGetter__" | "__defineSetter__" | "__lookupGetter__" | "__lookupSetter__" => true,
+        _ => false,
+    }
+}
+
+@derive(std.Json)
+priv struct Issue { code: str = "custom", path: Vec<str>, message: str }
+
+@derive(std.Json)
+priv struct InputFault { @std.Json(rename: "type") kind: str = "AstroActionInputError", issues: Vec<Issue> }
+
+@derive(std.Json)
+priv struct ActionFault { @std.Json(rename: "type") kind: str = "AstroActionError", code: str, status: u16, message: str }
+
+// Astro knows an error by its code. It reads any other status as a 500.
+priv fn action_code(status: u16) -> Option<str> {
+    let code = match status {
+        400 => "BAD_REQUEST", 401 => "UNAUTHORIZED", 403 => "FORBIDDEN", 404 => "NOT_FOUND", 405 => "METHOD_NOT_ALLOWED",
+        409 => "CONFLICT", 413 => "CONTENT_TOO_LARGE", 415 => "UNSUPPORTED_MEDIA_TYPE", 422 => "UNPROCESSABLE_CONTENT",
+        429 => "TOO_MANY_REQUESTS", 500 => "INTERNAL_SERVER_ERROR", 503 => "SERVICE_UNAVAILABLE", _ => return .None,
+    }
+    .Some(code)
+}
+
+priv fn member(value: std.json.Value, name: str) -> Option<str> {
+    let found = value.get(name) ?? return .None
+    found.as_str()
+}
+
+// These fields describe the bytes of the native reply. The others still apply.
+priv fn describes_body(line: str) -> bool {
+    let name = std.text.ascii_lower_str(line.split(":")[0].trim())
+    let fields: Vec<str> = ["etag", "last-modified", "content-encoding", "content-range", "accept-ranges", "digest", "content-digest",
+        "repr-digest", "content-md5"]
+    fields.contains(name)
+}
+
+priv fn replaced(move reply: http.Response, status: u16, content_type: str, move body: str) -> http.Response {
+    let headers = ""
+    for line in reply.headers.split("\r\n") {
+        if !line.is_empty() && !describes_body(line) { headers.push("$line\r\n") }
+    }
+    http.Response { status, content_type: content_type.clone(), headers, body: .Text(body) }
+}
+
+priv fn failure(move reply: http.Response, status: u16, message: str) -> http.Response {
+    let known = if action_code(status) is .Some(_) { status } else { 500 }
+    let fault = ActionFault { code: action_code(known) ?? "INTERNAL_SERVER_ERROR", status: known, message: message.clone() }
+    replaced(move reply, known, "application/json", std.json.encode(fault))
+}
+
+priv fn action_reply(move reply: http.Response) -> http.Response {
+    if reply.status == 204 { return reply }
+    let json: Option<std.json.Value> = match (try std.json.decode_value_bytes(reply.body.as_bytes(), std.json.MAX_VALUE_DEPTH)) {
+        .Ok(value) => .Some(value), .Err(_) => .None,
+    }
+    if reply.status == 200 {
+        // The caller cannot read a page, a file or a compressed body.
+        let value = json ?? return failure(move reply, 500, "The action did not return JSON.")
+        if unreadable(value) { return failure(move reply, 500, "The reply has a field named __proto__. Astro cannot read it.") }
+        return replaced(move reply, 200, "application/json+devalue", devalue(value))
+    }
+    let problem: std.json.Value = json ?? .Null
+    // The handler gives a message. Blood's decoder says what it expected.
+    let message = member(problem, "message")
+    if (reply.status == 400 || reply.status == 422) && member(problem, "field") is .Some(field) && !field.is_empty() && !inherited(field) {
+        let text = message ?? (if member(problem, "expected") is .Some(wanted) { "Expected $wanted." } else { "Check this field." })
+        let fault = InputFault { issues: [Issue { path: [field], message: text }] }
+        return replaced(move reply, 400, "application/json", std.json.encode(fault))
+    }
+    let status = reply.status
+    failure(move reply, status, message ?? "The action failed (HTTP $status).")
+}
+
+/// Install this outside the native application. Put a layer that compresses or
+/// signs a reply outside this one.
+pub layer AstroCaller(actions: Vec<CalledAction>): http.App needs { http.App } fails { redweft.Diagnostic } {
+    let rules: redweft.RouteRules = caller_rules(actions)?
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let path = std.bytes.to_str(req.path()) ?? ""
+        let called = actions.any { call => path == call.address || path == "${call.address}/" }
+        if !called { return http.App.handle(mut req) }
+        // The native path can have a GET handler too. Never reach it from here.
+        if req.method() != .Post { return http.Response.status(405).with_header("Allow", "POST") }
+        // ConfiguredRoutes also checks paths and queries that no rule names.
+        // Keep it away from every other request.
+        match (try { provide { redweft.ConfiguredRoutes(rules) } { http.App.handle(mut req) } }) {
+            .Ok(reply) => action_reply(reply),
+            .Err(_) => action_reply(http.Response.status(500)),
+        }
+    }
+}
+
+test "Astro's caller reads JSON values from a flat list" {
+    for (json, flat) in [
+        (r#"{"slug":"ebb","featured":true}"#, r#"[{"slug":1,"featured":2},"ebb",true]"#),
+        (r#"[]"#, "[[]]"), ("null", "[null]"), ("7", "[7]"),
+        (r#"{"a":[1,{"b":"[\"Date\"]"}],"":null}"#, r#"[{"a":1,"":5},[2,3],1,{"b":4},"[\"Date\"]",null]"#),
+    ] { assert devalue(std.json.Value.parse(json)?) == flat }
+}
+
+test "Astro's caller gets a reply without the old body's fields" {
+    let kept = "Cache-Control: no-store\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\n"
+    for (status, body, result, text) in [
+        (200u16, "{}", 200u16, "[{}]"), (204, "", 204, ""),
+        (200, "<h1>Page</h1>", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action did not return JSON."}"#),
+        (201, "{}", 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The action failed (HTTP 201)."}"#),
+        (400, r#"{"field":"","message":"Try again."}"#, 400, r#"{"type":"AstroActionError","code":"BAD_REQUEST","status":400,"message":"Try again."}"#),
+        (422, r#"{"field":"constructor","message":"Remove it."}"#, 422, r#"{"type":"AstroActionError","code":"UNPROCESSABLE_CONTENT","status":422,"message":"Remove it."}"#),
+        (200, r#"{"rows":[{"__proto__":1}]}"#, 500, r#"{"type":"AstroActionError","code":"INTERNAL_SERVER_ERROR","status":500,"message":"The reply has a field named __proto__. Astro cannot read it."}"#),
+        (422, r#"{"field":""}"#, 422, r#"{"type":"AstroActionError","code":"UNPROCESSABLE_CONTENT","status":422,"message":"The action failed (HTTP 422)."}"#),
+    ] {
+        let headers = if status == 204 { kept.clone() } else { "ETag: \"1\"\r\n$kept${"content-encoding: gzip\r\n"}" }
+        let reply = action_reply(http.Response { status, content_type: "application/json", headers, body: .Text(body.clone()) })
+        assert reply.status == result && reply.headers == kept && std.text.from_utf8_slice(reply.body.as_bytes())? == text
+    }
+}

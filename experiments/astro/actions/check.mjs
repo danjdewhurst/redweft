@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
 import { compare, stopPreview } from '../fixture.mjs';
 import { visit } from './visit.mjs';
 
@@ -56,7 +57,7 @@ async function verify({ origin, native }, writes, current = rows[writes]) {
 }
 
 async function direct(app) {
-  const { origin, native, form, json } = app;
+  const { origin, native, generated, form, json } = app;
   const edit = { expected: '1', caption: '  Bay & reed  ', featured: true };
   async function post(path, status, data = edit, headers = editor) {
     const isForm = path === form;
@@ -70,7 +71,7 @@ async function direct(app) {
     const text = await response.text();
     if (isForm) return;
     if (status === 200) return app.decode(text);
-    if (native && (status === 413 || (status === 403 && headers.origin))) {
+    if (!generated && (status === 413 || (status === 403 && headers.origin))) {
       assert.match(response.headers.get('content-type'), /^text\/plain/);
       return;
     }
@@ -84,16 +85,40 @@ async function direct(app) {
     await post(path, 403, edit, { ...editor, origin: 'https://other.invalid' });
     await post(path, 413, { ...edit, caption: 'x'.repeat(1025) });
   }
-  const wrong = await post(json, native ? 422 : 400, { ...edit, featured: 'true' });
-  if (native) assert.equal(wrong.field, 'featured');
-  else assert.ok(wrong.fields.featured.length);
+  const invalid = generated ? 400 : 422;
+  const named = (error, field) => assert.equal(generated ? error.issues[0].path[0] : error.field, field);
+  named(await post(json, invalid, { ...edit, featured: 'true' }), 'featured');
   await verify(app, 0);
 
   // Astro drops an extra JSON field. Redweft names it, so the caller can be corrected.
-  const extra = await post(json, native ? 422 : 200, { ...edit, unused: 'extra' });
-  if (native) assert.equal(extra.field, 'unused');
+  const extra = await post(json, native ? invalid : 200, { ...edit, unused: 'extra' });
+  if (native) named(extra, 'unused');
   await verify(app, native ? 0 : 1);
   assert.deepEqual(await post(json, 200), rows[1]);
+  if (native && generated) {
+    // The native route keeps its own replies beside the generated caller.
+    const reply = await fetch(origin + '/save', {
+      method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' }, body: JSON.stringify(edit),
+    });
+    assert.equal(reply.headers.get('content-type'), 'application/json');
+    assert.deepEqual(await reply.json(), rows[1]);
+    const read = await fetch(origin + json, { headers: editor });
+    assert.deepEqual([read.status, read.headers.get('allow')], [405, 'POST']);
+    // Astro's own client must read each refusal, also for a field that it cannot list.
+    for (const [extra, status] of [['"unused":1', 400], ['"constructor":1', 422], ['"toString":1', 422], ['"__proto__":1', 422]]) {
+      const reply = await fetch(origin + json, {
+        method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' },
+        body: JSON.stringify(edit).replace('{', '{' + extra + ','),
+      });
+      const { data, error } = app.read({ type: 'error', contentType: 'application/json', body: await reply.text() });
+      assert.deepEqual([reply.status, error.status, data], [status, status, undefined], extra);
+    }
+    // The listener refuses this body before any layer can translate the reply.
+    const huge = await fetch(origin + json, {
+      method: 'POST', headers: { origin, ...editor, 'content-type': 'application/json' }, body: 'x'.repeat(1048577),
+    });
+    assert.deepEqual([huge.status, await huge.text()], [413, 'Content Too Large\n']);
+  }
   await verify(app, 1);
   // An exact replay must still check permission before returning the row.
   for (const path of [form, json]) await post(path, 403, edit, { 'x-test-role': 'reader' });
@@ -161,19 +186,31 @@ await compare({
     actions.save({ expected: '1', caption: 'Test', featured: 'true' });
   `);
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: context.work, stdio: 'inherit' });
+  // The caller that Astro generates is part of the page's only script.
+  const folder = join(context.work, 'dist/client/_astro');
+  const [script, ...more] = readdirSync(folder).filter(name => name.endsWith('.js'));
+  assert.ok(script && !more.length, 'Expected one browser script');
+  const bytes = readFileSync(join(folder, script));
   const parse = createRequire(join(context.work, 'package.json'))('devalue').parse;
+  const { deserializeActionResult: read } = await import(pathToFileURL(join(context.work, 'node_modules/astro/dist/actions/runtime/client.js')));
   for (const native of [false, true]) {
-    for (const mode of ['direct', 'conversions', ...(native ? ['ported direct', 'ported conversions'] : []), 'form', 'client']) {
-      const ported = mode.startsWith('ported');
-      await preview(context, native, ported ? ['ported'] : [], async origin => {
+    for (const mode of ['direct', 'conversions', ...(native ? ['ported direct', 'ported conversions', 'Astro caller direct', 'Astro caller client'] : []), 'form', 'client']) {
+      const ported = mode.startsWith('ported'), caller = mode.startsWith('Astro caller');
+      const args = ported ? ['ported'] : caller ? ['astro', join(folder, script)] : [];
+      const generated = !native || caller;
+      await preview(context, native, args, async origin => {
         const app = {
-          origin, native, ported, editor, rows, form: native ? '/label' : '/?_action=label',
-          json: native ? '/save' : '/_actions/save/', decode: native ? JSON.parse : parse,
+          origin, native, ported, generated, editor, rows, form: native ? '/label' : '/?_action=label',
+          json: generated ? '/_actions/save/' : '/save', decode: generated ? parse : JSON.parse, read,
         };
+        if (caller) {
+          const served = await fetch(origin + '/editor.js');
+          assert.ok(bytes.equals(Buffer.from(await served.arrayBuffer())), 'Blood changed the script');
+        }
         await verify(app, 0);
         if (mode.endsWith('direct')) await direct(app);
         else if (mode.endsWith('conversions')) await conversions(app);
-        else await visit(context, app, mode === 'client', writes => verify(app, writes));
+        else await visit(context, app, mode.endsWith('client'), writes => verify(app, writes));
         console.log('  ' + (native ? 'Blood' : 'Astro') + ' · ' + mode + ' · rows and cache verified');
       });
     }
