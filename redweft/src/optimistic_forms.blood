@@ -14,36 +14,56 @@ pub fn form_response(status: u16, move body: html.Html) -> http.Response {
 pub fn form_script() -> str {
     r#"const active = new Map();
 
+// A control named `action`, `id` or `method` hides that property of its form.
+// Read each property and method from the prototype.
+function own(form, name) {
+  for (let type = HTMLFormElement.prototype; type; type = Object.getPrototypeOf(type)) {
+    const found = Object.getOwnPropertyDescriptor(type, name);
+    if (found) return found.get ? found.get.call(form) : found.value.bind(form);
+  }
+}
+
+// A document post sends each line break as CRLF.
+const lines = text => text.replace(/\r\n|\r|\n/g, '\r\n');
+
 async function submit(event) {
   const form = event.target;
-  if (event.defaultPrevented || !form.matches('form[data-redweft-form][id]')) return;
+  if (event.defaultPrevented || !own(form, 'matches')('form[data-redweft-form][id]')) return;
   if (active.has(form)) {
     event.preventDefault();
     return;
   }
-  const { id, action } = form;
+  const id = own(form, 'id');
+  const action = own(form, 'action');
+  const data = own(form, 'dataset');
+  const find = own(form, 'querySelector');
   const button = event.submitter;
-  if (!id || document.getElementById(id) !== form || form.method !== 'post' ||
-      form.enctype !== 'application/x-www-form-urlencoded' || form.target || document.querySelector('base') ||
+  if (!id || document.getElementById(id) !== form || own(form, 'method') !== 'post' ||
+      own(form, 'enctype') !== 'application/x-www-form-urlencoded' || own(form, 'target') || document.querySelector('base') ||
       button?.matches('[formaction],[formmethod],[formenctype],[formtarget],input[type=image]') ||
-      typeof action !== 'string' || new URL(action).origin !== location.origin) return;
+      new URL(action).origin !== location.origin) return;
 
-  const fields = form.querySelector('fieldset');
-  const status = form.querySelector('[role=status]');
-  const output = form.querySelector('[data-redweft-optimistic]');
-  const pending = form.dataset.redweftForm;
-  const uncertain = form.dataset.redweftUncertain;
+  const fields = find('fieldset');
+  const status = find('[role=status]');
+  const output = find('[data-redweft-optimistic]');
+  const pending = data.redweftForm;
+  const uncertain = data.redweftUncertain;
   if (!fields || fields.disabled || !status || !pending || !uncertain) return;
   // Disabled controls are absent from FormData. Capture the comparison
   // value and the draft before locking the fieldset.
-  const data = new FormData(form, button);
-  for (const value of data.values()) if (typeof value !== 'string') return;
-  const draft = output && data.get(output.dataset.redweftOptimistic);
+  const entries = new FormData(form, button);
+  const body = new URLSearchParams();
+  for (const [name, value] of entries) {
+    if (typeof value !== 'string') return;
+    body.append(lines(name), lines(value));
+  }
+  const draft = output && entries.get(output.dataset.redweftOptimistic);
   if (output && draft === null) return;
   event.preventDefault();
 
   const previous = output?.textContent;
-  const restoreFocus = () => document.activeElement === document.body || form.contains(document.activeElement);
+  const restoreFocus = () => document.activeElement === document.body || own(form, 'contains')(document.activeElement);
+  // Also unlock a form that is not in the page now. Something can put it back.
   function rollback() {
     if (output) output.textContent = previous;
     fields.disabled = false;
@@ -61,26 +81,27 @@ async function submit(event) {
 
   try {
     const response = await fetch(action, {
-      method: 'POST', body: new URLSearchParams(data), mode: 'same-origin', redirect: 'error',
+      method: 'POST', body, mode: 'same-origin', redirect: 'error',
       cache: 'no-store', signal: AbortSignal.timeout(15000), headers: { Accept: 'text/html' }
     });
     if (response.status >= 500 || response.headers.get('X-Redweft-Form') !== '1' ||
         response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') throw new Error();
     const html = await response.text();
-    // A visit can replace this form, and leaving the page rolls it back.
-    if (active.get(form) !== rollback || !form.isConnected) return;
-    const page = new DOMParser().parseFromString(html, 'text/html');
-    const next = page.getElementById(id);
-    if (!next?.matches('form[data-redweft-form]') || next.method !== 'post' ||
-        next.action !== action || !next.querySelector('fieldset') || !next.querySelector('[role=status]')) throw new Error();
-    const focus = next.querySelector('[autofocus]');
+    // Leaving the page rolls the form back, and the reader can submit it again.
+    if (active.get(form) !== rollback) return;
+    // A visit can take the form out of the page. Its reply has no place then.
+    if (!own(form, 'isConnected')) throw new Error();
+    const next = new DOMParser().parseFromString(html, 'text/html').getElementById(id);
+    if (!next || !Element.prototype.matches.call(next, 'form[data-redweft-form]') || own(next, 'method') !== 'post' ||
+        own(next, 'action') !== action || !own(next, 'querySelector')('fieldset') || !own(next, 'querySelector')('[role=status]')) throw new Error();
+    const focus = own(next, 'querySelector')('[autofocus]');
     focus?.removeAttribute('autofocus');
     const restore = restoreFocus();
-    form.replaceWith(next);
+    own(form, 'replaceWith')(next);
     if (restore) focus?.focus();
   } catch {
     // A missing reply does not prove that the write failed. Never repost.
-    if (active.get(form) === rollback && form.isConnected) rollback();
+    if (active.get(form) === rollback) rollback();
   } finally {
     if (active.get(form) === rollback) active.delete(form);
   }
@@ -88,7 +109,7 @@ async function submit(event) {
 
 if (window.AbortSignal?.timeout) document.addEventListener('submit', submit);
 window.addEventListener('pagehide', () => {
-  for (const [form, rollback] of active) if (form.isConnected) rollback();
+  for (const rollback of active.values()) rollback();
   active.clear();
 });
 "#

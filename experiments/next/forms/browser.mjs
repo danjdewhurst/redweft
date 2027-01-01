@@ -139,6 +139,7 @@ export async function exercise({ browser, origin, report, store, phase }) {
     if (native) assert.match(request.headers()['content-type'], /^application\/x-www-form-urlencoded/);
     else assert.equal(!!request.headers()['next-action'], js);
     const route = await held.promise;
+    const old = options.replaced && await page.locator('#edit').elementHandle();
     if (js) {
       await page.getByText('Saving…', { exact: true }).waitFor();
       assert.equal(await page.locator('fieldset').getAttribute('aria-busy'), 'true');
@@ -197,8 +198,10 @@ export async function exercise({ browser, origin, report, store, phase }) {
     if (options.replaced) {
       // Let the first promise settle after a second form with the same ID
       // has submitted and installed its own result in this document.
+      // The script unlocks the old form when it has dealt with its reply.
       assert.equal(await response.finished(), null);
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(([form, text]) => !form.isConnected && !form.querySelector('fieldset').disabled &&
+        form.querySelector('[role=status]').textContent === text, [old, messages.uncertain]);
       assert.equal(await heading(page), store.title);
       assert.equal(await title(page).inputValue(), store.title);
       assert.equal(await prior(page), store.title);
@@ -310,6 +313,7 @@ export async function exercise({ browser, origin, report, store, phase }) {
 
     const interrupted = await open();
     await submit(interrupted, 'Never reached the store', 'uncertain', { dropRequest: true, race: 'lost request' });
+    await submit(interrupted, 'Never reached the store', 'saved', { race: 'same edit again' });
     await submit(interrupted, '  Recovered edit  ', 'uncertain');
     await submit(interrupted, '  Recovered edit  ', 'unchanged');
     await interrupted.page.close();

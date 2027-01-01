@@ -12,7 +12,7 @@ Start at the repository root with [Blood 0.0.25 and the workspace prerequisites]
 
 ```sh
 mkdir -p build
-blood build tracker.desk.main --dev --frozen -o ./build/desk
+blood build tracker.desk.main --release --frozen -o ./build/desk
 desk="$PWD/build/desk"
 issues="$(mktemp -d)/issues.sqlite"
 "$desk" seed "$issues"
@@ -33,11 +33,11 @@ node forms/compare.mjs next
 
 `make browser-optimistic_forms` runs the Redweft side without Next.js. CI runs it on each change.
 
-Each run makes a new database, starts a server for a reader, one for an editor and one after a restart, and prints a JSON report. Set `STUDIES_CAPTURE_DIR` to an existing directory to keep captures. The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1, Playwright 1.66.1, Chrome 159.0.8154.112 and Next.js 16.5.3 with the App Router, Turbopack, the Node.js runtime and `cacheComponents: false`. React and React DOM were 19.3.1, and the page reported `19.3.0-canary-89d7b2b4-20261123`.
+Each run makes a new database, starts a server for a reader, one for an editor and one after a restart, and prints a JSON report. The Redweft run used a release build. Set `STUDIES_CAPTURE_DIR` to an existing directory to keep captures. The recorded runs used Ubuntu 26.04 x86-64, Node 26.15.1, Playwright 1.66.1, Chrome 159.0.8154.112 and Next.js 16.5.3 with the App Router, Turbopack, the Node.js runtime and `cacheComponents: false`. React and React DOM were 19.3.1, and the page reported `19.3.0-canary-89d7b2b4-20261123`.
 
 ## Results
 
-The [driver](browser.mjs) holds the real request, so it can look at the page while the edit is pending. A second SQLite connection checks the rows after each step, and it also sees a write that changes nothing. A browser without scripts reads the cached list after each reply.
+The [driver](browser.mjs) holds the real request, so it can look at the page while the edit is pending. A second SQLite connection checks the rows after each step. It also notices a commit that writes the same title again. A browser without scripts reads the cached list after each reply.
 
 | Case | With scripts, both sides | Without scripts, both sides |
 | --- | --- | --- |
@@ -49,10 +49,11 @@ The [driver](browser.mjs) holds the real request, so it can look at the page whi
 | Enter again, or `requestSubmit`, while pending | One request | Not tested |
 | Focus on another link while pending | Focus stays on that link | Does not apply |
 | The same edit again | **This title is already saved.** No write, and the cached list stays warm | Same |
-| The request or the reply is lost | The old title returns, with **No reply. Check the saved title before retrying.** A retry finds the saved title and writes nothing | The browser shows its error page. A retry of the form finds the saved title |
+| The request is lost | The old title returns, with **No reply. Check the saved title before retrying.** The same edit again is saved once | Not tested |
+| The reply is lost after the write | The old title returns with the same message, although the new one is saved. The same edit again finds it and writes nothing | The browser shows its error page. A copy of the form finds the saved title and writes nothing |
 | An old reply arrives after a newer edit | The old tab shows its own result. A reload shows the newer title. The newer row stays | Not tested |
 
-The Blood desk has two more cases. A reply for a form that a soft visit has replaced is ignored, also when the new form has the same ID. A reply without the `X-Redweft-Form` header counts as a lost reply. The Next.js desk uses document links, so it has no replaced form.
+The Blood desk has two more cases. A reply for a form that a soft visit has replaced is ignored, also when the new form has the same ID. A reply without the `X-Redweft-Form` header counts as a lost reply. [Another test](../../../tests/optimistic_forms.cjs) checks controls named `id`, `method` and `action`, a text with line breaks, and a form that leaves the page and comes back. The Next.js desk uses document links, so it has no replaced form.
 
 Both sides keep the cached list until a title really changes, and a changed title replaces it.
 
@@ -66,6 +67,7 @@ See the edit in flight on [Redweft](../../../tests/next/forms-After-redweft-pend
 | Reply with scripts | The complete HTML page. The script takes the form from it | Flight, `text/x-component` |
 | Optimistic output | The text of one element, from one field | Any React state |
 | A 303 redirect after the write | Counts as no reply. Answer with the page | `redirect()`, not tested here |
+| A reply that never comes | The script gives up after 15 seconds | This fixture sets no limit |
 | Files and multipart forms | Use the normal document post | Supported, not tested here |
 
 ## Limits
