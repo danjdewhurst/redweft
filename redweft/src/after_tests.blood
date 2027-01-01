@@ -37,8 +37,12 @@ priv layer AfterOuter(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mu
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Post, "/edit/{job}/", 1)? }
     fn handle(meta: http.RequestMeta, mut _req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         assert queue.add(meta, "before", "")
-        provide { AfterDesk(queue, lines), AfterResponses(queue) } {
-            for inner in ["refused", "save"] { let _ = http.call_exchange(post(inner)) }
+        // Each inner exchange has its own layers. Nothing that it leaves can fill the queue.
+        for inner in ["refused", "live", "upgrade", "save"] {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                let reply = http.call_exchange(post(inner))
+                if inner == "save" { assert (reply.body_text() ?? "") == "false" }
+            }
         }
         .Reply(http.Response.text(200, "${queue.add(meta, "after", "")}"))
     }
@@ -132,7 +136,7 @@ test "work after a response never runs for another request with the same ID" {
 test "work after a response keeps the work of a handler that calls another exchange" {
     let lines = after_lines()
     defer std.sync.Shared.release_mutex(move lines)
-    let queue = AfterQueue.new()
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2 })
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
         queue.beside(|| {
             provide { AfterOuter(queue, lines), AfterResponses(queue) } {
@@ -140,11 +144,10 @@ test "work after a response keeps the work of a handler that calls another excha
             }
         })
     }
-    assert queue.close() == AfterTotals { finished: 4 }
+    assert queue.close() == AfterTotals { finished: 2 }
     let work: Vec<str> = []
     for line in std.sync.Shared.with_mutex(lines, { saved => saved.clone() }) {
         if line != "sent" { work.push(line.split(" ")[0].clone()) }
     }
-    // The inner response ends first.
-    assert work == ["save", "done", "before", "after"]
+    assert work == ["before", "after"]
 }
