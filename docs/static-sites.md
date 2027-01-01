@@ -503,7 +503,9 @@ fetch before a click. Pointer intent or keyboard focus can start a same-origin
 GET. Use `data-redweft-no-prefetch` to wait for activation. Set
 `data-redweft-reload` on a link or its container to skip both prefetch and
 swapping. Downloads, external links and modified clicks keep their usual
-behaviour. Failed fetches and incompatible pages use native navigation.
+behaviour. Failed fetches and incompatible pages use native navigation. An
+[error page of the same shell](app-navigation.md#show-an-error-during-a-visit)
+replaces the page.
 See [public outlet reuse](app-navigation.md#reuse-a-public-outlet) for
 an opt-in response policy and invalidation after writes.
 

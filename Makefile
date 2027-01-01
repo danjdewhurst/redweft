@@ -84,7 +84,7 @@ $(CLI): cli-driver
 # Chrome checks for the shipped JavaScript. Install the pinned driver once
 # with npm ci --prefix tests. The exporters refuse an existing directory, so
 # each run replaces ./build/browser.
-NAVIGATION := $(addprefix browser-,app_navigation navigation navigation_cache stream_navigation viewport_prefetch)
+NAVIGATION := $(addprefix browser-,app_navigation navigation navigation_cache navigation_errors stream_navigation viewport_prefetch)
 PAGES := browser-app_stream browser-islands browser-server_islands
 BROWSER := browser-press browser-press-compare browser-press-dev browser-search browser-page_scripts browser-optimistic_forms $(NAVIGATION) $(PAGES)
 

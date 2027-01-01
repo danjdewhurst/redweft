@@ -151,7 +151,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Work after a response | `AfterQueue`, `AfterWork`, `AfterResponses` | [Work after a response](after-response.md) |
 | Page, data and component caches | `PageCache`, `PagePolicy.from_max_age`, `ReplyCache`, `PublicVariants`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
 | Request tracing | `TraceRequests`, `TraceBoundaries`, `PageRead.trace` | [Trace requests](tracing.md) |
-| Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |
+| Persistent layouts, dialogs, link prefetch and errors in place | `navigation_script`, `public_navigation_page`, `data-redweft-refresh` | [Navigation](app-navigation.md) |
 | Independent widgets and private regions | `island`, `server_island` | [Widgets](static-sites.md#load-a-widget-independently), [regions](static-sites.md#personalise-a-region-of-a-static-page) |
 | Scoped styles, page modules and fingerprinted files | `AssetBundle`, `PageAssets`, `StaticSite.fingerprinted_asset` | [Page assets](static-sites.md#link-a-pages-styles-and-modules), [browser assets](static-sites.md#publish-browser-assets) |
 | Web fonts preloaded by page | `WebFont`, `PageAssets.font_class` | [Web fonts](static-sites.md#load-web-fonts-by-page) |

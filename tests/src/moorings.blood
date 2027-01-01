@@ -1,0 +1,102 @@
+namespace integration.moorings
+
+// The mooring book, the Blood side of experiments/next/errors. Both sides read
+// the files `broken`, `release` and `new-list` in the current directory.
+priv fn is(name: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(name) ?? false }
+
+priv layer Book: redweft.AppRenderer needs { std.sys.Fs } {
+    fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        let id = hit.params.get_cloned("id") ?? ""
+        match hit.source {
+            "page.md" => .Ready(html"<h1>Start</h1>"),
+            "yard/page.md" => .Ready(html"<h1>Yard</h1>"),
+            "berths/[id]/page.md" => {
+                if id != "7" && id != "12" { return .Missing }
+                if id == "12" && is("broken") { return .Failed }
+                .Ready(html"<h1>Berth $id</h1>")
+            },
+            "lists/[id]/page.md" => {
+                if id == "new" && !is("new-list") { return .Missing }
+                if is("broken") { return .Failed }
+                .Ready(html"<h1>List $id</h1>")
+            },
+            // The record is missing. Find that out before a stream starts.
+            _ => .Missing,
+        }
+    }
+}
+
+priv layer Tide: redweft.AppBoundary needs { std.sys.Fs } {
+    fn render(_meta: http.RequestMeta) -> redweft.AppChunk {
+        if !is("release") { return .Pending }
+        if is("broken") { return .Failed(html"<p>No tide report</p>") }
+        .Ready(html"<p>High water at 06:40</p>")
+    }
+}
+
+priv layer Harbour(app: redweft.AppRouter, lists: view std.sync.Mutex<redweft.PageCache>, authority: str, style: str): http.Exchange
+    needs { redweft.AppRenderer, redweft.AppBoundary, std.sys.Fs, std.sys.Clock } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/navigation.js", 1)?
+        builder.add(.Get, "/book.css", 2)?
+        builder.add(.Get, "/tides/", 3)?
+        builder.add(.Get, "/lists/{id}/", 4)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !redweft.local_request(req, authority) { return .Reply(http.Response.status(403)) }
+        if meta.route_id == 1 { return .Reply(http.Response.ok(redweft.navigation_script()).with_content_type("text/javascript")) }
+        if meta.route_id == 2 { return .Reply(http.Response.ok(style.clone()).with_content_type("text/css")) }
+        if meta.route_id == 3 {
+            let hit = app.resolve("/tides/") ?? return .Reply(http.Response.status(404))
+            let stream = hit.stream(app.root, html"<p>Waiting for the tide</p>") ?? return .Reply(app.respond(req))
+            return streams.respond(meta, req, move stream)
+        }
+        if meta.route_id == 4 { return .Reply(saved_list(app, lists, req)) }
+        .Reply(app.respond(req))
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { streams.pull(meta, flight, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { streams.on_close(meta) }
+}
+
+// Save a page only if it rendered with status 200. An error keeps nothing.
+priv fn saved_list(app: redweft.AppRouter, lists: std.sync.Mutex<redweft.PageCache>, req: http.Request) -> http.Response
+    needs { redweft.AppRenderer, std.sys.Fs, std.sys.Clock } {
+    let path = std.text.from_utf8_slice(req.path()) ?? return http.Response.status(400)
+    let now = std.sys.Clock.now() / 1_000_000
+    let policy = redweft.PagePolicy { fresh_ms: 3_600_000, stale_ms: 0, tags: [] }
+    let found: Option<redweft.PageRead> = lists.with({ mut cache =>
+        let read: Option<redweft.PageRead> = try { cache.begin(path, policy, now)? }
+        read
+    })
+    let read = found ?? return app.respond(req)
+    if read.body is .Some(page) { return http.Response.html(200, move page).with_header("Test-Cache", "HIT") }
+    let reply = app.respond(req)
+    if read.refresh is .Some(token) {
+        let page = if reply.status == 200 { std.text.from_utf8_slice(reply.body.as_bytes()) ?? "" } else { "" }
+        let _ = lists.with({ mut cache =>
+            if page.is_empty() { cache.cancel(token) } else { cache.commit(token, html.Html.raw_trusted(page.clone()), now) }
+        })
+    }
+    move reply
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict, redweft.PageDiagnostic, redweft.Diagnostic } {
+    provide { std.sys.Host } {
+        let app = redweft.discover_app("templates")?
+        let style = std.sys.Fs.read_text("book.css")?
+        let lists = std.sync.Mutex.new(redweft.PageCache.new(16, 65536)?)
+        defer { let _ = std.sync.Mutex.into_inner(move lists) }
+        let listener = http.listen(0)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        std.sys.Stdio.write_out("http://$authority/\n")?
+        provide { Book, Tide, Harbour(app, lists, authority, style), http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+            http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(10) })?
+        }
+    }
+}

@@ -52,7 +52,18 @@ Put trusted UTF-8 fragments in the page directory, a route group or an ancestor.
 | `error.html` | Returns 500 for a failed render. A broken layout or unreadable boundary can fall back to an outer scope. |
 | `loading.html` | `app.loading(hit)?` returns an optional fragment for [streaming](streaming.md) before the response starts. |
 
-An error or missing fragment gets layouts down to its own directory. Without a usable boundary the server sends the HTTP status alone. Buffered pages use `http.App`. To stream, use `http.Exchange`, validate access first and pass your loading fragment to `hit.stream(root, move loading)?`.
+An error or missing fragment gets layouts down to its own directory. Without a usable boundary the server sends the HTTP status alone. This also happens if the root layout is broken.
+
+To offer a second try, add a link to the same address. It works without scripts. With [client-side navigation](app-navigation.md#show-an-error-during-a-visit), `data-redweft-refresh` keeps the layout while the page loads again.
+
+```html
+<h1>The berth list is closed</h1>
+<a href="" data-redweft-refresh>Try again</a>
+```
+
+See the [comparison with Next.js](../experiments/next/errors/README.md) for missing records, failed layouts, streams and saved pages.
+
+Buffered pages use `http.App`. To stream, use `http.Exchange`, validate access first and pass your loading fragment to `hit.stream(root, move loading)?`.
 
 ## Named slots
 

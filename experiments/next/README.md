@@ -69,7 +69,8 @@ Verified applies only to the stated check. Partial means that the results differ
 | Pending and optimistic forms [#291](https://github.com/danjdewhurst/redweft/issues/291) | Production, default | Partial | [Issue desk](forms/README.md) compared a pending edit, refusals, a conflict, lost replies and late replies, with scripts on and off. Rows, cached lists, messages and focus matched. Status codes, transport and redirects differ. |
 | Browser router cache [#281](https://github.com/danjdewhurst/redweft/issues/281) | Production, default and Cache Components | Partial | [Request counts, form state and remaining differences](router-cache/README.md) from the [browser checks](router-cache/browser.mjs). The [Blood port](../../tests/src/router_cache.blood) opts public prints into single-outlet reuse and [refreshes after writes](router-cache/actions.js). Private history always refetches. |
 | Viewport prefetch [#282](https://github.com/danjdewhurst/redweft/issues/282) | Production, default and Cache Components | Partial | [Wick Ferry](../prefetch/README.md) traces repeated links, scrolling, a loading boundary and data saving. Redweft warms marked public HTML. Next.js prefetches route segments. |
-| Missing print | All three | Partial | [Response results](#response-results). The status agrees. The live media types differ. See [#306](https://github.com/danjdewhurst/redweft/issues/306). |
+| Missing print | All three | Partial | [Response results](#response-results). The status agrees. The live media types differ. |
+| Errors and missing pages [#306](https://github.com/danjdewhurst/redweft/issues/306) | Production, App Router | Partial | [Mooring book](errors/README.md) compared direct, soft and script-free visits. The same boundary answered on both sides, except for a failed root layout. Redweft keeps the real status on a soft visit, shows the error without scripts and does not save a 404. Next.js keeps text in a nested layout and has `global-error`. See the [checks](errors/compare.mjs). |
 | Cache-Control on successful page requests | Export and dev | Verified | [Response results](#response-results). The static host supplies no cache policy. Both development servers use `no-store`. |
 | Public shell and private regions [#279](https://github.com/danjdewhurst/redweft/issues/279) | Production, Cache Components | Partial | [Salt marsh](prerender/README.md) served two visitors from one build. Stock, basket, failure isolation and tag invalidation matched. Cancellation and visibility without scripts differed. |
 | Stream regions on a soft visit [#261](https://github.com/danjdewhurst/redweft/issues/261) | Dev and production | Partial | [Tidal studies](streaming.md) keeps Notes while three results arrive independently. Cancellation, focus, Forward reuse and the script-free result differ. Export cannot stream on request. |
@@ -188,7 +189,7 @@ node compare.mjs production --inject=duplicate-write
 
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
-- [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
+- Errors with [other runtimes and browser components](errors/README.md#limits).
 - Navigation includes slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
 - Publishing includes [fonts with live providers, the Pages Router and deployment caches](../fonts/README.md#limits).

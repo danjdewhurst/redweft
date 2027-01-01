@@ -209,7 +209,8 @@ pub fn navigation_script() -> str {
     try { url = new URL(link.href); } catch { return; }
     if (/\.(?:atom|rss|xml|json|pdf|zip|png|jpe?g|gif|svg|webp|avif|ico|mp[34]|webm|css|js)$/i.test(url.pathname)) return;
     if (url.origin === location.origin && url.protocol === location.protocol &&
-        !url.username && !url.password && page(url) !== page(location)) return url;
+        !url.username && !url.password && (page(url) !== page(location) ||
+        (event.type === 'click' && link.matches('[data-redweft-refresh]')))) return url;
   }
 
   // HTTP reads need not align with JSON lines or even UTF-8 characters.
@@ -270,26 +271,47 @@ pub fn navigation_script() -> str {
     return seconds > 0 ? performance.now() + seconds * 1000 : 0;
   }
 
+  // A server can allow the browser to keep an error. While this document is
+  // open, ask for a page like this without the HTTP cache until it works.
+  let failure = performance.getEntriesByType('navigation')[0]?.responseStatus >= 400;
+  const broken = new Set(failure ? [page(location)] : []);
+
   async function load(key, controller, prefetch, buffered = false) {
     const timeout = AbortSignal.timeout(10000);
     const headers = { Accept: 'text/html' };
     if (!buffered && !prefetch?.viewport && window.TextDecoderStream && window.ReadableStream?.prototype[Symbol.asyncIterator]) {
       headers['Redweft-Stream'] = '1';
     }
+    // A router miss or invalidation must reach the server.
+    const cache = caching() ? 'no-store' : broken.has(key) ? 'reload' : 'default';
     const response = await fetch(key, {
-      mode: 'same-origin', redirect: 'error',
+      mode: 'same-origin', redirect: 'error', cache,
       ...(prefetch?.viewport ? { credentials: 'omit', priority: prefetch.priority } : {}),
-      // A router miss or invalidation must reach the server.
-      cache: caching() ? 'no-store' : 'default',
       signal: AbortSignal.any([timeout, controller.signal]), headers
     });
+    if (response.status >= 400) {
+      broken.add(key);
+      segments.delete(key);
+      if (nearby.get(key) !== prefetch) forget(key);
+    }
     const type = response.headers.get('Content-Type');
     const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
+    const html = /^text\/html(?:;|$)/i.test(type);
+    if (!controller.signal.aborted && html && response.status >= 400 && !response.headers.has('Content-Disposition')) {
+      // An error page of the same shell can replace the page. It is never
+      // saved, and an object cannot fill a restored slot. Ask again on a
+      // click if the error came from a speculative request.
+      if (!prefetch || (prefetch.claimed && !prefetch.viewport && !caching())) return { html: await response.text(), failed: true };
+      await response.body?.cancel();
+      return;
+    }
     if (controller.signal.aborted || response.status !== 200 || response.headers.has('Content-Disposition') ||
-        (!streaming && !/^text\/html(?:;|$)/i.test(type))) {
+        (!streaming && !html)) {
       await response.body?.cancel();
       return null;
     }
+    // Only this kind of request replaces an error that the browser kept.
+    if (cache === 'reload') broken.delete(key);
     const until = !streaming && expiry(key, response.headers);
     if (prefetch) {
       // A session can change between intent and click, even before the
@@ -562,9 +584,10 @@ pub fn navigation_script() -> str {
     segments.delete(key);
   }
 
-  // A cancelled region cannot finish in a retained outlet. Use the incoming
-  // default on a push, or restore the saved source on a traversal.
-  const incomplete = outlet => (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
+  // A cancelled region cannot finish in a retained outlet, and no outlet of
+  // an error is worth keeping. Use the incoming default on a push, or restore
+  // the saved source on a traversal.
+  const incomplete = outlet => failure || (delivery?.targets ?? interrupted)?.some(slot => slot && outlet.contains(slot));
 
   // A traversal can return to a composition whose active slots no longer
   // exist in the live document. Fetch each missing source once per visit.
@@ -591,7 +614,7 @@ pub fn navigation_script() -> str {
     return restored;
   }
 
-  function swapBody(next, saved, previous, traversal) {
+  function swapBody(next, saved, previous, traversal, failed) {
     const body = document.body;
     const sources = outlets(next);
     const targets = matchingOutlets(next, sources);
@@ -601,7 +624,8 @@ pub fn navigation_script() -> str {
       for (const attr of next.attributes) body.setAttribute(attr.name, attr.value);
       for (const [name, target] of targets) {
         const source = sources.get(name);
-        if (incomplete(target)) {
+        // An error can mean that the reader may no longer see what is here.
+        if (failed || incomplete(target)) {
           target.replaceWith(source);
           continue;
         }
@@ -615,6 +639,7 @@ pub fn navigation_script() -> str {
         target.replaceWith(source);
       }
     } else body.replaceWith(next);
+    failure = failed;
     retained = activeSlots;
     slots.set(navigation.currentEntry, retained);
   }
@@ -678,6 +703,7 @@ pub fn navigation_script() -> str {
     intent = null;
     stopViewport(pending);
     const controller = pending?.controller ?? new AbortController();
+    if (type === 'refresh') broken.add(key);
     active = { key, controller, url, traversal, preview };
     try {
       let result = pending ? await pending.result : undefined;
@@ -696,7 +722,7 @@ pub fn navigation_script() -> str {
       }
       const targets = parts && Array(original.length).fill(false);
       const background = modal?.preview.background ?? rendered;
-      const restored = saved?.size ? await restoreSlots(next.body, saved, controller, background) : null;
+      const restored = saved?.size && !result?.failed ? await restoreSlots(next.body, saved, controller, background) : null;
       let retryPosition;
 
       function swap() {
@@ -707,7 +733,8 @@ pub fn navigation_script() -> str {
           visit(new URL(location.href), type, position, preview);
           return;
         }
-        if (showPreview(next, url, traversal, preview)) return;
+        const failed = !!result?.failed;
+        if (!failed && showPreview(next, url, traversal, preview)) return;
         dismiss();
         document.dispatchEvent(Object.assign(new Event('redweft:before-swap'), {
           newDocument: next, navigationType: type
@@ -753,7 +780,7 @@ pub fn navigation_script() -> str {
         document.head.append(...incoming);
         // DOMParser scripts stay inert. Never recreate script elements.
         const editing = parts && document.activeElement?.closest('input, textarea, select, [contenteditable]');
-        swapBody(next.body, restored, background, traversal);
+        swapBody(next.body, restored, background, traversal, failed);
         syncInteraction();
         if (controller.signal.aborted) return;
         if (!caching()) segments.clear();
@@ -806,6 +833,10 @@ pub fn navigation_script() -> str {
     const url = eligible(event);
     if (!url || rendered !== page(location)) return;
     event.preventDefault();
+    if (page(url) === rendered) {
+      invalidate();
+      return refresh();
+    }
     const link = event.target.closest('a[href]');
     const name = link.dataset.redweftIntercept;
     const preview = name && !modal && !url.hash && window.WeakRef && document.body.dataset.redweftLayout?.trim()

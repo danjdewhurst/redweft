@@ -128,7 +128,8 @@ in mounted controls. It retries a missing fragment or a saved scroll offset
 as content arrives, unless the reader has moved focus or scrolled.
 
 Before the shell arrives, a failed request or incompatible page uses a full
-document load. After the swap, a broken connection, invalid record or short
+document load. An [HTML error page of the same shell](app-navigation.md#show-an-error-during-a-visit)
+replaces the page instead. After the swap, a broken connection, invalid record or short
 response turns outstanding placeholders into **Content unavailable** alerts.
 Completed regions stay in place. The existing ten-second fetch timeout also
 applies to streamed visits. A new visit cancels an uncommitted fetch. A
