@@ -108,7 +108,9 @@ priv fn frame(title: str, content: html.Html) -> html.Html {
     """
 }
 
-priv fn editor_page(input: Edit, status: u16 = 200, message: str = "") -> http.Response {
+// The native script saves to `save`. Astro's script knows its own address, so
+// the page leaves `save` empty for it.
+priv fn editor_page(input: Edit, save: str, status: u16 = 200, message: str = "") -> http.Response {
     let url = Prints.Http.Url {}
     let op = api().operation("prints.submit") ?? return http.Response.status(500)
     let expected = op.form_name("expected") ?? return http.Response.status(500)
@@ -120,7 +122,7 @@ priv fn editor_page(input: Edit, status: u16 = 200, message: str = "") -> http.R
     http.Response.html(status, frame("Edit label", html"""
     <p class="edition">Ebb tide · 01</p>
     <h1>Edit label</h1>
-    <form method="post" action="${url.submit()}" data-save="${url.save()}">
+    <form method="post" action="${url.submit()}" data-save="$save">
       <fieldset>
         <input type="hidden" name="$expected" value="${input.expected}">
         <label for="${field.id}">Caption</label>
@@ -159,10 +161,10 @@ priv fn proof_page(mut store: Studio, slug: str) -> http.Response {
     http.Response.html(200, move page)
 }
 
-priv layer Handlers(state: std.sync.Shared<std.sync.Mutex<Studio>>, css: str, js: str): Prints {
+priv layer Handlers(state: std.sync.Shared<std.sync.Mutex<Studio>>, css: str, js: str, save_path: str): Prints {
     fn editor() -> http.Response {
         let row = std.sync.Shared.with_mutex(state, { store => store.data.rows[0].clone() })
-        editor_page(Edit { caption: row.caption, featured: row.featured, expected: row.revision })
+        editor_page(Edit { caption: row.caption, featured: row.featured, expected: row.revision }, save_path)
     }
     fn proof(slug: str) -> http.Response {
         std.sync.Shared.with_mutex(state, { mut store => proof_page(mut store, slug) })
@@ -172,7 +174,7 @@ priv layer Handlers(state: std.sync.Shared<std.sync.Mutex<Studio>>, css: str, js
         let result = std.sync.Shared.with_mutex(state, { mut store => try change(mut store, req, edit) })
         match result {
             .Ok(row) => http.Response.status(303).with_header("Location", Prints.Http.Url {}.proof(row.slug)),
-            .Err(error) => editor_page(edit, error.status, error.message),
+            .Err(error) => editor_page(edit, save_path, error.status, error.message),
         }
     }
     fn save(input: Edit, req: http.Request) -> Print fails { http.Answered } {
@@ -206,12 +208,21 @@ priv layer Requests(authority: str, checks: redweft.BodyChecks): http.App needs 
     }
 }
 
+priv fn serve(listener: std.os.Fd, signals: std.sys.SignalWatcher)
+    needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError, http.RouteConflict } {
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+}
+
 pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, std.Malformed } {
     provide { std.sys.Host } {
         let css = std.sys.Fs.read_text("public/studio.css")?
-        let js = std.sys.Fs.read_text("src/editor.js")?
+        // `astro FILE` serves the script that Astro built, without a change.
+        let args = std.os.args()
+        let built = args.len() == 2 && args[0] == "astro"
+        let js = std.sys.Fs.read_text(if built { args[1] } else { "src/editor.js" })?
+        let save_path = if built { "" } else { Prints.Http.Url {}.save() }
         let strict = api().body_checks()?
-        let checks = if std.os.args() == ["ported"] { strict.port_form("prints.submit", astro_form())? } else { strict }
+        let checks = if args == ["ported"] { strict.port_form("prints.submit", astro_form())? } else { strict }
         let state = std.sync.Shared.new_mutex<Studio>(studio()?)
         defer std.sync.Shared.release_mutex(move state)
         let signals = std.sys.Signals.open([.Int, .Term])?
@@ -219,9 +230,12 @@ pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, s
         let listener = http.listen(0)?
         defer { std.sys.Net.close(move listener) ?? () }
         let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
-        provide { Handlers(state, css, js), Prints.Http.App, Requests(authority, checks) } {
+        provide { Handlers(state, css, js, save_path), Prints.Http.App, Requests(authority, checks) } {
             std.sys.Stdio.write_out("http://$authority/\n")?
-            http.serve_on_signals(listener, signals, http.ServeOptions {}, |_ms: u64| -> http.TickAction { .Continue })?
+            if built {
+                let rules = integration.astro_caller.caller_rules([("save", Prints.Http.Url {}.save())])?
+                provide { redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller } { serve(listener, signals)? }
+            } else { serve(listener, signals)? }
         }
     }
 }
@@ -237,7 +251,7 @@ test "label actions share permissions, retries and selective invalidation" {
     let role = "X-Test-Role: editor"
     let label = "expected=1&caption=Bay+%26+reed&featured=true"
     let edit = r#"{"expected":"1","caption":"Bay & reed","featured":true}"#
-    provide { Handlers(state, "", ""), Prints.Http.App, Requests("press.test", checks) } {
+    provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", checks) } {
         for slug in ["ebb", "flood"] { assert http.call(.Get, url.proof(slug), common).status == 200 }
         assert http.call(.Post, url.submit(), form, label).status == 403
         assert http.call(.Post, url.save(), json, edit).status == 403
@@ -280,7 +294,7 @@ test "label forms from the old application need a port and keep their permission
         for (checks, accepted) in [(strict.clone(), 400u16), (ported.clone(), 303)] {
             let state = std.sync.Shared.new_mutex<Studio>(studio()?)
             defer std.sync.Shared.release_mutex(move state)
-            provide { Handlers(state, "", ""), Prints.Http.App, Requests("press.test", checks) } {
+            provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", checks) } {
                 let denied = http.call(.Post, url.submit(), form, data)
                 assert denied.status == (if accepted == 303 { 403 } else { 400 })
                 assert std.sync.Shared.with_mutex(state, { store => store.data.writes }) == 0
@@ -289,5 +303,37 @@ test "label forms from the old application need a port and keep their permission
                 assert if accepted == 303 { row.caption == "Bay" && row.featured } else { row.caption == "Salt meadow" }
             }
         }
+    }
+}
+
+test "Astro's caller reaches the native label operation" {
+    let state = std.sync.Shared.new_mutex<Studio>(studio()?)
+    defer std.sync.Shared.release_mutex(move state)
+    let rules = integration.astro_caller.caller_rules([("save", Prints.Http.Url {}.save())])?
+    let json = "Host: press.test\r\nOrigin: http://press.test\r\nContent-Type: application/json"
+    let role = "$json\r\nX-Test-Role: editor"
+    let edit = r#"{"expected":"1","caption":"Bay & reed","featured":true}"#
+    provide { Handlers(state, "", "", ""), Prints.Http.App, Requests("press.test", api().body_checks()?),
+        redweft.ConfiguredRoutes(rules), integration.astro_caller.AstroCaller } {
+        for (path, header, body, status, reply) in [
+            ("/_actions/save/", json.clone(), edit.clone(), 403u16, r#"{"type":"AstroActionError","code":"FORBIDDEN","status":403,"message":"Editor access required."}"#),
+            ("/_actions/save/", role.clone(), edit.replace("Bay & reed", " "), 400,
+                r#"{"type":"AstroActionInputError","issues":[{"code":"custom","path":["caption"],"message":"Enter a caption."}]}"#),
+            ("/_actions/save/", role.clone(), edit.replace("true", "1"), 400,
+                r#"{"type":"AstroActionInputError","issues":[{"code":"custom","path":["featured"],"message":"Expected bool."}]}"#),
+            ("/_actions/save/", "$json\r\nOrigin: http://press.test", edit.clone(), 403,
+                r#"{"type":"AstroActionError","code":"FORBIDDEN","status":403,"message":"The action failed (HTTP 403)."}"#),
+            ("/_actions/other/", role.clone(), edit.clone(), 404,
+                r#"{"type":"AstroActionError","code":"NOT_FOUND","status":404,"message":"The action failed (HTTP 404)."}"#),
+            ("/_actions/save/", role.clone(), edit.clone(), 200, r#"[{"slug":1,"caption":2,"featured":3,"revision":4},"ebb","Bay & reed",true,"2"]"#),
+            // The trailing slash depends on the Astro configuration. A replay does not write.
+            ("/_actions/save", role.clone(), edit.clone(), 200, r#"[{"slug":1,"caption":2,"featured":3,"revision":4},"ebb","Bay & reed",true,"2"]"#),
+            ("/save", role.clone(), edit.clone(), 200, r#"{"slug":"ebb","caption":"Bay & reed","featured":true,"revision":"2"}"#),
+            ("/save", json.clone(), edit.clone(), 403, r#"{"code":"forbidden","field":"","message":"Editor access required."}"#),
+        ] {
+            let result = http.call(.Post, path, header, body)
+            assert result.status == status && std.text.from_utf8_slice(result.body.as_bytes())? == reply
+        }
+        assert std.sync.Shared.with_mutex(state, { store => store.data.writes }) == 1
     }
 }
