@@ -1,0 +1,203 @@
+namespace redweft
+
+/// Early scripts belong to the shell. Interactive and idle scripts start
+/// from a marker in a layout or page.
+@derive(Copy)
+pub enum ScriptWhen { Early, Interactive, Idle }
+
+/// Local selects a root-relative classic script. Inline selects a function
+/// by ID in the application's trusted entry module.
+pub enum ScriptSource { Local { path: str }, Inline }
+
+@derive(std.Json)
+priv struct PlannedScript { id: str, phase: str, src: str, after: str }
+
+/// One trusted registry for all pages sharing a navigation shell.
+pub struct ScriptPlan { priv entries: Vec<PlannedScript> }
+
+pub fn ScriptPlan.new() -> ScriptPlan { ScriptPlan { entries: [] } }
+
+/// Register each identity and local classic script once. Early scripts run
+/// in registration order. An optional prerequisite must already be registered
+/// as early or interactive. It loads even without a marker of its own.
+pub fn ScriptPlan.add(mut plan: ScriptPlan, id: str, when: ScriptWhen, source: ScriptSource, after: str = "")
+    fails { Diagnostic } {
+    if id.is_empty() || std.text.find_byte_from(id, 0, { b => !std.text.is_ascii_alnum(b) && b != '-' && b != '_' }).is_some() {
+        fail Diagnostic { code: "script_id", message: "Use letters, numbers, hyphens or underscores for the script ID." }
+    }
+    let phase = match when { .Early => "early", .Interactive => "interactive", .Idle => "idle" }
+    let src = match source {
+        .Local { path } => {
+            if !static_path(path) || !path.ends_with(".js") {
+                fail Diagnostic { code: "script_path", message: "Use a root-relative .js file such as /assets/clock.js for $id." }
+            }
+            path.clone()
+        },
+        .Inline => "",
+    }
+    let dependency = ""
+    for entry in plan.entries {
+        if entry.id == id || (!src.is_empty() && entry.src == src) {
+            fail Diagnostic { code: "script_duplicate", message: "Register $id once. Check the ID and file against ${entry.id}." }
+        }
+        if phase == "early" {
+            if entry.phase == "early" { dependency = entry.id.clone() }
+        } else if entry.id == after && entry.phase != "idle" {
+            dependency = entry.id.clone()
+        }
+    }
+    if !after.is_empty() && (phase == "early" || dependency.is_empty()) {
+        fail Diagnostic {
+            code: "script_dependency",
+            message: "Register an early or interactive prerequisite before $id. Use registration order alone for early scripts.",
+        }
+    }
+    plan.entries.push(PlannedScript { id: id.clone(), phase, src, after: move dependency })
+}
+
+/// A swapped document can request an identity, never a URL or code.
+pub fn ScriptPlan.marker(plan: ScriptPlan, id: str) -> html.Html fails { Diagnostic } {
+    for entry in plan.entries {
+        if entry.id == id && entry.phase != "early" {
+            return html"<template data-redweft-script=\"$id\"></template>"
+        }
+    }
+    fail Diagnostic { code: "script_marker", message: "Choose a registered interactive or idle script for this marker." }
+}
+
+/// Serve as a separate ES module. Call watchScripts once with a Map from
+/// IDs to trusted callbacks. Await it before starting dependent application code.
+pub fn ScriptPlan.loader(plan: ScriptPlan) -> str {
+    let source = "const scripts = ${std.json.encode(plan.entries)};\n"
+    source.push(r#"let watching = false;
+
+export async function watchScripts(handlers = new Map()) {
+  if (watching) throw new Error('Start the script loader once per document.');
+  watching = true;
+  const registry = new Map(scripts.map(item => [item.id, item]));
+  const mounts = new Map();
+
+  async function notify(item, name, ...args) {
+    // An observer error must not change a load result or silence other mounts.
+    try { await handlers.get(item.id)?.[name]?.(...args); }
+    catch (error) { reportError(error); }
+  }
+
+  // Early scripts always run. Others need a waiting marker of their own or
+  // of a script that depends on them.
+  function wanted(item) {
+    if (item.phase === 'early') return true;
+    for (const mount of mounts.values()) {
+      for (let next = mount.waiting && mount.item; next; next = registry.get(next.after)) {
+        if (next === item) return true;
+      }
+    }
+    return false;
+  }
+
+  // Resolve to undefined if every interested page left before this started.
+  async function run(item) {
+    if (item.after) {
+      const ok = await load(registry.get(item.after));
+      if (!ok) return ok;
+    }
+    if (!wanted(item)) return undefined;
+    if (item.src) {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.onload = resolve;
+        script.onerror = reject;
+        script.src = new URL(item.src, location.origin);
+        document.head.append(script);
+      });
+    } else {
+      const handler = handlers.get(item.id);
+      if (!handler?.inline) {
+        reportError(new Error(`Supply an inline function for ${item.id}.`));
+        return false;
+      }
+      await handler.inline();
+    }
+    return true;
+  }
+
+  // A download can outlive a page. Keep pending jobs independent of DOM
+  // nodes so leaving the page immediately releases its detached markers.
+  function load(item) {
+    return item.job ??= Promise.resolve().then(() => run(item)).catch(() => false).then(ok => {
+      if (ok === undefined) {
+        // A marker can return while the cancelled chain unwinds.
+        item.job = undefined;
+        return wanted(item) ? load(item) : undefined;
+      }
+      item.ok = ok;
+      if (ok && item.src) notify(item, 'onLoad');
+      if (!ok && item.phase === 'early') notify(item, 'onError');
+      for (const mount of mounts.values()) {
+        if (mount.item === item && mount.waiting) deliver(mount);
+      }
+      return ok;
+    });
+  }
+
+  function deliver(mount) {
+    const { node, item, controller } = mount;
+    mount.waiting = false;
+    if (node.isConnected && node.dataset.redweftScript === item.id && !controller.signal.aborted) {
+      notify(item, item.ok ? 'onReady' : 'onError', node, controller.signal);
+    }
+  }
+
+  function schedule(node, item) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const mount = { node, item, controller, waiting: false };
+    mounts.set(node, mount);
+    function start() {
+      if (signal.aborted || !node.isConnected || node.dataset.redweftScript !== item.id) return;
+      mount.waiting = true;
+      if (item.ok !== undefined) deliver(mount);
+      else load(item);
+    }
+    function idle() {
+      if (window.requestIdleCallback) {
+        const id = requestIdleCallback(start);
+        signal.addEventListener('abort', () => window.cancelIdleCallback?.(id), { once: true });
+      } else {
+        const id = setTimeout(start, 1);
+        signal.addEventListener('abort', () => clearTimeout(id), { once: true });
+      }
+    }
+    if (item.phase !== 'idle' || item.ok !== undefined) start();
+    else if (document.readyState === 'complete') idle();
+    else window.addEventListener('load', idle, { once: true, signal });
+  }
+
+  function scan() {
+    for (const [node, mount] of mounts) {
+      if (node.isConnected && node.dataset.redweftScript === mount.item.id) continue;
+      mounts.delete(node);
+      mount.controller.abort();
+    }
+    for (const node of document.querySelectorAll('template[data-redweft-script]')) {
+      const item = registry.get(node.dataset.redweftScript);
+      if (item && item.phase !== 'early' && !mounts.has(node)) schedule(node, item);
+    }
+  }
+
+  for (const item of scripts) {
+    if (item.phase === 'early') await load(item);
+  }
+  for (const event of ['redweft:after-swap', 'redweft:modal-open', 'redweft:modal-close']) {
+    document.addEventListener(event, scan);
+  }
+  window.addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    for (const mount of mounts.values()) mount.controller.abort();
+    mounts.clear();
+  });
+  scan();
+}
+"#)
+    move source
+}

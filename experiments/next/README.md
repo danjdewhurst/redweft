@@ -82,6 +82,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Request-scoped drafts [#287](https://github.com/danjdewhurst/redweft/issues/287) | All three and production Cache Components | Partial | [Field notes](draft/README.md) tests two simultaneous readers, expiry, sign-out, history and [public outputs](draft/checks.mjs). The app supplies permission and a deadline. The Next.js fixture reloads on traversal. |
 | Responsive images [#271](https://github.com/danjdewhurst/redweft/issues/271) | Production and export | Partial | [Cape Finch](images/README.md#browser-results) compares a static import with a Blood source binding. The rendered sizes, script-free layout and lazy keyboard visit matched. The largest remote descriptor and the [exported files](images/README.md#static-export) differed. |
 | On-demand image variants [#288](https://github.com/danjdewhurst/redweft/issues/288) | Dev and production | Partial | [HTTP and cache checks](images/README.md#request-results) cover decoded pixels, invalid inputs, concurrent misses, restart, edits and failure. The [Blood port](../../tests/src/image_server.blood) reads only mapped files. Cache lifetime, quality, fallback and recovery differ. |
+| Script scheduling and navigation [#290](https://github.com/danjdewhurst/redweft/issues/290) | Next.js 16.5.3 App Router in all three modes, Blood 0.0.25 static export | Partial | [Harbour lights](scripts/README.md) checks [early, interactive and idle scripts](scripts/browser.mjs). Seven local files ran once each across visits. The [Blood plan](../../redweft/src/scripts.blood) uses named functions for inline code. Callback order, failed loads and late completions [differ](scripts/README.md#differences-and-limits). Neither fixture ran a worker. |
 
 ### Shared page regeneration
 
@@ -166,5 +167,5 @@ These remain untested against this pin, including any native unit tests that pas
 - [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
 - Navigation includes [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), [interrupted transitions](https://github.com/danjdewhurst/redweft/issues/278), slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
-- Publishing includes [fonts outside static export](../fonts/README.md#limits) and [script lifecycle](https://github.com/danjdewhurst/redweft/issues/290).
+- Publishing includes [fonts outside static export](../fonts/README.md#limits).
 - Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).

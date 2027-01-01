@@ -1,0 +1,67 @@
+body {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 6vw 2rem;
+  color: #143c48;
+  background: #fbf6e9;
+  font: 1.15rem/1.5 Georgia, serif;
+}
+header, nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .8rem;
+  padding-block: 1.3rem;
+}
+header { border-bottom: 1px solid #9caca2; font-size: 1.4rem }
+label, .index, button {
+  font: 700 .8rem/1.5 system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+input {
+  width: 10rem;
+  padding: .4rem;
+  margin-left: .4rem;
+  border: 1px solid #759194;
+  border-radius: .2rem;
+  color: inherit;
+  background: #fffdf7;
+  font: 1rem Georgia, serif;
+}
+main { padding-top: 1.6rem }
+p { margin: 0; max-width: 49ch }
+.index { color: #a44224; margin-top: 1.6rem }
+h1 { font-weight: normal; font-size: clamp(2.5rem, 7vw, 4.25rem); line-height: 1.1; margin: .45rem 0 .85rem }
+nav { margin-top: 1.5rem; border-top: 1px solid #9caca2 }
+a { color: inherit; text-underline-offset: .3em }
+button { padding: .6rem .95rem; border: none; border-radius: .2rem; color: #fffdf7; background: #143c48; cursor: pointer }
+button[aria-pressed=true] { background: #a44224 }
+:focus-visible { outline: 3px solid #b64825; outline-offset: 4px }
+.print {
+  --sky: #f6cc93;
+  --sun: #dc6240;
+  --water: #5ca0a4;
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 2.35;
+  background:
+    linear-gradient(158deg, transparent 62%, #103947 62.2%),
+    linear-gradient(15deg, #286369 20%, transparent 20.2%),
+    linear-gradient(transparent 62%, var(--water) 62%),
+    radial-gradient(circle at 25% 45%, var(--sun) 11%, transparent 11.3%), var(--sky);
+}
+.print span {
+  position: absolute;
+  inset: 26% 21% 32% 71%;
+  background: #fdf5df;
+  clip-path: polygon(27% 0, 73% 0, 100% 100%, 0 100%);
+}
+.print::before, .print::after { content: ""; position: absolute }
+.print::before { inset: 13% 23% 74% 73%; background: #dce9dc; border: clamp(2px, .56vw, 5px) solid #103947 }
+.print::after { inset: 7% 21% 85% 71%; background: #103947; clip-path: polygon(50% 0, 100% 100%, 0 100%) }
+.south .print { --sky: #b4dadd; --sun: #f8e5a6; transform: scaleX(-1) }
+.south .print span { background: linear-gradient(#fdf5df 30%, #c45535 30% 58%, #fdf5df 58%) }
+.night .print { --sky: #214960; --sun: #fff4ca; --water: #26737c }
+.night .print::before { background: var(--glow); box-shadow: 0 0 2rem .7rem var(--glow) }

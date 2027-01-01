@@ -1,0 +1,80 @@
+namespace integration.page_scripts
+
+priv fn local(mut site: redweft.StaticSite, mut plan: redweft.ScriptPlan, id: str, when: redweft.ScriptWhen,
+    after: str = "") needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let path = "/signals/$id.js"
+    plan.add(id, when, .Local { path: path.clone() }, after)?
+    site.asset(path, std.sys.Fs.read("public$path")?)?
+}
+
+// The same plan serves both stations. Only registered identities appear in
+// the HTML. The layout retains Notes while navigation replaces the main outlet.
+priv fn station(plan: redweft.ScriptPlan, id: str, number: str, title: str, description: str, href: str, next: str)
+    -> http.Response fails { redweft.Diagnostic } {
+    let idle = if id == "north" { plan.marker("idle")? } else { html.Html.empty() }
+    let page = html"""
+    <!doctype html>
+    <html lang="en" data-redweft-navigation="lights-1">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Harbour lights</title>
+      <link rel="icon" href="data:,">
+      <link rel="stylesheet" href="/guide.css">
+      <script type="module" src="/init.js"></script>
+    </head>
+    <body data-redweft-layout="lights">
+      <header>
+        <strong>Harbour lights</strong>
+        <label>Notes <input autocomplete="off"></label>
+        ${plan.marker("notes")?}
+      </header>
+      <main data-redweft-outlet="station" class="$id">
+        <div class="print" aria-hidden="true"><span></span></div>
+        <p class="index">Light $number / 02</p>
+        <h1>$title</h1>
+        <p>$description</p>
+        <nav>
+          <a href="$href">$next →</a>
+          <button type="button" hidden aria-pressed="false">Night view</button>
+        </nav>
+        ${plan.marker("seal")?}
+        ${plan.marker("seal-$id")?}
+        ${plan.marker("lens")?}
+        ${plan.marker(id)?}
+        $idle
+      </main>
+    </body></html>
+    """
+    http.Response.html(200, move page)
+}
+
+pub fn main() fails { redweft.Diagnostic, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let site = redweft.StaticSite.new()
+        let plan = redweft.ScriptPlan.new()
+        local(mut site, mut plan, "base", .Early)?
+        local(mut site, mut plan, "key", .Early)?
+        local(mut site, mut plan, "notes", .Interactive)?
+        local(mut site, mut plan, "idle", .Idle)?
+        plan.add("seal", .Interactive, .Inline)?
+        local(mut site, mut plan, "lens", .Interactive, "key")?
+        for id in ["north", "south"] {
+            plan.add("seal-$id", .Interactive, .Inline)?
+            local(mut site, mut plan, id, .Interactive, "lens")?
+        }
+        site.page("/", station(plan, "north", "01", "North Point",
+            "A white tower above a shelf of dark rock. Two gold flashes mark the mouth of the inlet.",
+            "/south/", "South Pier")?)?
+        site.page("/south/", station(plan, "south", "02", "South Pier",
+            "A striped tower at the end of the breakwater. One red flash marks the edge of the channel.",
+            "/", "North Point")?)?
+        // Present on both hosts. Unregistered markup must never start it.
+        site.asset("/signals/worker.js", std.sys.Fs.read("public/signals/worker.js")?)?
+        site.asset("/guide.css", std.sys.Fs.read("public/guide.css")?)?
+        site.asset("/navigation.js", std.bytes.of_str(redweft.navigation_script()))?
+        site.asset("/loader.js", std.bytes.of_str(plan.loader()))?
+        site.asset("/init.js", std.sys.Fs.read("init.js")?)?
+        site.write("native")?
+    }
+}
