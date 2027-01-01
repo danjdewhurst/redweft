@@ -133,6 +133,27 @@ test "a dropped query can end a redirect cycle that a kept query continues" {
     }
 }
 
+test "a redirect that turns a POST into a GET can match once on a body header" {
+    for (status, post, patch) in [
+        (301u16, 301u16, 508u16), (302, 302, 508), (303, 303, 303), (307, 508, 508), (308, 508, 508),
+    ] {
+        let conditions: Vec<RouteCondition> = [RouteCondition { field: .Header("Content-Type") }]
+        let rules = RouteRules.compile([
+            RouteRule { source: "/card/", action: .Redirect { to: "/card/", status }, conditions },
+        ], "", .Add)?
+        provide { RuleHandlers, RuleEndpoints.Http.App, ConfiguredRoutes(rules) } {
+            let form = "Content-Type: application/x-www-form-urlencoded"
+            let reply = http.call(.Post, "/card/", form, "a=1")
+            assert reply.status == post && reply.header("Cache-Control") == .Some("private, no-store")
+            assert http.call(.Patch, "/card/", form, "a=1").status == patch
+            // A GET keeps its fields, so this is still a cycle.
+            assert http.call(.Get, "/card/", form).status == 508
+            // The slash redirect keeps the POST. The rule then ends it.
+            assert http.call(.Post, "/card", form, "a=1").status == (if post == 508 { 508 } else { 308 })
+        }
+    }
+}
+
 test "a redirect rule rejects an unsupported status or a target outside the mount" {
     for status in [200u16, 300, 304, 305, 306, 309, 399] {
         let .Err(problem) = try RouteRules.compile([

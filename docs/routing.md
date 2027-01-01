@@ -124,7 +124,7 @@ pub fn moved_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
 
 - With `keep_query: false`, the destination supplies the whole query. Redweft drops every incoming pair, including repeated keys. The default is `true`.
 - The destination follows the same checks as other rules. It stays inside the base path. Configure an alias outside the base path at the host.
-- The loop check uses the query that the redirect sends.
+- The loop check uses the query that the redirect sends. After a status that turns a POST into a GET, it also leaves out the `Content-*` headers, as a browser does.
 - A browser can store a 301 or 308 for a long time. Test with 302 or 307 first.
 
 See how this [matches Astro redirects](../experiments/astro/middleware/README.md#port-a-redirect).

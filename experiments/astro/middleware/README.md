@@ -57,11 +57,13 @@ The [Astro configuration](astro.config.mjs) includes a file collision, a capture
 | GET or POST `/press/moved/?from=register` | GET 301, POST 308 to `/page/` | Both 307 to `/press/page/?from=register` |
 | GET or POST `/press/archive/weir/?from=register` | GET 301, POST 308 to `/prints/weir/` | Both 308 to `/press/prints/weir/?from=register` |
 | GET `/press/poster/` | 301 wins over the file | 308 wins over the handler |
-| GET or POST `/press/notice/?from=register&from=desk` | GET 301, POST 308 to `/page/?ink=blue`. The page file with the same path never runs. | Both 301 to `/press/page/?ink=blue`. The handler with the same path never runs. |
-| GET or POST `/press/form/?from=register` | GET 301, POST 308 to `/page/` | Both 308 to `/press/page/` |
-| GET `/press/late/a+b%26c/` | 301 to `/prints/a+b%2526c/`. The percent sign is escaped twice. | 301 to `/press/prints/a+b%26c/` |
+| GET or POST `/press/notice/`* | GET 301, POST 308 to `/page/?ink=blue`. The page file with the same path never runs. | Both 301 to `/press/page/?ink=blue`. The handler with the same path never runs. |
+| GET or POST `/press/form/`* | GET 301, POST 308 to `/page/` | Both 308 to `/press/page/` |
+| GET or POST `/press/late/a+b%26c/`* | GET 301, POST 308 to `/prints/a+b%2526c/`. The percent sign is escaped twice. | Both 301 to `/press/prints/a+b%26c/` |
 | GET `/press/late//example.test/` | 404 without a `Location` | 400 without a `Location` |
 | GET `/page/` and `/press/page` | Both return 200 on this adapter host | Both return 404. The mounted page requires `/press/page/`. |
+
+\* These requests carry `?from=register&from=desk&ink=red`. No pair from it reaches the destination.
 
 ### Port a redirect
 
@@ -70,7 +72,7 @@ The first three rows use the default `.Temporary` and `.Permanent` rules. The ne
 1. **Write the destination inside the mount.** Use `/page/`. Redweft sends `/press/page/`. Astro sends `/page/`, which works here only because this adapter host ignores the mount. If other sites link to an address outside the mount, add that alias at the host. A rule cannot leave the mount.
 2. **Choose the status.** Astro picks it from the method. GET gets 301 and POST gets 308. A Blood rule has one status. Use 301 for a page that people only open. Use 308 if a client can send a POST to the old URL.
 3. **Choose the query.** Set `keep_query: false` to match Astro. Put fixed values in the destination.
-4. **Check what follows.** The [runner](check.mjs) follows each redirect. After 301, a POST arrives as GET. After 308, it stays a POST. Then a Blood page answers 405 and an Astro page answers 200.
+4. **Check what follows.** The [runner](check.mjs) follows each redirect marked with a star. After 301, a POST arrives as GET. After 308, it stays a POST. Then a Blood page answers 405 and an Astro page answers 200.
 
 The configured 302 on `/moved/` never appeared on the wire. Both pins sent 301 or 308.
 

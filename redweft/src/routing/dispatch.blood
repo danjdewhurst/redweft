@@ -7,6 +7,8 @@ priv struct RuleTarget {
     expansion_limit: u64,
     varies: bool = false,
     cookie_decision: bool = false,
+    /// A redirect turned the request into a GET, so the next one has no body.
+    body_dropped: bool = false,
 }
 
 priv fn rejected(status: u16) -> http.Answered { http.Answered { answer: http.Response.status(status) } }
@@ -15,9 +17,20 @@ priv fn invalid_rule_request() -> http.Answered {
     rejected(400)
 }
 
+// Browsers resend as GET after a 303, and after a 301 or 302 to a POST.
+priv fn redirect_drops_body(method: http.Method, status: u16) -> bool {
+    (status == 303 && method != .Get && method != .Head) || ((status == 301 || status == 302) && method == .Post)
+}
+
+// They then leave out the fields that describe the body.
+priv fn body_header(name: str) -> bool {
+    let field = std.text.ascii_lower_str(name)
+    field.starts_with("content-") || field == "transfer-encoding"
+}
+
 priv fn condition_matches(condition: RouteCondition, target: RuleTarget, req: http.Request) -> bool {
     let actual = match condition.field {
-        .Header(name) => req.header(name),
+        .Header(name) => if target.body_dropped && body_header(name) { Option<str>.None } else { req.header(name) },
         .Cookie(name) => http.Cookie.get(req.header("Cookie") ?? "", name),
         .Query(name) => {
             let value: Option<str> = .None
@@ -139,6 +152,7 @@ priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Reque
                 target.pairs = []
             }
             change_target(mut target, text)?
+            if redirect_drops_body(req.method(), rule.status) { target.body_dropped = true }
             return .Some(rule.status)
         }
         if cookies_changing && target.cookie_decision { return .None }
@@ -165,7 +179,9 @@ priv fn redirect_response(rules: RouteRules, mut target: RuleTarget, req: http.R
     let seen = Set.new<str>()
     if !source.is_empty() { let _ = seen.insert(source.clone()) }
     loop {
-        if seen.len() == 16 || !seen.insert(target_text(target)) {
+        // The same URL without a body is a different request.
+        let request = if target.body_dropped { "GET ${target_text(target)}" } else { target_text(target) }
+        if seen.len() == 16 || !seen.insert(request) {
             return http.Response.error_json(508, "redirect_loop", "Check the configured redirect chain.")
         }
         if redirect_step(rules, mut target, req, cookies_changing)? is .None { break }
