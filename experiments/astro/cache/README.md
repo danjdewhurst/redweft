@@ -81,6 +81,48 @@ These are the decisions in the four cases about time. HTML and JSON had the same
 | Clock goes back | Both pins | 1 | 0 | 2 | 1 |
 | Clock goes back | Blood | 0 | 0 | 2 | 2 |
 
+## Protect an application that stays on Astro
+
+The memory provider stores a late render even if a purge came first. An edit can then disappear from a page that already showed it, until the reply expires or you purge again. Both pins do this.
+
+[`guarded-memory.mjs`](src/guarded-memory.mjs) is an optional wrapper of fewer than 100 lines around Astro's own provider. It adds no package. Copy it into your application and change the provider in `astro.config.mjs`.
+
+```js
+cache: {
+  provider: {
+    name: 'guarded-memory',
+    entrypoint: new URL('./src/guarded-memory.mjs', import.meta.url),
+    config: { max: 1000 }, // The same options as memoryCache().
+  },
+},
+```
+
+Write the new data **before** you call `cache.invalidate`. The guard rejects every render that started before the purge, so a render that starts between the two steps is safe too.
+
+[late-edits.mjs](late-edits.mjs) holds renders in each pin's real provider and releases them in both orders. The runner also repeats all nine scenarios and the Chrome visits with the guard.
+
+| Case | `memoryCache()` | With the guard |
+| --- | --- | --- |
+| The old refresh ends after the first read of the edit | The old listing came back as a hit. | The edit stayed. |
+| The old refresh ends first | The edit stayed. | Same. |
+| The first read after the edit got a 503, and then the old refresh ended | The old listing came back as a hit. | The next read rendered the edit. |
+| A purge arrives while a page streams its body | The old page was stored. | The next read rendered the edit once. |
+| A refresh returns 503 or throws | The stale reply stayed. The next stale read tried again. | Same. |
+| Four stale reads during one held refresh | 7.3.3 started four refreshes. 7.5.5 started one. | One on both pins. |
+| Two first reads of one URL at the same time | Two renders. | Same. A reader never gets another reader's render. |
+
+**Who controls overlap?** On 7.5.5, Astro already limits each stored reply to one refresh. On 7.3.3, the guard adds this limit. Neither limits first reads. If a render can hang, set a time limit on its data source, because a held refresh blocks the next one until the reply expires.
+
+**What does it cost?**
+
+- A path purge also rejects every query variant of that path. Astro alone keeps them. In the variants scenario, this added one page render.
+- A render that a purge overtakes is not stored. The next read renders again.
+- The guard remembers 1,000 purged paths and tags. Then it forgets them, and each older reply renders once more.
+- Each render starts one turn of the event loop later. The guard reads the body of a refresh one extra time.
+- It protects one process. Another worker has its own store and does not see the purge.
+
+The guard finds tags on the late reply. If an edit changes which tags a page has, purge the old and the new tags.
+
 ## HTTP policy and controls
 
 The [Astro middleware](src/middleware.js) and Redweft's [local host](../../../redweft/src/local.blood) set `Cache-Control: no-store` for the browser. Astro still reused server entries. The client saw neither `CDN-Cache-Control` nor `Cache-Tag`. To exclude a private response, keep its key separate and explicitly disable server storage. Do not rely on the outgoing browser policy alone.
@@ -99,6 +141,6 @@ The [Chrome test](visit.mjs) checks a cold read, reload, edit and reload again. 
 
 ## Limits
 
-Track [late adapter refreshes](https://github.com/danjdewhurst/redweft/issues/352) and [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
+Track [private error responses](https://github.com/danjdewhurst/redweft/issues/353) separately. The guard depends on the `X-Astro-Cache` and `Cache-Tag` headers of these two versions. Run its checks again before you use another version. The native fixture serialises renders with a mutex. It tests token validity across an edit without measuring concurrent render throughput.
 
 `ReplyCache` refuses media types other than JSON and HTML, so no run covers them. This run covers one process, one Node adapter mode and direct loopback requests. It does not cover a CDN, other adapters, development mode, static export, deployed authentication or unchanged Astro source. Cross-worker persistence and restart belong to [#260](https://github.com/danjdewhurst/redweft/issues/260). Public runtime readiness remains under [#262](https://github.com/danjdewhurst/redweft/issues/262).

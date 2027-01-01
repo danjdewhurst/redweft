@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compare } from '../fixture.mjs';
@@ -9,7 +10,7 @@ import { visit } from './visit.mjs';
 const initial = 'Reed beds';
 const revised = 'South bank';
 
-async function freshness({ pair, change, stats, native, pin }) {
+async function freshness({ pair, change, stats, native, guarded, pin }) {
   await pair('MISS', initial);
   await pair('HIT', initial);
   await change(1999, revised);
@@ -20,7 +21,7 @@ async function freshness({ pair, change, stats, native, pin }) {
   await change(2001, revised, { mode: 'hold' });
   await pair('STALE', initial);
   await pair('STALE', initial);
-  const renders = !native && pin === 'baseline' ? 3 : 2;
+  const renders = !native && !guarded && pin === 'baseline' ? 3 : 2;
   await stats(renders, renders, 2 * (renders - 1));
   await change(2001, revised);
   await stats(renders, renders);
@@ -76,7 +77,8 @@ async function rollback({ pair, change, stats, native }) {
   return stats(native ? 4 : 3, native ? 4 : 3);
 }
 
-async function variants({ pair, change, stats, native }) {
+async function variants({ pair, change, stats, native, guarded }) {
+  const wholePath = native || guarded;
   const short = { query: '?view=short&order=late', short: true, late: true };
   const miles = { headers: { 'X-Units': 'mi' }, miles: true };
   await pair('MISS', initial);
@@ -88,22 +90,22 @@ async function variants({ pair, change, stats, native }) {
   await pair('HIT', initial);
   await stats(3, 3);
 
-  // Path purge removes both header variants. Astro keeps the query variant.
+  // Path purge removes both header variants. Astro alone keeps the query variant.
   await change(1, revised);
   await pair('HIT', initial);
   await change(1, revised, { purge: 'path' });
   const endpoint = { json: initial, jsonResult: 'HIT' };
   await pair('MISS', revised, endpoint);
   await pair('MISS', revised, { ...miles, ...endpoint });
-  await pair(native ? 'MISS' : 'HIT', native ? revised : initial, { ...short, ...endpoint });
-  await stats(native ? 6 : 5, 3);
+  await pair(wholePath ? 'MISS' : 'HIT', wholePath ? revised : initial, { ...short, ...endpoint });
+  await stats(wholePath ? 6 : 5, 3);
 
   await change(2, 'Footbridge', { purge: 'tag' });
   await pair('MISS', 'Footbridge');
   await pair('MISS', 'Footbridge', short);
   await pair('MISS', 'Footbridge', miles);
   await pair('HIT', 'Footbridge');
-  return stats(native ? 9 : 8, 6);
+  return stats(wholePath ? 9 : 8, 6);
 }
 
 // The store holds eight replies, so four variants of both routes.
@@ -170,7 +172,7 @@ async function privacy({ pair, change, stats, native, forms }) {
   return stats(native ? 17 : 13, native ? 17 : 13);
 }
 
-async function lateEdit({ pair, change, stats, native }) {
+async function lateEdit({ pair, change, stats, native, guarded }) {
   await pair('MISS', initial);
   await change(2001, 'Delayed', { mode: 'hold' });
   await pair('STALE', initial);
@@ -181,7 +183,7 @@ async function lateEdit({ pair, change, stats, native }) {
   await stats(3, 3, 2);
   await change(2001, revised);
   await stats(3, 3, 0, 2);
-  await pair('HIT', native ? revised : 'Delayed');
+  await pair('HIT', native || guarded ? revised : 'Delayed');
   await change(2001, revised, { purge: 'tag' });
   await pair('MISS', revised);
   await pair('HIT', revised);
@@ -214,14 +216,20 @@ await compare({
 }, async fixture => {
   await support(fixture);
   fixture.astro();
-  for (const binary of [undefined, fixture.binary]) {
-    const app = { ...fixture, binary };
+  process.stdout.write(execFileSync(process.execPath, ['late-edits.mjs', fixture.pin], { cwd: fixture.work, encoding: 'utf8' }));
+  for (const [name, binary] of [['Astro'], ['Astro guarded'], ['Blood', fixture.binary]]) {
+    const guarded = name === 'Astro guarded';
+    if (guarded) {
+      writeFileSync(join(fixture.work, 'guard'), '');
+      fixture.astro();
+    }
+    const app = { ...fixture, binary, guarded };
     for (const scenario of [freshness, failure, lifetimes, rollback, variants, eviction, repeats, privacy, lateEdit]) {
       await serve(app, async server => {
         const test = client(server);
         const { page, json, page_renders = page, json_renders = json, rejected } = await scenario(test);
         const counts = { handlers: [page, json], renders: [page_renders, json_renders], ...test.reads, rejected };
-        console.log(' ', binary ? 'Blood' : 'Astro', scenario.name, JSON.stringify(counts));
+        console.log(' ', name, scenario.name, JSON.stringify(counts));
       });
     }
     await serve(app, server => visit({ ...server, browser: fixture.browser, capture: binary && fixture.capture }));

@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { stopPreview } from '../fixture.mjs';
 
 // A fresh process resets the clock, counters and provider for each case.
-export async function serve({ work, binary, pin }, check) {
+export async function serve({ work, binary, pin, guarded = false }, check) {
   const native = Boolean(binary);
   const child = spawn(binary || process.execPath, native ? [] : ['reference.mjs'], {
     cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
@@ -20,7 +20,7 @@ export async function serve({ work, binary, pin }, check) {
       exit.then(() => { throw new Error('Walk server exited before listening'); }),
     ]);
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/?$/);
-    return await check({ origin: new URL(url).origin, native, pin });
+    return await check({ origin: new URL(url).origin, native, pin, guarded });
   } finally {
     assert.equal(await stopPreview(child, exit), 0, 'Walk server drained');
   }

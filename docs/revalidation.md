@@ -280,6 +280,10 @@ test "port an Astro route rule" {
 
 Policies that you write in milliseconds keep their boundaries.
 
+If the application stays on Astro for now, a late refresh can undo an edit. An
+[optional guard](../experiments/astro/cache/README.md#protect-an-application-that-stays-on-astro)
+for Astro's memory provider prevents this.
+
 ## Cache data and components
 
 `redweft.ScopeCache` stores the results of single data loads and rendered

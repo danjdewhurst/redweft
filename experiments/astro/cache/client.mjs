@@ -18,7 +18,7 @@ function html(text) {
   return { heading: text.match(/<h1>([^<]+)<\/h1>/)?.[1], walks };
 }
 
-export function client({ origin, native, pin }, enabled = true) {
+export function client({ origin, native, pin, guarded }, enabled = true) {
   const reads = { MISS: [0, 0], HIT: [0, 0], STALE: [0, 0], unmarked: [0, 0] };
   async function request(path, options = {}, policy = 'no-store') {
     const response = await fetch(origin + path, {
@@ -107,5 +107,5 @@ export function client({ origin, native, pin }, enabled = true) {
     assert.deepEqual(JSON.parse(probe.text), { forms: pin === 'baseline' ? 4 : 3, writes: 1 });
   }
 
-  return { native, pin, change, pair, stats, forms, reads };
+  return { native, pin, guarded, change, pair, stats, forms, reads };
 }
