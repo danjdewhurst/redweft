@@ -71,7 +71,7 @@ Astro's `envField.number` reads the start of the text and ignores the rest. A bu
 
 | `INK_COUNT` | Astro 7.3.3 and 7.5.5 with `envField.number` | Strict, on all four builds |
 | --- | --- | --- |
-| `4` | 4 | 4 |
+| `1`, `4`, `9` | The same number | The same number |
 | Missing or empty | The default, 3 | The default, 3 |
 | `04`, `+4`, `4` with a space before or after it | 4 | Build fails |
 | `4inks`, `4.0`, `4e0` | 4 | Build fails |
@@ -96,7 +96,7 @@ const count = Number(INK_COUNT);
 
 `INK_COUNT` is now a string, so change each place that uses it as a number. An error names the setting and lists the accepted values. Make the list with `Array.from` for a range such as 1 to 99. For a range that is too long to list, use `envField.string` and check the text in your own code.
 
-The [Next.js configuration](../../next/environment/next.config.mjs) tests the text with `/^[1-9]$/`. In Blood, parse the text and then compare it with the number. This works for any range:
+The [Next.js configuration](../../next/environment/next.config.mjs) tests the text with `/^[1-9]$/`. In Blood, parse the text and then compare it with the number. This works for any range of unsigned 64-bit numbers:
 
 ```blood
 let inks = std.num.parse_u64(digits) ?? 0
@@ -105,7 +105,7 @@ if "$inks" != digits || inks < 1 || inks > 9 {
 }
 ```
 
-No build repeats a wrong value in its output. The run puts a private marker in one of them to check this.
+A diagnostic names the setting and not its value. To check this, the run puts a private marker in a wrong value for each schema. It then searches stdout, stderr and the output files.
 
 ## Versions and limits
 

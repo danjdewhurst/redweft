@@ -107,13 +107,12 @@ async function builds(app, settings, count, server) {
   }
   // No feed or paper at build time.
   await checkCounts(app, {
-    rejected: value => rejected({ ...settings, [count]: value }, /INK_COUNT.*('1' \| '2'|1 through 9)/),
+    rejected: (value, diagnostic) => rejected({ ...settings, [count]: value }, diagnostic),
     async built(value, label) {
       run(app, build, { PRESS_EDITION: 'Flood', [count]: value });
       inventory(app, false);
-      if (label) await preview(app, server, origin => visit(app, origin, { available: false, title: 'Flood', label }));
+      await preview(app, server, origin => visit(app, origin, { available: false, title: 'Flood', label }));
     },
-    refused: value => run(app, build, { PRESS_EDITION: 'Flood', [count]: value }, 1),
     discard: () => rmSync(output, { recursive: true, force: true }),
   });
 
