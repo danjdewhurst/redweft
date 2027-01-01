@@ -61,7 +61,7 @@ The page of one fern has `revalidate: 2`. The port uses a [page cache](../../../
 | --- | --- | --- |
 | Follow a link | `_app` and the notes in it stay. The router gets JSON, two times for a saved page | The layout and the notes stay. The router gets HTML once |
 | Focus after a visit | On `body`, or on the link if it is still there | On `main` |
-| Title | One for each page, with `next/head`. Back and Forward restore it | Same, with a [`<title>` at the start of the page](../../../docs/app-pages.md#give-a-page-its-own-title) |
+| Title | One for each page, with `next/head`. Back and Forward restore it | Same, with a [`<title>` at the start of the page and a marker in the layout](../../../docs/app-pages.md#give-a-page-its-own-title) |
 | Shallow link | The address changes, no request | Same, with a [short script](shallow.js) |
 | Back from a shallow link | **The server function runs again** | Same |
 | Another link from a shallow address | The notes stay | Same, because the script adds an entry and then replaces its address. Redweft's router follows a replaced address. After a plain `pushState`, the next link loads a new document |

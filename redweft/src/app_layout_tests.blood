@@ -51,7 +51,7 @@ test "a page title replaces the layout title as text and stays out of the body" 
         std.sys.Fs.write("$root/shop/page.md", [])?
         std.sys.Fs.write("$root/shop/@info/page.md", [])?
         let layout = "$root/layout.html"
-        std.sys.write_text(layout, "<head><title>Quay</title><meta></head><main><!--children--></main>")?
+        std.sys.write_text(layout, "<head><!-- <title>Old</title> --><!--title-->\n<title>Quay</title><meta></head><main><!--children--></main>")?
         std.sys.write_text("$root/shop/@info/layout.html", "<i><!--children--></i>")?
         let app = discover_app(root)?
         let hit = app.resolve("/shop/") ?? fail std.Malformed { at: 0 }
@@ -62,18 +62,24 @@ test "a page title replaces the layout title as text and stays out of the body" 
             """)?
         let own = "<title>Ropes &lt;/title&gt;&lt;script&gt; · Quay</title>"
         let text = "${document.as_str()}"
-        assert text.starts_with("<head>$own<meta></head><main>") && text.contains("<h1>Ropes</h1>")
-        // The body does not repeat the title.
-        assert !text.replace(own, "").contains("<title>")
+        assert text.starts_with("<head><!-- <title>Old</title> -->$own<meta></head><main>") && text.contains("<h1>Ropes</h1>")
+        // Neither the body nor the head repeats the title.
+        assert !text.replace(own, "").contains("<title>Ropes") && !text.contains("Quay</title><meta></head><main><title>")
         // Without its own title, or with one later in the body, a page keeps the title of the layout.
         for body in ["<h1>Ropes</h1>", "<svg><title>Knot</title></svg>"] {
             let plain = hit.wrap(root, html.Html.raw_trusted(body.clone()))?
-            assert plain.as_str() == "<head><title>Quay</title><meta></head><main>$body</main>"
+            assert plain.as_str().contains("<title>Quay</title><meta></head><main>$body</main>")
         }
         let slot = app.resolve_slot(hit, "info") ?? fail std.Malformed { at: 0 }
         assert slot.outlet(root, html"<title>Info</title><p>Open</p>")?.as_str().contains("<i><title>Info</title><p>Open</p></i>")
+        // An inner layout can own the head.
+        std.sys.write_text(layout, "<html><!--children--></html>")?
+        std.sys.write_text("$root/shop/layout.html", "<head><!--title--><title>Shop</title></head><!--children-->")?
+        let inner = discover_app(root)?.resolve("/shop/") ?? fail std.Malformed { at: 0 }
+        assert inner.wrap(root, html"<title>Ropes</title><p>1</p>")?.as_str() == "<html><head><title>Ropes</title></head><p>1</p></html>"
         // A title cannot disappear without a message.
-        for bad in ["<main><!--children--></main>", "<head></head><!--children-->", "<head><title>A</title><title>B</title></head><!--children-->"] {
+        for bad in ["<head><title>Quay</title></head><!--children-->", "<!--title--><meta><title>Quay</title><!--children-->",
+            "<!--title--><title>Quay<!--children-->", "<!--title--><title>A</title><!--title--><title>B</title><!--children-->"] {
             std.sys.write_text(layout, bad)?
             let .Err(problem) = try hit.wrap(root, html"<title>Ropes</title>") else { assert false; return }
             assert problem.code == "layout_title" && problem.source == "layout.html" && problem.path == .Some("/shop/")

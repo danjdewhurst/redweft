@@ -67,7 +67,11 @@ Buffered pages use `http.App`. To stream, use `http.Exchange`, validate access f
 
 ## Give a page its own title
 
-Start the page with a `<title>`. Redweft moves it into the head of the outer layout, in place of the title there.
+Put `<!--title-->` directly before the `<title>` in the layout that has the head. Then start the page with its own `<title>`. Redweft puts it in place of the title in the layout.
+
+```html
+<head><meta charset="utf-8"><!--title--><title>Harbour</title></head>
+```
 
 ```blood
 priv fn berth_page(name: str) -> redweft.PageResult {
@@ -82,7 +86,7 @@ priv fn berth_page(name: str) -> redweft.PageResult {
 - For a [streamed page](streaming.md), start the loading fragment with the title. It goes out first, in the head. A later part cannot change it.
 - [Client-side navigation](app-navigation.md) shows the title of each page, also after Back and Forward.
 
-The outer `layout.html` must have exactly one `<title>` before `</head>`, both in lower case. Otherwise the page fails with `layout_title`, and the message names the layout. The title of a [named slot](#named-slots) is not used. In a route tree for `redweft build`, use [page metadata](../redweft-publication/README.md#page-metadata).
+Use the marker once in all layouts of a page. Without it, a page with a title fails with `layout_title`, and the message names the outer layout. The title of a [named slot](#named-slots) is not used. In a route tree for `redweft build`, use [page metadata](../redweft-publication/README.md#page-metadata).
 
 ## Named slots
 
