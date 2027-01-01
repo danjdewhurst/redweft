@@ -6,7 +6,7 @@ priv const WATER: str = "/tags/water/"
 // A moved article keeps its old addresses in redirects.json. Its card image
 // sits beside the Markdown file.
 priv struct Post { item: redweft.publication.Item, card: Option<Card> }
-priv struct Card { file: str, alt: str, bytes: Vec<u8> }
+priv struct Card { file: str, source: str, alt: str, bytes: Vec<u8> }
 
 priv fn document(path: str, title: str, body: html.Html, post: Option<redweft.publication.OpenGraph> = .None)
     -> html.Html fails { std.Malformed } {
@@ -49,12 +49,16 @@ priv fn listing(items: [redweft.publication.Item], path: str, title: str) -> htt
     http.Response.html(200, move page)
 }
 
-// A PNG starts with an eight-byte mark and then its width and height.
-priv fn png_size(bytes: [u8]) -> (u32, u32) fails { std.Malformed } {
-    if bytes.len() < 24 || bytes[0..8] != b"\x89PNG\r\n\x1a\n" { fail std.Malformed { at: 0 } }
-    let (width, height) = (0u32, 0u32)
-    for i in 0..4 { width = width * 256 + bytes[16 + i].to_u32(); height = height * 256 + bytes[20 + i].to_u32() }
-    (width, height)
+// Decode the whole card, so a damaged file stops the publication.
+priv fn card_size(card: Card) -> (u32, u32) fails { redweft.Diagnostic } {
+    let caps = image.Caps { max_pixels: 4_194_304, max_chunks: 256 }
+    let problem = redweft.Diagnostic {
+        code: "card_image", message: "${card.source} is not a complete PNG of at most 4194304 pixels. Replace it, or remove social from the post.",
+    }
+    let header = image.inspect(card.bytes, caps) ?? fail problem
+    if header.format != .Png { fail problem }
+    let picture = image.decode(card.bytes, caps) ?? fail problem
+    (picture.w, picture.h)
 }
 
 // Send each old address to the page that replaced it. A static host gives
@@ -76,7 +80,7 @@ priv fn moved(from: str, to: str) -> http.Response {
 }
 
 priv fn read_posts() -> Vec<Post> needs { std.sys.Fs }
-    fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
+    fails { std.sys.IoError, redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
     let posts: Vec<Post> = []
     for route in redweft.discover_pages("posts")? {
         let source = std.sys.Fs.read_text("posts/${route.source}")?
@@ -86,7 +90,14 @@ priv fn read_posts() -> Vec<Post> needs { std.sys.Fs }
         let card: Option<Card> = if post.optional_text("social")? is .Some(name) {
             let file = name.replace("./", "")
             let folder = match (try route.source.rfind("/")) { .Ok(at) => route.source[0..at + 1].clone(), .Err(_) => "" }
-            .Some(Card { file: file.clone(), alt: post.text("social_alt")?, bytes: std.sys.Fs.read("posts/$folder$file")? })
+            let source = "posts/$folder$file"
+            let bytes = match (try std.sys.Fs.read(source)) {
+                .Ok(bytes) => bytes,
+                .Err(_) => fail redweft.Diagnostic {
+                    code: "card_image", message: "Blood cannot read $source. Add the file, or remove social from posts/${route.source}.",
+                },
+            }
+            .Some(Card { file: file.clone(), source, alt: post.text("social_alt")?, bytes })
         } else { .None }
         posts.push(Post { card, item: redweft.publication.Item {
             path: "/posts${route.path}", title: post.text("title")?,
@@ -124,7 +135,7 @@ priv fn publish(posts: [Post], redirects: Map<str, str>) -> redweft.StaticSite
             kind: "article", path: item.path.clone(),
         }
         if post.card is .Some(card) {
-            let (width, height) = png_size(card.bytes)?
+            let (width, height) = card_size(card)?
             let path = site.fingerprinted_asset("/social/${card.file.replace(".png", "")}", "png", card.bytes.clone())?
             graph.image = .Some(redweft.publication.SocialImage { path, alt: card.alt.clone(), width, height })
         }
@@ -199,4 +210,19 @@ test "the journal removes an unpublished path from every discovery surface" {
         _ => ?,
     }
     assert problem.code == "redirect_target" && problem.message.contains("/posts/shoots/ goes to $path")
+}
+
+priv fn reeds(move bytes: Vec<u8>) -> Card { Card { file: "reeds.png", source: "posts/marsh/reeds.png", alt: "Reeds", bytes } }
+
+test "a damaged card stops the journal and names the file" {
+    let picture = image.Image { w: 3, h: 2, pixels: [0xFFu8; 24].to_vec() }
+    let whole = image.png_encode(picture)?
+    assert card_size(reeds(whole.clone()))? == (3, 2)
+    let crossed = whole.clone()
+    crossed[20] = crossed[20] ^ 1
+    let empty: Vec<u8> = []
+    for bytes in [empty, whole[0..8].to_vec(), whole[0..24].to_vec(), whole[0..whole.len() - 20].to_vec(), crossed, b"GIF89a".to_vec()] {
+        let problem = match (try card_size(reeds(bytes.clone()))) { .Ok(_) => { assert false; return }, .Err(problem) => problem }
+        assert problem.code == "card_image" && problem.message.starts_with("posts/marsh/reeds.png is not a complete PNG")
+    }
 }

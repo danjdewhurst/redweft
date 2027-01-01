@@ -43,12 +43,13 @@ The [checks](inspect.mjs) specify the expected pages independently of both outpu
 | Workflow | Expected | Astro 7.3.3 vs Blood | Astro 7.5.5 vs Blood |
 | --- | --- | --- | --- |
 | Clean export | 5 pages, 3 published posts, no hidden nest | Matched | Matched |
-| Move `marsh/rushes.md` to `marsh/bend.md` | 5 pages, only the new URL remains | Matched | Matched |
+| Move `marsh/rushes.md` to `marsh/bend.md` | 5 pages. The old URL is only a redirect to the new one. | Matched | Matched |
+| Replace `marsh/reeds.png` with a smaller image | 5 pages. The image has a new address and size. The old image is gone. | Matched | Matched |
 | Change `ferry.md` to a draft | 4 pages, 2 posts, no ferry entry | Matched | Matched |
-| Delete `wood.md` | 3 pages, 1 post, no woodland entry | Matched | Matched |
+| Delete `wood.md` | 3 pages, 1 post, no woodland entry. A redirect to it stops the Blood build. | Matched | Matched |
 | Disable scripts at 320 and 1024 px | Scroll, Tab to the first post, press Enter, follow its tag link | Matched | Matched |
 
-Verify the five negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. The next two join words across inline emphasis in the article and feed respectively. Each reports the affected path and sentence check. `--card` publishes the image of a draft and reports the extra file. All five failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
+Verify the six negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. The next two join words across inline emphasis in the article and feed respectively. Each reports the affected path and sentence check. `--card` publishes the image of a draft and reports the extra file. `--plain` removes the colours from the code sample. All six failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
 
 ```sh
 node experiments/astro/compare.mjs baseline --stale
@@ -56,11 +57,12 @@ node experiments/astro/compare.mjs baseline --draft
 node experiments/astro/compare.mjs baseline --spacing
 node experiments/astro/compare.mjs baseline --feed-spacing
 node experiments/astro/compare.mjs baseline --card
+node experiments/astro/compare.mjs baseline --plain
 ```
 
 ### Redirects, cards and code
 
-Since #385 the journal has a list of [old addresses](journal/redirects.json), a social image for each of three posts, and a code sample with `<script>`, `&` and quotes in it. The checks repeat after each of the four edits above.
+Since #385 the journal has a list of [old addresses](journal/redirects.json), a social image for each of three posts, and a code sample with `<script>`, `&` and quotes in it. The checks run after the clean export and after each edit above.
 
 | Feature | Astro 7.3.3 and 7.5.5 | Blood | Needs in Astro |
 | --- | --- | --- | --- |
@@ -68,8 +70,9 @@ Since #385 the journal has a list of [old addresses](journal/redirects.json), a 
 | Redirect to a draft, a moved or a deleted post | Both pins publish it. It leads to a missing page. | The build stops with `redirect_target` and names both addresses. | Your own check |
 | Canonical and social tags | 11 tags for a post with an image. The title is escaped. | The same tags and values, from [`Metadata.head`](../../redweft-publication/README.md#page-metadata) | Your own layout |
 | Social image | The original bytes under a hashed name | The same bytes under another hashed name | `image()` in the schema |
+| Damaged or missing social image | See [Cape Finch](images/README.md) for a truncated image. Not tested here. | The build stops with `card_image` and names the file. | Your own check |
 | Social image of a draft | **7.3.3 publishes the file.** No page links to it. 7.5.5 does not publish it. | Not published | Astro 7.5.5 |
-| Code sample | Coloured spans with the exact text. No script runs. | The same text with other spans | None. Shiki is included. |
+| Code sample | Coloured spans with the exact text. No script runs. | The same text and colours with other spans | None. Shiki is included. |
 | Feed and sitemap | Only published posts | The same | `@astrojs/rss` and `@astrojs/sitemap` |
 
 After you move a post, add its old address and change each older redirect to the new one. Do not chain them. A file host returns 200 for these pages, because the browser follows the redirect. Use a rule on the host if you need a 301.

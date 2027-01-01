@@ -17,7 +17,7 @@ function moves(phase) {
   return {
     '/posts/marsh/reeds/': current,
     ...(phase !== 'initial' && { '/posts/marsh/rushes/': current }),
-    ...(['initial', 'rename'].includes(phase) && { '/posts/landing/': '/posts/ferry/' }),
+    ...(['initial', 'rename', 'card'].includes(phase) && { '/posts/landing/': '/posts/ferry/' }),
   };
 }
 
@@ -33,7 +33,7 @@ function records(phase) {
   const name = phase === 'initial' ? 'rushes' : 'bend';
   return [
     [`/posts/marsh/${name}/`, 'Rushes & ripples', 'kingfisher', true, true],
-    ['/posts/ferry/', 'The old ferry', 'rowlock', true, ['initial', 'rename'].includes(phase)],
+    ['/posts/ferry/', 'The old ferry', 'rowlock', true, ['initial', 'rename', 'card'].includes(phase)],
     ['/posts/wood/', 'Under the hazels', 'bluebell', false, phase !== 'delete'],
     ['/posts/nest/', 'Hidden nest', 'nuthatch', true, false],
   ].map(([path, title, term, wet, live]) => ({ path, title, term, wet, live }));
@@ -65,8 +65,8 @@ async function markup(page, files) {
       const doc = parse(html);
       return {
         path, title: doc.title, lang: doc.documentElement.lang,
-        meta: Object.fromEntries(all(doc, 'meta[property], meta[name=description]')
-          .map(el => [el.getAttribute('property') ?? el.name, el.content])),
+        meta: all(doc, 'meta[property], meta[name=description]')
+          .map(el => [el.getAttribute('property') ?? el.name, el.content, el.parentNode === doc.head]),
         code: all(doc, 'pre').map(el => [el.dataset.language, el.textContent.trimEnd()]), scripts: all(doc, 'script').length,
         canonical: all(doc, 'link[rel=canonical]').map(el => el.getAttribute('href')),
         headings: text(doc, 'main h1'), articles: all(doc, 'main article').length,
@@ -161,14 +161,22 @@ export async function inspect(browser, root, phase, side, source, leaks = []) {
     assert.equal(doc.scripts, 0, `${label} ${doc.path} has a script`);
     assert.deepEqual(doc.code, post === live[0] ? [['js', sample]] : [], `${label} ${doc.path} code`);
     const card = cards[post?.title];
+    for (const [name, , head] of doc.meta) {
+      assert(head, `${label} ${doc.path} ${name} is not in the head`);
+      assert.equal(doc.meta.filter(([other]) => other === name).length, 1, `${label} ${doc.path} repeats ${name}`);
+    }
+    doc.meta = Object.fromEntries(doc.meta);
     const image = doc.meta['og:image'];
+    // The phase `card` replaces the image of the marsh article.
+    const [width, height] = post !== live[0] || ['initial', 'rename'].includes(phase) ? ['1200', '630'] : ['600', '315'];
     assert.deepEqual(doc.meta, post ? {
       description: doc.meta.description, 'og:title': post.title, 'og:description': doc.meta.description,
       'og:site_name': 'Alder & Reed', 'og:type': 'article', 'og:url': origin + post.path,
-      ...(card && { 'og:image': image, 'og:image:alt': card[1], 'og:image:type': 'image/png', 'og:image:width': '1200', 'og:image:height': '630' }),
+      ...(card && { 'og:image': image, 'og:image:alt': card[1], 'og:image:type': 'image/png', 'og:image:width': width, 'og:image:height': height }),
     } : {}, `${label} ${doc.path} metadata`);
     if (card) {
-      assert(image.startsWith(origin + '/') && same(image.slice(origin.length), card[0]), `${label} ${doc.path} card`);
+      assert(images.some(path => origin + path === image && same(path, card[0])), `${label} ${doc.path} card`);
+      if (post === live[0]) result.card = image;
       // Each side gives the image its own name. Its bytes are the same.
       doc.meta['og:image'] = card[0];
     }
@@ -191,18 +199,41 @@ export async function inspect(browser, root, phase, side, source, leaks = []) {
   return result;
 }
 
+// Serve the files of one build as the live site.
+const serve = (page, root) => page.route('**/*', route => {
+  const { origin: host, pathname } = new URL(route.request().url());
+  if (host !== origin) return route.abort();
+  const type = pathname.endsWith('.css') ? 'text/css' : 'text/html';
+  return route.fulfill({ contentType: type, body: read(root, pathname) });
+});
+
+// A reader must see a comment, a keyword and a string in their own colours.
+export async function colours(browser, root, path, label) {
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  await serve(page, root);
+  await page.goto(origin + path);
+  const seen = await page.locator('pre').evaluate(pre => {
+    const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), found = { plain: getComputedStyle(pre).color };
+    while (walk.nextNode()) {
+      const { textContent: text, parentElement } = walk.currentNode;
+      for (const [name, start] of [['comment', '// Count'], ['keyword', 'const'], ['string', "'<script>"]]) {
+        if (text.trimStart().startsWith(start)) found[name] ??= getComputedStyle(parentElement).color;
+      }
+    }
+    return found;
+  });
+  await page.close();
+  assert.deepEqual(seen, { plain: 'rgb(225, 228, 232)', comment: 'rgb(106, 115, 125)', keyword: 'rgb(249, 117, 131)', string: 'rgb(158, 203, 255)' },
+    `${label} code colours`);
+}
+
 export async function exercise(browser, root, capture) {
   for (const width of [320, 1024]) {
     const page = await browser.newPage({ viewport: { width, height: 580 }, javaScriptEnabled: false });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', msg => { if (['warning', 'error'].includes(msg.type())) errors.push(msg.text()); });
-    await page.route('**/*', route => {
-      const { origin: host, pathname } = new URL(route.request().url());
-      if (host !== origin) return route.abort();
-      const type = pathname.endsWith('.css') ? 'text/css' : 'text/html';
-      return route.fulfill({ contentType: type, body: read(root, pathname) });
-    });
+    await serve(page, root);
     await page.goto(origin + '/');
     assert.equal(await page.title(), 'Field journal · Alder & Reed');
     assert.equal(await page.locator('li').count(), 3);

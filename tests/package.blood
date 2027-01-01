@@ -12,5 +12,6 @@ Package {
         Dep { name: "redweft.publication", caps: [] }
         Dep { name: "process_test", caps: [.Process], allow_ffi: true }
         Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
     ]
 }
