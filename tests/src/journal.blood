@@ -220,6 +220,11 @@ priv fn plan() -> redweft.StaticSite needs { std.sys.Fs } fails { std.sys.IoErro
 pub fn main() fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic,
     redweft.Diagnostic, redweft.search.Error, std.Malformed, std.json.Bad, http.RouteConflict } {
     provide { std.sys.Host } {
+        let args = std.os.args()
+        if !args.is_empty() && (args.len() > 1 || args[0] != "serve") {
+            std.sys.Stdio.eprintln("usage  Add serve, or no argument.")
+            fail redweft.Diagnostic { code: "usage", message: "Add serve, or no argument." }
+        }
         let site = try { plan()? } catch {
             redweft.Diagnostic { code, message } => {
                 std.sys.Stdio.eprintln("$code  $message")
@@ -227,7 +232,7 @@ pub fn main() fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.D
             },
             _ => ?,
         }
-        if std.os.args().is_empty() { site.write("native")?; return }
+        if args.is_empty() { site.write("native")?; return }
         provide { Preview(site, "native") } { redweft.serve_local()? }
     }
 }

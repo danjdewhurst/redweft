@@ -1,21 +1,27 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { request } from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compare, stopPreview } from './fixture.mjs';
 import { audit } from './accessibility.mjs';
 
 const [target, fault] = process.argv.slice(2);
+// Each fault names the check that must find it.
 const faults = {
-  '--contrast': ['journal.css', /$/, '\nfooter a { color: #9aa79f }'],
-  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }'],
-  '--reflow': ['journal.css', /$/, '\nh1 { min-width: 30rem }'],
-  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, ''],
-  '--code': ['posts/marsh/rushes/index.html', / tabindex="0"/, ''],
-  '--landmark': ['index.html', /<(\/?)main>/g, '<$1div>'],
-  '--heading': ['index.html', /<(\/?)h2>/g, '<$1h3>'],
-  '--name': ['index.html', /(<a href="\/posts\/ferry\/">)[^<]*/, '$1'],
+  '--contrast': ['journal.css', /$/, '\nfooter a { color: #9aa79f }', / contrast/],
+  '--focus': ['journal.css', /$/, '\n:focus-visible { outline: none }', / focus .*"ring":false/],
+  '--ring': ['journal.css', /$/, '\n:focus-visible { outline-color: transparent }', / focus .*"ring":false/],
+  '--reflow': ['journal.css', /$/, '\nh1 { min-width: 30rem }', / scrolls sideways/],
+  '--scroll': ['journal.css', /$/, '\npre { overflow: clip }', / code does not scroll/],
+  '--alt': ['posts/marsh/rushes/index.html', / alt="[^"]*"/, '', / image ""/],
+  '--code': ['posts/marsh/rushes/index.html', / tabindex="0"/, '', / code block needs a mouse/],
+  '--hidden': ['posts/marsh/rushes/index.html', /<p>(?=The reeds)/, '<p aria-hidden="true">', / hides text/],
+  '--landmark': ['index.html', /<(\/?)main>/g, '<$1div>', / main\b/],
+  '--heading': ['index.html', /<(\/?)h2>/g, '<$1h3>', / skips a heading level/],
+  '--name': ['index.html', /(<a href="\/posts\/ferry\/">)[^<]*/, '$1', / has no name/],
+  '--order': ['index.html', /<a href="\/feed.xml"/, '<a tabindex="1" href="/feed.xml"', /Tab does not follow the page/],
 };
 if ((fault && !faults[fault]) || process.argv.length > 4) {
   console.error(`Use preview.mjs [baseline|upgrade|all] [${Object.keys(faults).join('|')}]`);
@@ -23,9 +29,10 @@ if ((fault && !faults[fault]) || process.argv.length > 4) {
 }
 
 // Both servers print their address when they are ready.
-async function preview(work, program, args, check) {
+async function preview(work, program, args, clean, check) {
   const child = spawn(program, args, { cwd: work, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1', NO_COLOR: '1' } });
   const exited = once(child, 'exit');
+  let result, code;
   try {
     const origin = await Promise.race([
       (async () => {
@@ -40,51 +47,73 @@ async function preview(work, program, args, check) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('The preview did not start')), 15000).unref()),
     ]);
     child.stdout.resume();
-    return await check(origin);
+    result = await check(origin);
   } finally {
-    await stopPreview(child, exited);
+    code = await stopPreview(child, exited);
   }
+  if (clean) assert.equal(code, 0, 'The preview did not stop cleanly');
+  return result;
 }
 
-// What a visitor and a crawler get for each kind of address.
-async function replies(origin) {
-  const found = {};
-  for (const path of ['/', '/posts/marsh/rushes/', '/posts/marsh/reeds/', '/journal.css', '/feed.xml', '/search.json', '/sitemap-0.xml',
-    '/posts/nowhere/', '/posts/nest/', '/posts/ferry']) {
-    const get = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(8000) });
-    const body = await get.text();
-    const head = await fetch(origin + path, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
-    assert.deepEqual([head.status, head.headers.get('content-type')], [get.status, get.headers.get('content-type')], 'HEAD ' + path);
-    found[path] = { status: get.status, type: get.headers.get('content-type'), cache: get.headers.get('cache-control'), page: body.includes('<h1>Page not found</h1>') };
-  }
-  for (const path of Object.keys(found)) {
-    const missing = ['/posts/nowhere/', '/posts/nest/', '/posts/ferry'].includes(path);
-    assert.equal(found[path].status, missing ? 404 : 200, path);
-  }
-  for (const path of ['/posts/nowhere/', '/posts/nest/']) assert(found[path].page, path + ' has no journal page');
-  return found;
+// What a visitor and a crawler get for each kind of address, on each side.
+const types = {
+  Astro: { html: 'text/html', css: 'text/css', xml: 'text/xml', json: 'application/json' },
+  Blood: { html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', xml: 'application/xml', json: 'application/json' },
+};
+async function replies(origin, side) {
+  const expect = async (path, kind, status = 200) => {
+    // Astro has no type and no journal page for an address without its last slash.
+    const bare = side === 'Astro' && kind === undefined;
+    const cache = side === 'Blood' ? 'no-store' : status === 200 ? 'no-cache' : null;
+    for (const method of ['GET', 'HEAD']) {
+      const reply = await fetch(origin + path, { method, redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      assert.deepEqual([reply.status, reply.headers.get('content-type'), reply.headers.get('cache-control')],
+        [status, bare ? null : types[side][kind ?? 'html'], cache], `${side} ${method} ${path}`);
+      const body = await reply.text();
+      if (method === 'GET') assert.equal(body.includes('<h1>Page not found</h1>'), status === 404 && !bare, `${side} ${path} journal page`);
+    }
+  };
+  for (const path of ['/', '/posts/marsh/rushes/', '/posts/marsh/reeds/']) await expect(path, 'html');
+  await expect('/journal.css', 'css');
+  for (const path of ['/feed.xml', '/sitemap-0.xml']) await expect(path, 'xml');
+  await expect('/search.json', 'json');
+  for (const path of ['/posts/nowhere/', '/posts/nest/']) await expect(path, 'html', 404);
+  await expect('/posts/ferry', undefined, 404);
+}
+
+// The Blood preview must refuse other methods and another Host, as the README says.
+async function refusals(origin) {
+  const send = async options => {
+    const [reply] = await once(request(origin + '/', options).end(), 'response');
+    reply.resume();
+    return [reply.statusCode, reply.headers.allow];
+  };
+  assert.deepEqual(await send({ method: 'POST', headers: { Origin: origin } }), [405, 'GET, HEAD']);
+  assert.deepEqual(await send({ headers: { Host: 'journal.invalid' } }), [403, undefined]);
 }
 
 async function visit(browser, origin, width, scripts, side, capture) {
   const label = `${side} ${width} px, scripts ${scripts ? 'on' : 'off'}`;
   const context = await browser.newContext({ viewport: { width, height: 580 }, javaScriptEnabled: scripts, baseURL: origin });
   try {
-    const page = await context.newPage(), problems = [], seen = {};
+    const page = await context.newPage(), problems = [], seen = [];
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => problems.push(error.message));
     page.on('requestfailed', request => problems.push(request.url()));
     page.on('response', reply => { if (reply.status() >= 400 && !reply.url().endsWith('/posts/nowhere/')) problems.push(reply.status() + ' ' + reply.url()); });
-    const check = async (path, heading) => {
+    const check = async (path, heading, restored = false) => {
       await page.waitForURL(origin + path);
       await page.waitForLoadState();
       assert.equal(await page.locator('h1').innerText(), heading, label);
-      seen[path] = await audit(page, `${label} ${path}`);
+      const pictures = heading === 'Rushes & ripples' || heading === 'The old ferry' ? 1 : 0, code = heading === 'Rushes & ripples' ? 1 : 0;
+      seen.push([path, await audit(page, `${label} ${path}`, { restored, pictures, code })]);
       if (capture && scripts && path === '/posts/nowhere/') await page.screenshot({ path: join(capture, `After-journal-missing-${width}.png`), fullPage: true });
     };
     const enter = async name => {
       const link = page.getByRole('link', { name, exact: true });
       await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
       for (let i = 0; i < 30 && !await link.evaluate(node => node === document.activeElement); i++) await page.keyboard.press('Tab');
+      assert(await link.evaluate(node => node === document.activeElement), `${label} Tab does not reach ${name}`);
       await page.keyboard.press('Enter');
     };
     await page.goto('/');
@@ -96,12 +125,12 @@ async function visit(browser, origin, width, scripts, side, capture) {
     await enter('The old ferry');
     await check('/posts/ferry/', 'The old ferry');
     await page.goBack();
-    await check('/tags/water/', 'Water notes');
+    await check('/tags/water/', 'Water notes', true);
     // A moved page opens the new one, and Back does not return to the old address.
     await page.goto('/posts/marsh/reeds/', { waitUntil: 'commit' });
     await check('/posts/marsh/rushes/', 'Rushes & ripples');
     await page.goBack();
-    await check('/tags/water/', 'Water notes');
+    await check('/tags/water/', 'Water notes', true);
     const missing = await page.goto('/posts/nowhere/');
     assert.equal(missing.status(), 404, label);
     await check('/posts/nowhere/', 'Page not found');
@@ -114,7 +143,7 @@ async function visit(browser, origin, width, scripts, side, capture) {
   }
 }
 
-await compare({
+const run = compare({
   source: 'journal', entry: 'integration.journal.main', prebuilt: process.env.JOURNAL_BINARY, target,
 }, async ({ pin, work, browser, binary, astro, native, capture }) => {
   astro();
@@ -131,19 +160,25 @@ await compare({
     ['Astro', process.execPath, ['node_modules/astro/bin/astro.mjs', 'preview', '--host', '127.0.0.1', '--ignore-lock']],
     ['Blood', binary, ['serve']],
   ]) {
-    await preview(work, program, args, async origin => {
+    await preview(work, program, args, side === 'Blood', async origin => {
       const pages = {};
       for (const width of [320, 1024]) {
         for (const scripts of [true, false]) pages[`${width} ${scripts}`] = await visit(browser, origin, width, scripts, side, side === 'Blood' ? capture : undefined);
       }
-      results[side] = { pages, replies: await replies(origin) };
+      if (side === 'Blood') await refusals(origin);
+      await replies(origin, side);
+      results[side] = pages;
     });
   }
   // The same page must give assistive technology the same content on both sides.
-  assert.deepEqual(results.Blood.pages, results.Astro.pages, pin + ' pages');
-  for (const path of Object.keys(results.Astro.replies)) {
-    console.log(`  ${path} · ` + Object.entries(results).map(([side, { replies: { [path]: reply } }]) =>
-      `${side} ${reply.status} ${reply.type ?? 'no type'}, ${reply.cache ?? 'no cache rule'}`).join(' · '));
-  }
+  assert.deepEqual(results.Blood, results.Astro, pin + ' pages');
   console.log(`  ${pin} · 2 widths, scripts on and off · 5 pages, 1 moved and 1 missing address · matched`);
 });
+if (fault) {
+  // Exit 1 when the right check finds the fault. Another failure exits 3.
+  const error = await run.then(() => undefined, caught => caught);
+  const found = error && faults[fault][3].test(error.message);
+  console.error(!error ? 'No check found the fault' : found ? 'Found: ' + error.message.split('\n')[0] : error);
+  process.exit(!error ? 0 : found ? 1 : 3);
+}
+await run;
