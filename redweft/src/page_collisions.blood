@@ -1,0 +1,78 @@
+namespace redweft
+
+/// An endpoint that answers every URL of a page, so the page cannot render.
+/// The page is relative to the app root. Pass the operation to
+/// `locate --operation` to find the handler's file.
+@derive(std.Json, Show)
+pub struct PageCollision {
+    pub method: str,
+    /// The endpoint's pattern.
+    pub path: str,
+    pub operation: str,
+    pub handler: str,
+    pub page: str,
+    /// The page's pattern.
+    pub page_path: str,
+}
+
+// Ask Blood's matcher about one URL that only a pattern at least as general as
+// the page can claim. This avoids a second parser for endpoint patterns.
+priv fn page_probes(page: AppPage, word: str) -> Vec<str> {
+    let path = "/"
+    for segment in page.segments {
+        match segment.kind {
+            .Literal => path.push("${segment.key}/"),
+            .Param => path.push("$word/"),
+            .Tail | .Optional => {
+                let tail = path.clone()
+                // A route holds at most 16 parameters. Only a catch-all reaches 17 segments.
+                for _ in 0..17 { tail.push("$word/") }
+                // An optional catch-all also claims its bare parent.
+                if segment.kind is .Optional { return [path, tail] }
+                return [tail]
+            },
+        }
+    }
+    [path]
+}
+
+/// List the endpoints that hide a discovered page, in page then declaration
+/// order. Runs neither a handler nor a renderer. WithPages gives an endpoint
+/// its path for every method, so a POST can hide a page too. A more specific
+/// endpoint beside a parameterised page is ordinary precedence.
+pub fn Api.page_collisions(api: Api, app: AppRouter) -> Vec<PageCollision> fails { Diagnostic } {
+    let table = validated_routes(api)?
+    // Choose a segment that no endpoint spells out.
+    let word = "page"
+    while table.operations.any({ op => op.path.contains(word) }) { word.push("-page") }
+    let found: Vec<PageCollision> = []
+    let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+    for page in app.pages {
+        let rows = Set.new<u64>()
+        for url in page_probes(page, word) {
+            for method in http.Method.values() {
+                if table.router.match_bytes(method, url, mut spans) is .Found { index, .. } { rows.insert(index) }
+            }
+        }
+        for row in 0..table.operations.len() {
+            if !rows.contains(row) { continue }
+            let op = table.operations[row]
+            found.push(PageCollision {
+                method: op.method.clone(), path: op.path.clone(), operation: op.id.clone(),
+                handler: op.handler.clone(), page: page.source.clone(), page_path: page.pattern.clone(),
+            })
+        }
+    }
+    found
+}
+
+/// Fail a build or test on the first collision. Serving does not call this.
+pub fn Api.check_pages(api: Api, app: AppRouter) fails { Diagnostic } {
+    let found = api.page_collisions(app)?
+    if found.is_empty() { return }
+    let first = found[0]
+    fail Diagnostic {
+        code: "page_collision",
+        message: "${first.method} ${first.path} (${first.operation} in ${first.handler}) hides page ${first.page} at ${first.page_path}. Change one path or remove one declaration.",
+    }
+}

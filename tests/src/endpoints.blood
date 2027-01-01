@@ -16,7 +16,8 @@ priv struct Selector { id: str = "latest" }
 priv struct Edition {
     group: str = "/locks",
     snapshot: str = "/guide.json",
-    collision: bool = false,
+    /// A deliberate neighbour for a page, as (method, path, operation).
+    extra: Option<(http.Method, str, str)> = .None,
 }
 
 priv fn edition(name: str) -> Option<Edition> {
@@ -24,7 +25,9 @@ priv fn edition(name: str) -> Option<Edition> {
         "initial" => .Some(Edition {}),
         "moved" => .Some(Edition { group: "/gates", snapshot: "/chart.json" }),
         "removed" => .Some(Edition { group: "", snapshot: "" }),
-        "collision" => .Some(Edition { collision: true }),
+        "collision" => .Some(Edition { extra: .Some((.Get, "/", "cover")) }),
+        "overlap" | "apart" => .Some(Edition { extra: .Some((.Get, "/log/{day}/", "day")) }),
+        "write" => .Some(Edition { extra: .Some((.Post, "/log/{day}/", "day")) }),
         _ => .None,
     }
 }
@@ -38,8 +41,8 @@ priv fn endpoints(book: Edition) -> http.ApiContract {
         http.EndpointContract { operation: "close", method: .Post, path, max_body: .Some(256) },
         http.EndpointContract { operation: "latest", method: .Get, path: "${book.group}/latest" },
     ]
-    if book.collision {
-        contract.endpoints.push(http.EndpointContract { operation: "cover", method: .Get, path: "/" })
+    if book.extra is .Some((method, url, operation)) {
+        contract.endpoints.push(http.EndpointContract { operation: operation.clone(), method, path: url.clone() })
     }
     contract
 }
@@ -56,6 +59,7 @@ priv fn publication(book: Edition, move css: Vec<u8>) -> redweft.Deployment fail
 
 priv layer Guide(book: Edition, title: str): redweft.AppRenderer {
     fn render(hit: redweft.AppMatch, _req: http.Request) -> redweft.PageResult {
+        if hit.params.get_cloned("day") is .Some(day) { return .Ready(html"<h1>Log page $day</h1>") }
         if hit.source != "page.md" { return .Missing }
         let links = if book.group.is_empty() { html"<p>Records retired.</p>" } else { html"""
           <p>The opening record shows the gate at the start of the day. Check the live reading for its current position.</p>
@@ -113,7 +117,7 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
             if file == "/lock.css" { return asset.with_content_type("text/css") }
             return asset.with_content_type("application/json").with_header("X-Lock", "build")
         }
-        if row.id == "canal.latest" || row.id == "canal.cover" {
+        if row.id == "canal.latest" || row.id == "canal.cover" || row.id == "canal.day" {
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
@@ -178,13 +182,17 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let book: Option<Edition> = if args.len() == 2 { edition(args[1]) } else { .None }
-        if book.is_none() || (args[0] != "build" && args[0] != "inspect" && args[0] != "serve") {
-            std.sys.Stdio.eprintln("usage  Choose build, inspect or serve, then initial, moved, removed or collision.")
+        if book.is_none() || (args[0] != "build" && args[0] != "check" && args[0] != "inspect" && args[0] != "serve") {
+            std.sys.Stdio.eprintln("usage  Choose build, check, inspect or serve, then an edition such as initial, moved, removed or collision.")
             return 2
         }
         let selected = book ?? return 2
         try {
             if args[0] == "serve" { serve(selected)? }
+            else if args[0] == "check" {
+                let api = redweft.Api { contract: endpoints(selected), handler: "integration.endpoints.Locks" }
+                api.check_pages(redweft.discover_app("app")?)?
+            }
             else {
                 let plan = publication(selected, std.sys.Fs.read("public/lock.css")?)?
                 if args[0] == "build" { plan.write("release")? }
@@ -255,7 +263,7 @@ test "canal endpoints own method mismatches and leave the opening record immutab
             assert std.json.decode_bytes<Reading>(live.body.as_bytes())?.gate == "closed"
             assert std.bytes.eq(opening.body.as_bytes(), http.call(.Get, "/guide.json").body.as_bytes())
         }
-        let collision = Edition { collision: true }
+        let collision = edition("collision") ?? { assert false; return }
         provide { Guide(collision, "Reed Lock"), Locks(publication(collision, [])?, state), redweft.WithPages(app) } {
             assert http.call(.Get, "/").header("X-Lock") == .Some("literal")
             let method = http.call(.Post, "/")

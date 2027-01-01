@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
 import { stopPreview } from '../astro/fixture.mjs';
@@ -31,7 +31,12 @@ const cli = join(project, 'node_modules', next ? 'next/dist/bin/next' : 'astro/b
 const capture = process.env.CAPTURE_DIR;
 const css = readFileSync(join(root, 'public/lock.css'));
 const read = path => JSON.parse(readFileSync(path));
-const stages = { collision: initial, initial, moved, removed };
+const stages = { collision: initial, overlap: initial, write: initial, apart: initial, initial, moved, removed };
+// The last three pair a page with an endpoint. "apart" then renames the page.
+const pairs = {
+  collision: ['GET', '/', '/'], overlap: ['GET', '/log/[day]', '/log/[day]'],
+  write: ['POST', '/log/[day]', '/log/[day]'], apart: ['GET', '/log/[day]', '/diary/[day]'],
+};
 
 function versions() {
   assert.equal(process.versions.node, '26.15.1');
@@ -103,7 +108,8 @@ function nativeBuild(work, stage, book) {
     assert.equal(proc.status, status, proc.stderr);
     if (reason) {
       assert.equal(proc.stdout, '');
-      assert.match(proc.stderr, reason);
+      if (reason instanceof RegExp) assert.match(proc.stderr, reason);
+      else assert.equal(proc.stderr, reason);
     } else assert.equal(proc.stderr, '');
     return proc.stdout;
   }
@@ -114,6 +120,14 @@ function nativeBuild(work, stage, book) {
   assert.equal(run('build', stage), description);
   run('build', stage, 1, /^deployment_exists  /);
   if (stage === 'initial') run('serve', 'moved', 1, /^deployment_manifest  /);
+  const hidden = {
+    collision: 'GET / (canal.cover in integration.endpoints.Locks) hides page page.md at /.',
+    overlap: 'GET /log/{day}/ (canal.day in integration.endpoints.Locks) hides page log/[day]/page.md at /log/[day]/.',
+    write: 'POST /log/{day}/ (canal.day in integration.endpoints.Locks) hides page log/[day]/page.md at /log/[day]/.',
+  }[stage];
+  if (hidden) {
+    run('check', stage, 1, 'page_collision  ' + hidden + ' Change one path or remove one declaration.\n');
+  } else assert.equal(run('check', stage), '');
   assert.equal(readFileSync(join(release, 'routes.json'), 'utf8'), description);
   const { version, routes } = JSON.parse(description);
   assert.equal(version, 1);
@@ -122,6 +136,7 @@ function nativeBuild(work, stage, book) {
     ['canal.latest', 'GET', book.group + '/latest'],
   ] : [];
   if (stage === 'collision') expected.push(['canal.cover', 'GET', '/']);
+  else if (pairs[stage]) expected.push(['canal.day', pairs[stage][0], '/log/{day}/']);
   for (const file of ['/lock.css', book.snapshot].filter(Boolean)) expected.push(['canal.public:' + file, 'GET', file]);
   assert.deepEqual(routes.map(row => [row.id, row.method, row.path]), expected);
   for (const row of routes) {
@@ -135,6 +150,15 @@ function nativeBuild(work, stage, book) {
   publicFiles(join(release, 'public'), book);
 }
 
+// Keep the page tree of the Blood app in step with the reference.
+function editNative(work, stage) {
+  for (const folder of ['log', 'diary']) rmSync(join(work, 'app', folder), { recursive: true, force: true });
+  const page = pairs[stage]?.[2];
+  if (!page || page === '/') return;
+  mkdirSync(join(work, 'app', page), { recursive: true });
+  writeFileSync(join(work, 'app', page, 'page.md'), '');
+}
+
 // Edit only declarations and links. Leave each framework's previous build in place.
 function edit(work, stage, book, exporting) {
   const pages = join(work, next ? 'app' : 'src/pages');
@@ -144,9 +168,21 @@ function edit(work, stage, book, exporting) {
     const path = next ? '../lock.mjs' : '../../lock.mjs';
     writeFileSync(home, "import { latest } from '" + path + "';\nexport const GET = latest;\n");
   }
+  if (pairs[stage] && stage !== 'collision') {
+    rmSync(home, { force: true });
+    const [method, , page] = pairs[stage];
+    const [route, view] = next ? ['/route.js', '/page.jsx'] : ['.js', '.astro'];
+    for (const folder of ['log', 'diary']) rmSync(join(pages, folder), { recursive: true, force: true });
+    for (const path of ['/log/[day]' + route, page + view]) mkdirSync(dirname(join(pages, path)), { recursive: true });
+    writeFileSync(join(pages, '/log/[day]' + route),
+      "import { latest } from '../../../lock.mjs';\nexport const " + method + ' = latest;\n');
+    writeFileSync(join(pages, page + view), next
+      ? 'export default async function Page({ params }) { return <h1>Log page {(await params).day}</h1>; }\n'
+      : '<h1>Log page {Astro.params.day}</h1>\n');
+  }
   if (stage === 'initial') {
+    for (const folder of ['log', 'diary']) rmSync(join(pages, folder), { recursive: true, force: true });
     if (exporting) rmSync(join(pages, initial.group), { recursive: true });
-    else rmSync(home);
   }
   if (stage === 'moved') {
     renameSync(snapshot(initial.snapshot), snapshot(moved.snapshot));
@@ -163,6 +199,8 @@ function edit(work, stage, book, exporting) {
 
 function inspectBuild(work, stage, book, exporting) {
   const routes = [book.snapshot, ...(book.group ? [book.group + '/[id]', book.group + '/latest'] : [])].filter(Boolean);
+  const [, endpoint, page] = stage === 'collision' ? [] : pairs[stage] ?? [];
+  if (endpoint) routes.push(endpoint);
   if (next) {
     const app = join(work, '.next/server/app');
     const manifest = read(join(work, '.next/server/app-paths-manifest.json'));
@@ -199,6 +237,7 @@ function inspectBuild(work, stage, book, exporting) {
     const expected = [['/', 'page', 'src/pages/index.astro', exporting]];
     for (const path of routes) expected.push([path, 'endpoint', 'src/pages' + path + '.js', path === book.snapshot]);
     if (stage === 'collision') expected.push(['/', 'endpoint', 'src/pages/index.js', false]);
+    if (page) expected.push([page, 'page', 'src/pages' + page + '.astro', false]);
     assert.deepEqual(manifest.map(row => [row.pattern, row.type, row.entrypoint, row.isPrerendered]).sort(), expected.sort());
     publicFiles(join(work, exporting ? 'dist' : 'dist/client'), book, exporting ? ['/index.html'] : []);
   }
@@ -221,7 +260,7 @@ async function run(browser, work, native, exporting) {
     symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
   }
   for (const [stage, book] of Object.entries(stages)) {
-    if (exporting && stage === 'collision') continue;
+    if (exporting && pairs[stage]) continue;
     const links = edit(work, stage, book, exporting);
     if (stage === 'initial' && !exporting) {
       const args = next ? [cli, 'dev', '-H', '127.0.0.1', '-p', '0'] : ['dev.mjs'];
@@ -235,11 +274,16 @@ async function run(browser, work, native, exporting) {
     });
     assert.ifError(result.error);
     const log = stripVTControlCharacters(result.stdout + result.stderr);
-    const rejected = next && stage === 'collision';
+    const shared = pairs[stage]?.[1] === pairs[stage]?.[2] ? pairs[stage]?.[1] : undefined;
+    const rejected = next && shared !== undefined;
     assert.equal(result.status, rejected ? 1 : 0, log);
-    if (rejected) assert.match(log, /Conflicting route and page at \/: route at \/route and page at \/page/);
-    else {
-      if (stage === 'collision') assert.match(log, /route "\/" is defined in both "src\/pages\/index.js" and "src\/pages\/index.astro"/);
+    if (rejected) {
+      const dir = shared === '/' ? '' : shared;
+      assert(log.includes('Conflicting route and page at ' + shared + ': route at ' + dir + '/route and page at ' + dir + '/page'), log);
+    } else {
+      const file = 'src/pages' + (shared === '/' ? '/index' : shared);
+      const warned = log.includes('route "' + shared + '" is defined in both "' + file + '.js" and "' + file + '.astro"');
+      if (!next) assert.equal(warned, shared !== undefined, log);
       inspectBuild(work, stage, links, exporting);
       if (!exporting) {
         const args = next ? [cli, 'start', '-H', '127.0.0.1', '-p', '0'] : ['dist/server/entry.mjs'];
@@ -251,6 +295,7 @@ async function run(browser, work, native, exporting) {
       }
     }
     if (!exporting) {
+      editNative(native, stage);
       nativeBuild(native, stage, book);
       await serve(binary, ['serve', stage], native, async origin => {
         if (stage === 'initial') await keyboard(browser, origin, capture, pin + '-redweft');

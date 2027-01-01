@@ -1,0 +1,122 @@
+namespace redweft
+
+priv fn ferry_api(rows: [(http.Method, str, str)]) -> Api {
+    let contract = http.ApiContract { name: "Ferry" }
+    for (method, path, operation) in rows {
+        contract.endpoints.push(http.EndpointContract { operation: operation.clone(), method, path: path.clone() })
+    }
+    Api { contract, handler: "ferry.Handlers" }
+}
+
+priv fn hidden(api: Api, app: AppRouter) -> Vec<str> fails { Diagnostic } {
+    ["${row.method} ${row.operation} ${row.page}" for row in api.page_collisions(app)?]
+}
+
+test "a collision names both declarations and follows a rename and a removal" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["(public)/times", "stops/[stop]"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        std.sys.Fs.write("$root/page.md", [])?
+        let app = discover_app(root)?
+        let api = ferry_api([(.Get, "/", "home"), (.Get, "/stops/{id}/", "stop"), (.Post, "/times/", "amend"), (.Get, "/health", "health")])
+        let found = api.page_collisions(app)?
+        assert hidden(api, app)? == [
+            "GET ferry.home page.md", "POST ferry.amend (public)/times/page.md", "GET ferry.stop stops/[stop]/page.md",
+        ]
+        assert found[2].path == "/stops/{id}/" && found[2].page_path == "/stops/[stop]/"
+        assert found[2].handler == "ferry.Handlers"
+        let .Err(problem) = try api.check_pages(app) else { assert false; return }
+        assert problem.code == "page_collision"
+        for part in ["GET / ", "ferry.home", "ferry.Handlers", "page.md"] { assert problem.message.contains(part) }
+
+        std.sys.Fs.rename("$root/stops", "$root/piers")?
+        std.sys.Fs.remove("$root/page.md")?
+        assert hidden(api, discover_app(root)?)? == ["POST ferry.amend (public)/times/page.md"]
+        let moved = ferry_api([(.Get, "/piers/{id}/", "stop"), (.Post, "/amendments/", "amend")])
+        assert hidden(moved, discover_app(root)?)? == ["GET ferry.stop piers/[stop]/page.md"]
+        ferry_api([]).check_pages(discover_app(root)?)?
+    }
+}
+
+test "only an endpoint that claims every page URL is a collision" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["log/[day]", "maps/[...area]", "help/[[...topic]]", "about"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        let app = discover_app(root)?
+        // A literal beside a parameter, a shorter path, a deeper path and the spelling without a slash.
+        let apart = ferry_api([
+            (.Get, "/log/page/", "named"), (.Get, "/log/", "index"), (.Get, "/log/{day}/tides/", "tides"),
+            (.Get, "/maps/{area}/", "area"), (.Get, "/help/{topic}/", "topic"), (.Get, "/about", "about"),
+        ])
+        assert apart.page_collisions(app)?.is_empty()
+        let wide = ferry_api([(.Get, "/{section}/", "section"), (.Delete, "/log/*rest", "clear"), (.Get, "/maps/*rest", "maps")])
+        assert hidden(wide, app)? == [
+            "GET ferry.section about/page.md", "DELETE ferry.clear log/[day]/page.md",
+            "GET ferry.maps maps/[...area]/page.md", "GET ferry.section help/[[...topic]]/page.md",
+        ]
+        assert hidden(ferry_api([(.Get, "/help/*rest", "help")]), app)? == ["GET ferry.help help/[[...topic]]/page.md"]
+    }
+}
+
+test "page checks report an invalid route table first" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.write("$root/page.md", [])?
+        let app = discover_app(root)?
+        let twice = ferry_api([(.Get, "/", "home"), (.Get, "/", "again")])
+        let .Err(problem) = try twice.check_pages(app) else { assert false; return }
+        assert problem.code == "duplicate_route"
+    }
+}
+
+@derive(http.Api)
+priv service Crossings {
+    @http.get(path: "/card/")
+    fn card() -> str
+}
+
+priv layer CrossingHandlers: Crossings {
+    fn card() -> str { "Card" }
+}
+
+priv layer CrossingPages: AppRenderer {
+    fn render(hit: AppMatch, _req: http.Request) -> PageResult {
+        let path = hit.path
+        .Ready(html"<h1>$path</h1>")
+    }
+}
+
+test "a reported endpoint keeps its precedence at runtime" {
+    let api = Api { contract: Crossings.Http.contract(), handler: "redweft.CrossingHandlers" }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close(move dir)?
+        let root = dir.join("app")?
+        for folder in ["card", "print"] {
+            std.sys.Fs.make_dir_all("$root/$folder")?
+            std.sys.Fs.write("$root/$folder/page.md", [])?
+        }
+        let app = discover_app(root)?
+        assert hidden(api, app)? == ["GET crossings.card card/page.md"]
+        provide { CrossingHandlers, Crossings.Http.App, CrossingPages, WithPages(app) } {
+            let card = http.call(.Get, "/card/")
+            assert card.status == 200 && std.bytes.eq(card.body.as_bytes(), "Card")
+            assert http.call(.Post, "/card/").status == 405
+            let print = http.call(.Get, "/print/")
+            assert print.status == 200 && std.bytes.eq(print.body.as_bytes(), "<h1>/print/</h1>")
+        }
+    }
+}
