@@ -252,7 +252,7 @@ function inspectBuild(work, stage, book, exporting) {
   checkPublished(dir, published, book);
 }
 
-async function run(browser, work, native, exporting) {
+async function run(browser, work, native, exporting, only) {
   cpSync(join(root, engine), work, { recursive: true });
   for (const entry of ['lock.mjs', 'public']) cpSync(join(root, entry), join(work, entry), { recursive: true });
   if (!next) {
@@ -260,7 +260,7 @@ async function run(browser, work, native, exporting) {
     symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
   }
   for (const [stage, book] of Object.entries(stages)) {
-    if (exporting && pairs[stage]) continue;
+    if (only ? stage !== only : exporting && pairs[stage]) continue;
     const links = edit(work, stage, book, exporting);
     if (stage === 'initial' && !exporting) {
       const args = next ? [cli, 'dev', '-H', '127.0.0.1', '-p', '0'] : ['dev.mjs'];
@@ -282,8 +282,9 @@ async function run(browser, work, native, exporting) {
       assert(log.includes('Conflicting route and page at ' + shared + ': route at ' + dir + '/route and page at ' + dir + '/page'), log);
     } else {
       const file = 'src/pages' + (shared === '/' ? '/index' : shared);
-      const warned = log.includes('route "' + shared + '" is defined in both "' + file + '.js" and "' + file + '.astro"');
-      if (!next) assert.equal(warned, shared !== undefined, log);
+      // List every warning, so one about a retired route also fails. Astro repeats each warning.
+      const warnings = new Set([...log.matchAll(/route "([^"]+)" is defined in both "([^"]+)" and "([^"]+)"/g)].map(hit => hit.slice(1).join(' ')));
+      assert.deepEqual([...warnings], next || !shared ? [] : [shared + ' ' + file + '.js ' + file + '.astro'], log);
       inspectBuild(work, stage, links, exporting);
       if (!exporting) {
         const args = next ? [cli, 'start', '-H', '127.0.0.1', '-p', '0'] : ['dist/server/entry.mjs'];
@@ -304,7 +305,7 @@ async function run(browser, work, native, exporting) {
       publicFiles(join(native, 'release/public'), book);
       renameSync(join(native, 'release'), join(native, stage));
     }
-    console.log(pin, exporting ? 'export' : 'production vs Redweft', stage, 'passed');
+    console.log(pin, only ? 'fresh project ·' : 'same project ·', exporting ? 'export' : 'production vs Redweft', stage, 'passed');
   }
 }
 
@@ -313,14 +314,15 @@ if (capture) mkdirSync(capture, { recursive: true });
 const browser = await require('playwright').chromium.launch({ channel: 'chrome', chromiumSandbox: true });
 try {
   console.log(engine, pins[pin], 'Node', process.versions.node, 'Chrome', browser.version());
-  for (const exporting of [false, true]) {
+  // Build each pair in its own new project. Then make the same edits in order in one project.
+  for (const [exporting, only] of [...Object.keys(pairs).map(stage => [false, stage]), [false], [true]]) {
     const scratch = mkdtempSync(join(next ? project : tmpdir(), '.canal-'));
     try {
       const native = join(scratch, 'native');
       if (!exporting) {
         for (const dir of ['app', 'public']) cpSync(join(root, dir), join(native, dir), { recursive: true });
       }
-      await run(browser, join(scratch, 'reference'), native, exporting);
+      await run(browser, join(scratch, 'reference'), native, exporting, only);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

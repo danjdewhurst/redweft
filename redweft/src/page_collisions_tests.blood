@@ -43,7 +43,7 @@ test "a collision names both declarations and follows a rename and a removal" {
     }
 }
 
-test "only an endpoint that claims every page URL is a collision" {
+test "an endpoint that takes only some page URLs is not a collision" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move dir)?
@@ -53,17 +53,20 @@ test "only an endpoint that claims every page URL is a collision" {
             std.sys.Fs.write("$root/$folder/page.md", [])?
         }
         let app = discover_app(root)?
-        // A literal beside a parameter, a shorter path, a deeper path and the spelling without a slash.
-        let apart = ferry_api([
-            (.Get, "/log/page/", "named"), (.Get, "/log/", "index"), (.Get, "/log/{day}/tides/", "tides"),
-            (.Get, "/maps/{area}/", "area"), (.Get, "/help/{topic}/", "topic"), (.Get, "/about", "about"),
-        ])
-        assert apart.page_collisions(app)?.is_empty()
+        // Literals and affixes beside a parameter, other depths, a bare parent and the spelling without a slash.
+        for path in [
+            "/log/aa/", "/log/a{id}/", "/log/{id}z/", "/log/", "/log/{day}/tides/", "/maps/{area}/",
+            "/maps/{country}/{region}/*rest", "/help/", "/help/{topic}/", "/about",
+        ] {
+            assert ferry_api([(.Get, path.clone(), "part")]).page_collisions(app)?.is_empty()
+        }
         let wide = ferry_api([(.Get, "/{section}/", "section"), (.Delete, "/log/*rest", "clear"), (.Get, "/maps/*rest", "maps")])
         assert hidden(wide, app)? == [
-            "GET ferry.section about/page.md", "DELETE ferry.clear log/[day]/page.md",
-            "GET ferry.maps maps/[...area]/page.md", "GET ferry.section help/[[...topic]]/page.md",
+            "GET ferry.section about/page.md", "DELETE ferry.clear log/[day]/page.md", "GET ferry.maps maps/[...area]/page.md",
         ]
+        // A literal that matches a sample URL cannot mask the broader endpoint, and HEAD is its own declaration.
+        let masked = ferry_api([(.Get, "/log/aa/", "named"), (.Get, "/log/{day}/", "day"), (.Head, "/log/{day}/", "probe")])
+        assert hidden(masked, app)? == ["GET ferry.day log/[day]/page.md", "HEAD ferry.probe log/[day]/page.md"]
         assert hidden(ferry_api([(.Get, "/help/*rest", "help")]), app)? == ["GET ferry.help help/[[...topic]]/page.md"]
     }
 }
@@ -115,6 +118,10 @@ test "a reported endpoint keeps its precedence at runtime" {
             let card = http.call(.Get, "/card/")
             assert card.status == 200 && std.bytes.eq(card.body.as_bytes(), "Card")
             assert http.call(.Post, "/card/").status == 405
+            // The documented exception. Blood does not capture a segment that ends in a dot.
+            let edge = http.Router.compile([http.route(.Get, "/log/{day}/")])?
+            let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
+            assert edge.match_bytes(.Get, "/log/a./", mut spans) is .NotFound
             let print = http.call(.Get, "/print/")
             assert print.status == 200 && std.bytes.eq(print.body.as_bytes(), "<h1>/print/</h1>")
         }

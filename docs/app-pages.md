@@ -35,8 +35,9 @@ page_collision  POST /times/ (ferry.amend in ferry.Handlers) hides page times/pa
 
 Call `api.page_collisions(app)?` for the full list as JSON-ready records. Pass the operation ID to [`locate --operation`](cli.md#locate-a-layer-in-the-current-checkout) to find the handler's file.
 
-- The check reports an endpoint that answers every URL of a page. `/stops/{id}/` hides `stops/[stop]/page.md` and also `stops/about/page.md`.
-- It does not report a more specific endpoint. `/stops/latest/` takes one URL from `stops/[stop]/page.md`.
+- The check compares URL patterns. It reports an endpoint whose pattern covers the whole page pattern. `/stops/{id}/` hides `stops/[stop]/page.md` and also `stops/about/page.md`.
+- It does not report an endpoint that takes only some of a page's URLs. Examples are `/stops/latest/` or `/stops/pier-{id}/` beside `stops/[stop]/page.md`, and `/help/` beside `help/[[...topic]]/page.md`.
+- Blood rejects a captured segment that ends in a dot. A page can still answer such a URL beside a reported endpoint.
 - It compares the paths inside the mount and does not apply [route rules](routing.md). `/times` and `/times/` are different URLs.
 
 The server does not run this check. An existing application keeps its endpoint and its page.

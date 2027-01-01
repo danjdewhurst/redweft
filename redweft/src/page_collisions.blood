@@ -1,6 +1,6 @@
 namespace redweft
 
-/// An endpoint that answers every URL of a page, so the page cannot render.
+/// An endpoint whose pattern covers every URL of a page, so the page cannot render.
 /// The page is relative to the app root. Pass the operation to
 /// `locate --operation` to find the handler's file.
 @derive(std.Json, Show)
@@ -15,48 +15,59 @@ pub struct PageCollision {
     pub page_path: str,
 }
 
-// Ask Blood's matcher about one URL that only a pattern at least as general as
-// the page can claim. This avoids a second parser for endpoint patterns.
-priv fn page_probes(page: AppPage, word: str) -> Vec<str> {
-    let path = "/"
-    for segment in page.segments {
-        match segment.kind {
-            .Literal => path.push("${segment.key}/"),
-            .Param => path.push("$word/"),
-            .Tail | .Optional => {
-                let tail = path.clone()
-                // A route holds at most 16 parameters. Only a catch-all reaches 17 segments.
-                for _ in 0..17 { tail.push("$word/") }
-                // An optional catch-all also claims its bare parent.
-                if segment.kind is .Optional { return [path, tail] }
-                return [tail]
-            },
+// Sample the URLs of a page. Endpoint patterns go through Blood's own matcher,
+// so this needs no second parser for them.
+priv fn page_probes(page: AppPage) -> Vec<str> {
+    let urls: Vec<str> = []
+    // A literal, prefix or suffix in an endpoint cannot match both words.
+    for word in ["aa", "zz"] {
+        let path = "/"
+        let tail = ""
+        for segment in page.segments {
+            match segment.kind {
+                .Literal => path.push("${segment.key}/"),
+                .Param => path.push("$word/"),
+                .Tail | .Optional => {
+                    if segment.kind is .Optional { urls.push(path.clone()) }
+                    path.push("$word/")
+                    tail = path.clone()
+                },
+            }
         }
+        if !tail.is_empty() {
+            // A route holds at most 16 parameters, so only a catch-all also matches 17 more segments.
+            for _ in 0..17 { tail.push("$word/") }
+            urls.push(tail)
+        }
+        urls.push(path)
     }
-    [path]
+    urls
 }
 
 /// List the endpoints that hide a discovered page, in page then declaration
 /// order. Runs neither a handler nor a renderer. WithPages gives an endpoint
-/// its path for every method, so a POST can hide a page too. A more specific
-/// endpoint beside a parameterised page is ordinary precedence.
+/// its path for every method, so a POST can hide a page too. An endpoint that
+/// takes only some of a page's URLs is ordinary precedence.
 pub fn Api.page_collisions(api: Api, app: AppRouter) -> Vec<PageCollision> fails { Diagnostic } {
-    let table = validated_routes(api)?
-    // Choose a segment that no endpoint spells out.
-    let word = "page"
-    while table.operations.any({ op => op.path.contains(word) }) { word.push("-page") }
+    let operations = validated_routes(api)?.operations
+    // Match each endpoint alone. In the shared table a more specific endpoint
+    // could answer a sample URL for a broader one.
+    let routers: Vec<http.Router> = []
+    for endpoint in api.contract.endpoints {
+        routers.push(http.Router.compile([http.route(.Get, endpoint.path)]) ?? fail Diagnostic {
+            code: "invalid_route", message: "Check the route pattern ${endpoint.path}.",
+        })
+    }
     let found: Vec<PageCollision> = []
     let spans = [http.ParamSpan { off: 0, len: 0 }; 16]
     for page in app.pages {
-        let rows = Set.new<u64>()
-        for url in page_probes(page, word) {
-            for method in http.Method.values() {
-                if table.router.match_bytes(method, url, mut spans) is .Found { index, .. } { rows.insert(index) }
-            }
-        }
-        for row in 0..table.operations.len() {
-            if !rows.contains(row) { continue }
-            let op = table.operations[row]
+        let urls = page_probes(page)
+        for row in 0..operations.len() {
+            let hides = for url in urls {
+                if !(routers[row].match_bytes(.Get, url, mut spans) is .Found { .. }) { break false }
+            } else { true }
+            if !hides { continue }
+            let op = operations[row]
             found.push(PageCollision {
                 method: op.method.clone(), path: op.path.clone(), operation: op.id.clone(),
                 handler: op.handler.clone(), page: page.source.clone(), page_path: page.pattern.clone(),

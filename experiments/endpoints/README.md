@@ -66,7 +66,7 @@ The table describes production builds served locally. The unsupported requests h
 
 ## Collisions and edits
 
-The runner first puts an endpoint and a page on the same URL. Each row is a clean production build.
+The runner first puts an endpoint and a page on the same URL. It builds each row for production in a new project. Then it makes the same edits in order in one project and keeps the earlier build output. Both passes gave these results.
 
 | Declarations | Astro 7.3.3 and 7.5.5 | Next.js 16.5.3 | Blood |
 | --- | --- | --- | --- |
@@ -75,7 +75,7 @@ The runner first puts an endpoint and a page on the same URL. Each row is a clea
 | Only POST, and a page at `/log/[day]` | Warns. POST returns JSON. GET returns 404, not the page. | Rejects the build and names both. | `check` exits 1. POST returns JSON. GET returns 405 with `Allow: POST`. |
 | GET at `/log/[day]`, page renamed to `/diary/[day]` | No warning. Both URLs work. | Builds. Both URLs work. | `check` exits 0. Both URLs work. |
 
-Removing the endpoint restores the page at `/` in each project. Blood page URLs end in a slash, so its endpoint is `/log/{day}/`. An endpoint at `/log/{day}` is a different URL and does not collide.
+Removing the endpoint restores the page at `/` in each project. The checks also fail on an Astro warning about a route that the edit removed. Blood page URLs end in a slash, so its endpoint is `/log/{day}/`. An endpoint at `/log/{day}` is a different URL and does not collide.
 
 **Choose when to fail.** Next.js always stops. Astro only warns. In Blood, call [`Api.check_pages`](../../docs/app-pages.md#find-a-page-that-an-endpoint-hides) from a test or a build command to stop. The fixture does this in `canal check`. The server does not call it, so an existing application keeps its endpoint. To migrate an Astro project that relies on the endpoint, remove the page. Otherwise move one of the two.
 
