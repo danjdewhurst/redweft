@@ -34,7 +34,6 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 | Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
 | Endpoints | [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381) |
-| Running code | [Work after a response](https://github.com/danjdewhurst/redweft/issues/307) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
 
 One unchanged App Router application [runs through an optional Node.js adapter](experiments/next/adapter/journey.md). The adapter uses private Next.js APIs. Compatibility with other applications is unproven.

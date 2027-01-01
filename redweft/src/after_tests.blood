@@ -1,0 +1,86 @@
+namespace redweft
+
+priv layer AfterNotes(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): AfterWork needs { std.tasks.Tasks } {
+    fn run(job: AfterJob) -> bool {
+        if job.name == "slow" && (try std.tasks.sleep(std.time.seconds(30))) is .Err(_) { return false }
+        std.sync.Shared.with_mutex(lines, { mut saved => saved.push("${job.name} ${job.data} ${job.request_id} ${job.ended == .Closed}") })
+        job.name != "fail"
+    }
+}
+
+priv layer AfterDesk(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): http.Exchange {
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { builder.add(.Post, "/edit/{job}/", 1)? }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let name = req.param(0) ?? ""
+        let accepted = queue.add(meta, name, "first") && queue.add(meta, "done", "second")
+        if name == "abort" { return .Abort }
+        if name == "upgrade" { return .Upgrade { head: http.ResponseHead.new(101) } }
+        .Reply(http.Response.text(if name == "fail" { 500 } else { 200 }, "$accepted"))
+    }
+    fn on_close(_meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        std.sync.Shared.with_mutex(lines, { mut saved => saved.push("sent") })
+    }
+}
+
+priv fn after_lines() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> { std.sync.Shared.new_mutex<Vec<str>>([]) }
+priv fn post(job: str) -> http.TestReq { http.TestReq.post("/edit/$job/") }
+
+test "work after a response starts when the response has ended and keeps its order" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new()
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("save")).body_text() ?? "") == "true"
+                assert http.call_exchange(post("fail")).status == 500
+                // A connection that the application ends also runs its work.
+                let _ = http.call_exchange(post("abort"))
+                // So does a connection that leaves HTTP, when the handler has answered.
+                let _ = http.call_exchange(post("upgrade"))
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 7, failed: 1 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert saved[0] == "sent"
+    let work: Vec<str> = []
+    for line in saved { if line != "sent" { work.push(line.split(" ")[0].clone()) } }
+    assert work == ["save", "done", "fail", "done", "abort", "done", "upgrade", "done"]
+}
+
+test "work after a response has a time limit and a bounded queue" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 2, job_ms: 50 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+                assert (http.call_exchange(post("slow")).body_text() ?? "") == "true"
+                // The first two jobs still hold the queue. The answer is complete without a third.
+                let full = http.call_exchange(post("save"))
+                assert full.status == 200 && (full.body_text() ?? "") == "false"
+            }
+        })
+        // The server has stopped.
+        let meta = http.RequestMeta { request_id: 9 }
+        assert !queue.add(meta, "late", "")
+    }
+    assert queue.close() == AfterTotals { finished: 1, timed_out: 1 }
+}
+
+test "work after a response does not keep a stopping server waiting" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { stop_ms: 50 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        let start = std.sys.Clock.now()
+        queue.beside(|| {
+            provide { AfterDesk(queue, lines), AfterResponses(queue) } { let _ = http.call_exchange(post("slow")) }
+        })
+        assert std.sys.Clock.now() - start < 10_000_000_000
+    }
+    let totals = queue.close()
+    assert totals == AfterTotals { cancelled: 1, dropped: 1 }
+}

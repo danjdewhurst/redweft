@@ -148,6 +148,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Locale prefixes and language selection | `Locales` | [Choose a URL](../experiments/next/locales/README.md#choose-a-url) |
 | Streamed regions | `AppStream`, `AppStreams`, `stream_script` | [Streaming](streaming.md) |
 | Prerendered public shells | `AppShell` | [Public shell](../experiments/next/prerender/README.md#try-the-blood-example) |
+| Work after a response | `AfterQueue`, `AfterWork`, `AfterResponses` | [Work after a response](after-response.md) |
 | Page, data and component caches | `PageCache`, `PagePolicy.from_max_age`, `ReplyCache`, `PublicVariants`, `SharedPageCache`, `ScopeCache` | [Revalidation](revalidation.md) |
 | Request tracing | `TraceRequests`, `TraceBoundaries`, `PageRead.trace` | [Trace requests](tracing.md) |
 | Persistent layouts, dialogs and link prefetch | `navigation_script`, `public_navigation_page` | [Navigation](app-navigation.md) |

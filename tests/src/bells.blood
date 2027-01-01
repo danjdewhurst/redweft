@@ -1,0 +1,100 @@
+namespace integration.bells
+
+// Night bells, the Blood side of experiments/next/after. Both sides keep the
+// same files in the current directory: `events`, `level` and `ring`.
+priv fn note(line: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open("events", .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, std.bytes.of_str("$line\n"))?
+}
+
+// One piece of work. It takes long enough to see whether a reader waits for it.
+priv layer Ringer: redweft.AfterWork needs { std.sys.Fs, std.tasks.Tasks } {
+    fn run(job: redweft.AfterJob) -> bool {
+        let rung: Option<bool> = try {
+            if job.name == "action" {
+                note("start action ${std.sys.Fs.read_text("level")?}")?
+                return false
+            }
+            note(if job.ended == .PeerClosed { "start ${job.name}, reader left" } else { "start ${job.name}" })?
+            if job.name == "failing" { return false }
+            std.tasks.sleep(std.time.millis(std.num.parse_i64(job.data)?))?
+            note("done ${job.name}")?
+            true
+        }
+        rung ?? false
+    }
+}
+
+priv layer Bell: redweft.AppBoundary needs { std.sys.Fs } {
+    fn render(_meta: http.RequestMeta) -> redweft.AppChunk {
+        if std.sys.Fs.exists("ring") ?? false { .Ready(html"<output>The bell rang</output>") } else { .Pending }
+    }
+}
+
+priv layer Tower(authority: str, queue: view redweft.AfterQueue): http.Exchange needs { redweft.AppBoundary, std.sys.Fs } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        builder.add(.Get, "/page/{mode}/", 1)?
+        builder.add(.Get, "/api/{mode}/", 2)?
+        builder.add(.Post, "/desk/", 3)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !redweft.local_request(req, authority) { return .Reply(http.Response.status(403)) }
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let mode = req.param(0) ?? ""
+        if meta.route_id == 3 {
+            // The write is complete before the response. The work cannot undo it.
+            std.sys.Fs.write_atomic("level", std.bytes.of_str("2")) ?? return .Reply(http.Response.status(503))
+            let _ = queue.add(meta, "action", "0")
+            return .Reply(http.Response.status(303).with_header("Location", "/page/ok/"))
+        }
+        if mode == "failing" {
+            let _ = queue.add(meta, "failing", "0")
+            let _ = queue.add(meta, "next", "400")
+        } else if mode == "two" {
+            let _ = queue.add(meta, "first", "400")
+            let _ = queue.add(meta, "second", "100")
+        } else { let _ = queue.add(meta, mode, if mode == "long" { "2500" } else { "400" }) }
+        .Reply(match mode {
+            "missing" => http.Response.status(404),
+            "moved" => http.Response.status(307).with_header("Location", "/page/ok/"),
+            "broken" => http.Response.status(500),
+            "stream" => return streams.start(meta, redweft.AppStream.new(html"<h1>Night bells</h1>", html"<p>Waiting for the bell</p>", html"<p>End</p>")),
+            _ => http.Response.html(200, html"<h1>Night bells</h1>"),
+        })
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { streams.pull(meta, flight, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { streams.on_close(meta) }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, Ringer } {
+        let queue = redweft.AfterQueue.new(redweft.AfterLimits { job_ms: 1000, stop_ms: 600 })
+        // Open the signals before the worker thread starts, so that it does not
+        // take a stop signal with the default action.
+        let signals = std.sys.Signals.open([.Int, .Term]) ?? { let _ = queue.close(); return 1 }
+        let served = queue.beside(|| -> bool {
+            let ended: Option<bool> = try {
+                let (server, handle) = http.BoundServer.bind(http.ServerConfig { tick_ms: .Some(10) })?
+                defer http.ServerHandle.release(move handle)
+                let authority = "127.0.0.1:${handle.port()}"
+                provide { Bell, Tower(authority, queue), redweft.AfterResponses(queue),
+                    http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+                    std.sys.Stdio.write_out("http://$authority/\n") ?? ()
+                    server.run_on_signals(signals)?
+                }
+                true
+            }
+            ended ?? false
+        })
+        std.sys.Signals.close(move signals) ?? ()
+        let totals = queue.close()
+        note("finished ${totals.finished}, failed ${totals.failed}, timed out ${totals.timed_out}, cancelled ${totals.cancelled}, dropped ${totals.dropped}") ?? ()
+        if served { 0 } else { std.sys.Stdio.eprintln("bells_io  Check the event files and the loopback listener."); 1 }
+    }
+}
