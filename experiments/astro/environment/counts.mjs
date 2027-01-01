@@ -13,8 +13,12 @@ function published({ engine, work }, inks) {
   const root = join(work, engine === 'astro' ? 'dist/client' : engine === 'next' ? '.next/static' : 'native');
   const text = readdirSync(root, { recursive: true }).filter(name => name.endsWith('.js'))
     .map(name => readFileSync(join(root, name), 'utf8')).join('\n');
-  const pattern = { astro: `inks:${inks}[,}]`, native: `"inks":${inks}}`, next: `" · ${inks} inks"` }[engine];
-  assert.match(text, new RegExp(pattern), 'The browser module has another count');
+  // Next.js keeps the default as a fallback if the setting is missing.
+  const parts = {
+    astro: [`inks:${inks},`, `inks:${inks}}`], native: [`"inks":${inks}}`],
+    next: [`" · ${inks} inks"`, `NEXT_PUBLIC_INK_COUNT||"${inks}")`],
+  }[engine];
+  assert.ok(parts.some(part => text.includes(part)), 'The browser module has another count');
 }
 
 export async function checkCounts(app, { rejected, built, discard }) {
