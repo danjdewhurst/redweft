@@ -26,6 +26,15 @@ export function refuse() {
   return new Response('Method Not Allowed\n', { status: 405, headers: { Allow: allow, 'Content-Type': 'text/plain' } });
 }
 
+// One specific handler and one fallback that changes state. See all.mjs.
+let sounded = 0;
+export const tally = () => named(JSON.stringify({ sounded }), 'tally', typed);
+export const horn = () => named('{"horn":"ready"}', 'get', typed);
+export function sound({ request }) {
+  sounded += 1;
+  return named(JSON.stringify({ handler: 'fallback', method: request.method, sounded }), 'fallback', typed);
+}
+
 function watch(id) {
   const encoder = new TextEncoder();
   let timer;

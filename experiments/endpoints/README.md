@@ -32,6 +32,8 @@ node experiments/endpoints/files.mjs baseline ./build/canal
 node experiments/endpoints/files.mjs upgrade ./build/canal
 node experiments/endpoints/files.mjs next ./build/canal
 node experiments/endpoints/files.mjs next ./build/canal-dev
+node experiments/endpoints/all.mjs baseline ./build/canal
+node experiments/endpoints/all.mjs upgrade ./build/canal
 ```
 
 The [runner](check.mjs) checks installed versions, builds each reference and tests it against the same Blood executable. Each command must exit 0. It uses fresh preview processes on ephemeral ports and deletes the disposable projects. Omit `CAPTURE_DIR` to skip saving images. To separate the build and test hosts, copy the executable, this directory, [the preview helper](../astro/fixture.mjs) and the selected installation with its lock. Keep the same relative paths and pass the copied binary as the final argument.
@@ -155,6 +157,31 @@ No refused request changed the gate, before or after a real write closed it. The
 3. Do not read 200 from a page as a successful write. Astro and Next.js return the page to a POST. Blood refuses it.
 4. `AnswerOptions` adds no CORS headers. If another origin calls the endpoint, set them on the OPTIONS reply and on the real response.
 
+### Port an Astro `ALL` handler
+
+The [fallback runner](all.mjs) adds `/horn`. Its GET handler only reads. Its `ALL` handler adds one to a stored tally. The runner sends nine methods, reads the tally after each one, removes GET and repeats. Both Astro versions gave the same answers.
+
+| Request to `/horn` | Astro with GET and `ALL` | Blood with GET and a named fallback |
+| --- | --- | --- |
+| GET | GET handler | GET handler |
+| HEAD | **`ALL` handler. The tally goes up.** | GET handler. The tally does not change. |
+| POST, PUT, PATCH, DELETE | `ALL` handler | Fallback handler |
+| OPTIONS | `ALL` handler in a build. The dev server answers 204 itself. | Fallback handler |
+| QUERY | `ALL` handler | 405 with `Allow` |
+| PROPFIND | `ALL` handler | 501 |
+
+After the GET handler is removed, GET and HEAD run the fallback in both products. No reply from the fallback has an `Allow` header unless the handler sets one.
+
+**Name the methods.** Blood has no `ALL`. Register the same handler for each method that it supports. The [`horn` edition](../../tests/src/endpoints.blood) shows the syntax.
+
+**Do not copy the tally.** The fixture counts every call, including GET, HEAD and OPTIONS, to show which handler ran. In an application, those three methods must not write. A preflight or a link checker can send them, and [`serve_local`](../../docs/cli.md#serve-the-same-routes-locally) does not check their origin.
+
+1. List only the methods that the handler means to accept. Blood answers the others with 405 and `Allow`.
+2. Split a handler that both reads and writes. Register the write for POST, PUT, PATCH or DELETE only.
+3. Leave HEAD out if GET exists and only reads. Blood runs GET for HEAD.
+4. In Astro, export `HEAD` and `OPTIONS` beside `GET` if `ALL` can write.
+5. If the `ALL` handler accepts WebDAV or other extension methods, keep it on its current server. Blood 0.0.25 refuses a method that it does not know.
+
 ## Serve a prerendered file
 
 A build writes the bytes of `/guide.json`. The server decides the methods and headers. The [file runner](files.mjs) asks each server for the same record with seven methods. Every write carries the role and a valid change.
@@ -251,4 +278,4 @@ done
 
 This is a checkout comparison of existing APIs and application code. It does not load unchanged JavaScript into Blood. Port the application checks, state, stream and file headers explicitly. Decide the method, conflict and slash policy before migrating. Read back the state after a POST. A page or static adapter can return 200 without changing a record.
 
-Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include the precedence of Astro `ALL` beside other methods ([#384](https://github.com/danjdewhurst/redweft/issues/384)), other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
+Blood limits each submitted gate update to 256 bytes. The JavaScript application sets no equivalent limit. Oversized requests are untested. Other exclusions include other adapters, Next.js Cache Components, Edge, Pages Router, hot edits, durable writes, authentication, stream cancellation and slow clients. This comparison makes no claim about [public deployments](https://github.com/danjdewhurst/redweft/issues/262).
