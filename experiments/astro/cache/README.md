@@ -85,7 +85,7 @@ These are the decisions in the four cases about time. HTML and JSON had the same
 
 The memory provider stores a late render even if a purge came first. An edit can then disappear from a page that already showed it, until the reply expires or you purge again. Both pins do this.
 
-[`guarded-memory.mjs`](src/guarded-memory.mjs) is an optional wrapper of fewer than 100 lines around Astro's own provider. It adds no package. Copy it into your application and change the provider in `astro.config.mjs`.
+[`guarded-memory.mjs`](src/guarded-memory.mjs) is an optional wrapper of about 110 lines around Astro's own provider. It adds no package. Copy it into your application and change the provider in `astro.config.mjs`.
 
 ```js
 cache: {
@@ -106,8 +106,9 @@ Write the new data **before** you call `cache.invalidate`. The guard rejects eve
 | The old refresh ends after the first read of the edit | The old listing came back as a hit. | The edit stayed. |
 | The old refresh ends first | The edit stayed. | Same. |
 | The first read after the edit got a 503, and then the old refresh ended | The old listing came back as a hit. | The next read rendered the edit. |
-| A purge arrives while a page streams its body | The old page was stored. | The next read rendered the edit once. |
-| A refresh returns 503 or throws | The stale reply stayed. The next stale read tried again. | Same. |
+| A purge arrives while a page streams its body | The old page was stored, also over a newer copy of the edit. | The edit stayed. |
+| A purge arrives while Astro copies a finished reply into its store | The old reply came back as a hit. | The next read rendered the edit once. |
+| A refresh throws, or returns 503 after `cache.set(false)` | The stale reply stayed. The next stale read tried again. | Same. |
 | Four stale reads during one held refresh | 7.3.3 started four refreshes. 7.5.5 started one. | One on both pins. |
 | Two first reads of one URL at the same time | Two renders. | Same. A reader never gets another reader's render. |
 
@@ -116,9 +117,9 @@ Write the new data **before** you call `cache.invalidate`. The guard rejects eve
 **What does it cost?**
 
 - A path purge also rejects every query variant of that path. Astro alone keeps them. In the variants scenario, this added one page render.
-- A render that a purge overtakes is not stored. The next read renders again.
-- The guard remembers 1,000 purged paths and tags. Then it forgets them, and each older reply renders once more.
-- Each render starts one turn of the event loop later. The guard reads the body of a refresh one extra time.
+- A render that a purge overtakes is lost. If no newer reply is stored, the next read renders again.
+- The guard remembers at most 1,000 purged paths and tags. Then it forgets them, and each older reply renders once more.
+- Each render starts one turn of the event loop later. The guard reads each body that Astro stores one extra time. Astro also reads the whole body before it answers a miss.
 - It protects one process. Another worker has its own store and does not see the purge.
 
 The guard finds tags on the late reply. If an edit changes which tags a page has, purge the old and the new tags.
