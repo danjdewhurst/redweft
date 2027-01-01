@@ -41,12 +41,12 @@ The command returned version 1, operation `proof.stock`, method `GET` and path `
 | --- | --- | --- | --- |
 | Build a title | The [schema](astro.config.mjs) requires `PRESS_EDITION`. The [prerendered page](src/pages/index.astro) reads it from the build process. | The [build configuration](../../next/environment/next.config.mjs) checks the value. A [Server Component](../../next/environment/app/page.jsx) renders it. | The build command accepts `Ebb` or `Flood` and writes typed HTML through `StaticSite`. |
 | Publish browser settings | `import.meta.env.PUBLIC_PAPER` uses the public prefix. `INK_COUNT` comes from `astro:env/client` without that prefix. The page converts it to a number. | The [Client Component](../../next/environment/app/stock.jsx) reads `NEXT_PUBLIC_PAPER` and `NEXT_PUBLIC_INK_COUNT` by name. | The build reads `PUBLIC_PAPER` and `INK_COUNT` explicitly. Only the typed `Paper` record goes into the [browser module](proof.js). |
-| Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server`. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. |
+| Check stock | The [endpoint](src/pages/api/stock.js) imports two secret fields from `astro:env/server` inside its handler. | The [dynamic Route Handler](../../next/environment/app/api/stock/route.js) checks both process settings on request. | Startup checks both settings before opening a listener. The handler receives only the result. With `serve --optional-stock`, a wrong setting leaves the result empty and the handler answers 503. |
 
 1. A missing or unknown edition and a wrong ink count failed the build on all four runs. See [Check a whole number](#check-a-whole-number). A separate build without a feed or paper showed **Flood** and **Natural · 4 inks** in Chrome.
 2. Importing even the public edition from `astro:env/server` in the static page caused both Astro builds to fail without `PRESS_FEED`. Keeping the server import in the endpoint lets prerendering finish without a feed. A separate browser import of that module failed with `ServerOnlyModule`. Next.js rejected a Client Component import of the stock handler marked `server-only`. The runner restores the sources before the successful builds.
 3. The main build used **Ebb**, **Oyster**, the default three inks, a unique test feed and `PRESS_STOCK=true`. A fresh process with only a new feed returned `{"available":false}`. Restarting the same build with another feed and `PRESS_STOCK=true` returned `{"available":true}`. Both responses used `no-store`. Runtime overrides of **Flood**, **Slate** and seven inks left the page and browser label unchanged.
-4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. Astro returned an empty 500 on the stock request. The Next.js application returned an empty 503. Both still served the static page. Blood exited 1 before listening with `missing_setting` or `invalid_setting` on stderr and empty stdout.
+4. A missing, empty or wrongly prefixed `PRESS_FEED` and an invalid `PRESS_STOCK` failed separately. The field appeared in diagnostics. See [Decide what a missing setting stops](#decide-what-a-missing-setting-stops) for the two policies and the default of each framework.
 
 The [output checks](inspect.mjs) search file names and bytes, decoded source maps, HTTP headers and bodies, browser responses, rendered HTML, console messages and command output for the random part of each private marker. The client probes reference the **name** `PRESS_FEED` and fail if its value is defined. The browser check reads all response headers, including cookies, and waits for requests from the final stock update to finish. A 200 during a configuration failure must still contain the built title and stock controls.
 
@@ -107,9 +107,36 @@ if "$inks" != digits || inks < 1 || inks > 9 {
 
 A diagnostic names the setting and not its value. To check this, the run puts a private marker in a wrong value for each schema. It then searches stdout, stderr and the output files.
 
+## Decide what a missing setting stops
+
+No build needs `PRESS_FEED`, so a build cannot tell you that the server lacks it. Choose one policy for each setting before you move an application.
+
+| | Refuse to start | Serve without the feature |
+| --- | --- | --- |
+| Use it when | No visitor can do anything useful without the setting. | The rest of the site still works, for example an optional integration. |
+| A missing or wrong setting | Exit 1 before anything listens. One line on stderr, nothing on stdout. | The process starts. `/` gives 200. `/api/stock` gives 503 that no cache may store. |
+| What a readiness probe sees | The connection fails, so a rolling release keeps the old version. | `/` is ready although stock is down. Probe `/api/stock` too if you need it. |
+| Repair | Correct the setting and start the same build again. | The same. |
+
+Both policies name the setting on stderr. Neither prints its value, and the 503 body does not name the setting. The [comparison](check.mjs) tries four faults with each policy on all four builds: a missing feed, an empty feed, a feed with the wrong start and a wrong flag. The exported files do not change.
+
+| | Refuse to start | Serve without the feature |
+| --- | --- | --- |
+| Astro 7.3.3 and 7.5.5 | `node required.mjs && node server.mjs` | Import `astro:env/server` [inside the handler](src/pages/api/stock.js), in a `try`. |
+| Next.js 16.5.3 | `node required.mjs && next start` | Read `process.env` in the [handler](../../next/environment/app/api/stock/route.js). |
+| Blood 0.0.25 | `proof serve` checks the setting first. | `proof serve --optional-stock` writes the reason once. The handler answers 503. |
+
+[`required.mjs`](required.mjs) is a short script without a package. Keep its rules the same as the rules in your schema.
+
+Without one of these policies you get a different failure. [traps.mjs](traps.mjs) repeats each one:
+
+- **An import at the top of an Astro endpoint** gives an empty 500 without a cache policy. A shared cache can then keep it. `validateSecrets` does not help here, because it checks the build and not the server.
+- **An error in Next.js `instrumentation.js`** does not stop the process. It prints `Ready`, and then every page gives 500, also the prerendered one.
+- **An error in `next.config.mjs` during `next start`** stops the process with exit 1, but only after it prints `Ready`. Do not use that line as a readiness signal.
+
 ## Versions and limits
 
-Follow the remaining differences in [startup and request errors](https://github.com/danjdewhurst/redweft/issues/360) and [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
+Follow the remaining difference in [prerendered imports](https://github.com/danjdewhurst/redweft/issues/361).
 
 Tested on Linux x86-64 with Redweft `6956492c749a78bf012bbdc75dd9ebed3ac7b4f6` plus this fixture. Blood 0.0.25 used the frozen workspace lock and a development binary. The JavaScript tools used Node 26.15.1, npm 11.21.3, Playwright 1.66.1 and sandboxed headless Chrome 159.0.8154.112.
 

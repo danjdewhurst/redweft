@@ -65,13 +65,14 @@ export function inventory({ engine, work, clean }, complete = true) {
   return { files, maps, flight };
 }
 
-export async function response(origin, path, status, clean) {
+export async function response(origin, path, status, clean, policy = /no-store/) {
   const result = await fetch(origin + path, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
   const body = await result.text();
   clean(JSON.stringify([...result.headers]), 'HTTP headers');
   clean(body, 'HTTP response');
   assert.equal(result.status, status, path + ' returned ' + result.status);
-  if (path === '/api/stock' && status === 200) assert.match(result.headers.get('cache-control'), /no-store/);
+  const cache = result.headers.get('cache-control');
+  if (path === '/api/stock') policy ? assert.match(cache, policy) : assert.equal(cache, null);
   return body;
 }
 

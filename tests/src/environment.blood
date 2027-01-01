@@ -61,7 +61,7 @@ priv service Proof {
     fn script() -> http.Response
 
     @http.get(path: "/api/stock")
-    fn stock() -> Stock
+    fn stock() -> Stock fails { http.Answered }
 }
 
 priv fn plan(print: Edition, move script: str, move css: Vec<u8>) -> redweft.StaticSite fails { redweft.Diagnostic } {
@@ -95,11 +95,13 @@ priv fn plan(print: Edition, move script: str, move css: Vec<u8>) -> redweft.Sta
     site
 }
 
-priv layer Prints(page: str, css: str, js: str, current: Stock): Proof {
+priv layer Prints(page: str, css: str, js: str, current: Option<Stock>): Proof {
     fn index() -> http.Response { http.Response.text(200, page.clone()).with_content_type("text/html; charset=utf-8") }
     fn style() -> http.Response { http.Response.text(200, css.clone()).with_content_type("text/css") }
     fn script() -> http.Response { http.Response.text(200, js.clone()).with_content_type("text/javascript") }
-    fn stock() -> Stock { current }
+    fn stock() -> Stock fails { http.Answered } {
+        current ?? fail http.Answered { answer: redweft.session_response(http.Response.status(503)) }
+    }
 }
 
 priv fn cli() -> redweft.Cli {
@@ -114,8 +116,16 @@ pub fn main() -> u8 {
                 let print = edition(std.sys.Env.var("PRESS_EDITION"), std.sys.Env.var("PUBLIC_PAPER"), std.sys.Env.var("INK_COUNT"))?
                 let site = plan(print, std.sys.Fs.read_text("proof.js")?, std.sys.Fs.read("proof.css")?)?
                 site.write("native")?
-            } else if args == ["serve"] {
-                let current = stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))?
+            } else if args == ["serve"] || args == ["serve", "--optional-stock"] {
+                let current: Option<Stock> = .None
+                match (try stock(std.sys.Env.var("PRESS_FEED"), std.sys.Env.var("PRESS_STOCK"))) {
+                    .Ok(known) => { current = .Some(known) },
+                    .Err(problem) => {
+                        if args.len() == 1 { fail problem }
+                        // Serve the pages without the stock. Say why once, and never to a visitor.
+                        std.sys.Stdio.eprintln("${problem.code}  ${problem.message}")
+                    },
+                }
                 let urls = Proof.Http.Url {}
                 let page = std.sys.Fs.read_text("native/index.html")?
                 let css = std.sys.Fs.read_text("native${urls.style()}")?
@@ -139,6 +149,21 @@ test "environment inspection needs no application settings or files" {
     assert out.exit == 0 && out.stderr == ""
     assert out.stdout.contains("/api/stock")
     assert !out.stdout.contains("PRESS_FEED")
+}
+
+test "environment without stock settings serves the page and refuses only the stock" {
+    for (current, status) in [(Option.Some(Stock { available: true }), 200u16), (.None, 503)] {
+        provide { Prints("<h1>Ebb</h1>", "", "", current), Proof.Http.App } {
+            let urls = Proof.Http.Url {}
+            assert http.call(.Get, urls.index()).status == 200
+            let reply = http.call(.Get, urls.stock())
+            assert reply.status == status
+            // The local server adds no-store to a success. An error must carry its own policy.
+            assert status == 200 || reply.header("Cache-Control") == .Some("private, no-store")
+            let text = std.text.from_utf8_slice(reply.body.as_bytes())?
+            assert if status == 200 { text == "{\"available\":true}" } else { !text.contains("PRESS") }
+        }
+    }
 }
 
 test "environment defaults and overrides stay in their own phase" {

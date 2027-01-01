@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkCounts } from './counts.mjs';
 import { guard, inventory, response, visit } from './inspect.mjs';
+import { checkTraps } from './traps.mjs';
 
 const here = import.meta.dirname;
 const pins = { baseline: '7.3.3', upgrade: '7.5.5', next: '16.5.3', native: '0.0.25' };
@@ -63,6 +64,7 @@ function prepare({ work, engine, project }) {
     symlinkSync(join(project, 'node_modules'), join(work, 'node_modules'), 'dir');
     cpSync(join(here, '../actions/reference.mjs'), join(work, 'reference.mjs'));
   }
+  cpSync(join(here, 'required.mjs'), join(work, 'required.mjs'));
   const config = engine + '.config.mjs';
   cpSync(join(source, config), join(work, config));
   for (const file of next ? ['app/layout.jsx', 'app/page.jsx', 'app/stock.jsx', 'app/api/stock/route.js']
@@ -113,6 +115,13 @@ async function builds(app, settings, count, server) {
       inventory(app, false);
       await preview(app, server, origin => visit(app, origin, { available: false, title: 'Flood', label }));
     },
+    discard: () => rmSync(output, { recursive: true, force: true }),
+  });
+
+  await checkTraps(app, {
+    build: () => run(app, build, { PRESS_EDITION: 'Ebb' }),
+    preview: check => preview(app, {}, check),
+    refused: () => run(app, app.serve, {}, 1),
     discard: () => rmSync(output, { recursive: true, force: true }),
   });
 
@@ -179,23 +188,24 @@ async function exercise(app) {
     [{ PRESS_FEED: 'wrong-' + markers[3] }, /PRESS_FEED.*(startsWith|must start with)/],
     [{ ...good, PRESS_STOCK: markers[3] }, /PRESS_STOCK.*(boolean|true or false)/],
   ]) {
-    if (engine === 'native') {
-      const { stdout, stderr } = run(app, app.serve, settings, 1);
-      assert.equal(stdout, '');
-      assert.match(stderr, /^(missing|invalid)_setting  /);
-      assert.match(stderr, diagnostic);
-    } else {
-      const log = await preview(app, settings, async origin => {
-        await checkPage(origin);
-        const body = await response(origin, '/api/stock', engine === 'next' ? 503 : 500, app.clean);
-        assert.equal(body, '');
-      });
-      assert.match(log, diagnostic);
-    }
+    // One policy refuses to start. Nothing listens, and stdout stays empty.
+    const { stdout, stderr } = run({ ...app, command: app.strict.command }, app.strict.serve, settings, 1);
+    assert.equal(stdout, '');
+    assert.equal(stderr.split('\n').length, 2, 'Expected one diagnostic line');
+    assert.match(stderr, diagnostic);
+    // The other one serves the pages. Only the stock is unavailable.
+    const log = await preview(app, settings, async origin => {
+      await checkPage(origin);
+      const body = await response(origin, '/api/stock', 503, app.clean);
+      assert.ok(!body.includes('PRESS_'), 'A visitor can read the name of a setting');
+    });
+    assert.match(log, diagnostic);
+    if (engine === 'native') for (const text of [stderr, log]) assert.match(text, /^(missing|invalid)_setting  /);
     assert.deepEqual(inventory(app), original, 'A failed configuration changed the public release');
   }
+  // Correct the settings and start the same build again, once with each policy.
   for (const [settings, available] of [[good, false], [changed, true]]) {
-    await preview(app, settings, async origin => {
+    await preview(available ? app : { ...app, ...app.strict }, settings, async origin => {
       await checkPage(origin);
       const body = await response(origin, '/api/stock', 200, app.clean);
       assert.deepEqual(JSON.parse(body), { available });
@@ -247,10 +257,13 @@ async function compare(target) {
   try {
     const browser = await require('playwright').chromium.launch({ channel: 'chrome', chromiumSandbox: true, env });
     try {
+      const serve = native ? ['serve', '--optional-stock']
+        : next ? [cli, 'start', '--hostname', '127.0.0.1', '--port', '0'] : ['reference.mjs'];
       await exercise({
         engine: native ? 'native' : next ? 'next' : 'astro', target, project, command, work, browser, markers,
         clean: guard(markers), build: native ? ['build'] : [cli, 'build'],
-        serve: native ? ['serve'] : next ? [cli, 'start', '--hostname', '127.0.0.1', '--port', '0'] : ['reference.mjs'],
+        serve, strict: native ? { command, serve: ['serve'] }
+          : { command: '/bin/sh', serve: ['-c', 'node required.mjs && exec node "$@"', 'start', ...serve] },
       });
     } finally { await browser.close(); }
   } finally { rmSync(work, { recursive: true, force: true }); }
