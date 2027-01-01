@@ -43,11 +43,11 @@ changes on each visit.
 
 ## Show an error during a visit
 
-An HTML reply with a status of 400 or more replaces the page like any other reply if it has the same `data-redweft-navigation` value. With the same layout and outlets, the reader keeps the text in the layout. The address, the title and the history entry are those of the failed page. The router never saves this reply, and a reply to a prefetch is not used for a later click.
+An HTML reply with a status of 400 or more replaces the page like any other reply if it has the same `data-redweft-navigation` value. With the same layout and outlets, the reader keeps the text in the layout. The address, the title and the history entry are those of the failed page. The router never saves this reply. If a prefetch has failed before the click, the click asks again. An error also replaces every outlet, and a later visit does not keep an outlet of the error, so old content does not stay beside a refusal.
 
 Any other failure loads the document: a reply from another shell, a type that is not HTML, a download, a redirect or a lost connection.
 
-A link with `data-redweft-refresh` to the current address asks for the page again in place. It adds no history entry. Without the attribute, the browser loads the document.
+A link with `data-redweft-refresh` to the current address asks for the page again in place. It does not use the browser's cache and adds no history entry. With an open dialog or a kept outlet it loads the document, as `redweft:refresh` does. Without the attribute, the browser loads the document.
 
 ## Reuse a public outlet
 

@@ -52,20 +52,33 @@ const stable = async (page, ready = () => true) => {
 };
 
 let browser, secrets = 0, replies = 0;
+const unread = [], probed = new Set();
 async function open(origin, javaScriptEnabled = true) {
   const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  const log = [];
-  page.on('response', async reply => {
+  const log = [], checks = [];
+  page.on('response', reply => {
     const type = reply.request().resourceType();
     if (type !== 'document' && type !== 'fetch') return;
-    log.push(type + ' ' + reply.status() + ' ' + new URL(reply.url()).pathname);
-    const text = await reply.text().catch(() => '');
-    replies++;
-    if (text.includes('private-')) secrets++;
+    const line = type + ' ' + reply.status() + ' ' + new URL(reply.url()).pathname;
+    log.push(line);
+    checks.push(reply.text().then(text => {
+      replies++;
+      if (text.includes('private-')) secrets++;
+    }, () => unread.push(new URL(reply.url()).pathname)));
   });
-  return { page, log, close: () => context.close() };
+  return { page, log, close: async () => { await Promise.all(checks); await context.close(); } };
+}
+
+// Chrome does not give the driver the bytes of a stream, or of a failed visit that became
+// a document load. Ask for the same reply outside the browser while the failure lasts.
+async function probe(origin, path) {
+  const headers = native ? { Accept: 'text/html', 'Redweft-Stream': '1' } : { RSC: '1' };
+  const text = await (await fetch(origin + path, { headers, signal: AbortSignal.timeout(20_000) })).text();
+  replies++;
+  if (text.includes('private-')) secrets++;
+  probed.add(path);
 }
 
 // Visit one address directly, without scripts, and from the start page.
@@ -101,6 +114,7 @@ async function soft(origin, link, path) {
   await page.waitForLoadState('networkidle');
   const seen = await stable(page, text => !text.startsWith('Start'));
   const result = [log.join(', '), seen, 'notes ' + (await notes(page) ? 'kept' : 'lost'), 'focus ' + await focus(page)];
+  await probe(origin, path);
   await close();
   return result;
 }
@@ -136,9 +150,7 @@ async function retry(origin) {
 
   // The page fails again. Leave it, repair it, and go Back.
   broken(true);
-  await go('Berth 7');
-  await go('Berth 12');
-  await go('Berth 7');
+  record('leave a failed page', [await go('Berth 7'), await go('Berth 12'), await go('Berth 7')]);
   broken(false);
   log.length = 0;
   await page.goBack();
@@ -166,6 +178,7 @@ async function stream(origin, label, path, fails, scripts, from) {
   await page.waitForTimeout(300);
   const robots = await page.locator('meta[name=robots]').first().getAttribute('content', { timeout: 200 }).catch(() => null);
   record(label, [log.filter(line => line.endsWith(path)).join(', '), before, await stable(page), ...robots ? ['robots ' + robots] : [], ...from ? ['notes ' + (await notes(page) ? 'kept' : 'lost')] : []]);
+  await probe(origin, path);
   await close();
   broken(false);
 }
@@ -242,12 +255,14 @@ async function visitRoot(origin) {
   await page.waitForURL(origin + '/berths/7/');
   await page.waitForLoadState('networkidle');
   record('failed root layout, soft', [log.join(', '), await stable(page, text => !text.startsWith('Start')), 'notes ' + (await notes(page) ? 'kept' : 'lost')]);
+  await probe(origin, '/berths/7/');
   await close();
 }
 assert(!existsSync(project));
 console.log(JSON.stringify(report, null, 1));
 // The error texts contain `private-`. No page, script data or router reply may have them.
-assert(replies > 50, 'Too few replies were read');
+assert.deepEqual(unread.filter(path => !probed.has(path)), [], 'Some replies were not read');
+assert(replies > 50, 'Only ' + replies + ' replies were read');
 assert.equal(secrets, 0, 'An error text reached the browser');
 assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');
 assert.equal(wrong.length, 0, wrong.join('\n'));

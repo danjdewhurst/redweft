@@ -2,6 +2,7 @@
 // An error page of the same shell must replace the page and keep its layout.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { createServer } = require('node:http');
 const { chromium } = require('playwright-core');
 const script = fs.readFileSync(process.argv[2] || 'dist/navigation.js', 'utf8');
 const origin = 'https://test.invalid';
@@ -41,6 +42,9 @@ async function run(browser, attributes) {
     assert.deepEqual([new URL(page.url()).pathname, await page.title(), await notes.inputValue()], [path, title, kept]);
   };
 
+  // Run an action and wait, with a limit, for the request that it causes.
+  const asks = async (path, action) => { await Promise.all([page.waitForRequest(origin + path), action()]); };
+
   await page.goto(origin);
   await notes.fill('Ask about the rope');
   requests.length = 0;
@@ -72,8 +76,7 @@ async function run(browser, attributes) {
   await click('Berths');
   await heading('Berths');
   requests.length = 0;
-  await page.getByRole('link', { name: 'Broken' }).hover();
-  while (!requests.length) await page.waitForTimeout(20);
+  await asks('/broken/', () => page.getByRole('link', { name: 'Broken' }).hover());
   await page.waitForTimeout(200);
   broken = false;
   await click('Broken');
@@ -106,8 +109,7 @@ async function run(browser, attributes) {
   let release;
   held = new Promise(resolve => { release = resolve; });
   requests.length = 0;
-  await click('Broken');
-  while (!requests.length) await page.waitForTimeout(20);
+  await asks('/broken/', () => click('Broken'));
   await click('Missing');
   release();
   await expect('No such berth', '/missing/', '');
@@ -117,11 +119,96 @@ async function run(browser, attributes) {
   await page.close();
 }
 
+// Two outlets. The tray of the list is a default, so it keeps what /tray/ put there.
+async function outlets(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  let answer = 200;
+  const two = (title, tray, mark = '') => `<!doctype html><html data-redweft-navigation="berths"><head><title>${title}</title>
+    <script defer src="/navigation.js"></script></head><body data-redweft-layout="harbour"><nav><a href="/">List</a> <a href="/tray/">Tray</a></nav>
+    <main data-redweft-outlet="main"><h1>${title}</h1></main><aside data-redweft-outlet="tray" ${mark}>${tray}</aside></body></html>`;
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/navigation.js') return route.fulfill({ contentType: 'text/javascript', body: script });
+    const body = path === '/' ? two('List', 'Nothing here', 'data-redweft-default') :
+      answer === 200 ? two('Tray', 'Private berth') : two('No access', 'Closed');
+    return route.fulfill({ status: path === '/' ? 200 : answer, contentType: 'text/html', headers: { 'Cache-Control': 'no-store' }, body });
+  });
+  const shows = async (title, tray) => {
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    assert.equal(await page.locator('aside').textContent(), tray);
+  };
+  await page.goto(origin + '/tray/');
+  await page.getByRole('link', { name: 'List' }).click();
+  await shows('List', 'Private berth');
+  // Access ends. Back must not leave the old tray beside the refusal.
+  answer = 403;
+  await page.goBack();
+  await shows('No access', 'Closed');
+  // A page with a default tray does not keep the refusal.
+  await page.goForward();
+  await shows('List', 'Nothing here');
+  // Access returns. Back shows the tray again.
+  await page.goBack();
+  await shows('No access', 'Closed');
+  await page.getByRole('link', { name: 'List' }).click();
+  await shows('List', 'Nothing here');
+  answer = 200;
+  await page.goBack();
+  await shows('Tray', 'Private berth');
+  await page.close();
+}
+
+// A route of Playwright turns the browser's own cache off, so use a server on
+// loopback for an error that the browser may keep.
+async function cacheable(browser) {
+  let broken = true, hits = 0;
+  const server = createServer((request, reply) => {
+    if (request.url === '/navigation.js') return reply.setHeader('Content-Type', 'text/javascript').end(script);
+    const failed = request.url === '/broken/' && broken;
+    if (request.url === '/broken/') hits++;
+    reply.writeHead(failed ? 500 : 200, { 'Content-Type': 'text/html', 'Cache-Control': 'max-age=300' });
+    reply.end(html(failed ? 'The book is closed' : request.url === '/' ? 'Berths' : 'Berth 12'));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const heading = name => page.getByRole('heading', { name, exact: true }).waitFor();
+  try {
+    for (const hover of [false, true]) {
+      broken = true;
+      hits = 0;
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const link = page.getByRole('link', { name: 'Broken' });
+      if (hover) {
+        // The failed prefetch is in the cache of the browser. The click must not read it.
+        await Promise.all([page.waitForResponse('**/broken/'), link.hover()]);
+        await page.waitForTimeout(200);
+      } else {
+        await link.evaluate(node => node.click());
+        await heading('The book is closed');
+      }
+      broken = false;
+      await (hover ? link : page.getByRole('link', { name: 'Try again' })).evaluate(node => node.click());
+      await heading('Berth 12');
+      assert.equal(hits, 2);
+      // Start the next round without the saved page.
+      await (await page.context().newCDPSession(page)).send('Network.clearBrowserCache');
+    }
+  } finally {
+    await page.close();
+    server.close();
+    server.closeAllConnections();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
   try {
     await run(browser, '');
     await run(browser, 'data-redweft-cache'); // A shell that saves public visits.
+    await outlets(browser);
+    await cacheable(browser);
   } finally {
     await browser.close();
   }

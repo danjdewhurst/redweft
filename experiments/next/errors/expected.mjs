@@ -22,6 +22,7 @@ const redweft = {
   'retry, failed visit': [berths, 'filter lost'],
   'retry, still broken': [berths],
   'retry, repaired': ['Berth 12', 'notes kept', 'filter lost', 'history 0', 'fetch 500 /berths/12/, fetch 500 /berths/12/, fetch 200 /berths/12/'],
+  'leave a failed page': ['Berth 7', berths, 'Berth 7'],
   'back after a repair': ['Berth 12', 'notes kept', 'fetch 200 /berths/12/'],
   'link after a repair': ['Berth 7', 'Berth 12'],
   // This stream has no heading of its own. A region cannot replace the page around it.
@@ -66,6 +67,7 @@ const next = {
   'retry, still broken': [reset],
   'retry, reset without a new request': [reset],
   'retry, repaired': ['Berth 12', 'notes kept', 'filter kept', 'history 0', 'fetch 200 /berths/12/, fetch 200 /berths/12/, fetch 200 /berths/12/'],
+  'leave a failed page': ['Berth 7', reset, 'Berth 7'],
   // Back shows the result that the browser kept, without a request.
   'back after a repair': [reset, 'notes kept', ''],
   'link after a repair': ['Berth 7', 'Berth 12'],
