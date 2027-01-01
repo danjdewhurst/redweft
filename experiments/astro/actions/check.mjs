@@ -16,8 +16,8 @@ const rows = [
 ];
 const other = { slug: 'flood', caption: 'North pier', featured: true, revision: '1' };
 
-async function preview({ binary, work }, native, check) {
-  const child = spawn(native ? binary : process.execPath, native ? [] : ['reference.mjs'], {
+async function preview({ binary, work }, native, args, check) {
+  const child = spawn(native ? binary : process.execPath, native ? args : ['reference.mjs'], {
     cwd: work, stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(child, 'exit');
@@ -56,7 +56,8 @@ async function verify({ origin, native }, writes, current = rows[writes]) {
 }
 
 async function direct(app) {
-  const { origin, native, form, json } = app;
+  const { origin, native, ported, form, json } = app;
+  const strict = native && !ported;
   const edit = { expected: '1', caption: '  Bay & reed  ', featured: true };
   async function post(path, status, data = edit, headers = editor) {
     const isForm = path === form;
@@ -90,12 +91,14 @@ async function direct(app) {
   await verify(app, 0);
 
   // Probe the default checkbox spelling, duplicate and surplus fields with
-  // the same target value. Astro takes the first scalar. Redweft fails closed.
-  await post(form, native ? 400 : 303, { ...edit, featured: 'on' });
-  await post(form, native ? 400 : 303, [...Object.entries(edit), ['caption', 'Other']]);
-  await post(form, native ? 400 : 303, { ...edit, unused: 'extra' });
+  // the same target value. Astro takes the first scalar. Redweft fails closed,
+  // unless the application lists the field in a FormPort.
+  const repeated = [...Object.entries(edit), ['caption', 'Other']];
+  for (const data of [{ ...edit, featured: 'on' }, repeated, { ...edit, unused: 'extra' }]) await post(form, strict ? 400 : 303, data);
+  // The port names its fields. Astro takes any text in the box as checked.
+  for (const data of [{ ...edit, featured: 'yes' }, { ...edit, surplus: 'extra' }]) await post(form, native ? 400 : 303, data);
   await post(json, native ? 422 : 200, { ...edit, unused: 'extra' });
-  await verify(app, native ? 0 : 1);
+  await verify(app, strict ? 0 : 1);
   assert.deepEqual(await post(json, 200), rows[1]);
   await verify(app, 1);
   // An exact replay must still check permission before returning the row.
@@ -133,14 +136,15 @@ await compare({
   execFileSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: context.work, stdio: 'inherit' });
   const parse = createRequire(join(context.work, 'package.json'))('devalue').parse;
   for (const native of [false, true]) {
-    for (const mode of ['direct', 'form', 'client']) {
-      await preview(context, native, async origin => {
+    for (const mode of native ? ['direct', 'ported', 'form', 'client'] : ['direct', 'form', 'client']) {
+      const ported = mode === 'ported';
+      await preview(context, native, ported ? ['ported'] : [], async origin => {
         const app = {
-          origin, native, editor, rows, form: native ? '/label' : '/?_action=label',
+          origin, native, ported, editor, rows, form: native ? '/label' : '/?_action=label',
           json: native ? '/save' : '/_actions/save/', decode: native ? JSON.parse : parse,
         };
         await verify(app, 0);
-        if (mode === 'direct') await direct(app);
+        if (mode === 'direct' || ported) await direct(app);
         else await visit(context, app, mode === 'client', writes => verify(app, writes));
         console.log('  ' + (native ? 'Blood' : 'Astro') + ' · ' + mode + ' · rows and cache verified');
       });

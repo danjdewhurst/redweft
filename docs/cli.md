@@ -1773,7 +1773,7 @@ Reserve both `draft-title` and `draft-title-error` for that control. Empty IDs, 
 
 The tests show [optional form fields](../redweft/src/optional_form_tests.blood). The form parameter itself stays required. A shared record can use different names for [optional JSON fields](actions.md#omit-a-json-field).
 
-For a checkbox named `done`, declare `@http.Query(name: "done") pub is_closed: Option<bool>,` in the record. Use `value="true"` on the checkbox. The default browser value `on` fails decoding.
+For a checkbox named `done`, declare `@http.Query(name: "done") pub is_closed: Option<bool>,` in the record. Use `value="true"` on the checkbox. The default browser value `on` fails decoding. If you cannot change an older form, [list its checkbox in a `FormPort`](request-checks.md#accept-forms-from-an-older-application).
 
 | Submitted form data | Decoded field |
 | --- | --- |

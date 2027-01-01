@@ -31,6 +31,6 @@ pub layer FormActions(origin: str, checks: BodyChecks): http.App needs { http.Ap
         let body = checks.select(req) ?? return http.Response.status(403)
         if body.kind != .Form || body.max_bytes is .None { return http.Response.status(403) }
         if (try body.check(req)) is .Err(problem) { return body_problem_response(problem) }
-        http.App.handle(mut req).with_header("Cache-Control", "no-store")
+        body.forward(mut req).with_header("Cache-Control", "no-store")
     }
 }

@@ -1,0 +1,107 @@
+namespace redweft
+
+/// Rules for one form that another framework used to convert, such as Astro
+/// Actions. Redweft refuses these fields by default. Each name is a wire name.
+/// A rule changes only how the form is read. Your operation still checks access.
+pub struct FormPort {
+    /// Read "on" as true. A browser sends it for a checkbox without a value.
+    pub checkboxes: Vec<str> = [],
+    /// Keep the first value of a field that comes more than once.
+    pub first: Vec<str> = [],
+    /// Drop these fields. Declare no input for them.
+    pub ignore: Vec<str> = [],
+}
+
+@derive(Copy, Eq, Show)
+pub enum FormRule { Malformed, Missing, Repeated, Unknown, NotBoolean }
+
+/// The first rule that a form breaks. An Unknown field has the name that the
+/// caller sent, so keep it out of replies and logs. Malformed has no field.
+@derive(Eq, Show)
+pub struct FormIssue { pub rule: FormRule, pub field: str }
+
+priv fn port_fault(message: str) -> Diagnostic { Diagnostic { code: "invalid_form_port", message: message.clone() } }
+
+priv fn is_boolean(field: JsonField) -> bool { field.type_name == "bool" || field.type_name == "Option<bool>" }
+
+/// Use a port for one form operation. Call this once, when you prepare the checks.
+pub fn BodyChecks.port_form(checks: BodyChecks, operation: str, port: FormPort) -> BodyChecks fails { Diagnostic } {
+    let found = checks.records.find({ body => body.operation == operation && body.kind == .Form }) ??
+        fail port_fault("Name an operation with a form. Run routes to list the operations.")
+    for name in port.checkboxes {
+        let field = found.fields.find({ field => field.name == name }) ?? fail port_fault("Declare the checkbox $name on $operation.")
+        if !is_boolean(field) { fail port_fault("Use Option<bool> for the checkbox $name on $operation.") }
+    }
+    for name in port.first {
+        if !found.fields.any({ field => field.name == name }) { fail port_fault("Declare the repeated field $name on $operation.") }
+    }
+    for name in port.ignore {
+        if found.fields.any({ field => field.name == name }) { fail port_fault("Remove $name from ignore. $operation declares it.") }
+    }
+    let records: Vec<RequestBody> = []
+    for body in checks.records {
+        records.push(if body.operation == operation && body.kind == .Form {
+            RequestBody { port: .Some(port.clone()), ..body.clone() }
+        } else { body.clone() })
+    }
+    BodyChecks { records }
+}
+
+// The pairs that the decoder should see. Without a port, these are the pairs
+// that the caller sent.
+priv fn ported_pairs(body: RequestBody, req: http.Request) -> Option<Vec<(str, str)>> {
+    let raw = std.bytes.to_str(req.body_bytes()) ?? return .None
+    let pairs = http.parse_query_pairs(raw) ?? return .None
+    let port = body.port ?? return .Some(pairs)
+    let seen = Set.new<str>()
+    let kept: Vec<(str, str)> = []
+    for (name, value) in pairs {
+        if port.ignore.contains(name) { continue }
+        if !seen.insert(name.clone()) && port.first.contains(name) { continue }
+        let text = if value == "on" && port.checkboxes.contains(name) { "true" } else { value.clone() }
+        kept.push((name.clone(), text))
+    }
+    .Some(kept)
+}
+
+/// Say which field of a form is wrong, for a test or your own error page.
+/// Missing, Repeated and NotBoolean have a declared name.
+pub fn RequestBody.form_issue(body: RequestBody, req: http.Request) -> Option<FormIssue> {
+    if body.kind != .Form { return .None }
+    let pairs = ported_pairs(body, req) ?? return .Some(FormIssue { rule: .Malformed, field: "" })
+    let seen = Set.new<str>()
+    for (name, value) in pairs {
+        let field = body.fields.find({ field => field.name == name }) ?? return .Some(FormIssue { rule: .Unknown, field: name.clone() })
+        if !seen.insert(name.clone()) { return .Some(FormIssue { rule: .Repeated, field: name.clone() }) }
+        if is_boolean(field) && value != "true" && value != "false" { return .Some(FormIssue { rule: .NotBoolean, field: name.clone() }) }
+    }
+    for field in body.fields {
+        if field.required && !seen.contains(field.name) { return .Some(FormIssue { rule: .Missing, field: field.name.clone() }) }
+    }
+    .None
+}
+
+/// Send a request to the application after `check` accepts it. With a FormPort,
+/// the decoder reads the converted form. Use this in your own layer. If you call
+/// `http.App.handle` there, the decoder reads the original form.
+pub fn RequestBody.forward(body: RequestBody, mut req: http.Request) -> http.Response needs { http.App } {
+    if body.port is .None { return http.App.handle(mut req) }
+    let pairs = ported_pairs(body, req) ?? return http.Response.status(400)
+    let form = ""
+    for (name, value) in pairs {
+        if !form.is_empty() { form.push("&") }
+        std.url.encode_form(mut form, name)
+        form.push("=")
+        std.url.encode_form(mut form, value)
+    }
+    // The server reads the next request on this connection from the same buffer.
+    // Put back what it gave us, or it closes the connection.
+    let sent = req.body_span
+    let size = req.rx.len()
+    req.rx.push_str(form)
+    req.body_span = std.bytes.Span { off: size.to_u32(), len: form.len().to_u32() }
+    let reply = http.App.handle(mut req)
+    req.rx.truncate(size)
+    req.body_span = sent
+    reply
+}

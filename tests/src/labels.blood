@@ -62,6 +62,11 @@ priv fn api() -> redweft.Api {
     }
 }
 
+// The rules for callers that Astro used to accept. Everything else stays strict.
+priv fn astro_form() -> redweft.FormPort {
+    redweft.FormPort { checkboxes: ["featured"], first: ["caption"], ignore: ["unused"] }
+}
+
 priv struct Rejected { status: u16, code: str, message: str, field: str = "" }
 
 priv fn change(mut store: Studio, req: http.Request, input: Edit) -> Print fails { Rejected } {
@@ -205,7 +210,8 @@ pub fn main() fails { std.sys.IoError, redweft.Diagnostic, http.RouteConflict, s
     provide { std.sys.Host } {
         let css = std.sys.Fs.read_text("public/studio.css")?
         let js = std.sys.Fs.read_text("src/editor.js")?
-        let checks = api().body_checks()?
+        let strict = api().body_checks()?
+        let checks = if std.os.args() == ["ported"] { strict.port_form("prints.submit", astro_form())? } else { strict }
         let state = std.sync.Shared.new_mutex<Studio>(studio()?)
         defer std.sync.Shared.release_mutex(move state)
         let signals = std.sys.Signals.open([.Int, .Term])?
@@ -261,5 +267,27 @@ test "label actions share permissions, retries and selective invalidation" {
         }
         assert std.sync.Shared.with_mutex(state, { store => store.data.rows[0].caption == large.caption &&
             store.data.writes == 2 && store.data.renders == 4 })
+    }
+}
+
+test "label forms from the old application need a port and keep their permission check" {
+    let form = "Host: press.test\r\nOrigin: http://press.test\r\nContent-Type: application/x-www-form-urlencoded"
+    let url = Prints.Http.Url {}
+    let strict = api().body_checks()?
+    let ported = strict.port_form("prints.submit", astro_form())?
+    for data in ["expected=1&caption=Bay&featured=on", "expected=1&caption=Bay&caption=Other&featured=true",
+        "expected=1&caption=Bay&featured=true&unused=extra"] {
+        for (checks, accepted) in [(strict.clone(), 400u16), (ported.clone(), 303)] {
+            let state = std.sync.Shared.new_mutex<Studio>(studio()?)
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Handlers(state, "", ""), Prints.Http.App, Requests("press.test", checks) } {
+                let denied = http.call(.Post, url.submit(), form, data)
+                assert denied.status == (if accepted == 303 { 403 } else { 400 })
+                assert std.sync.Shared.with_mutex(state, { store => store.data.writes }) == 0
+                assert http.call(.Post, url.submit(), "$form\r\nX-Test-Role: editor", data).status == accepted
+                let row = std.sync.Shared.with_mutex(state, { store => store.data.rows[0].clone() })
+                assert if accepted == 303 { row.caption == "Bay" && row.featured } else { row.caption == "Salt meadow" }
+            }
+        }
     }
 }

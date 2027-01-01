@@ -16,7 +16,7 @@ blood test --frozen
 node experiments/astro/actions/check.mjs
 ```
 
-Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each direct, form and client run. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
+Append `baseline` or `upgrade` to select one pin. The [runner](check.mjs) builds fresh server projects and type-checks the generated action client with TypeScript 5.9.3. It starts a new process for each direct, form and client run. Blood has a second direct run with `ported` as its argument. For a separate runner, create `build/`, run `blood build integration.labels.main --dev --frozen -o ./build/labels` and set `LABELS_BINARY` to its absolute path. Set `CAPTURE_DIR` to an existing private directory for the baseline run's native images.
 
 Tested on Linux x86-64 with Redweft `8aad1e0451a7670b3a297031def85bc1812dd47d` plus this fixture and Blood 0.0.25. Both [Astro builds](astro.config.mjs) use server output, `@astrojs/node` 11.1.15 in standalone mode and `memoryCache()`. The tests read the locked devalue packages (5.9.4 and 6.0.4). Blood needs neither package. No feature flag is needed. Node 26.15.1, Playwright 1.66.1 and sandboxed Chrome 159.0.8154.112 run the comparison.
 
@@ -26,9 +26,26 @@ Tested on Linux x86-64 with Redweft `8aad1e0451a7670b3a297031def85bc1812dd47d` p
 | --- | --- | --- |
 | Scripts off | The [form](src/pages/index.astro) posts to `/?_action=label`. The page reads `Astro.getActionResult` and issues a 303 to `/prints/ebb/` on success. | The generated form URL is `/label`. [FormActions](../../../redweft/src/app_actions.blood) checks the submission. The handler returns the same redirect. |
 | Scripts on | The [typed caller](src/client.ts) posts JSON to `/_actions/save/`. The generated client decodes the saved row from `application/json+devalue`. | [CheckedBodies](../../../redweft/src/request_body.blood) and Blood's decoder check `POST /save`. The response is a typed row encoded as ordinary JSON. |
-| Conversion | Both trim the caption. A checked box sends `true`. Omitting the box clears it. The client sends a Boolean. Astro also accepts `on`, takes the first repeated caption and drops extra fields with this Zod schema. | Same edits with an explicit checkbox value. `on`, repeated captions and unknown form fields return 400. Extra JSON fields return 422. |
+| Conversion | Both trim the caption. A checked box sends `true`. Omitting the box clears it. The client sends a Boolean. Astro also accepts `on`, takes the first repeated caption and drops extra fields with this Zod schema. | Same edits with an explicit checkbox value. `on`, repeated captions and unknown form fields return 400, unless the application [ports the form](#port-a-form). Extra JSON fields return 422. |
 | Field errors | Blank text returns 400 and focuses the caption. JSON `"true"` in place of a Boolean returns 400 with `fields.featured`. | Blank text returns 400 with the same focus. The JSON type error returns 422 with `field: "featured"`. |
 | Direct requests | Missing role, reader and foreign origin return 403. Oversized bodies return 413. An older revision with a different edit returns 409. | Same statuses. Both applications check the editor role inside the operation and limit bodies to 1024 bytes. |
+
+### Port a form
+
+Astro converts some input before the handler runs. Blood refuses it by default. Either change the form, or keep the form and list the field in a [`FormPort`](../../../docs/request-checks.md#accept-forms-from-an-older-application). The [fixture](../../../tests/src/labels.blood) reads its port from `astro_form`. The handler is the same in both modes.
+
+| Input | Astro 7.3.3 and 7.5.5 | Blood by default | Blood with the port | Change to the form or caller |
+| --- | --- | --- | --- | --- |
+| Checked box without a `value` (`featured=on`) | Saves true | 400 | Saves true | Set `value="true"` |
+| Unchecked box | Saves false | Saves false | Saves false | None |
+| Two captions | Saves the first | 400 | Saves the first | Send one |
+| Field `unused` | Drops it | 400 | Drops it | Remove it |
+| Another extra field | Drops it | 400 | 400 | Remove it |
+| `featured=yes` | Saves true | 400 | 400 | Send `true` |
+| Extra JSON field | Drops it | 422, names the field | 422, names the field | Remove it from the caller |
+| JSON `"true"` for a Boolean | 400, names the field | 422, names the field | 422, names the field | Send `true` |
+
+The [direct check](check.mjs) sends these requests to both Astro pins and to Blood in both modes. With the port, denied requests return 403 and leave both rows, and oversized forms return 413. The stored rows, writes and render counts match Astro.
 
 Pending controls, focus and retry policy are application code. The [Chrome checks](visit.mjs) hold a POST before delivery. The original document stays in place. The enhanced form disables its controls and announces **Saving…**. The script-free form uses document navigation. A simulated 503 keeps the draft and focuses **Save label**. The enhanced success shows the returned caption and flag. Enter on **View print** opens the same result as the redirect. Reloading the saved print and going Back and Forward between GET pages issue no further POST.
 
@@ -46,4 +63,4 @@ After captures show the editor at [320](../../../tests/astro/After-labels-320.pn
 
 ## Porting limits
 
-Replace `defineAction`, Zod, the Astro form result and the generated proxy with Blood records, HTTP routes, typed HTML and a hand-written, type-checked `fetch` caller. Track [input conversion](https://github.com/danjdewhurst/redweft/issues/345), [the generated caller](https://github.com/danjdewhurst/redweft/issues/346) and [unchanged server definitions](https://github.com/danjdewhurst/redweft/issues/347) separately. The role and outage headers are test inputs anyone can send. Never deploy this fixture. Its rows and caches live in one process. A replay succeeds while the row still matches the edit. There is no durable retry key. Blood uses fixed fixture time. Crashes, concurrent edits, multipart uploads and real authentication are untested. [#291](https://github.com/danjdewhurst/redweft/issues/291) covers optimistic updates and reconciliation. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers wider cache behaviour.
+Replace `defineAction`, Zod, the Astro form result and the generated proxy with Blood records, HTTP routes, typed HTML and a hand-written, type-checked `fetch` caller. Track [the generated caller](https://github.com/danjdewhurst/redweft/issues/346) and [unchanged server definitions](https://github.com/danjdewhurst/redweft/issues/347) separately. The role and outage headers are test inputs anyone can send. Never deploy this fixture. Its rows and caches live in one process. A replay succeeds while the row still matches the edit. There is no durable retry key. Blood uses fixed fixture time. Crashes, concurrent edits, multipart uploads and real authentication are untested. [#291](https://github.com/danjdewhurst/redweft/issues/291) covers optimistic updates and reconciliation. [#303](https://github.com/danjdewhurst/redweft/issues/303) covers wider cache behaviour.
