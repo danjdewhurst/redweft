@@ -209,7 +209,8 @@ pub fn navigation_script() -> str {
     try { url = new URL(link.href); } catch { return; }
     if (/\.(?:atom|rss|xml|json|pdf|zip|png|jpe?g|gif|svg|webp|avif|ico|mp[34]|webm|css|js)$/i.test(url.pathname)) return;
     if (url.origin === location.origin && url.protocol === location.protocol &&
-        !url.username && !url.password && page(url) !== page(location)) return url;
+        !url.username && !url.password && (page(url) !== page(location) ||
+        (event.type === 'click' && link.matches('[data-redweft-refresh]')))) return url;
   }
 
   // HTTP reads need not align with JSON lines or even UTF-8 characters.
@@ -285,8 +286,17 @@ pub fn navigation_script() -> str {
     });
     const type = response.headers.get('Content-Type');
     const streaming = headers['Redweft-Stream'] && /^application\/x-redweft-stream-v1(?:;|$)/i.test(type);
+    const html = /^text\/html(?:;|$)/i.test(type);
+    if (!controller.signal.aborted && html && response.status >= 400 && !response.headers.has('Content-Disposition')) {
+      // An error page of the same shell can replace the page. It is never
+      // saved, and an object cannot fill a restored slot. Ask again on a
+      // click if the error came from a speculative request.
+      if (!prefetch || (prefetch.claimed && !prefetch.viewport && !caching())) return { html: await response.text() };
+      await response.body?.cancel();
+      return;
+    }
     if (controller.signal.aborted || response.status !== 200 || response.headers.has('Content-Disposition') ||
-        (!streaming && !/^text\/html(?:;|$)/i.test(type))) {
+        (!streaming && !html)) {
       await response.body?.cancel();
       return null;
     }
@@ -806,6 +816,10 @@ pub fn navigation_script() -> str {
     const url = eligible(event);
     if (!url || rendered !== page(location)) return;
     event.preventDefault();
+    if (page(url) === rendered) {
+      invalidate();
+      return refresh();
+    }
     const link = event.target.closest('a[href]');
     const name = link.dataset.redweftIntercept;
     const preview = name && !modal && !url.hash && window.WeakRef && document.body.dataset.redweftLayout?.trim()

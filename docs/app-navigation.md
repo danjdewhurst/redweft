@@ -41,6 +41,14 @@ also replaces the body. Change the layout name when the persistent markup
 changes. Use root-relative paths in the persistent shell because the address
 changes on each visit.
 
+## Show an error during a visit
+
+An HTML reply with a status of 400 or more replaces the page like any other reply if it has the same `data-redweft-navigation` value. With the same layout and outlets, the reader keeps the text in the layout. The address, the title and the history entry are those of the failed page. The router never saves this reply, and a reply to a prefetch is not used for a later click.
+
+Any other failure loads the document: a reply from another shell, a type that is not HTML, a download, a redirect or a lost connection.
+
+A link with `data-redweft-refresh` to the current address asks for the page again in place. It adds no history entry. Without the attribute, the browser loads the document.
+
 ## Reuse a public outlet
 
 By default, a visit fetches the next document unless it can use a pending

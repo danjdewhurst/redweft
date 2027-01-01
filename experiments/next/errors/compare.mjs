@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+import { expected } from './expected.mjs';
+import { build, nextServer, serve } from '../servers.mjs';
+
+const [name, binary] = process.argv.slice(2);
+const native = name === 'redweft';
+if (native ? !binary || process.argv.length !== 4 : name !== 'next' || process.argv.length !== 3) {
+  console.error('usage  node errors/compare.mjs next | redweft PATH_TO_SERVER');
+  process.exit(2);
+}
+const root = import.meta.dirname, require = createRequire(import.meta.url);
+const { engines, dependencies } = require('../package.json');
+assert.equal(process.versions.node, engines.node);
+const project = mkdtempSync(join(root, '../.run-'));
+const at = file => join(project, file);
+const set = (file, on) => on ? writeFileSync(at(file), '') : rmSync(at(file), { force: true });
+const report = { version: 1, name, node: process.versions.node, cases: {} };
+const wrong = [];
+function record(label, found) {
+  report.cases[label] = found;
+  try { assert.deepEqual(found, expected[name][label], label); } catch (error) { wrong.push(error.message); }
+}
+
+// Next.js layouts read a flag. A Redweft layout is a file, and it fails without the place for the page.
+const layout = native ? 'templates/layout.html' : '', yard = native ? 'templates/yard/layout.html' : '';
+const saved = {};
+function breakLayout(file, flag, on) {
+  if (!native) return set(flag, on);
+  saved[file] ??= readFileSync(at(file), 'utf8');
+  writeFileSync(at(file), on ? 'private-layout without a place for the page' : saved[file]);
+}
+const broken = on => { set('broken', on); breakLayout(yard, 'broken', on); };
+
+// What a reader sees: the heading, the berth list around it, the text of a region, and the controls.
+const view = page => page.evaluate(() => {
+  const shown = selector => [...document.querySelectorAll(selector)].filter(node => node.checkVisibility()).map(node => node.textContent.trim());
+  return [...shown('h1'), ...shown('main p'), ...shown('main button, main a')].join(' | ') || document.body.innerText.trim().slice(0, 60) || 'blank';
+});
+const stable = async (page, ready = () => true) => {
+  let last;
+  for (let i = 0; i < 100; i++) {
+    const now = await view(page).catch(() => undefined);
+    if (now !== undefined && now === last && ready(now)) return now;
+    last = now;
+    await page.waitForTimeout(120);
+  }
+  assert.fail('The page does not settle: ' + last);
+};
+
+let browser, secrets = 0, replies = 0;
+async function open(origin, javaScriptEnabled = true) {
+  const context = await browser.newContext({ javaScriptEnabled, viewport: { width: 1024, height: 720 }, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const log = [];
+  page.on('response', async reply => {
+    const type = reply.request().resourceType();
+    if (type !== 'document' && type !== 'fetch') return;
+    log.push(type + ' ' + reply.status() + ' ' + new URL(reply.url()).pathname);
+    const text = await reply.text().catch(() => '');
+    replies++;
+    if (text.includes('private-')) secrets++;
+  });
+  return { page, log, close: () => context.close() };
+}
+
+// Visit one address directly, without scripts, and from the start page.
+const visits = [
+  ['page', '/berths/7/', 'Berth 7'], ['missing record', '/berths/99/', 'Berth 99'], ['failed page', '/berths/12/', 'Berth 12'],
+  ['failed layout', '/yard/', 'Yard'], ['unknown address', '/nowhere/', 'Nowhere'],
+];
+async function visit(origin) {
+  for (const [label, path, link] of visits) {
+    const plain = await open(origin, false);
+    const reply = await plain.page.goto(origin + path);
+    record(label + ', no scripts', [reply.status(), await stable(plain.page)]);
+    await plain.close();
+
+    const direct = await open(origin);
+    const first = await direct.page.goto(origin + path);
+    await direct.page.waitForLoadState('networkidle');
+    record(label + ', direct', [first.status(), await stable(direct.page)]);
+    await direct.close();
+
+    record(label + ', soft', await soft(origin, link, path));
+  }
+}
+async function soft(origin, link, path) {
+  const { page, log, close } = await open(origin);
+  await page.goto(origin);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Notes').fill('Ask about the rope');
+  log.length = 0;
+  await page.getByRole('link', { name: link, exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(origin + path);
+  await page.waitForLoadState('networkidle');
+  const seen = await stable(page, text => !text.startsWith('Start'));
+  const result = [log.join(', '), seen, 'notes ' + (await notes(page) ? 'kept' : 'lost'), 'focus ' + await focus(page)];
+  await close();
+  return result;
+}
+const notes = async page => await page.getByLabel('Notes').count() > 0 && await page.getByLabel('Notes').inputValue() === 'Ask about the rope';
+const focus = page => page.evaluate(() => document.activeElement.localName);
+
+// Fail, try again while it still fails, repair it, and try again.
+async function retry(origin) {
+  const { page, log, close } = await open(origin);
+  await page.goto(origin + '/berths/7/');
+  await page.getByLabel('Notes').fill('Ask about the rope');
+  await page.getByLabel('Filter').fill('north');
+  const go = async name => { await page.getByRole('link', { name, exact: true }).first().click(); await page.waitForLoadState('networkidle'); return stable(page); };
+  const filter = async () => await page.getByLabel('Filter').count() && await page.getByLabel('Filter').inputValue() ? 'kept' : 'lost';
+  broken(true);
+  const again = page.getByText('Try again', { exact: true });
+  log.length = 0;
+  record('retry, failed visit', [await go('Berth 12'), 'filter ' + await filter()]);
+  const entries = await page.evaluate(() => history.length);
+  await again.click();
+  await page.waitForLoadState('networkidle');
+  record('retry, still broken', [await stable(page)]);
+  broken(false);
+  if (!native) {
+    await page.getByText('Reset only', { exact: true }).click();
+    await page.waitForLoadState('networkidle');
+    record('retry, reset without a new request', [await stable(page)]);
+  }
+  await again.click();
+  await page.waitForLoadState('networkidle');
+  record('retry, repaired', [await stable(page, text => text.startsWith('Berth 12')), 'notes ' + (await notes(page) ? 'kept' : 'lost'), 'filter ' + await filter(),
+    'history ' + (await page.evaluate(() => history.length) - entries), log.join(', ')]);
+
+  // The page fails again. Leave it, repair it, and go Back.
+  broken(true);
+  await go('Berth 7');
+  await go('Berth 12');
+  await go('Berth 7');
+  broken(false);
+  log.length = 0;
+  await page.goBack();
+  await page.waitForLoadState('networkidle');
+  record('back after a repair', [await stable(page), 'notes ' + (await notes(page) ? 'kept' : 'lost'), log.join(', ')]);
+  record('link after a repair', [await go('Berth 7'), await go('Berth 12')]);
+  await close();
+}
+
+// Look before and after the end of a stream.
+async function stream(origin, label, path, fails, scripts, from) {
+  set('release', false);
+  broken(fails);
+  const { page, log, close } = await open(origin, scripts);
+  if (from) {
+    await page.goto(origin);
+    await page.waitForLoadState('networkidle');
+    await page.getByLabel('Notes').fill('Ask about the rope');
+    await page.getByRole('link', { name: from, exact: true }).click();
+  } else page.goto(origin + path, { waitUntil: 'commit' }).catch(() => {});
+  const waits = native && path.includes('late') ? text => text !== 'blank' : text => text.includes('Waiting');
+  const before = await stable(page, waits);
+  set('release', true);
+  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(300);
+  const robots = await page.locator('meta[name=robots]').first().getAttribute('content', { timeout: 200 }).catch(() => null);
+  record(label, [log.filter(line => line.endsWith(path)).join(', '), before, await stable(page), ...robots ? ['robots ' + robots] : [], ...from ? ['notes ' + (await notes(page) ? 'kept' : 'lost')] : []]);
+  await close();
+  broken(false);
+}
+
+// Errors and missing pages on a page that the server saves.
+async function saves(origin) {
+  const get = async path => {
+    const reply = await fetch(origin + path, { signal: AbortSignal.timeout(20_000) }), text = await reply.text();
+    replies++;
+    if (text.includes('private-')) secrets++;
+    return reply.status + ' ' + (reply.headers.get('x-nextjs-cache') ?? reply.headers.get('test-cache') ?? 'no mark') + ' ' + (text.match(/<h1>(.*?)<\/h1>/)?.[1].replaceAll('<!-- -->', '') ?? 'no heading');
+  };
+  set('broken', true);
+  const failed = [await get('/lists/a/'), await get('/lists/a/')];
+  set('broken', false);
+  record('saved page after an error', [...failed, await get('/lists/a/'), await get('/lists/a/')]);
+  set('broken', true);
+  record('saved page during an error', [await get('/lists/a/')]);
+  set('broken', false);
+  const missing = [await get('/lists/new/'), await get('/lists/new/')];
+  set('new-list', true);
+  record('record added after a 404', [...missing, await get('/lists/new/')]);
+}
+
+try {
+  cpSync(join(root, 'app/book.css'), at(native ? 'book.css' : 'app/book.css'));
+  if (native) cpSync(join(root, 'templates'), at('templates'), { recursive: true });
+  else {
+    for (const [pkg, pin] of Object.entries(dependencies)) assert.equal(require(pkg + '/package.json').version, pin, pkg);
+    cpSync(join(root, 'app'), at('app'), { recursive: true });
+    for (const file of ['facts.js', 'next.config.mjs']) cpSync(join(root, file), at(file));
+    Object.assign(process.env, { NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2' });
+    build(project, 'production');
+  }
+  browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
+  report.chrome = browser.version();
+  const inspect = async origin => {
+    broken(true);
+    await visit(origin);
+    broken(false);
+    await retry(origin);
+    for (const [label, path, fails, from] of [['stream', '/tides/', false, 'Tides'], ['stream fails', '/tides/', true, 'Tides'], ['stream finds no record', '/tides/late/', false]]) {
+      await stream(origin, label + ', no scripts', path, fails, false);
+      await stream(origin, label + ', direct', path, fails, true);
+      if (from) await stream(origin, label + ', soft', path, fails, true, from);
+    }
+    await saves(origin);
+    breakLayout(layout, 'root-broken', true);
+    await visitRoot(origin);
+    breakLayout(layout, 'root-broken', false);
+  };
+  await (native ? serve(resolve(binary), [], project, inspect) : nextServer(project, 'production', '', inspect));
+} finally {
+  await browser?.close();
+  rmSync(project, { recursive: true, force: true });
+}
+async function visitRoot(origin) {
+  for (const scripts of [false, true]) {
+    const { page, close } = await open(origin, scripts);
+    const reply = await page.goto(origin + '/berths/7/');
+    await page.waitForLoadState('networkidle');
+    record('failed root layout, ' + (scripts ? 'direct' : 'no scripts'), [reply.status(), await stable(page)]);
+    await close();
+  }
+  // Open the book first. The layout breaks later.
+  breakLayout(layout, 'root-broken', false);
+  const { page, log, close } = await open(origin);
+  await page.goto(origin);
+  await page.waitForLoadState('networkidle');
+  await page.getByLabel('Notes').fill('Ask about the rope');
+  breakLayout(layout, 'root-broken', true);
+  log.length = 0;
+  await page.getByRole('link', { name: 'Berth 7', exact: true }).click();
+  await page.waitForURL(origin + '/berths/7/');
+  await page.waitForLoadState('networkidle');
+  record('failed root layout, soft', [log.join(', '), await stable(page, text => !text.startsWith('Start')), 'notes ' + (await notes(page) ? 'kept' : 'lost')]);
+  await close();
+}
+assert(!existsSync(project));
+console.log(JSON.stringify(report, null, 1));
+// The error texts contain `private-`. No page, script data or router reply may have them.
+assert(replies > 50, 'Too few replies were read');
+assert.equal(secrets, 0, 'An error text reached the browser');
+assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');
+assert.equal(wrong.length, 0, wrong.join('\n'));

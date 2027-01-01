@@ -97,6 +97,6 @@ Astro restarts the chain or goes on, depending on which function you call. Choos
 
 Move the typed check into the target operation. A rewrite is never proof of permission. A request field can label a print but must not grant access. A call that skips the hook can carry any header. The examples do not run unchanged Astro middleware in Blood.
 
-- [#306](https://github.com/danjdewhurst/redweft/issues/306) covers error recovery across visits. The accidental 200 is an observed hazard. Do not use it as the intended error response.
+- The [mooring book](../../next/errors/README.md) covers error recovery across visits, for Redweft and Next.js. The accidental 200 is an observed hazard. Do not use it as the intended error response.
 
 Other adapters, unguarded recursion, streamed request bodies, external destinations, screen-reader speech and production hosting remain untested here.

@@ -172,5 +172,5 @@ node experiments/astro/preview.mjs baseline --contrast
 
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
-- Endpoints with [other untested cases](../endpoints/README.md#limits), [fonts with live providers and deployment caches](../fonts/README.md#limits), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
+- Endpoints with [other untested cases](../endpoints/README.md#limits), [fonts with live providers and deployment caches](../fonts/README.md#limits), soft streaming (#261) and public runtime readiness (#262).
 - Screen readers and other browsers for the journal, and comparable cold builds and warm requests.
