@@ -53,6 +53,7 @@ Install query and body checks inside the configured layer, so that they check th
 | --- | --- |
 | `.Temporary(destination)` | Redirect with 307. The method and body stay the same. |
 | `.Permanent(destination)` | Redirect with 308. |
+| `.Redirect { to, status, keep_query }` | [Choose the status and query](#choose-a-redirect-status). |
 | `.Header { name, value }` | Set a response header. |
 | `.Hook(run)` | [Run a function](#run-a-request-hook) before the route. |
 | `.BeforeFiles(destination)` | Rewrite before Redweft looks for an endpoint or page. |
@@ -97,6 +98,36 @@ pub fn proof_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
 ```
 
 When Redweft consults a header or cookie condition, the response gets `Cache-Control: private, no-store`. This also applies when the condition fails, because the URL alone no longer identifies the response. A query condition does not change the cache policy.
+
+## Choose a redirect status
+
+`.Temporary` and `.Permanent` keep the method, the body and the incoming query. To match an older site, set the status yourself and decide what happens to the query.
+
+```blood
+pub fn moved_rules() -> redweft.RouteRules fails { redweft.Diagnostic } {
+    redweft.RouteRules.compile([
+        redweft.RouteRule {
+            source: "/archive/{slug}/",
+            action: .Redirect { to: "/prints/{slug}/?from=archive", status: 301, keep_query: false },
+        },
+    ], "/studio")?
+}
+```
+
+| `status` | A browser sends a POST on as | Lifetime |
+| --- | --- | --- |
+| 301 | GET, without the body | Permanent |
+| 302 | GET, without the body | Temporary |
+| 303 | GET, without the body | Temporary |
+| 307 | POST, with the body | Temporary |
+| 308 | POST, with the body | Permanent |
+
+- With `keep_query: false`, the destination supplies the whole query. Redweft drops every incoming pair, including repeated keys. The default is `true`.
+- The destination follows the same checks as other rules. It stays inside the base path. Configure an alias outside the base path at the host.
+- The loop check uses the query that the redirect sends.
+- A browser can store a 301 or 308 for a long time. Test with 302 or 307 first.
+
+See how this [matches Astro redirects](../experiments/astro/middleware/README.md#port-a-redirect).
 
 ## Set a response header
 
@@ -188,13 +219,14 @@ The loop check follows configured redirects only. When a hook redirects and sets
 | `invalid_rule_source` | Use a Blood path pattern without a query or fragment. |
 | `invalid_rule_capture` | Use a `{name}` that the source declares. |
 | `invalid_rule_destination` | Use an absolute local path. Check dot segments and the query encoding. |
+| `invalid_rule_status` | Use 301, 302, 303, 307 or 308. |
 | `invalid_rule_condition` | Check the field name and use a one-line value. |
 | `invalid_rule_header` | Choose a field that the handler does not need for framing, redirects or cookies. |
 
 ## Limits
 
 - Rules need a running Redweft server. A [static export](static-sites.md) contains no redirects, rewrites or headers. Configure those on the file host.
-- Redirects use only 307 and 308. A redirect rule keeps the query. A hook supplies its own. [#339](https://github.com/danjdewhurst/redweft/issues/339) tracks other choices.
+- A slash redirect always uses 308 and a hook redirect always uses 307.
 - A hook runs once per request. [#338](https://github.com/danjdewhurst/redweft/issues/338) tracks a reroute that enters it again.
 - Rules do not proxy to another origin and do not match regular expressions.
 

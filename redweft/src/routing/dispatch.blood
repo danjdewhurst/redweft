@@ -132,10 +132,14 @@ priv fn redirect_step(rules: RouteRules, mut target: RuleTarget, req: http.Reque
     // the first redirect that could depend on the new cookie selection.
     target.cookie_decision = false
     let cookies = if cookies_changing { RuleCookies.Defer } else { RuleCookies.Track }
-    for (status, rule) in rules.redirects {
-        if rule_value(rule, mut target, req, cookies)? is .Some(text) {
+    for rule in rules.redirects {
+        if rule_value(rule.matcher, mut target, req, cookies)? is .Some(text) {
+            if !rule.keep_query {
+                target.query = ""
+                target.pairs = []
+            }
             change_target(mut target, text)?
-            return .Some(status)
+            return .Some(rule.status)
         }
         if cookies_changing && target.cookie_decision { return .None }
     }

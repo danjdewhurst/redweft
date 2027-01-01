@@ -12,8 +12,13 @@ pub struct RouteCondition {
 
 pub enum RouteAction {
     Header { name: str, value: str },
+    /// Redirect with 307 and keep the incoming query.
     Temporary(str),
+    /// Redirect with 308 and keep the incoming query.
     Permanent(str),
+    /// Choose 301, 302, 303, 307 or 308. Without keep_query, the destination
+    /// supplies the whole query. Only 307 and 308 keep the method and body.
+    Redirect { to: str, status: u16, keep_query: bool = true },
     Hook(fn(http.Request, str) -> HookResult),
     BeforeFiles(str),
     AfterFiles(str),
@@ -32,6 +37,7 @@ pub struct RouteRule {
 pub enum TrailingSlash { Preserve, Add, Remove }
 
 priv enum RulePart { Text(str), Capture { slot: u64, query: bool } }
+priv struct RedirectRule { status: u16, keep_query: bool, matcher: RuleMatcher }
 priv struct RuleMatcher {
     router: http.Router,
     conditions: Vec<RouteCondition>,
@@ -43,7 +49,7 @@ pub struct RouteRules {
     priv trailing_slash: TrailingSlash,
     priv limits: http.ConnLimits,
     priv headers: Vec<(str, RuleMatcher)>,
-    priv redirects: Vec<(u16, RuleMatcher)>,
+    priv redirects: Vec<RedirectRule>,
     priv hooks: Vec<(RuleMatcher, fn(http.Request, str) -> HookResult)>,
     priv before_files: Vec<RuleMatcher>,
     priv after_files: Vec<RuleMatcher>,
@@ -137,6 +143,13 @@ priv fn compile_rule(rule: RouteRule, template: str, header: bool) -> RuleMatche
     RuleMatcher { router, conditions: rule.conditions.clone(), parts }
 }
 
+priv fn redirect_rule(rule: RouteRule, text: str, status: u16, keep_query: bool) -> RedirectRule fails { Diagnostic } {
+    if status != 301 && status != 302 && status != 303 && status != 307 && status != 308 {
+        fail rule_error(rule.source, "invalid_rule_status", "Use 301, 302, 303, 307 or 308.")
+    }
+    RedirectRule { status, keep_query, matcher: compile_rule(rule, text, false)? }
+}
+
 /// Validate once without rendering or calling any route. Order within each
 /// phase is the order in rules. The empty base path mounts at the origin.
 /// Pass the listener config when changing its header or body limits.
@@ -163,8 +176,9 @@ pub fn RouteRules.compile(rules: [RouteRule], base_path: str = "", trailing_slas
                 }
                 result.headers.push((name.clone(), compile_rule(rule, value, true)?))
             },
-            .Temporary(text) => result.redirects.push((307, compile_rule(rule, text, false)?)),
-            .Permanent(text) => result.redirects.push((308, compile_rule(rule, text, false)?)),
+            .Temporary(text) => result.redirects.push(redirect_rule(rule, text, 307, true)?),
+            .Permanent(text) => result.redirects.push(redirect_rule(rule, text, 308, true)?),
+            .Redirect { to, status, keep_query } => result.redirects.push(redirect_rule(rule, to, status, keep_query)?),
             .Hook(run) => result.hooks.push((compile_rule(rule, "", true)?, run)),
             .BeforeFiles(text) => result.before_files.push(compile_rule(rule, text, false)?),
             .AfterFiles(text) => result.after_files.push(compile_rule(rule, text, false)?),
