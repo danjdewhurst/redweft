@@ -37,3 +37,5 @@ footer { border-top: 1px solid #264d41 }
   li time { display: block; margin: 0 0 .5rem }
   header { flex-wrap: wrap }
 }
+pre { overflow-x: auto; padding: 1rem; background: #24292e; color: #e1e4e8; font: .9rem/1.5 ui-monospace, monospace }
+pre span[style*='--shiki-dark'] { color: var(--shiki-dark) !important }

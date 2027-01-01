@@ -3,15 +3,26 @@ namespace integration.journal
 priv const ORIGIN: str = "https://journal.invalid"
 priv const WATER: str = "/tags/water/"
 
-priv fn document(path: str, title: str, body: html.Html) -> html.Html {
+// A moved article keeps its old addresses in redirects.json. Its card image
+// sits beside the Markdown file.
+priv struct Post { item: redweft.publication.Item, card: Option<Card> }
+priv struct Card { file: str, source: str, alt: str, bytes: Vec<u8> }
+
+priv fn document(path: str, title: str, body: html.Html, post: Option<redweft.publication.OpenGraph> = .None)
+    -> html.Html fails { std.Malformed } {
+    let description: Option<str> = if post is .Some(graph) { .Some(graph.description.clone()) } else { .None }
+    let head = redweft.publication.Metadata {
+        title: .Some(redweft.publication.Title { text: "$title · Alder & Reed" }),
+        description, open_graph: post.clone(),
+        alternates: .Some(redweft.publication.Alternates { canonical: path.clone() }),
+    }.head(ORIGIN)?
     html"""
     <!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>$title · Alder &amp; Reed</title>
-        <link rel="canonical" href="$ORIGIN$path">
+        $head
         <link rel="stylesheet" href="/journal.css">
       </head>
       <body>
@@ -23,7 +34,7 @@ priv fn document(path: str, title: str, body: html.Html) -> html.Html {
     """
 }
 
-priv fn listing(items: [redweft.publication.Item], path: str, title: str) -> http.Response {
+priv fn listing(items: [redweft.publication.Item], path: str, title: str) -> http.Response fails { std.Malformed } {
     let rows: Vec<html.Html> = []
     for item in items {
         if path == WATER && !item.tags.contains("water") { continue }
@@ -34,45 +45,100 @@ priv fn listing(items: [redweft.publication.Item], path: str, title: str) -> htt
         </li>
         """)
     }
-    let page = document(path, title, html"<h1>$title</h1><ol>$rows</ol>")
+    let page = document(path, title, html"<h1>$title</h1><ol>$rows</ol>")?
     http.Response.html(200, move page)
 }
 
-priv fn read_posts() -> Vec<redweft.publication.Item> needs { std.sys.Fs }
-    fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
-    let posts: Vec<redweft.publication.Item> = []
+// Decode the whole card, so a damaged file stops the publication.
+priv fn card_size(card: Card) -> (u32, u32) fails { redweft.Diagnostic } {
+    let caps = image.Caps { max_pixels: 4_194_304, max_chunks: 256 }
+    let problem = redweft.Diagnostic {
+        code: "card_image", message: "${card.source} is not a complete PNG of at most 4194304 pixels. Replace it, or remove social from the post.",
+    }
+    let header = image.inspect(card.bytes, caps) ?? fail problem
+    if header.format != .Png { fail problem }
+    let picture = image.decode(card.bytes, caps) ?? fail problem
+    (picture.w, picture.h)
+}
+
+// Send each old address to the page that replaced it. A static host gives
+// this page status 200, so the browser follows the refresh.
+priv fn moved(from: str, to: str) -> http.Response {
+    http.Response.html(200, html"""
+    <!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <title>Moved · Alder &amp; Reed</title>
+        <meta http-equiv="refresh" content="0;url=$to">
+        <meta name="robots" content="noindex">
+        <link rel="canonical" href="$ORIGIN$to">
+      </head>
+      <body><a href="$to">$from moved to $to</a></body>
+    </html>
+    """)
+}
+
+priv fn read_posts() -> Vec<Post> needs { std.sys.Fs }
+    fails { std.sys.IoError, redweft.Diagnostic, redweft.PageDiagnostic, redweft.content.Diagnostic, std.Malformed } {
+    let posts: Vec<Post> = []
     for route in redweft.discover_pages("posts")? {
         let source = std.sys.Fs.read_text("posts/${route.source}")?
         let post = redweft.content.frontmatter(route.source, source)?
         if post.optional_bool("draft")? ?? false { continue }
-        posts.push(redweft.publication.Item {
+        // Read a card only for a published post.
+        let card: Option<Card> = if post.optional_text("social")? is .Some(name) {
+            let file = name.replace("./", "")
+            let folder = match (try route.source.rfind("/")) { .Ok(at) => route.source[0..at + 1].clone(), .Err(_) => "" }
+            let source = "posts/$folder$file"
+            let bytes = match (try std.sys.Fs.read(source)) {
+                .Ok(bytes) => bytes,
+                .Err(_) => fail redweft.Diagnostic {
+                    code: "card_image", message: "Blood cannot read $source. Add the file, or remove social from posts/${route.source}.",
+                },
+            }
+            .Some(Card { file: file.clone(), source, alt: post.text("social_alt")?, bytes })
+        } else { .None }
+        posts.push(Post { card, item: redweft.publication.Item {
             path: "/posts${route.path}", title: post.text("title")?,
             description: post.text("summary")?, published: post.text("published")?,
             tags: post.strings("tags")?, html: redweft.markdown.render(post.body)?.html,
-        })
+        } })
     }
     // The journal uses UTC timestamps and breaks ties by public path.
-    posts.sort_by(|a: redweft.publication.Item, b: redweft.publication.Item| -> Ordering {
-        match std.text.cmp(b.published, a.published) {
-            .Equal => std.text.cmp(a.path, b.path),
+    posts.sort_by(|a: Post, b: Post| -> Ordering {
+        match std.text.cmp(b.item.published, a.item.published) {
+            .Equal => std.text.cmp(a.item.path, b.item.path),
             order => order,
         }
     })
     posts
 }
 
-priv fn publish(items: [redweft.publication.Item]) -> redweft.StaticSite
+priv fn publish(posts: [Post], redirects: Map<str, str>) -> redweft.StaticSite
     fails { redweft.Diagnostic, redweft.search.Error, std.Malformed } {
+    let items: Vec<redweft.publication.Item> = []
+    for post in posts { items.push(post.item.clone()) }
     // RSS parses every timestamp before the templates take the YYYY-MM-DD prefix.
     let feed = redweft.publication.rss(ORIGIN, "Alder & Reed", "Field journal", items)?
     let site = redweft.StaticSite.new()
     let pages: Vec<redweft.search.Page> = []
     let entries: Vec<redweft.publication.Entry> = []
     for (path, title) in [("/", "Field journal"), (WATER, "Water notes")] {
-        site.page(path, listing(items, path, title))?
+        site.page(path, listing(items, path, title)?)?
         entries.push(redweft.publication.Entry { path: path.clone() })
     }
-    for item in items {
+    for post in posts {
+        let item = post.item
+        let graph = redweft.publication.OpenGraph {
+            title: item.title.clone(), description: item.description.clone(), site_name: "Alder & Reed",
+            kind: "article", path: item.path.clone(),
+        }
+        if post.card is .Some(card) {
+            let (width, height) = card_size(card)?
+            let path = site.fingerprinted_asset("/social/${card.file.replace(".png", "")}", "png", card.bytes.clone())?
+            graph.image = .Some(redweft.publication.SocialImage { path, alt: card.alt.clone(), width, height })
+        }
         // Only the renderer's output from the trusted journal fixture is markup.
         let body = html.Html.raw_trusted(item.html.clone())
         let article = html"""
@@ -81,12 +147,20 @@ priv fn publish(items: [redweft.publication.Item]) -> redweft.StaticSite
           <h1>${item.title}</h1>$body
         </article>
         """
-        let page = document(item.path, item.title, article)
+        let page = document(item.path, item.title, article, .Some(graph))?
         pages.push(redweft.search.Page {
             path: item.path.clone(), title: item.title.clone(), rendered: page.as_str().to_owned(),
         })
         entries.push(redweft.publication.Entry { path: item.path.clone() })
         site.page(item.path, http.Response.html(200, move page))?
+    }
+    for (from, to) in redirects.entries() {
+        if !items.any({ item => item.path == to }) {
+            fail redweft.Diagnostic {
+                code: "redirect_target", message: "$from goes to $to, which is not a published post. Change or remove it in redirects.json.",
+            }
+        }
+        site.page(from, moved(from, to))?
     }
     site.asset("/feed.xml", std.bytes.of_str(feed))?
     site.asset("/search.json", std.bytes.of_str(redweft.search.index_json(pages)?))?
@@ -97,25 +171,58 @@ priv fn publish(items: [redweft.publication.Item]) -> redweft.StaticSite
 }
 
 pub fn main() fails { std.sys.IoError, redweft.PageDiagnostic, redweft.content.Diagnostic,
-    redweft.Diagnostic, redweft.search.Error, std.Malformed } {
+    redweft.Diagnostic, redweft.search.Error, std.Malformed, std.json.Bad } {
     provide { std.sys.Host } {
-        let site = publish(read_posts()?)?
+        let redirects = std.json.decode<Map<str, str>>(std.sys.Fs.read_text("redirects.json")?)?
+        let site = try { publish(read_posts()?, redirects)? } catch {
+            redweft.Diagnostic { code, message } => {
+                std.sys.Stdio.eprintln("$code  $message")
+                fail redweft.Diagnostic { code, message }
+            },
+            _ => ?,
+        }
         site.asset("/journal.css", std.sys.Fs.read("public/journal.css")?)?
         site.write("native")?
     }
 }
 
 test "the journal removes an unpublished path from every discovery surface" {
-    let posts = [redweft.publication.Item {
+    let posts = [Post { card: .None, item: redweft.publication.Item {
         path: "/posts/marsh/reeds/", title: "Young reeds", description: "Marsh",
         published: "2026-02-01T12:00:00Z", tags: ["water"], html: "<p>First shoots</p>",
-    }]
-    let before = publish(posts)?
-    let after = publish([])?
-    let path = posts[0].path
+    } }]
+    let before = publish(posts, Map.new<str, str>())?
+    let after = publish([], Map.new<str, str>())?
+    let path = posts[0].item.path
     assert before.lookup(path).is_some() && after.lookup(path).is_none()
     for url in ["/", WATER, "/feed.xml", "/search.json", "/sitemap-0.xml"] {
         assert std.text.from_utf8_slice(before.lookup(url) ?? { assert false; return })?.contains(path)
         assert !std.text.from_utf8_slice(after.lookup(url) ?? { assert false; return })?.contains(path)
+    }
+    let redirects = Map.new<str, str>()
+    redirects.insert("/posts/shoots/", path.clone())
+    let moved = publish(posts, redirects)?
+    assert moved.lookup("/posts/shoots/").is_some()
+    assert !std.text.from_utf8_slice(moved.lookup("/sitemap-0.xml") ?? { assert false; return })?.contains("shoots")
+    // A redirect to a draft or a deleted post stops the publication.
+    let problem = try { let _ = publish([], redirects)?; redweft.Diagnostic { code: "", message: "" } } catch {
+        redweft.Diagnostic { code, message } => redweft.Diagnostic { code, message },
+        _ => ?,
+    }
+    assert problem.code == "redirect_target" && problem.message.contains("/posts/shoots/ goes to $path")
+}
+
+priv fn reeds(move bytes: Vec<u8>) -> Card { Card { file: "reeds.png", source: "posts/marsh/reeds.png", alt: "Reeds", bytes } }
+
+test "a damaged card stops the journal and names the file" {
+    let picture = image.Image { w: 3, h: 2, pixels: [0xFFu8; 24].to_vec() }
+    let whole = image.png_encode(picture)?
+    assert card_size(reeds(whole.clone()))? == (3, 2)
+    let crossed = whole.clone()
+    crossed[20] = crossed[20] ^ 1
+    let empty: Vec<u8> = []
+    for bytes in [empty, whole[0..8].to_vec(), whole[0..24].to_vec(), whole[0..whole.len() - 20].to_vec(), crossed, b"GIF89a".to_vec()] {
+        let problem = match (try card_size(reeds(bytes.clone()))) { .Ok(_) => { assert false; return }, .Err(problem) => problem }
+        assert problem.code == "card_image" && problem.message.starts_with("posts/marsh/reeds.png is not a complete PNG")
     }
 }

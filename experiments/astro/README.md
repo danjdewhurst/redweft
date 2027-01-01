@@ -34,7 +34,7 @@ Run both comparisons offline with one command. Append `baseline` or `upgrade` to
 node experiments/astro/compare.mjs
 ```
 
-For a separate network-isolated runner, build `blood build integration.journal.main --dev --frozen -o ./build/journal` on the build host. Copy that executable and this directory with the installed dependencies into the runner. Set `JOURNAL_BINARY` to the executable path. Set `CAPTURE_DIR` to an existing directory for the two native screenshots. The recorded comparison used this split with all external networking disabled.
+For a separate network-isolated runner, build `blood build integration.journal.main --dev --frozen -o ./build/journal` on the build host. Copy that executable and this directory with the installed dependencies into the runner. Set `JOURNAL_BINARY` to the executable path. Set `CAPTURE_DIR` to an existing directory for the four native screenshots. The recorded comparison used this split with all external networking disabled.
 
 ## Journal evidence
 
@@ -43,19 +43,43 @@ The [checks](inspect.mjs) specify the expected pages independently of both outpu
 | Workflow | Expected | Astro 7.3.3 vs Blood | Astro 7.5.5 vs Blood |
 | --- | --- | --- | --- |
 | Clean export | 5 pages, 3 published posts, no hidden nest | Matched | Matched |
-| Move `marsh/rushes.md` to `marsh/bend.md` | 5 pages, only the new URL remains | Matched | Matched |
+| Move `marsh/rushes.md` to `marsh/bend.md` | 5 pages. The old URL is only a redirect to the new one. | Matched | Matched |
+| Replace `marsh/reeds.png` with a smaller image | 5 pages. The image has a new address and size. The old image is gone. | Matched | Matched |
 | Change `ferry.md` to a draft | 4 pages, 2 posts, no ferry entry | Matched | Matched |
-| Delete `wood.md` | 3 pages, 1 post, no woodland entry | Matched | Matched |
+| Delete `wood.md` | 3 pages, 1 post, no woodland entry. A redirect to it stops the Blood build. | Matched | Matched |
 | Disable scripts at 320 and 1024 px | Scroll, Tab to the first post, press Enter, follow its tag link | Matched | Matched |
 
-Verify the four negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. The last two join words across inline emphasis in the article and feed respectively. Each reports the affected path and sentence check. All four failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
+Verify the six negative controls separately. Each command must exit 1. The first reports `Redweft/rename`, `/sitemap-0.xml` and `/posts/marsh/rushes/`. The second reports `Redweft/draft`, `/search.json` and `/posts/ferry/`. The next two join words across inline emphasis in the article and feed respectively. Each reports the affected path and sentence check. `--card` publishes the image of a draft and reports the extra file. `--plain` removes the colours from the code sample. All six failed as expected on both pins. Replace `baseline` with `upgrade` to repeat the upgrade checks.
 
 ```sh
 node experiments/astro/compare.mjs baseline --stale
 node experiments/astro/compare.mjs baseline --draft
 node experiments/astro/compare.mjs baseline --spacing
 node experiments/astro/compare.mjs baseline --feed-spacing
+node experiments/astro/compare.mjs baseline --card
+node experiments/astro/compare.mjs baseline --plain
 ```
+
+### Redirects, cards and code
+
+Since #385 the journal has a list of [old addresses](journal/redirects.json), a social image for each of three posts, and a code sample with `<script>`, `&` and quotes in it. The checks run after the clean export and after each edit above.
+
+| Feature | Astro 7.3.3 and 7.5.5 | Blood | Needs in Astro |
+| --- | --- | --- | --- |
+| Redirect from an old address | A page with `refresh`, `noindex` and a canonical link to the new address. It is not in the feed, search or sitemap. | The same, from `moved` in the [generator](../../tests/src/journal.blood) | `redirects` in the configuration |
+| Redirect to a draft, a moved or a deleted post | Both pins publish it. It leads to a missing page. | The build stops with `redirect_target` and names both addresses. | Your own check |
+| Canonical and social tags | 11 tags for a post with an image. The title is escaped. | The same tags and values, from [`Metadata.head`](../../redweft-publication/README.md#page-metadata) | Your own layout |
+| Social image | The original bytes under a hashed name | The same bytes under another hashed name | `image()` in the schema |
+| Damaged or missing social image | See [Cape Finch](images/README.md) for a truncated image. Not tested here. | The build stops with `card_image` and names the file. | Your own check |
+| Social image of a draft | **7.3.3 publishes the file.** No page links to it. 7.5.5 does not publish it. | Not published | Astro 7.5.5 |
+| Code sample | Coloured spans with the exact text. No script runs. | The same text and colours with other spans | None. Shiki is included. |
+| Feed and sitemap | Only published posts | The same | `@astrojs/rss` and `@astrojs/sitemap` |
+
+After you move a post, add its old address and change each older redirect to the new one. Do not chain them. A file host returns 200 for these pages, because the browser follows the redirect. Use a rule on the host if you need a 301.
+
+On Astro 7.3.3, a filter in `getCollection` does not stop the image of a draft. Somebody who guesses or finds the hashed name can open it. Move to 7.5.5, or keep the images of drafts outside the project until you publish.
+
+Captures show the article at [320](../../tests/astro/After-journal-article-320.png) and [1024 px](../../tests/astro/After-journal-article-1024.png). Long code lines scroll inside the block. Generated card art, Twitter tags and other languages are untested here.
 
 ## Capability matrix
 
@@ -87,6 +111,7 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 | Environment settings [#305](https://github.com/danjdewhurst/redweft/issues/305) | Partial. On Astro 7.3.3, Astro 7.5.5 and Blood 0.0.25, stock changed after restart while HTML and scripts stayed fixed. Private markers stayed out of public files, maps and diagnostics. `envField.number` reads `4inks` as 4, and a [list of whole values](environment/README.md#check-a-whole-number) refuses it on both pins (#359). All builds can [refuse to start or serve without the feature](environment/README.md#decide-what-a-missing-setting-stops) when a server setting is missing (#360). By default Astro gives an empty 500 without a cache policy. An optional [build check](environment/README.md#keep-server-settings-out-of-static-pages) finds server settings in static pages and browser scripts (#361). | [Quay Press, commands and results](environment/README.md), [build and restart checks](environment/check.mjs), [browser and output checks](environment/inspect.mjs) |
 | Feed and sitemap | Verified entries and destinations. The Astro [RSS](https://docs.astro.build/en/recipes/rss/) and [sitemap](https://docs.astro.build/en/guides/integrations-guide/sitemap/) integrations supply these outputs. RSS preserves root-relative article links in Astro and expands them to absolute URLs in Blood. The test resolves them against the journal origin. | [Feed](journal/src/pages/feed.xml.js), [configuration](journal/astro.config.mjs), [link tests](../../redweft-publication/src/rss_tests.blood) |
 | Search visibility | Verified for body keywords and published paths. The Astro endpoint exports Markdown. Redweft indexes rendered articles. Ranking, stemming and the browser search interface are untested. | [Astro application code](journal/src/pages/search.json.js), [index checks](inspect.mjs) |
+| Redirects, social cards and code (#385) | Verified on both pins after a move, a draft and a deletion. Astro publishes a redirect to a missing page, and 7.3.3 publishes the image of a draft. Blood stops the build for the first and omits the second. | [Results](#redirects-cards-and-code), [edits](compare.mjs), [output checks](inspect.mjs) |
 | Local development (#272) | Verified in this checkout on both pins. CSS kept input, focus and scroll. Astro reloaded all four tabs for a component, route or entry edit. Redweft reloaded the changed pages. Blood code changes require a rebuild and restart. | [Clay Yard, commands and limits](development/README.md), [four-tab checks](development/check.mjs), [Press](../../examples/press/README.md#refresh-while-editing) |
 
 ### Remaining coverage
@@ -94,4 +119,4 @@ node experiments/astro/compare.mjs baseline --feed-spacing
 The journal does not establish full parity. Track these untested scenarios separately in [#266](https://github.com/danjdewhurst/redweft/issues/266).
 
 - Endpoints with [other untested cases](../endpoints/README.md#limits), [fonts outside static export](../fonts/README.md#limits), soft streaming (#261), error recovery (#306) and public runtime readiness (#262).
-- Journal redirects after moves, social cards, syntax highlighting, production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
+- Journal production previews, accessibility beyond the keyboard checks, and comparable cold builds and warm requests.
