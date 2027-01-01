@@ -61,7 +61,7 @@ The request is gone when the work runs. Put everything that the work needs in `d
 | The response has any status, also a redirect or 500 | The work runs |
 | The response is a stream | The work runs after the last part |
 | The reader leaves or the connection breaks | The work runs. `job.ended` is `PeerClosed` or `IoError` if Blood noticed it before the end of the response |
-| The handler asks for an upgrade | The work runs when the handler has answered, also if Blood then refuses the upgrade over TLS. Blood reports no end for an upgrade |
+| The handler asks for an upgrade | The work is dropped, also if Blood refuses the upgrade. Blood does not report the end of an upgrade, so start this work in your `on_upgrade` code |
 | Two jobs, or two responses | One job runs at a time, in the order of the responses. In one request, the order is the order of `add` |
 | A job returns `false` | The log gets `after_failed`. The next job runs. The response and the saved data stay as they are |
 | A job runs longer than `job_ms` | Redweft cancels it, and the log gets `after_timeout` |

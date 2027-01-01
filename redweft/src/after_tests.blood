@@ -44,8 +44,26 @@ priv layer AfterOuter(queue: view AfterQueue, lines: std.sync.Shared<std.sync.Mu
                 if inner == "save" { assert (reply.body_text() ?? "") == "false" }
             }
         }
+        // The inner replies did not start the outer work.
+        assert queue.waits(meta) == 1
         .Reply(http.Response.text(200, "${queue.add(meta, "after", "")}"))
     }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut _out: std.bytes.Bytes) -> http.PullStep {
+        assert queue.add(meta, "part", "")
+        .More
+    }
+    // A hook that gets no work of its own also keeps an inner exchange apart.
+    fn pipe_chunk(meta: http.RequestMeta, _flight: http.FlightId, _chunk: [u8], _done: bool, mut _out: std.bytes.Bytes) -> http.PullStep {
+        assert !queue.add(meta, "chunk", "")
+        provide { AfterDesk(queue, lines), AfterResponses(queue) } {
+            assert (http.call_exchange(post("save")).body_text() ?? "") == "false"
+        }
+        .Done
+    }
+}
+
+priv fn AfterQueue.waits(queue: AfterQueue, meta: http.RequestMeta) -> u64 {
+    queue.worker.state.with({ state => if state.waiting.get_view(meta.request_id) is .Some(jobs) { jobs.len() } else { 0 } })
 }
 
 priv fn after_lines() -> std.sync.Shared<std.sync.Mutex<Vec<str>>> { std.sync.Shared.new_mutex<Vec<str>>([]) }
@@ -62,17 +80,17 @@ test "work after a response starts when the response has ended and keeps its ord
                 assert http.call_exchange(post("fail")).status == 500
                 // A connection that the application ends also runs its work.
                 let _ = http.call_exchange(post("abort"))
-                // So does a connection that leaves HTTP, when the handler has answered.
+                // Blood does not report the end of an upgrade, so its work never starts.
                 let _ = http.call_exchange(post("upgrade"))
             }
         })
     }
-    assert queue.close() == AfterTotals { finished: 7, failed: 1 }
+    assert queue.close() == AfterTotals { finished: 5, failed: 1, dropped: 2 }
     let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
     assert saved[0] == "sent"
     let work: Vec<str> = []
     for line in saved { if line != "sent" { work.push(line.split(" ")[0].clone()) } }
-    assert work == ["save", "done", "fail", "done", "abort", "done", "upgrade", "done"]
+    assert work == ["save", "done", "fail", "done", "abort", "done"]
 }
 
 test "work after a response has a time limit and a bounded queue" {
@@ -150,4 +168,27 @@ test "work after a response keeps the work of a handler that calls another excha
         if line != "sent" { work.push(line.split(" ")[0].clone()) }
     }
     assert work == ["before", "after"]
+}
+
+test "work after a response survives an exchange that another hook calls" {
+    let lines = after_lines()
+    defer std.sync.Shared.release_mutex(move lines)
+    let queue = AfterQueue.new(AfterLimits { max_jobs: 1 })
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, AfterNotes(lines) } {
+        queue.beside(|| {
+            provide { AfterOuter(queue, lines), AfterResponses(queue) } {
+                // The test calls the hooks as a server does between two parts.
+                let meta = http.RequestMeta { request_id: 1 }
+                let out = std.bytes.Bytes.new()
+                let _ = http.Exchange.pull(meta, http.FlightId.new(1), mut out)
+                let _ = http.Exchange.pipe_chunk(meta, http.FlightId.new(1), [], false, mut out)
+                assert queue.waits(meta) == 1
+                http.Exchange.on_close(meta, .Closed)
+                assert queue.waits(meta) == 0
+            }
+        })
+    }
+    assert queue.close() == AfterTotals { finished: 1 }
+    let saved = std.sync.Shared.with_mutex(lines, { saved => saved.clone() })
+    assert saved.any { line => line.starts_with("part") }
 }

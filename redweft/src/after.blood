@@ -130,7 +130,7 @@ priv fn AfterQueue.leave(queue: AfterQueue, before: AfterTurn) {
 
 /// Install outside every layer that calls `AfterQueue.add`. A job starts when
 /// its response has ended, also after an error or when the reader has left.
-/// An upgrade has no such end, so its job starts when the handler has answered.
+/// Blood does not report the end of an upgrade, so its jobs are dropped.
 /// When a handler calls another exchange, only the outer request can add work.
 pub layer AfterResponses(queue: view AfterQueue): http.Exchange needs { http.Exchange } {
     fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
@@ -147,7 +147,7 @@ pub layer AfterResponses(queue: view AfterQueue): http.Exchange needs { http.Exc
         let before = queue.enter(.Running(meta.request_id))
         let outcome = http.Exchange.handle(meta, mut req, body)
         queue.leave(before)
-        if before is .Idle && outcome is .Upgrade { .. } { queue.worker.release(meta.request_id, .Closed) }
+        if before is .Idle && outcome is .Upgrade { .. } { queue.worker.drop_waiting(.Some(meta.request_id)) }
         outcome
     }
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
@@ -166,6 +166,23 @@ pub layer AfterResponses(queue: view AfterQueue): http.Exchange needs { http.Exc
         http.Exchange.on_close(meta, reason)
         queue.leave(before)
         if before is .Idle { queue.worker.release(meta.request_id, reason) }
+    }
+    // The other hooks get no work. They take a turn too, because one of them
+    // can call an exchange that has a request with the same ID.
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.routes(mut builder)?
+    }
+    fn pipe_chunk(meta: http.RequestMeta, flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.pipe_chunk(meta, flight, chunk, done, mut out)
+    }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let before = queue.enter(.Refused)
+        defer queue.leave(before)
+        http.Exchange.on_upgrade(meta, flight, move detached)
     }
     ..
 }
