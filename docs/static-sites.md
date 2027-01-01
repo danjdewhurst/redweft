@@ -345,9 +345,13 @@ Supply prebuilt subsets and local fallback metrics explicitly. The planner
 reads no files and contacts no provider. Include the font licences in your
 export.
 
-[Client-side navigation](#enable-client-side-navigation) keeps the first
-page's stylesheets. Give pages with different fonts different
-`data-redweft-navigation` values so a visit between them loads the document.
+[Client-side navigation](#enable-client-side-navigation) keeps the first page's
+stylesheets. Pages with different fonts have two choices. Call
+`page.font_class` for every family on each page, and set `preload` only where
+the page needs the font. Without a preload, a browser downloads a font only
+when text uses it. Or give the pages different `data-redweft-navigation`
+values, so a visit between them loads the document. Tide FM [measures
+both](../experiments/fonts/README.md#live-routes-and-soft-navigation).
 
 ## Load a script on one page
 

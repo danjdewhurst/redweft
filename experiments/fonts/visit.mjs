@@ -23,7 +23,7 @@ const types = {
 
 // A computed font-family still names the requested font when it fails.
 // Ask Chrome which fonts actually painted the heading and the two cuts.
-async function rendered(page, schedule) {
+export async function rendered(page, schedule, within = '') {
   const session = await page.context().newCDPSession(page);
   try {
     await session.send('DOM.enable');
@@ -31,7 +31,7 @@ async function rendered(page, schedule) {
     const { root } = await session.send('DOM.getDocument');
     const result = [];
     for (const selector of schedule ? ['h1', 'time', 'li:last-child time'] : ['h1']) {
-      const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector });
+      const { nodeId } = await session.send('DOM.querySelector', { nodeId: root.nodeId, selector: within + selector });
       const { fonts } = await session.send('CSS.getPlatformFontsForNode', { nodeId });
       assert(fonts.length && fonts.every(font => font.glyphCount > 0), selector);
       result.push(...fonts.map(font => font.postScriptName));

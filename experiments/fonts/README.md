@@ -82,6 +82,48 @@ Tab and Enter scrolled to the footer, returned to the top and opened the other p
 
 The existing [field guide](../page-assets/README.md) uses the same asset planner without registering fonts. Its native export matches the output from `39cf6b2`, the last commit before this API, byte for byte.
 
+## Live routes and soft navigation
+
+Since [#382](https://github.com/danjdewhurst/redweft/issues/382) a second script serves the same two pages from development and production servers on loopback. It opens each page directly, follows the link to the other page and goes Back. Then it changes two fonts.
+
+```sh
+node experiments/fonts/live.mjs
+```
+
+Append `shared`, `split`, `next`, `next-cache`, `baseline` or `upgrade` to run one target, and `dev` or `start` to run one mode. `FONT_BINARY` works as above. The [script](live.mjs) fails if a result differs from its table. Next.js needs its packages in `experiments/next/node_modules`, not behind a link.
+
+| Target | Client navigation | Development | Production |
+| --- | --- | --- | --- |
+| `shared` | Blood, with both font families linked on both pages | `tide dev shared` | `tide start shared PORT` |
+| `split` | Blood, with a different `data-redweft-navigation` value on each page | `tide dev split` | `tide start split PORT` |
+| `next`, `next-cache` | `next/link`, with `cacheComponents` off and on | `next dev` | `next start` |
+| `baseline`, `upgrade` | `ClientRouter` on Astro 7.3.3 and 7.5.5 | `astro dev` | `astro preview` |
+
+Font downloads in production, in a fresh browser context for each start page:
+
+| Step | Blood `shared` | Blood `split` | Next.js, both modes | Astro, both pins |
+| --- | --- | --- | --- | --- |
+| Open the schedule | Latin, both clocks | Same | Same | Same |
+| Visit the notes | Latin Extended, same document | Latin Extended, new document | Latin Extended, same document | Latin Extended, same document |
+| Back to the schedule | None | None | None | None, but two requests answered with 304 |
+| Open the notes | Both Inter subsets | Same | Both Inter subsets and both clocks | Both Inter subsets |
+| Visit the schedule | Both clocks | Both clocks, new document | None | Both clocks |
+| Back to the notes | None | None | None | None |
+| Font `Cache-Control` | `public, max-age=31536000, immutable` | Same | Same | `no-cache` |
+
+- **Preload scope.** Blood and Astro replace the preload links on each visit, so a page asks only for its own fonts. Next.js keeps the links of earlier pages. In production its `Link` also prefetches the next page with its fonts. For that reason the notes download both clocks before anyone follows the link. In development it does not prefetch.
+- **Fallback layout.** The script holds the fonts that only the next page needs. While they are held, installed fonts paint that text on every target and in both modes. When the fonts arrive, no block moves and the layout shift score is 0.
+- **Development.** `tide dev` and `astro dev` send `no-store`, so some visits download a font again. In `shared`, one visit to the schedule downloads the upright clock twice, for the preload and for its use. Next.js keeps its `immutable` rule.
+- **Change a font in development.** Blood and Astro reload the open page and show the new fonts. Next.js replaces the local clock without a reload. It kept the old Inter subset from the provider, also after a reload.
+- **Change a font in a release.** One tab stays open while the server restarts with the new build. A visit in that tab shows the notes correctly on every target. A new document then gets the new addresses. Blood downloads only the changed clock. Astro 7.5.5 does too, and gets 304 for the others. Astro 7.3.3 downloads both clocks, although only one changed: the `ETag` of `astro preview` contains the file time, and 7.3.3 writes each font again. Your host can have another rule. Next.js already has them from the visit. Its open tab also keeps preload links to the two deleted files.
+
+Redweft keeps the stylesheets of the first document during soft navigation. If the notes do not link the clock family, a soft visit to the schedule shows the clock in a fallback font. Use one of these:
+
+- Link every family on every page that shares a shell. Call `page.font_class` for the family, and set `preload` only on the page that needs it. Without a preload, the browser downloads a font only when text uses it. This is `shared`.
+- Give the pages different `data-redweft-navigation` values. Each visit then loads a document, and the cache keeps the fonts. This is `split`.
+
+Next.js and Astro add the stylesheets of the next page during the visit. Redweft does not.
+
 ## Font sources and licences
 
 - The [site's Inter](../../site/public/inter.woff2) comes from [`@fontsource-variable/inter` 6.0.1](../../site/README.md), version 4.001, revision `66647c0bb`. Both subsets preserve the copyright and embed the [SIL Open Font License 1.1](../../site/public/inter-license.txt). Each export includes that text. Latin covers the 191 available code points in U+0000–00FF. The fixture named `latin-ext` contains only U+0131, U+0152 and U+0153 from U+0100–017F. Both support `wght` 100–900.
@@ -90,4 +132,4 @@ The existing [field guide](../page-assets/README.md) uses the same asset planner
 
 ## Limits
 
-This is partial parity for static exports. Supply trusted prebuilt WOFF2 subsets, axis values, Unicode ranges and fallback metrics. The native planner uses `font-display: swap`. It does not parse font internals, derive metrics, download a provider catalogue, generate subsets or compile JSX and Astro templates. These checks cover ordinary document navigation and controlled cache headers. They do not cover live providers, development servers, the Next.js Pages Router, Cache Components, soft navigation, deployment caches or other browsers.
+This is partial parity for static exports and for the live routes above. Supply trusted prebuilt WOFF2 subsets, axis values, Unicode ranges and fallback metrics. The native planner uses `font-display: swap`. It does not parse font internals, derive metrics, download a provider catalogue, generate subsets or compile JSX and Astro templates. The static checks cover ordinary document navigation and controlled cache headers. The live checks use the cache rules of each local server, one width of 320 px and scripts on. Neither covers live providers, the Next.js Pages Router, webpack, server adapters, deployment caches, a browser that refuses prefetch, or other browsers.

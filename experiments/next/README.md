@@ -96,6 +96,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | --- | --- | --- |
 | Scoped styles and page modules (#270) | Verified behaviour for the field guide | [Base path and edit checks](../page-assets/README.md) matched CSS Modules in the browser. Redweft uses explicit classes and separate ES modules. Next.js bundled the guide code and sent five shared scripts on both pages. |
 | Self-hosted fonts [#289](https://github.com/danjdewhurst/redweft/issues/289) | Partial, App Router static export | [Tide FM](../fonts/README.md) matched route downloads, both variable axes and cache invalidation on Next.js 16.5.3. Next preloaded both local styles. Blood preloaded only the upright face and used explicit fallback metrics. See [build failures](../fonts/check.mjs) and [Chrome checks](../fonts/visit.mjs). |
+| Fonts on live routes [#382](https://github.com/danjdewhurst/redweft/issues/382) | Verified, App Router, `cacheComponents` off and on | In `next dev` and `next start`, soft visits and Back fetched only the missing fonts, with no layout movement. In production Next.js prefetches the fonts of the linked page. Redweft needs both families linked on both pages, or a document load. See [results and limits](../fonts/README.md#live-routes-and-soft-navigation) and the [checks](../fonts/live.mjs). |
 | Offline builds and local startup | Verified | The [three commands](#reproduce-the-comparison) passed. The native build passed 660 tests with zero lint findings. Next compiled the TypeScript fixtures in both builds. |
 | App Router build and module diagnostics | Verified for Estuary log | The [opt-in adapter](adapter/README.md) built the same source in dev and production. Both modes rejected the two invalid import directions and a type error. The [tests](adapter/build.test.mjs) also reject server code in client bundles and source maps. |
 | Detect a stale route or duplicate write | Verified | [Fault results](#fault-results). Each fault fails its own invocation. |
@@ -188,5 +189,5 @@ These remain untested against this pin, including any native unit tests that pas
 - [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
 - Navigation includes slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
-- Publishing includes [fonts outside static export](../fonts/README.md#limits).
+- Publishing includes [fonts with live providers, the Pages Router and deployment caches](../fonts/README.md#limits).
 - Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).
