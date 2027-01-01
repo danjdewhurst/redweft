@@ -9,7 +9,7 @@ export default function Fern({ name }) {
 }
 
 export const getStaticPaths = () => ({ paths: [{ params: { fern: 'royal' } }], fallback: true });
-export function getStaticProps({ params }) {
-  const name = house('fern ' + params.fern).ferns[params.fern];
+export async function getStaticProps({ params }) {
+  const name = (await house('fern ' + params.fern)).ferns[params.fern];
   return name ? { props: { name }, revalidate: 2 } : { notFound: true, revalidate: 2 };
 }

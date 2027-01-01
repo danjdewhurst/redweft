@@ -41,6 +41,8 @@ export function reference(pin, binary) {
   async function serve(program, args, cwd, check) {
     const child = spawn(program, args, { env, cwd, stdio: ['ignore', 'pipe', 'inherit'] });
     const exit = once(child, 'exit');
+    const kill = () => child.kill('SIGKILL');
+    process.once('exit', kill);
     const lines = createInterface({ input: child.stdout });
     try {
       const ready = new Promise((resolve, reject) => {
@@ -56,6 +58,7 @@ export function reference(pin, binary) {
     } finally {
       lines.close();
       await stopPreview(child, exit);
+      process.off('exit', kill);
     }
   }
 

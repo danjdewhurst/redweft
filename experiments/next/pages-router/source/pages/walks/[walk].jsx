@@ -7,7 +7,7 @@ export default function Walk({ name }) {
 }
 
 export const getStaticPaths = () => ({ paths: [], fallback: 'blocking' });
-export function getStaticProps({ params }) {
-  const name = house('walk ' + params.walk).walks[params.walk];
+export async function getStaticProps({ params }) {
+  const name = (await house('walk ' + params.walk)).walks[params.walk];
   return name ? { props: { name }, revalidate: 60 } : { notFound: true, revalidate: 60 };
 }

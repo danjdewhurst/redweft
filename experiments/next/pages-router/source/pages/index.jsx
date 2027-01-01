@@ -11,4 +11,4 @@ export default function Start({ ferns }) {
   </ul></>;
 }
 
-export const getStaticProps = () => ({ props: { ferns: house('index').ferns } });
+export const getStaticProps = async () => ({ props: { ferns: (await house('index')).ferns } });

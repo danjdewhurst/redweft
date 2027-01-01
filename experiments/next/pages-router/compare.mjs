@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -21,6 +21,9 @@ const { project, require, env, cli, serve } = reference('next', native ? resolve
 const folder = () => mkdtempSync(join(native ? tmpdir() : project, '.fern-'));
 const report = { version: 1, name, node: process.versions.node, cases: {} };
 const wrong = [], folders = [];
+// Also after an interruption. The server helper stops its server in the same way.
+process.on('exit', () => { for (const work of folders) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit(1));
 function record(label, found) {
   report.cases[label] = found;
   try { assert.deepEqual(found, expected[name][label], label); } catch (error) { wrong.push(error.message); }
@@ -45,10 +48,12 @@ function build(options = {}, change = () => {}, settings = {}) {
 }
 
 // Which data functions ran since the last call? A refresh in the background also counts.
+const told = new Map();
+const fresher = work => readFileSync(join(work, 'runs'), 'utf8').split('\n').slice(told.get(work) ?? 0, -1);
 async function runs(work) {
   await delay(200);
-  const lines = readFileSync(join(work, 'runs'), 'utf8').split('\n').filter(Boolean);
-  writeFileSync(join(work, 'runs'), '');
+  const lines = fresher(work);
+  told.set(work, (told.get(work) ?? 0) + lines.length);
   return lines.length ? ' | ran ' + lines.join(', ') : '';
 }
 function edit(work, from, to) {
@@ -70,7 +75,9 @@ function ask(origin, path, { method = 'GET', headers = {} } = {}) {
         const { location, allow, 'content-type': type = 'no type', 'cache-control': cache = 'no policy' } = reply.headers;
         const shown = heading(text) ?? (text.length < 60 ? text : 'no heading');
         const lang = text.match(/<html[^>]* lang="([^"]+)"/)?.[1];
-        done([reply.statusCode + (location ? ' to ' + location.replace(origin, '') : ''), type.split(';')[0], ...lang ? ['lang ' + lang] : [], ...allow ? ['Allow ' + allow] : [], shown || 'no body', cache,
+        // The marker of the document that made this page.
+        const house = text.match(/<html[^>]* data-house="([^"]+)"/)?.[1];
+        done([reply.statusCode + (location ? ' to ' + location.replace(origin, '') : ''), type.split(';')[0], ...lang ? ['lang ' + lang] : [], ...house ? ['house ' + house] : [], ...allow ? ['Allow ' + allow] : [], shown || 'no body', cache,
           ...text.includes('private-') ? ['private text'] : []].join(' | '));
       });
     });
@@ -107,25 +114,44 @@ async function direct(origin, work) {
 async function lifetime(origin, work) {
   const found = {};
   // A search engine gets the page itself. Another client gets the loading page first.
-  const see = async (label, path) => { found[label] = await ask(origin, path, { headers: { 'User-Agent': 'Googlebot' } }) + await runs(work); };
+  const read = path => ask(origin, path, { headers: { 'User-Agent': 'Googlebot' } });
+  const see = async (label, path) => { found[label] = await read(path) + await runs(work); };
+  // Hold the data function. A reader who gets a page now does not wait for it.
+  const held = async (label, path) => {
+    writeFileSync(join(work, 'hold'), '');
+    const readers = { [label]: read(path) }, late = [];
+    await Promise.race([readers[label], delay(1500)]);
+    // Let the refresh begin before the second reader comes.
+    await delay(300);
+    readers[label + ', second reader'] = read(path);
+    for (const [key, reply] of Object.entries(readers)) {
+      const now = await Promise.race([reply, delay(1500)]);
+      if (now) found[key] = now + ' | during the run'; else late.push([key, reply]);
+    }
+    if (fresher(work).length) found[label] += ' | the run was not held';
+    rmSync(join(work, 'hold'));
+    for (const [key, reply] of late) found[key] = await reply + ' | after the run';
+    for (let i = 0; i < 50 && !fresher(work).length; i++) await delay(100);
+    found[label + ', runs'] = (await runs(work)).slice(3) || 'no run';
+  };
   await see('built', '/ferns/royal/');
   edit(work, 'Royal fern', 'Crown fern');
   await see('edited, still fresh', '/ferns/royal/');
   await delay(2200);
-  await see('edited, old', '/ferns/royal/');
+  await held('edited, old', '/ferns/royal/');
   await see('edited, next', '/ferns/royal/');
   edit(work, 'Crown fern', 'closed');
   await delay(2200);
-  await see('the data fails, old', '/ferns/royal/');
+  await held('the data fails, old', '/ferns/royal/');
   await see('the data fails, next', '/ferns/royal/');
   edit(work, 'closed', 'Regal fern');
   await delay(3200);
-  await see('repaired, old', '/ferns/royal/');
+  await held('repaired, old', '/ferns/royal/');
   await see('repaired, next', '/ferns/royal/');
   await see('no such fern', '/ferns/ostrich/');
   edit(work, '"royal"', '"ostrich": "Ostrich fern", "royal"');
   await delay(2200);
-  await see('fern added, old', '/ferns/ostrich/');
+  await held('fern added, old', '/ferns/ostrich/');
   await see('fern added, next', '/ferns/ostrich/');
   await see('walk, first', '/walks/pond/');
   edit(work, 'Pond walk', 'Lake walk');
@@ -141,7 +167,7 @@ let browser;
 const sketch = () => {
   const at = document.activeElement;
   return [location.pathname + location.search, document.querySelector('h1')?.textContent ?? 'no heading', ...document.querySelector('main p') ? [document.querySelector('main p').textContent] : [],
-    'title ' + (document.title || 'none'), 'notes ' + (document.querySelector('header input')?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName),
+    'house ' + document.documentElement.dataset.house, 'title ' + (document.title || 'none'), 'notes ' + (document.querySelector('header input')?.value || 'empty'), 'focus ' + (at.localName === 'a' ? at.textContent : at.localName),
     window.fernDocument ? 'same document' : 'new document', ...document.documentElement.innerHTML.includes('private-') ? ['private text'] : []].join(' | ');
 };
 async function visitor(origin, work, label, run, javaScriptEnabled = true) {
@@ -151,7 +177,7 @@ async function visitor(origin, work, label, run, javaScriptEnabled = true) {
   page.on('request', request => {
     if (['document', 'fetch', 'xhr'].includes(request.resourceType())) log.push((request.resourceType() === 'document' ? 'document ' : 'fetch ') + decodeURI(request.url().replace(origin, '')).replace(/_next\/data\/[^/]+/, '_next/data/BUILD').replace(/_rsc=\w+/, '_rsc'));
   });
-  await writeFileSync(join(work, 'runs'), '');
+  await runs(work);
   const see = async title => {
     const wanted = expected[name][label]?.[title];
     if (!wanted) await delay(800);
@@ -207,6 +233,11 @@ async function visits(origin, work) {
     await see('Back from Sunday, shallow');
     await link('Sunday');
     await see('Sunday');
+    await link('Visit');
+    await see('Visit, second time');
+    await link('Sunday, shallow');
+    await link('North bed');
+    await see('North bed from a shallow address');
     await page.reload();
     await see('reload');
   });
@@ -279,12 +310,17 @@ async function onlyNext() {
   // Redweft's optional adapter, with the unchanged source.
   record('Redweft adapter, build', build({}, undefined, { NEXT_ADAPTER_PATH: join(project, 'adapter/next.mjs') }).told);
 
-  const locales = build({ i18n });
+  const bed = "{ params: { bed: 'south' } }";
+  const locales = build({ i18n }, work => {
+    const path = join(work, 'pages/beds/[bed].jsx'), text = readFileSync(path, 'utf8');
+    assert(text.includes(bed));
+    writeFileSync(path, text.replace(bed, bed + ", { params: { bed: 'south' }, locale: 'fr' }"));
+  });
   record('locales, build', locales.told);
   await fresh(locales.work, async (origin, work) => {
     const found = {};
     for (const [path, headers] of [['/', {}], ['/', { 'Accept-Language': 'fr' }], ['/', { 'Accept-Language': 'fr', Cookie: 'NEXT_LOCALE=en' }], ['/', { Cookie: 'NEXT_LOCALE=fr' }], ['/beds/north/', { 'Accept-Language': 'fr' }],
-      ['/fr/', {}], ['/en/', {}], ['/fr/beds/north/', {}], ['/fr/ferns/royal/', {}], ['/fr/walks/pond/', {}], ['/fr/visit/?day=friday', {}], ['/fr/missing/', {}], ['/fr/api/ferns/royal/', {}], ['/de/', {}]]) {
+      ['/fr/', {}], ['/en/', {}], ['/fr/beds/north/', {}], ['/fr/beds/south/', {}], ['/fr/ferns/royal/', {}], ['/fr/walks/pond/', {}], ['/fr/visit/?day=friday', {}], ['/fr/missing/', {}], ['/fr/api/ferns/royal/', {}], ['/de/', {}]]) {
       found[`GET ${path}${Object.entries(headers).map(([key, value]) => ` (${key}: ${value})`).join('')}`] = await ask(origin, path, { headers }) + await runs(work);
     }
     record('locales, direct requests', found);
@@ -294,9 +330,14 @@ async function onlyNext() {
   const output = 'export', without = (...paths) => work => { for (const path of paths) rmSync(join(work, 'pages', path), { recursive: true }); };
   const waits = ['ferns', 'walks'], server = ['visit.jsx', 'broken.jsx', 'log', 'shelf'];
   record('export, all pages', build({ output }).told);
-  record('export, without revalidate and fallback', build({ output }, without(...waits)).told);
-  record('export, also without getServerSideProps', build({ output }, without(...waits, ...server)).told);
-  record('export, also without API routes', build({ output }, without(...waits, ...server, 'api')).told);
+  // Next.js names the first page that fails. Its workers decide which one that is.
+  record('export, without revalidate and fallback', build({ output }, without(...waits)).told.map(line => line.replace(/page "?\/(broken|visit|log|shelf)[^\s":]*"?/, 'page PAGE')));
+  const files = work => readdirSync(join(work, 'out'), { recursive: true }).filter(file => /\.html$|^api/.test(file)).sort();
+  for (const [label, ...gone] of [['export, also without getServerSideProps', ...waits, ...server], ['export, also without API routes', ...waits, ...server, 'api']]) {
+    const site = build({ output }, without(...gone));
+    record(label, site.told);
+    record(label + ', files', files(site.work));
+  }
   record('export, with locales', build({ output, i18n }, without(...waits, ...server, 'api')).told);
 }
 
@@ -310,7 +351,6 @@ try {
   if (!native) await onlyNext();
 } finally {
   await browser?.close();
-  for (const work of folders) rmSync(work, { recursive: true, force: true });
 }
 console.log(JSON.stringify(report, null, 2));
 assert.deepEqual(Object.keys(report.cases), Object.keys(expected[name]), 'The list of cases differs');

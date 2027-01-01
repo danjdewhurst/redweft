@@ -3,7 +3,9 @@ addEventListener('click', event => {
   const link = event.target.closest('a[data-shallow]');
   if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  history.pushState(null, '', link.href);
+  // Redweft's router follows a replaced address. So add an entry for this page, then change its address.
+  history.pushState(null, '', location.href);
+  history.replaceState(null, '', link.href);
   show();
 }, true);
 const show = () => {

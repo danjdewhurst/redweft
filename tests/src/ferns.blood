@@ -2,10 +2,12 @@ namespace integration.ferns
 
 // The fern house, the Blood side of experiments/next/pages-router. Both sides read
 // `house.json` in the current directory and add each run of a data function to `runs`.
+// The driver can hold each run with the file `hold`.
 @derive(std.Json)
 priv struct HouseData { ferns: Map<str, str>, walks: Map<str, str> }
 
-priv fn house(who: str) -> Option<HouseData> needs { std.sys.Fs } {
+priv fn house(who: str) -> Option<HouseData> needs { std.sys.Fs, std.sys.Clock } {
+    while std.sys.Fs.exists("hold") ?? false { std.sys.Clock.sleep(std.time.millis(10)) }
     let before = std.sys.Fs.read_text("runs") ?? ""
     std.sys.write_text("runs", "$before$who\n") ?? return .None
     let text = std.sys.Fs.read_text("house.json") ?? return .None
@@ -31,7 +33,7 @@ priv fn named(rows: Map<str, str>, id: str) -> redweft.PageResult {
     .Ready(html"<h1>$name</h1>")
 }
 
-priv fn public_page(hit: redweft.AppMatch) -> redweft.PageResult needs { std.sys.Fs } {
+priv fn public_page(hit: redweft.AppMatch) -> redweft.PageResult needs { std.sys.Fs, std.sys.Clock } {
     if hit.params.get_cloned("fern") is .Some(id) { return named((house("fern $id") ?? return .Failed).ferns, id) }
     if hit.params.get_cloned("walk") is .Some(id) { return named((house("walk $id") ?? return .Failed).walks, id) }
     let data = house("index") ?? return .Failed
@@ -44,7 +46,7 @@ priv fn public_page(hit: redweft.AppMatch) -> redweft.PageResult needs { std.sys
     """)
 }
 
-priv fn visit(req: http.Request) -> redweft.PageResult needs { std.sys.Fs } {
+priv fn visit(req: http.Request) -> redweft.PageResult needs { std.sys.Fs, std.sys.Clock } {
     let _ = house("visit") ?? return .Failed
     let query = std.text.from_utf8_slice(req.query()) ?? return .Failed
     let day = "any day"
@@ -65,7 +67,8 @@ priv layer Pages(saved: view std.sync.Mutex<redweft.PageCache>): redweft.AppRend
             if read.body is .Some(body) { return .Ready(move body) }
             let result = public_page(hit)
             if read.refresh is .Some(token) {
-                let _ = saved.with({ mut cache => if result is .Ready(body) { cache.commit(token, body.clone(), now) } else { cache.cancel(token) } })
+                // The page was made over some time, so read the clock again under the lock.
+                let _ = saved.with({ mut cache => if result is .Ready(body) { cache.commit(token, body.clone(), std.sys.Clock.now() / 1_000_000) } else { cache.cancel(token) } })
             }
             return move result
         }
@@ -86,7 +89,7 @@ priv layer Pages(saved: view std.sync.Mutex<redweft.PageCache>): redweft.AppRend
     }
 }
 
-// The server calls this between requests. It renders one old page that a reader asked for.
+// Render one old page that a reader asked for. The server goes on at the same time.
 priv fn refresh(app: redweft.AppRouter, saved: std.sync.Mutex<redweft.PageCache>) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.now() / 1_000_000
     let pending: Option<redweft.PageJob> = saved.with({ mut cache =>
@@ -98,7 +101,7 @@ priv fn refresh(app: redweft.AppRouter, saved: std.sync.Mutex<redweft.PageCache>
     let result = public_page(hit)
     let _ = saved.with({ mut cache =>
         match result {
-            .Ready(body) => cache.commit(job.refresh, body.clone(), now),
+            .Ready(body) => cache.commit(job.refresh, body.clone(), std.sys.Clock.now() / 1_000_000),
             // The record is gone, so the old page must go too.
             .Missing => (cache.invalidate_path(job.path) ?? 0) > 0,
             .Failed => cache.cancel(job.refresh),
@@ -118,7 +121,7 @@ priv service Desk {
     fn refresh(req: http.Request) -> http.Response
 }
 
-priv layer DeskHandlers(saved: view std.sync.Mutex<redweft.PageCache>): Desk needs { std.sys.Fs } {
+priv layer DeskHandlers(saved: view std.sync.Mutex<redweft.PageCache>): Desk needs { std.sys.Fs, std.sys.Clock } {
     fn fern(fern: str) -> http.Response {
         let data = house("api") ?? return http.Response.status(500)
         let name = data.ferns.get_cloned(fern) ?? return http.Response.error_json(404, "fern", "No such fern.")
@@ -151,7 +154,7 @@ priv layer Files(authority: str, style: str, shallow: str): http.App needs { htt
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict, redweft.PageDiagnostic, redweft.Diagnostic } {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         let app = redweft.discover_app("templates")?
         let style = std.sys.Fs.read_text("house.css")?
         let shallow = std.sys.Fs.read_text("shallow.js")?
@@ -168,10 +171,16 @@ pub fn main() fails { std.sys.IoError, std.Malformed, http.RouteConflict, redwef
         let authority = "127.0.0.1:${std.sys.Net.local_port(listener)?}"
         provide { Pages(saved), DeskHandlers(saved), Desk.Http.App, redweft.ConfiguredPages(rules, app), Files(authority, style, shallow) } {
             std.sys.Stdio.write_out("http://$authority/\n")?
-            http.serve_on(listener, http.ServeOptions { tick_ms: .Some(10) }, |_now: u64| -> http.TickAction {
-                refresh(app, saved)
-                .Continue
-            })?
+            scope {
+                let worker = fork {
+                    while !std.tasks.scope_cancelled() {
+                        refresh(app, saved)
+                        std.tasks.sleep(std.time.millis(10)) ?? break
+                    }
+                }
+                defer std.tasks.Task.cancel(move worker)
+                http.serve_on(listener, http.ServeOptions { tick_ms: .Some(10) }, |_now: u64| -> http.TickAction { .Continue })?
+            }
         }
     }
 }
