@@ -1,0 +1,116 @@
+namespace redweft
+
+/// Mark a complete, trusted HTML reply to an enhanced form. A plain browser
+/// renders the same document, including any field errors and the user's draft.
+pub fn form_response(status: u16, move body: html.Html) -> http.Response {
+    http.Response.html(status, move body)
+        .with_header("Cache-Control", "private, no-store")
+        .with_header("X-Redweft-Form", "1")
+}
+
+/// Serve once as a module. Opt in a same-origin URL-encoded POST with an ID,
+/// a fieldset, a live status and pending and uncertain messages. A matching
+/// form in the response owns the final values, field errors and focus target.
+pub fn form_script() -> str {
+    r#"const active = new Map();
+
+// A control named `action`, `id` or `method` hides that property of its form.
+// Read each property and method from the prototype.
+function own(form, name) {
+  for (let type = HTMLFormElement.prototype; type; type = Object.getPrototypeOf(type)) {
+    const found = Object.getOwnPropertyDescriptor(type, name);
+    if (found) return found.get ? found.get.call(form) : found.value.bind(form);
+  }
+}
+
+// A document post sends each line break as CRLF.
+const lines = text => text.replace(/\r\n|\r|\n/g, '\r\n');
+
+async function submit(event) {
+  const form = event.target;
+  if (event.defaultPrevented || !own(form, 'matches')('form[data-redweft-form][id]')) return;
+  if (active.has(form)) {
+    event.preventDefault();
+    return;
+  }
+  const id = own(form, 'id');
+  const action = own(form, 'action');
+  const data = own(form, 'dataset');
+  const find = own(form, 'querySelector');
+  const button = event.submitter;
+  if (!id || document.getElementById(id) !== form || own(form, 'method') !== 'post' ||
+      own(form, 'enctype') !== 'application/x-www-form-urlencoded' || own(form, 'target') || document.querySelector('base') ||
+      button?.matches('[formaction],[formmethod],[formenctype],[formtarget],input[type=image]') ||
+      new URL(action).origin !== location.origin) return;
+
+  const fields = find('fieldset');
+  const status = find('[role=status]');
+  const output = find('[data-redweft-optimistic]');
+  const pending = data.redweftForm;
+  const uncertain = data.redweftUncertain;
+  if (!fields || fields.disabled || !status || !pending || !uncertain) return;
+  // Disabled controls are absent from FormData. Capture the comparison
+  // value and the draft before locking the fieldset.
+  const entries = new FormData(form, button);
+  const body = new URLSearchParams();
+  for (const [name, value] of entries) {
+    if (typeof value !== 'string') return;
+    body.append(lines(name), lines(value));
+  }
+  const draft = output && entries.get(output.dataset.redweftOptimistic);
+  if (output && draft === null) return;
+  event.preventDefault();
+
+  const previous = output?.textContent;
+  const restoreFocus = () => document.activeElement === document.body || own(form, 'contains')(document.activeElement);
+  // Also unlock a form that is not in the page now. Something can put it back.
+  function rollback() {
+    if (output) output.textContent = previous;
+    fields.disabled = false;
+    fields.setAttribute('aria-busy', 'false');
+    status.textContent = uncertain;
+    if (restoreFocus()) (button ?? fields.querySelector('button'))?.focus();
+  }
+  active.set(form, rollback);
+  fields.disabled = true;
+  fields.setAttribute('aria-busy', 'true');
+  for (const field of fields.querySelectorAll('[aria-invalid=true]')) field.setAttribute('aria-invalid', 'false');
+  for (const error of fields.querySelectorAll('[role=alert]')) error.textContent = '';
+  if (output) output.textContent = draft;
+  status.textContent = pending;
+
+  try {
+    const response = await fetch(action, {
+      method: 'POST', body, mode: 'same-origin', redirect: 'error',
+      cache: 'no-store', signal: AbortSignal.timeout(15000), headers: { Accept: 'text/html' }
+    });
+    if (response.status >= 500 || response.headers.get('X-Redweft-Form') !== '1' ||
+        response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'text/html') throw new Error();
+    const html = await response.text();
+    // Leaving the page rolls the form back, and the reader can submit it again.
+    if (active.get(form) !== rollback) return;
+    // A visit can take the form out of the page. Its reply has no place then.
+    if (!own(form, 'isConnected')) throw new Error();
+    const next = new DOMParser().parseFromString(html, 'text/html').getElementById(id);
+    if (!next || !Element.prototype.matches.call(next, 'form[data-redweft-form]') || own(next, 'method') !== 'post' ||
+        own(next, 'action') !== action || !own(next, 'querySelector')('fieldset') || !own(next, 'querySelector')('[role=status]')) throw new Error();
+    const focus = own(next, 'querySelector')('[autofocus]');
+    focus?.removeAttribute('autofocus');
+    const restore = restoreFocus();
+    own(form, 'replaceWith')(next);
+    if (restore) focus?.focus();
+  } catch {
+    // A missing reply does not prove that the write failed. Never repost.
+    if (active.get(form) === rollback) rollback();
+  } finally {
+    if (active.get(form) === rollback) active.delete(form);
+  }
+}
+
+if (window.AbortSignal?.timeout) document.addEventListener('submit', submit);
+window.addEventListener('pagehide', () => {
+  for (const rollback of active.values()) rollback();
+  active.clear();
+});
+"#
+}

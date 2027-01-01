@@ -34,7 +34,6 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 | Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
 | Publishing | [Self-hosted fonts on live routes and soft visits](https://github.com/danjdewhurst/redweft/issues/382), [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
-| Forms and actions | [Pending and optimistic state](https://github.com/danjdewhurst/redweft/issues/291) |
 | Endpoints | [Next.js Route Handlers with Cache Components or Edge](https://github.com/danjdewhurst/redweft/issues/381) |
 | Running code | [Instrumentation and tracing](https://github.com/danjdewhurst/redweft/issues/292), [work after a response](https://github.com/danjdewhurst/redweft/issues/307) |
 | Source compatibility | [Pages Router](https://github.com/danjdewhurst/redweft/issues/293) |
@@ -66,6 +65,7 @@ Items marked † are newer than beta.3. Use this checkout to try them.
 | Install and roll back without Blood | [Tidemark Press](examples/press/README.md#install-a-standalone-copy) | [Recovery](tests/src/press_recovery.blood) |
 | Build a publication with search, feeds and images † | [Static sites](docs/static-sites.md#build-a-publication) | [Content](tests/src/static_content.blood) |
 | Serve pages and typed form actions † | [App pages](docs/app-pages.md) | [HTTP](redweft/src/app_http_tests.blood), [studio](examples/app-pages/src/studio_tests.blood) |
+| Show a form edit before the server answers † | [App pages](docs/app-pages.md#show-an-edit-before-the-server-answers) | [Desk](examples/tracker/src/desk_tests.blood), [Chrome](tests/optimistic_forms.cjs) |
 | Keep sessions and preview drafts † | [App pages](docs/app-pages.md#request-scoped-sessions) | [Sessions](tests/src/session_store_tests.blood), [drafts](redweft/src/draft_session_tests.blood) |
 | Redirect, rewrite and run request hooks † | [Routing](docs/routing.md) | [Rules](redweft/src/routing/rules_tests.blood) |
 | Stream slow regions † | [Streaming](docs/streaming.md) | [Pull buffers](redweft/src/app_stream_tests.blood), [Chrome](tests/app_stream.cjs) |

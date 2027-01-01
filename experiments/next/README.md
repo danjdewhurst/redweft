@@ -66,6 +66,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
 | Interrupted visits and scroll position [#379](https://github.com/danjdewhurst/redweft/issues/379) | All three | Partial | [Interrupted visits](#interrupted-visits). The newer page, history, scroll positions and Notes matched. Focus and the view during a slow Back differ. |
 | Navigation transport | All three | Partial | [Response results](#response-results). Native HTML and Flight differ. The [optional Node.js adapter](adapter/flight.md) exercises Flight independently. |
+| Pending and optimistic forms [#291](https://github.com/danjdewhurst/redweft/issues/291) | Production, default | Partial | [Issue desk](forms/README.md) compared a pending edit, refusals, a conflict, lost replies and late replies, with scripts on and off. Rows, cached lists, messages and focus matched. Status codes, transport and redirects differ. |
 | Browser router cache [#281](https://github.com/danjdewhurst/redweft/issues/281) | Production, default and Cache Components | Partial | [Request counts, form state and remaining differences](router-cache/README.md) from the [browser checks](router-cache/browser.mjs). The [Blood port](../../tests/src/router_cache.blood) opts public prints into single-outlet reuse and [refreshes after writes](router-cache/actions.js). Private history always refetches. |
 | Viewport prefetch [#282](https://github.com/danjdewhurst/redweft/issues/282) | Production, default and Cache Components | Partial | [Wick Ferry](../prefetch/README.md) traces repeated links, scrolling, a loading boundary and data saving. Redweft warms marked public HTML. Next.js prefetches route segments. |
 | Missing print | All three | Partial | [Response results](#response-results). The status agrees. The live media types differ. See [#306](https://github.com/danjdewhurst/redweft/issues/306). |
@@ -185,7 +186,7 @@ node compare.mjs production --inject=duplicate-write
 These remain untested against this pin, including any native unit tests that pass in isolation.
 
 - [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306) across visits.
-- Navigation includes [optimistic forms](https://github.com/danjdewhurst/redweft/issues/291), slots and intercepts.
+- Navigation includes slots and intercepts.
 - Routing includes [Route Handlers with Cache Components or Edge](../endpoints/README.md#limits).
 - Publishing includes [fonts outside static export](../fonts/README.md#limits).
 - Runtime work includes [instrumentation](https://github.com/danjdewhurst/redweft/issues/292) and [post-response work](https://github.com/danjdewhurst/redweft/issues/307).

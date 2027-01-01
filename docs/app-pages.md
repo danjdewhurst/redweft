@@ -68,6 +68,44 @@ Supply the exact configured origin including scheme and any non-default port, wi
 
 The studio uses a synthetic editor role. A write compares the submitted previous caption with the current one. A retry of the current caption returns the same 303. A stale edit returns 409. A successful change invalidates the print's [cache tag](revalidation.md) in the same critical section. The sample holds one lock for tiny in-memory renders. For slow work use the cache's refresh token outside the lock. For durable writes use a transaction and a retry key as in the [tracker](tracker.md).
 
+### Show an edit before the server answers
+
+A form that posts a document works without scripts. Add `redweft.form_script()` to show the new value at once and lock the form while it waits. Serve the script from your application and load it once as a module.
+
+```blood
+priv fn title_form(saved: str, expected: str, draft: str, message: str, status: u16) -> http.Response {
+    redweft.form_response(status, html"""
+    <!doctype html>
+    <html lang="en">
+    <head><title>Issue</title><script type="module" src="/forms.js"></script></head>
+    <body>
+      <form id="edit" action="/" method="post" data-redweft-form="Saving…"
+        data-redweft-uncertain="No reply. Check the saved title before you try again.">
+        <h1 data-redweft-optimistic="title">$saved</h1>
+        <fieldset>
+          <input type="hidden" name="expected-title" value="$expected">
+          <label for="title">Title</label>
+          <input id="title" name="title" value="$draft">
+          <button ${html.flag("autofocus", !message.is_empty())}>Save</button>
+        </fieldset>
+        <p role="status">$message</p>
+      </form>
+    </body>
+    </html>
+    """)
+}
+```
+
+- `data-redweft-form` and `data-redweft-uncertain` hold the texts for a pending edit and for a lost reply. Both are necessary.
+- `data-redweft-optimistic` names the field whose draft the element shows. It is optional.
+- The form needs an `id`, one `fieldset` with the controls and an element with `role="status"`.
+
+Answer each POST with the complete page, also for 400, 403 and 409. The script finds the form with the same `id` and `action` in the reply and puts it in place. That form owns the saved value, the errors and the draft. Put `autofocus` on the control that must get the focus.
+
+The script sends an edit once. It puts the old value back after 15 seconds, a redirect, a status of 500 or more, or a page that did not come from `form_response`. None of these proves that the write failed, so the reader gets the second text. Make a repeated edit safe, as in the [issue desk](../experiments/next/forms/README.md): compare `expected-title` with the current title inside the transaction. After a conflict, keep the submitted `expected-title` in the form, so that a second try cannot overwrite the other edit.
+
+The script does not refresh other pages. If you use client-side navigation, put `data-redweft-no-prefetch` on links to pages that show the value. This does not clear a page that the router already keeps. If you [reuse public outlets](app-navigation.md#reuse-a-public-outlet), also [refresh the router](app-navigation.md#refresh-after-a-write) after the edit. Files, multipart forms and a button with its own `formaction` use the normal document post.
+
 ## Request-scoped sessions
 
 In this checkout, a [session](../redweft/src/session.blood) holds one typed JSON value in an explicit server-side store. The browser gets an opaque identifier. The [saved basket](../tests/src/astro_sessions.blood) uses the bakery's quantities and price rules. Its test access header is synthetic. Do not use that header to authenticate anyone.

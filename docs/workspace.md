@@ -211,14 +211,14 @@ In December 2026, checking only edited files, parallel builds and splitting the 
 
 ### Check the browser scripts
 
-`blood test` never executes the JavaScript that Redweft ships. Install Node.js 22 or later, Google Chrome and the [pinned driver](../tests/package.json) to run it.
+`blood test` never executes the JavaScript that Redweft ships. Install Node.js 22.13 or later, Google Chrome and the [pinned driver](../tests/package.json) to run it.
 
 ```sh
 npm ci --prefix tests
 make -j4 browser
 ```
 
-The target exports fresh fixtures to `build/browser` and runs the Chrome checks in `tests/*.cjs`. They cover [Tidemark Press](../examples/press/README.md) and its local refresh, [navigation and streaming](../examples/app-pages/README.md#check-navigation-and-streaming-in-chrome), [islands](../tests/islands.cjs), [server islands](../tests/server_islands.cjs), [page scripts](../tests/page_scripts.cjs) and [search](../redweft-search/README.md#browser-verification). A missing driver or browser fails the run. After `npm ci` it works offline. Three checks open a temporary loopback port.
+The target exports fresh fixtures to `build/browser` and runs the Chrome checks in `tests/*.cjs`. They cover [Tidemark Press](../examples/press/README.md) and its local refresh, [navigation and streaming](../examples/app-pages/README.md#check-navigation-and-streaming-in-chrome), [islands](../tests/islands.cjs), [server islands](../tests/server_islands.cjs), [page scripts](../tests/page_scripts.cjs), [optimistic forms](../tests/optimistic_forms.cjs) and [search](../redweft-search/README.md#browser-verification). A missing driver or browser fails the run. After `npm ci` it works offline. Four checks open a temporary loopback port.
 
 Add a name to run one check, such as `make browser-search` or `make browser-navigation_cache`.
 
