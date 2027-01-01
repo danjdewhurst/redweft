@@ -14,6 +14,7 @@ test "web fonts resolve once per page and leave unrelated routes alone" {
     assert page.font_class(dial)? == class_name
     let head = assets.head(page)?.into_str()
     let url = assets.url("type/clock.woff2")?
+    assert url.starts_with("/guide/assets/type/clock.") && url.ends_with(".woff2")
     assert head.starts_with("<link rel=\"preload\" as=\"font\" type=\"font/woff2\" crossorigin=\"anonymous\" href=\"$url\">")
     assert head.split("rel=\"preload\"").len() == 2
     assert head.split("rel=\"stylesheet\"").len() == 2
@@ -95,6 +96,27 @@ test "web fonts share a preload across classes and keep supplementary Unicode an
         assert css.contains("unicode-range: U+1F3A5;")
         assert css.contains("font-variation-settings: 'slnt' -8.5, 'wdth' 82.5;")
     }
+}
+
+test "web fonts keep an application stylesheet with the same name" {
+    let assets = AssetBundle.new("/static")?
+    assets.add("clock.woff2", [1])?
+    assets.add("rw-font-clock.css", std.bytes.of_str("main { color: teal; }"))?
+    let page = PageAssets.new()
+    page.include("rw-font-clock.css")
+    let _ = page.font_class(WebFont { name: "clock", faces: [WebFontFace { source: "clock.woff2" }] })?
+    let head = assets.head(page)?.into_str()
+    assert head.split("rel=\"stylesheet\"").len() == 3
+    let own: u64 = 0
+    let font: u64 = 0
+    for file in assets.output.files {
+        if !file.path.ends_with(".css") { continue }
+        assert head.contains(file.path)
+        let css = std.text.from_utf8_slice(file.bytes)?
+        if css.contains("teal") { own += 1 }
+        if css.contains("@font-face") { font += 1 }
+    }
+    assert own == 1 && font == 1 && assets.output.files.len() == 3
 }
 
 test "web fonts fail atomically on missing preloads and late dependencies and allow retry" {

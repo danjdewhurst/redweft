@@ -80,7 +80,7 @@ The runs used Ubuntu 26.04 x86-64, Playwright 1.66.1 and sandboxed headless Chro
 
 Tab and Enter scrolled to the footer, returned to the top and opened the other page with scripts on and off. Neither width overflowed. The scripts-off captures matched byte for byte across the four targets on this machine. See the schedule at [320 px](../../tests/fonts/After-schedule-320.png) and [1120 px](../../tests/fonts/After-schedule-1120.png), the notes at [320 px](../../tests/fonts/After-notes-320.png) and [1120 px](../../tests/fonts/After-notes-1120.png) and the [failed schedule](../../tests/fonts/After-failed-schedule-320.png).
 
-The existing [field guide](../page-assets/README.md) uses the same asset planner without registering fonts. Its native export and all four Chrome captures matched the output from `c908084` byte for byte.
+The existing [field guide](../page-assets/README.md) uses the same asset planner without registering fonts. Its native export matches the output from `39cf6b2`, the last commit before this API, byte for byte.
 
 ## Font sources and licences
 

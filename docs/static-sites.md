@@ -345,6 +345,10 @@ Supply prebuilt subsets and local fallback metrics explicitly. The planner
 reads no files and contacts no provider. Include the font licences in your
 export.
 
+[Client-side navigation](#enable-client-side-navigation) keeps the first
+page's stylesheets. Give pages with different fonts different
+`data-redweft-navigation` values so a visit between them loads the document.
+
 ## Load a script on one page
 
 [Compare inks in Tidemark Press](../examples/press/README.md#compare-inks) with the beta.3 example.
