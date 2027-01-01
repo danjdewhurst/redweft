@@ -31,7 +31,7 @@ The comparisons use fixed versions of [Next.js](experiments/next/README.md) and 
 
 | Area | Open issues |
 | --- | --- |
-| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [interrupted Next.js navigation and scroll restoration](https://github.com/danjdewhurst/redweft/issues/379), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
+| Pages and navigation | [Nested error recovery](https://github.com/danjdewhurst/redweft/issues/306), [App Router parallel slots and intercepted routes](https://github.com/danjdewhurst/redweft/issues/380), [streaming during Astro navigation](https://github.com/danjdewhurst/redweft/issues/383) |
 | Development | [Next.js Fast Refresh and recovery after a broken edit](https://github.com/danjdewhurst/redweft/issues/378) |
 | Publishing | [Self-hosted fonts on live routes and soft visits](https://github.com/danjdewhurst/redweft/issues/382), [Astro journal redirects, social cards and syntax highlighting](https://github.com/danjdewhurst/redweft/issues/385), [journal production previews and accessibility](https://github.com/danjdewhurst/redweft/issues/386) |
 | Forms and actions | [Pending and optimistic state](https://github.com/danjdewhurst/redweft/issues/291), [unchanged Astro actions](https://github.com/danjdewhurst/redweft/issues/347) |

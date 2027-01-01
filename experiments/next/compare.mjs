@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import config from './catalogue/next.config.mjs';
 import { build, nextServer, run, serve, staticServer } from './servers.mjs';
 import { checkPages } from './pages.mjs';
+import { checkInterrupted } from './interrupted.mjs';
 import { checkEdits } from './edits.mjs';
 
 const root = import.meta.dirname;
@@ -77,7 +78,10 @@ async function compare(project) {
   report.tools.chrome = browser.version();
   try {
     for (const name of ['redweft', 'next']) {
-      const pages = origin => checkPages({ browser, origin, mode, name, check });
+      const pages = async origin => {
+        await checkPages({ browser, origin, mode, name, check });
+        await checkInterrupted({ browser, origin, name, check });
+      };
       active = name + '.listen';
       if (mode === 'export') {
         await staticServer(name === 'next' ? join(project, 'out') : exported, pages);
