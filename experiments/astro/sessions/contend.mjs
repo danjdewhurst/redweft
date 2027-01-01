@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { client } from './client.mjs';
 import { serve } from './server.mjs';
@@ -18,21 +18,32 @@ export async function checkContention(app, clock) {
   await processes(app, 4, async servers => {
     const { read, edit } = client(servers[0]);
     async function together(cookie, requests, before = () => {}) {
-      const replies = [];
-      for (const [i, change] of requests.entries()) {
-        const server = servers[i];
-        const snapshot = server.receive();
-        writeFileSync(join(work, 'hold-read'), '');
-        replies.push(fetch(server.origin + (change ? action : '/basket'), {
-          method: change ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(15000),
-          headers: { Origin: server.origin, 'Sec-Fetch-Site': 'same-origin', 'X-Test-Access': 'edit', Cookie: cookie },
-          body: change ? new URLSearchParams({ change }) : undefined,
-        }));
-        assert.equal(await snapshot, 'snapshot');
+      const replies = [], held = [];
+      const release = () => Promise.all(held.splice(0).map(server => server.release()));
+      try {
+        for (const [i, change] of requests.entries()) {
+          const server = servers[i];
+          const snapshot = server.receive();
+          writeFileSync(join(work, 'hold-read'), '');
+          const reply = fetch(server.origin + (change ? action : '/basket'), {
+            method: change ? 'POST' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(15000),
+            headers: { Origin: server.origin, 'Sec-Fetch-Site': 'same-origin', 'X-Test-Access': 'edit', Cookie: cookie },
+            body: change ? new URLSearchParams({ change }) : undefined,
+          });
+          replies.push(reply);
+          const early = reply.then(() => { throw new Error('The server answered before it read the store'); });
+          // The loser of this race can still fail later.
+          for (const promise of [snapshot, early]) promise.catch(() => {});
+          assert.equal(await Promise.race([snapshot, early]), 'snapshot');
+          held.push(server);
+        }
+        before();
+        await release();
+        return await Promise.all(replies);
+      } finally {
+        rmSync(join(work, 'hold-read'), { force: true });
+        await Promise.allSettled([release(), ...replies]);
       }
-      before();
-      await Promise.all(servers.slice(0, requests.length).map(server => server.release()));
-      return Promise.all(replies);
     }
 
     const changes = ['pastry', 'rotate', 'logout', 'pastry'];
@@ -75,7 +86,9 @@ export async function checkContention(app, clock) {
     const readers = await together(old, [null, null, null, null]);
     for (const reader of readers) {
       assert.equal(reader.status, 200);
-      assert.match(await reader.text(), /Your basket is empty/);
+      const text = await reader.text();
+      assert(!text.includes(old.split('=')[1]), 'identifier stayed out of the response body');
+      assert(text.includes('Your basket is empty'), 'an expired basket is empty');
     }
   });
   console.log(native ? '  Blood accepted one of four writers, in every round' : '  Astro accepted all four writers, in every round');

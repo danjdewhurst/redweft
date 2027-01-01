@@ -1,7 +1,7 @@
 namespace redweft
 
 @derive(Eq, Copy)
-priv enum StoreFlaw { None, Revision, Occupied, Rotation, Restore, Expiry, Rounding, Silent }
+priv enum StoreFlaw { None, Revision, Occupied, Rotation, Restore, Expiry, Deadline, Silent }
 
 priv struct StoreRows { rows: Map<str, SessionRecord>, now: i64 }
 
@@ -14,7 +14,7 @@ priv layer TestRows(state: std.sync.Shared<std.sync.Mutex<StoreRows>>, flaw: Sto
         let refused = std.sync.Shared.with_mutex(state, { mut table =>
             if previous is .Some(old) {
                 let same = match table.rows.get_cloned(old.key) {
-                    .Some(row) => row.revision == old.revision || flaw == .Revision,
+                    .Some(row) => if flaw == .Deadline { row.expires_ms == old.expires_ms } else { row.revision == old.revision || flaw == .Revision },
                     .None => flaw == .Restore && next.is_some(),
                 }
                 if !same || (next.is_some() && old.expires_ms <= table.now && flaw != .Expiry) { return flaw != .Silent }
@@ -25,8 +25,7 @@ priv layer TestRows(state: std.sync.Shared<std.sync.Mutex<StoreRows>>, flaw: Sto
             }
             if previous is .Some(old) && (flaw != .Rotation || next.is_none()) { let _ = table.rows.remove(old.key) }
             if next is .Some(record) {
-                let revision = if flaw == .Rounding { record.revision.to_f64().to_i64() } else { record.revision }
-                let _ = table.rows.put(record.key.clone(), SessionRecord { revision, ..record.clone() })
+                let _ = table.rows.put(record.key.clone(), record.clone())
             }
             false
         })
@@ -45,7 +44,7 @@ test "the session store check accepts a correct store and names each broken rule
     for (flaw, rule) in [
         (StoreFlaw.None, ""), (.Revision, "Refuse an edit of an older revision"), (.Occupied, "Refuse a new record at an occupied key"),
         (.Rotation, "Rotate in one step"), (.Restore, "Refuse a late edit after a rotation"), (.Expiry, "Refuse an edit or a rotation of an expired"),
-        (.Rounding, "Save a new record and return it unchanged"), (.Silent, "Refuse an edit of an older revision"),
+        (.Deadline, "Refuse an edit of an older revision"), (.Silent, "Refuse an edit of an older revision"),
     ] {
         let state = std.sync.Shared.new_mutex(StoreRows { rows: Map.new(), now: 1000 })
         defer std.sync.Shared.release_mutex(move state)

@@ -1,10 +1,12 @@
 namespace redweft
 
-priv fn check_record(name: str, revision: i64, expires_ms: i64) -> SessionRecord {
+// Each record has the shape that a session writes. Revisions start at 1 and
+// grow by one. A rotation keeps the document and the deadline.
+priv fn check_record(name: str, revision: i64, expires_ms: i64, text: str) -> SessionRecord {
     // Quotes, a backslash and non-ASCII text show a store that rewrites JSON.
     SessionRecord {
         key: std.enc.hex_str(std.crypto.sha256("redweft session store check: $name")), revision, expires_ms,
-        data: std.json.encode("$name ' \\ \" £ 🥐 $revision"),
+        data: std.json.encode("$text ' \\ \" £ 🥐"),
     }
 }
 
@@ -41,14 +43,13 @@ priv fn refuse_commit(rule: str, previous: Option<SessionRecord>, next: Option<S
 pub fn check_session_store(pass_second: () -> ()) needs { SessionStore, std.sys.Clock } fails { Diagnostic } {
     let now = session_time() ?? fail store_fault("Use a clock at or after 1970.")
     let later = now + 600000
-    // A number above 2^53 shows a store that keeps revisions as floats.
-    let first = 9007199254740993i64
-    let saved = check_record("one", first, later)
-    let edited = check_record("one", first + 1, later + 1)
-    let other = check_record("two", 1, later)
-    let rotated = check_record("three", first + 2, later + 1)
-    let short = check_record("four", 1, now + 1000)
-    let moved = check_record("five", 2, later)
+    // The edits share one deadline, so only the revision can tell them apart.
+    let saved = check_record("one", 1, later, "bread")
+    let edited = check_record("one", 2, later, "pastry")
+    let rotated = check_record("three", 3, later, "pastry")
+    let other = check_record("two", 1, later, "buns")
+    let short = check_record("four", 1, now + 1000, "bread")
+    let moved = check_record("five", 2, now + 1000, "bread")
     let unknown: Vec<SessionRecord> = [saved.clone(), other.clone(), rotated.clone(), short.clone(), moved.clone()]
     let absent = [(r.clone(), false) for r in unknown]
     expect_records("Use an empty, disposable store. An unknown key must return None.", absent)?
@@ -56,32 +57,34 @@ pub fn check_session_store(pass_second: () -> ()) needs { SessionStore, std.sys.
     accept_commit("Save a new record and return it unchanged.", .None, .Some(saved.clone()), [(saved.clone(), true), (other.clone(), false)])?
     accept_commit("Keep two visitors apart.", .None, .Some(other.clone()), [(saved.clone(), true), (other.clone(), true)])?
     refuse_commit("Refuse a new record at an occupied key with Conflict, and keep the first one.",
-        .None, .Some(check_record("one", 1, later)), [(saved.clone(), true)])?
+        .None, .Some(check_record("one", 1, later, "cake")), [(saved.clone(), true)])?
     accept_commit("Replace a record when its key and revision match.",
         .Some(saved.clone()), .Some(edited.clone()), [(edited.clone(), true), (other.clone(), true)])?
 
     let kept: Vec<(SessionRecord, bool)> = [(edited.clone(), true), (rotated.clone(), false)]
-    refuse_commit("Refuse an edit of an older revision with Conflict.", .Some(saved.clone()), .Some(check_record("one", first + 1, later)), kept)?
-    refuse_commit("Refuse a rotation of an older revision with Conflict.", .Some(saved.clone()), .Some(rotated.clone()), kept)?
+    refuse_commit("Refuse an edit of an older revision with Conflict.",
+        .Some(saved.clone()), .Some(check_record("one", 2, later, "cake")), kept)?
+    refuse_commit("Refuse a rotation of an older revision with Conflict.",
+        .Some(saved.clone()), .Some(check_record("three", 2, later, "bread")), kept)?
     refuse_commit("Refuse a deletion of an older revision with Conflict.", .Some(saved.clone()), .None, kept)?
 
     accept_commit("Rotate in one step. Add the new key and remove the old one.",
         .Some(edited.clone()), .Some(rotated.clone()), [(edited.clone(), false), (rotated.clone(), true)])?
     refuse_commit("Refuse a late edit after a rotation. It must not restore the old key.",
-        .Some(edited.clone()), .Some(check_record("one", first + 2, later)), [(edited.clone(), false), (rotated.clone(), true)])?
+        .Some(edited.clone()), .Some(check_record("one", 3, later, "cake")), [(edited.clone(), false), (rotated.clone(), true)])?
     refuse_commit("Refuse a rotation onto an occupied key. Keep both records.",
-        .Some(rotated.clone()), .Some(check_record("two", first + 3, later)), [(rotated.clone(), true), (other.clone(), true)])?
+        .Some(rotated.clone()), .Some(check_record("two", 4, later, "pastry")), [(rotated.clone(), true), (other.clone(), true)])?
 
     accept_commit("Delete a record when its key and revision match.", .Some(rotated.clone()), .None, [(rotated.clone(), false), (other.clone(), true)])?
     refuse_commit("Refuse a late edit after a deletion. It must not restore a logged-out session.",
-        .Some(rotated.clone()), .Some(check_record("three", first + 3, later)), [(rotated.clone(), false)])?
+        .Some(rotated.clone()), .Some(check_record("three", 4, later, "cake")), [(rotated.clone(), false)])?
     refuse_commit("Refuse to delete a record that is gone with Conflict.", .Some(rotated.clone()), .None, [(rotated.clone(), false)])?
 
     accept_commit("Save a record that expires in one second.", .None, .Some(short.clone()), [(short.clone(), true)])?
     pass_second()
     let after = session_time() ?? fail store_fault("Use a clock at or after 1970.")
     if after < short.expires_ms { fail store_fault("Move the clock of the store by at least one second in pass_second.") }
-    for next in [check_record("four", 2, later), moved.clone()] {
+    for next in [check_record("four", 2, later, "cake"), moved.clone()] {
         let late = "Refuse an edit or a rotation of an expired record with Conflict. Read the clock inside the transaction."
         if !((try SessionStore.commit(.Some(short.clone()), .Some(next.clone()))) is .Err(.Conflict)) { fail store_fault(late) }
         if (SessionStore.load(next.key) ?? fail store_fault(late)) == .Some(next.clone()) { fail store_fault(late) }

@@ -88,7 +88,7 @@ See the [comparison and limits](../experiments/astro/sessions/README.md) for the
 
 ### Check a session store
 
-Run `redweft.check_session_store` in a test before you trust a store with a session. Give it an empty, disposable store and the clock that the store reads. It writes synthetic records, tries stale edits, rotations and deletions, and removes its records at the end. The first broken rule fails with the code `session_store_contract` and a message that names the rule.
+Run `redweft.check_session_store` in a test before you trust a store with a session. Give it an empty, disposable store and the clock that the store reads. It writes synthetic records, tries stale edits, rotations and deletions, and removes its records at the end. Each record has the shape that a session writes, so a store can also check that revisions grow by one. The first broken rule fails with the code `session_store_contract` and a message that names the rule.
 
 ```blood
 test "the session store keeps the contract" {
@@ -109,7 +109,7 @@ A store needs all of these:
 - A condition on the key and the revision in the same transaction. Reading first and then writing without a lock lets both writers win.
 - Reads that show the last commit. A delayed replica can show a basket after logout.
 - A clock that agrees with the clock of every server. Read it after you get the write lock.
-- Revisions as 64-bit integers. A JSON or Lua number loses precision above 2^53.
+- Deadlines and revisions as 64-bit integers. A deadline in milliseconds does not fit in 32 bits.
 
 Do not use a store that only has "get" and "set", one that lets the last writer win, or one that reports success before it saves. A store that can drop records early is safe, but visitors lose their basket.
 

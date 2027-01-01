@@ -217,43 +217,83 @@ priv fn shown(cookie: str) -> str needs { http.App } {
     "unknown"
 }
 
+// Read every row, so that a record without an owner counts too.
+priv fn stored() -> Vec<redweft.SessionRecord> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(TEST_STORE)?
+    defer bsqlite.Database.close(move db)
+    let found = db.query("SELECT digest,revision,expires_ms,data FROM sessions ORDER BY rowid")?
+    let records: Vec<redweft.SessionRecord> = []
+    for row in found.rows {
+        records.push(redweft.SessionRecord {
+            key: row.vals[0].as_str() ?? fail .Mismatch, revision: row.vals[1].as_i64() ?? fail .Mismatch,
+            expires_ms: row.vals[2].as_i64() ?? fail .Mismatch, data: row.vals[3].as_str() ?? fail .Mismatch,
+        })
+    }
+    records
+}
+
+priv fn owns(cookie: str, record: redweft.SessionRecord) -> bool {
+    let parts = cookie.split_once("=") ?? return false
+    std.enc.hex_str(std.crypto.sha256(parts.after)) == record.key
+}
+
 test "session requests recover from a commit that stopped before or after it was saved" {
     let checks = basket_api().body_checks()?
     let old = redweft.OldCookie.new("astro-session")?
+    let cleared = "__Host-redweft=; Path=/; Max-Age=0; SameSite=Lax; Secure; HttpOnly"
     for stop in [Stop.Before, .After] {
         let saved = stop == .After
-        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, DiskSessions(TEST_STORE) } {
-            create_store(TEST_STORE)?
-            provide { Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
-                for (change, after, retried) in [
-                    // An edit that was saved is visible although the reply was lost.
-                    ("pastry", "Almond pair", "Almond pair"),
-                    // The new ID of a lost rotation never reached the browser.
-                    ("rotate", "Your basket is empty", "Country pair"),
-                    ("logout", "Your basket is empty", "Your basket is empty"),
-                ] {
-                    let cookie = issued(send("bread"))
+        for change in ["create", "pastry", "rotate", "logout"] {
+            provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Fixed, std.sim.SimTapeStore, std.sim.SimRandom, DiskSessions(TEST_STORE) } {
+                create_store(TEST_STORE)?
+                provide { Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                    let creates = change == "create"
+                    let value = if creates { "bread" } else { change.clone() }
+                    let cookie = if creates { "" } else { issued(send("bread")) }
+                    let before = stored()?
+                    assert before.len() == (if creates { 0 } else { 1 })
                     provide { StoppedCommit(stop), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
-                        let reply = send(change, cookie)
+                        let reply = send(value, cookie)
                         assert reply.status == 503 && reply.header("Set-Cookie") is .None
                         assert reply.header("Cache-Control") == .Some("private, no-store")
                     }
-                    assert shown(cookie) == (if saved { after } else { "Country pair" })
-                    // Nothing restores a basket that a lost rotation moved.
-                    let again = send(change, cookie)
-                    assert again.status == (if saved && change == "rotate" { 400 } else { 303 })
-                    let next = issued(again)
-                    if change == "rotate" && !saved {
-                        assert next != cookie && shown(next) == retried && shown(cookie) == "Your basket is empty"
-                    } else { assert saved && change == "rotate" || shown(cookie) == retried }
+                    // The store holds the whole old state or the whole new one.
+                    let held = stored()?
+                    if !saved { assert held == before } else {
+                        assert held.len() == (if change == "logout" { 0 } else { 1 })
+                        if change == "pastry" { assert held[0].key == before[0].key && held[0].revision == 2 && shown(cookie) == "Almond pair" }
+                        if change == "rotate" {
+                            // The new ID never reached the browser. The basket is complete, but nobody can open it.
+                            assert held[0] == redweft.SessionRecord { key: held[0].key.clone(), revision: 2, ..before[0].clone() }
+                            assert held[0].key != before[0].key && shown(cookie) == "Your basket is empty"
+                        }
+                        if creates { assert held[0].revision == 1 && held[0].data.len() > 0 }
+                    }
+
+                    let again = send(value, cookie)
+                    let sent = again.header("Set-Cookie")
+                    let after = stored()?
+                    assert again.header("Cache-Control") == .Some("private, no-store")
+                    if change == "rotate" && saved {
+                        assert again.status == 400 && sent is .None && after == held
+                        continue
+                    }
+                    assert again.status == 303
+                    if creates {
+                        // A lost first save leaves one record without an owner.
+                        assert after.len() == held.len() + 1 && (held.is_empty() || after[0] == held[0])
+                        let last = after[after.len() - 1]
+                        assert last.revision == 1 && owns(issued(again), last) && shown(issued(again)) == "Country pair"
+                    } else if change == "pastry" {
+                        assert sent is .None && after.len() == 1 && owns(cookie, after[0])
+                        assert after[0].revision == held[0].revision + 1 && shown(cookie) == "Almond pair"
+                    } else if change == "rotate" {
+                        assert after.len() == 1 && after[0].data == before[0].data && owns(issued(again), after[0])
+                        assert shown(issued(again)) == "Country pair" && shown(cookie) == "Your basket is empty"
+                    } else {
+                        assert sent == .Some(cleared.clone()) && after.is_empty() && shown(cookie) == "Your basket is empty"
+                    }
                 }
-                // A first save that lost its reply leaves one record without an owner.
-                provide { StoppedCommit(stop), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
-                    let reply = send("bread")
-                    assert reply.status == 503 && reply.header("Set-Cookie") is .None
-                }
-                let cookie = issued(send("pastry"))
-                assert shown(cookie) == "Almond pair"
             }
         }
     }
@@ -269,18 +309,19 @@ test "session creation on a duplicate key and a failed cleanup change nothing" {
             // Each scope starts the same random sequence again.
             let first = provide { std.sys.Random.Fixed, Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } { issued(send("bread")) }
             provide { std.sys.Random.Fixed, Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
+                let rows = stored()?
+                assert rows.len() == 1 && owns(first, rows[0])
                 let clash = send("pastry")
                 assert clash.status == 409 && clash.header("Set-Cookie") is .None
-                assert shown(first) == "Country pair"
+                assert stored()? == rows && shown(first) == "Country pair"
                 std.sys.write_text("clock", "60100")?
-                let id = (first.split_once("=") ?? fail std.NotFound {}).after
-                let key = std.enc.hex_str(std.crypto.sha256(id))
                 provide { StoppedCommit(.Before), Saved(true), Baskets.Http.App, Bakery("localhost", checks, "", "", old) } {
-                    assert shown(first) == "503"
+                    let reply = http.call(.Get, Baskets.Http.Url {}.page(), "X-Test-Access: read\r\nCookie: $first")
+                    assert reply.status == 503 && reply.header("Set-Cookie") is .None
+                    assert reply.header("Cache-Control") == .Some("private, no-store")
                 }
-                assert redweft.SessionStore.load(key)? is .Some(_)
-                assert shown(first) == "Your basket is empty"
-                assert redweft.SessionStore.load(key)? is .None
+                assert stored()? == rows
+                assert shown(first) == "Your basket is empty" && stored()?.is_empty()
             }
         }
     }
