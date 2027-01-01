@@ -131,7 +131,7 @@ The table above shows an endpoint that declares only GET and POST. The [method r
 
 Without those declarations, the answers depend on the product.
 
-| Request | Astro build | Next.js | Blood | Blood with `AnswerOptions` |
+| Request | Astro build | Next.js | Blood | Blood with OPTIONS turned on |
 | --- | --- | --- | --- | --- |
 | HEAD on a live endpoint | Runs GET, no body | Same | Same | Same |
 | OPTIONS `/locks/7` | 404 HTML | 204, `GET, HEAD, OPTIONS, POST` | 405, `GET, HEAD, POST` | 204, `GET, HEAD, POST, OPTIONS` |
@@ -145,10 +145,10 @@ No refused request changed the gate, before or after a real write closed it. The
 
 **Migrate the policy.**
 
-1. If clients send OPTIONS to a Next.js project, add [`AnswerOptions`](../../docs/routing.md#answer-options). Compare `Allow` as a set, because the order differs.
+1. If clients send OPTIONS to a Next.js project, add [`AnswerOptions` and set `answer_options` for pages](../../docs/routing.md#answer-options). Compare `Allow` as a set, because the order differs.
 2. If an Astro client expects 404 for a wrong method, change it to accept 405.
 3. Do not read 200 from a page as a successful write. Astro and Next.js return the page to a POST. Blood refuses it.
-4. The reply from `AnswerOptions` has no CORS headers. If another origin calls the endpoint, declare an OPTIONS route and set them there.
+4. `AnswerOptions` adds no CORS headers. If another origin calls the endpoint, set them on the OPTIONS reply and on the real response.
 
 ## Collisions and edits
 

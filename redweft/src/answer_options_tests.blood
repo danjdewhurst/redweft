@@ -67,7 +67,36 @@ test "AnswerOptions leaves declared OPTIONS and HEAD routes to their handlers" {
     }
 }
 
-test "AnswerOptions covers pages, mounted rules and their headers" {
+test "AnswerOptions follows the final match and keeps deliberate refusals" {
+    let calls = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move calls)
+    let rules = RouteRules.compile([
+        RouteRule { source: "/alias", action: .BeforeFiles("/refused") },
+        RouteRule { source: "/old/{id}", action: .BeforeFiles("/locks/{id}") },
+        // The source declares OPTIONS. The destination does not.
+        RouteRule { source: "/signal", action: .BeforeFiles("/locks/latest") },
+        RouteRule { source: "/locks/{id}", action: .Header { name: "Access-Control-Allow-Origin", value: "https://yard.test" } },
+        RouteRule { source: "/shut/{id}", action: .Hook({ _req, _path =>
+            HookResult { action: .Reply(http.Response.wrong_method("GET")), response_headers: [("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")] }
+        }) },
+    ], "/canal")?
+    provide { OptionsApp(calls), AnswerOptions(), ConfiguredRoutes(rules) } {
+        for (path, status, allow) in [
+            ("/canal/alias", 405u16, "GET"), ("/canal/shut/7", 405, "GET"),
+            ("/canal/old/7", 204, "GET, HEAD, POST, OPTIONS"), ("/canal/signal", 204, "GET, HEAD, OPTIONS"),
+            ("/canal/locks/7", 204, "GET, HEAD, POST, OPTIONS"),
+        ] {
+            let reply = http.call(.Options, path)
+            assert reply.status == status && reply.header("Allow") == .Some(allow.clone())
+        }
+        // A configured header stays. The layer adds none.
+        assert http.call(.Options, "/canal/locks/7").header("Access-Control-Allow-Origin") == .Some("https://yard.test")
+        assert http.call(.Options, "/canal/old/7").header("Access-Control-Allow-Origin").is_none()
+        for path in ["/locks/7", "/canal/gates/7"] { assert http.call(.Options, path).status == 404 }
+    }
+}
+
+test "pages answer OPTIONS only when the router opts in" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close(move dir)?
@@ -77,27 +106,21 @@ test "AnswerOptions covers pages, mounted rules and their headers" {
         let app = discover_app(root)?
         let calls = std.sync.Shared.new_mutex<u64>(0)
         defer std.sync.Shared.release_mutex(move calls)
-        let rules = RouteRules.compile([
-            RouteRule { source: "/old/{id}", action: .BeforeFiles("/locks/{id}") },
-            RouteRule { source: "/locks/{id}", action: .Header { name: "X-Yard", value: "north" } },
-        ], "/canal")?
-        provide { OptionsPage(), OptionsApp(calls), ConfiguredPages(rules, app), AnswerOptions() } {
-            for (path, allow) in [
-                ("/canal/locks/7", "GET, HEAD, POST, OPTIONS"), ("/canal/old/7", "GET, HEAD, POST, OPTIONS"),
-                ("/canal/log/4/", "GET, HEAD, OPTIONS"),
-            ] {
-                let reply = http.call(.Options, path)
-                assert reply.status == 204 && reply.header("Allow") == .Some(allow.clone())
-            }
-            assert http.call(.Options, "/canal/locks/7").header("X-Yard") == .Some("north")
-            assert http.call(.Options, "/canal/log/4/").header("Cache-Control") == .Some("private, no-store")
-            for path in ["/locks/7", "/canal/log/4/5/"] { assert http.call(.Options, path).status == 404 }
-            assert http.call(.Post, "/canal/log/4/").header("Allow") == .Some("GET, HEAD, OPTIONS")
-            assert http.call(.Options, "/canal/signal").header("X-Row") == .Some("5")
-        }
-        provide { OptionsPage(), OptionsApp(calls), WithPages(app), AnswerOptions() } {
-            assert http.call(.Options, "/log/4/").header("Allow") == .Some("GET, HEAD, OPTIONS")
+        provide { OptionsPage(), OptionsApp(calls), AnswerOptions(), WithPages(app) } {
+            let reply = http.call(.Options, "/log/4/")
+            assert reply.status == 405 && reply.header("Allow") == .Some("GET, HEAD")
             assert http.call(.Options, "/locks/7").status == 204
+        }
+        app.answer_options = true
+        let rules = RouteRules.compile([], "/canal")?
+        provide { OptionsPage(), OptionsApp(calls), AnswerOptions(), ConfiguredPages(rules, app) } {
+            let reply = http.call(.Options, "/canal/log/4/")
+            assert reply.status == 204 && reply.header("Allow") == .Some("GET, HEAD, OPTIONS")
+            assert reply.header("Cache-Control") == .Some("private, no-store") && reply.content_type.is_empty()
+            let post = http.call(.Post, "/canal/log/4/")
+            assert post.status == 405 && post.header("Allow") == .Some("GET, HEAD, OPTIONS")
+            assert http.call(.Options, "/canal/log/4/5/").status == 404
+            assert http.call(.Options, "/canal/locks/7").header("Allow") == .Some("GET, HEAD, POST, OPTIONS")
         }
     }
 }

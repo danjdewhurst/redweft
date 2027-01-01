@@ -26,6 +26,9 @@ pub struct AppPage {
 pub struct AppRouter {
     pub pages: Vec<AppPage>,
     pub slots: Vec<AppPage>,
+    /// Answer OPTIONS on a page with 204 and Allow instead of 405.
+    /// Use AnswerOptions for endpoints.
+    pub answer_options: bool = false,
     root: str,
     templates: Set<str>,
 }

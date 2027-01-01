@@ -16,27 +16,24 @@ priv fn with_options(allow: str) -> str {
 }
 
 /// Answer OPTIONS with 204 and Allow on each path that the inner application
-/// declares, including a page under WithPages or ConfiguredPages. Without this
-/// layer the reply is 405. Provide it after those layers and WithPages.
+/// declares. Without this layer the reply is 405. Install it directly around
+/// your handlers, so ConfiguredRoutes, ConfiguredPages and WithPages stay
+/// outside. Set AppRouter.answer_options for pages.
 ///
-/// A declared OPTIONS route still runs its own handler. An unknown path stays
-/// 404. No other handler runs. The reply has no CORS headers, so a browser
-/// still refuses a cross-origin preflight.
+/// No handler runs for an undeclared OPTIONS. A declared OPTIONS route, an
+/// unknown path and every reply that a handler or hook makes stay as they are.
+/// This layer adds no CORS headers.
 pub layer AnswerOptions(): http.App needs { http.App } {
     fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let declared = req.match_status == 200
-        let reply = http.App.handle(mut req)
-        if declared || reply.status != 405 { return move reply }
-        let allow = reply.header("Allow") ?? return move reply
-        // List OPTIONS on every other refusal too, now that the path accepts it.
-        reply = reply.with_header("Allow", with_options(allow))
-        if req.method() != .Options { return move reply }
-        // Keep the other fields, such as Cache-Control and a configured header.
-        reply.status = 204
-        reply.content_type = ""
-        reply.body = .Empty
-        reply
+        // Blood matches again after a rewrite. Its result here is the final one.
+        if req.match_status == 405 {
+            let allow = with_options(req.allow)
+            if req.method() == .Options { return http.Response.no_content().with_header("Allow", allow) }
+            // Another refused method must also list OPTIONS, now that the path accepts it.
+            req.allow = allow
+        }
+        http.App.handle(mut req)
     }
 }

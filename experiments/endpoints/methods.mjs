@@ -57,6 +57,7 @@ async function inspect(origin, who, group) {
   const targets = [
     [live, 'live'], [group + '/latest', 'literal'], [group + '/signal', 'signal'], [live + '/signal', 'signal'],
     ['/', 'page'], ['/absent', 'absent'], [old + '/7', 'absent'], [old + '/latest', 'absent'], [old + '/signal', 'absent'],
+    [old + '/7/signal', 'absent'],
   ];
   // Issue 356 compares the file across adapters.
   if (who.startsWith('redweft')) targets.push([group === '/gates' ? '/chart.json' : '/guide.json', 'file']);

@@ -142,7 +142,7 @@ These features are on `main`. No published tag contains them. To try them, build
 | Typed form actions | `FormActions` | [Mutations](app-pages.md#mutations) |
 | Sessions and draft previews | `Session`, `SessionStore`, `DraftSession` | [Sessions](app-pages.md#request-scoped-sessions), [drafts](app-pages.md#preview-an-unpublished-edition) |
 | Redirects, rewrites, header rules and request hooks | `RouteRules`, `ConfiguredRoutes`, `ConfiguredPages`, `HookResult` | [Routing](routing.md) |
-| 204 and Allow for OPTIONS | `AnswerOptions` | [Routing](routing.md#answer-options) |
+| 204 and Allow for OPTIONS | `AnswerOptions`, `AppRouter.answer_options` | [Routing](routing.md#answer-options) |
 | Locale prefixes and language selection | `Locales` | [Choose a URL](../experiments/next/locales/README.md#choose-a-url) |
 | Streamed regions | `AppStream`, `AppStreams`, `stream_script` | [Streaming](streaming.md) |
 | Prerendered public shells | `AppShell` | [Public shell](../experiments/next/prerender/README.md#try-the-blood-example) |

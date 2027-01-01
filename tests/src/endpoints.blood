@@ -116,13 +116,12 @@ priv fn reading(mut gate: Gate, req: http.Request) -> http.Response {
     http.Response.json(200, Reading { gate: if gate.closed { "closed" } else { "open" } })
 }
 
-// Each declared method names itself in X-Lock.
-priv fn signal(method: http.Method) -> http.Response {
-    let (reply, name) = match method {
-        .Options => (http.Response.no_content().with_header("Allow", "GET, HEAD, OPTIONS"), "choices"),
-        .Head => (http.Response.json(200, Selector { id: "signal" }), "probe"),
-        _ => (http.Response.json(200, Selector { id: "signal" }), "signal"),
-    }
+// Each declaration names itself in X-Lock. Use the matched operation, not the
+// method of the request. An undeclared HEAD would otherwise look declared.
+priv fn signal(operation: str) -> http.Response {
+    let name = if operation.ends_with("_choices") { "choices" } else if operation.ends_with("_probe") { "probe" } else { "signal" }
+    let reply = if name == "choices" { http.Response.no_content().with_header("Allow", "GET, HEAD, OPTIONS") }
+        else { http.Response.json(200, Selector { id: "signal" }) }
     reply.with_header("X-Lock", name).with_header("Cache-Control", "no-store")
 }
 
@@ -141,7 +140,7 @@ priv layer Locks(plan: redweft.Deployment, state: std.sync.Shared<std.sync.Mutex
         if row.id == "canal.latest" || row.id == "canal.cover" || row.id == "canal.day" {
             return http.Response.json(200, Selector {}).with_header("X-Lock", "literal").with_header("Cache-Control", "no-store")
         }
-        if row.path.ends_with("/signal") { return signal(req.method()) }
+        if row.path.ends_with("/signal") { return signal(row.id) }
         let reply = std.sync.Shared.with_mutex(state, { mut gate => reading(mut gate, req) })
         // Return the query that arrived, so a check can see what a redirect or rewrite passed on.
         let query = std.text.from_utf8_slice(req.query()) ?? ""
@@ -236,16 +235,17 @@ priv fn serve_slashes(book: Edition, rules: redweft.RouteRules)
     }
 }
 
-// The same application with one added layer.
+// The same application with OPTIONS answered for endpoints and pages.
 priv fn serve_methods(book: Edition)
     needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Signals, std.sys.Stdio }
     fails { std.sys.IoError, std.Malformed, redweft.Diagnostic, redweft.PageDiagnostic, http.RouteConflict } {
     let plan = redweft.Deployment.open("release", endpoints(book))?
     let app = redweft.discover_app("app")?
+    app.answer_options = true
     let title = std.sys.Fs.read_text("app/page.md")?
     let state = std.sync.Shared.new_mutex<Gate>(Gate {})
     defer std.sync.Shared.release_mutex(move state)
-    provide { Guide(book, title.trim().clone()), Locks(plan, state), redweft.WithPages(app), redweft.AnswerOptions() } {
+    provide { Guide(book, title.trim().clone()), Locks(plan, state), redweft.AnswerOptions(), redweft.WithPages(app) } {
         redweft.serve_local()?
     }
 }

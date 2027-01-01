@@ -199,12 +199,12 @@ To move from Astro or Next.js, see [the settings that match](../experiments/endp
 
 Blood answers a method that a path does not declare with 405 and an `Allow` header. That includes OPTIONS. An undeclared HEAD runs the GET handler and sends no body.
 
-Add `redweft.AnswerOptions()` as the last layer to answer OPTIONS with an empty 204 instead.
+To answer OPTIONS with an empty 204 instead, add `redweft.AnswerOptions()` directly after your handlers. Put the routing and page layers after it, so that it sees the path that a rewrite selects.
 
 ```blood
 test "the press lists its methods" {
     let rules = redweft.RouteRules.compile([], "/studio")?
-    provide { PressesHandlers, Presses.Http.App, redweft.ConfiguredRoutes(rules), redweft.AnswerOptions() } {
+    provide { PressesHandlers, Presses.Http.App, redweft.AnswerOptions(), redweft.ConfiguredRoutes(rules) } {
         let reply = http.call(.Options, "/studio/presses/7")
         assert reply.status == 204 && reply.header("Allow") == .Some("POST, OPTIONS")
         assert http.call(.Put, "/studio/presses/7").header("Allow") == .Some("POST, OPTIONS")
@@ -213,10 +213,12 @@ test "the press lists its methods" {
 }
 ```
 
-- It covers endpoints, static files and pages. It runs no handler for an undeclared OPTIONS.
-- To choose the reply yourself, declare an OPTIONS or HEAD route. The layer leaves that reply alone.
+- It covers endpoints and the static files that you register with them. It runs no handler for an undeclared OPTIONS.
+- For pages, set `app.answer_options = true` on the value from `discover_app` before you pass it to `WithPages`, `ConfiguredPages` or `AppPages`.
+- To choose the reply yourself, declare an OPTIONS or HEAD route. The layer does not change a reply from a handler or a hook.
 - The methods keep Blood's fixed order, whatever the order of your declarations. The 405 for another method also lists OPTIONS.
-- The reply grants nothing. It has no CORS headers, so a browser still blocks a cross-origin preflight. Check permissions in the handler of each method.
+- The layer adds no CORS headers. A header rule can add them, and the 204 keeps them. Before you allow another origin, note that a browser also needs those headers on the real response. `serve_local` refuses a write from another origin in any case.
+- `Allow` is a description, not a permission. Check permissions in the handler of each method.
 - `routes` and `inspect` list declared operations only. They do not show that this layer is present.
 
 See how this [compares with Astro and Next.js](../experiments/endpoints/README.md#choose-a-method-policy).
