@@ -49,8 +49,9 @@ const send = (origin, path, method, sent = { 'Content-Type': json, 'X-Role': 'ke
   body: ['GET', 'HEAD', 'OPTIONS'].includes(method) ? undefined : body,
 });
 
-// "dirs" holds every directory that the server could publish from.
-async function inspect(origin, who, dirs) {
+// "dirs" holds every directory that the server could publish from. "stored" is the
+// cookie that the build wrote, if it kept one.
+async function inspect(origin, who, dirs, stored) {
   const before = dirs.map(inventory);
   const unchanged = label => assert.deepEqual(dirs.map(inventory), before, label + ' changed a public file');
   for (const method of ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE', 'GET']) {
@@ -75,8 +76,7 @@ async function inspect(origin, who, dirs) {
     if (path === '/new.json') assert.equal((await send(origin, path, 'GET')).status, 404, who + ' ' + method);
   }
 
-  // The handler makes a new cookie each time it runs. Two visitors can only get
-  // the same one if the server stored it.
+  // The handler makes a new cookie each time it runs. A stored one must match the build.
   const visitors = [];
   for (let visitor = 0; visitor < 2; visitor += 1) {
     const reply = await send(origin, '/ledger.json', 'GET', {});
@@ -97,7 +97,9 @@ async function inspect(origin, who, dirs) {
     if (want.desk) assert.match(cookie, /^desk=[0-9a-f-]{36}$/);
     else assert.equal(cookie, null, who + ' ledger cookie');
   }
-  if (want.desk) assert.equal(first.cookie === second.cookie, who === 'next', who + ' stored cookie');
+  if (who === 'next') assert.deepEqual([first.cookie, second.cookie], [stored, stored], 'the cookie of the build');
+  else if (want.desk) assert.notEqual(first.cookie, second.cookie, who + ' ran the handler once');
+  unchanged(who + ' ledger');
 }
 
 // This handler sets headers for one visitor. Nobody should do that in a prerendered file.
@@ -139,7 +141,11 @@ try {
   const dev = next ? [cli, 'dev', '-H', '127.0.0.1', '-p', '0'] : ['dev.mjs'];
   const start = next ? [cli, 'start', '-H', '127.0.0.1', '-p', '0'] : ['dist/server/entry.mjs'];
   const output = next ? ['.next/server/app', '.next/static', 'public'] : ['dist/client'];
-  await serve(process.execPath, start, work, origin => inspect(origin, next ? 'next' : 'astro', output.map(dir => join(work, dir))));
+  // Read the build's own record before the server starts.
+  const kept = next && JSON.parse(readFileSync(join(work, '.next/server/app/ledger.json.meta'))).headers['set-cookie'];
+  if (next) assert.match(kept, /^desk=[0-9a-f-]{36}$/);
+  await serve(process.execPath, start, work,
+    origin => inspect(origin, next ? 'next' : 'astro', output.map(dir => join(work, dir)), kept));
   await serve(process.execPath, dev, work, origin => inspect(origin, next ? 'next-dev' : 'astro-dev', [join(work, 'public')]));
   console.log(pin, 'development and production passed');
 

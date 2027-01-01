@@ -168,11 +168,11 @@ A build writes the bytes of `/guide.json`. The server decides the methods and he
 | Blood, development and release builds | As the handler set them | 405, `GET, HEAD` | 405, `GET, HEAD` |
 | [File host](file-host.mjs) with [rules](file-rules.json) | As the rules set them | 405, `GET, HEAD` | 405, `GET, HEAD` |
 
-The runner hashes each public directory after every request. No request changed, added or removed a file. Every GET returned the same 24 bytes. The 200 from the Astro build means only that the file exists.
+The runner hashes each public directory after each write to a file URL. No write changed, added or removed a file. Every GET returned the same 24 bytes. The 200 from the Astro build means only that the file exists.
 
 **Keep a visitor's headers out of a build.** The runner adds `/ledger.json`, whose handler sets a new random `Set-Cookie` each time it runs, `X-Desk` and `Cache-Control: private, no-store`.
 
-- **A Next.js build stores those headers. Two visitors got the same cookie.**
+- **A Next.js build stores those headers.** Two visitors got the cookie that the build had written to its metadata before the server started.
 - The Astro build drops them and serves the record with `public, max-age=0`.
 - Both development servers run the handler for each request, so each visitor gets a new cookie. Development does not show the problem.
 - An exported file has no headers. Its body is still public.
