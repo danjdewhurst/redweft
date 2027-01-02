@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 // The two highlighters split code in different places, so join text that touches.
 const keep = ['banner', 'main', 'contentinfo', 'navigation', 'region', 'heading', 'link', 'image', 'article', 'list', 'listitem',
   'paragraph', 'time', 'strong', 'emphasis', 'code', 'button', 'textbox'];
-async function tree(page) {
+// `states` adds live regions, groups, descriptions, and the values and states of controls.
+const live = ['alert', 'status', 'group'], shown = ['invalid', 'busy', 'disabled'];
+export async function tree(page, states = false) {
   const session = await page.context().newCDPSession(page);
   const { nodes } = await session.send('Accessibility.getFullAXTree');
   await session.detach();
@@ -17,10 +19,10 @@ async function tree(page) {
       return;
     }
     let inner = into;
-    if (!node.ignored && keep.includes(role)) {
+    if (!node.ignored && (keep.includes(role) || states && live.includes(role))) {
       const level = node.properties?.find(item => item.name === 'level')?.value.value;
       inner = [];
-      into.push({ role, name, ...(role === 'heading' ? { level } : {}), inner });
+      into.push({ role, name, ...(role === 'heading' ? { level } : {}), ...(states ? state(node) : {}), inner });
     }
     for (const id of node.childIds ?? []) if (byId.has(id)) walk(byId.get(id), inner);
   };
@@ -28,8 +30,17 @@ async function tree(page) {
   walk(nodes[0], found);
   return found;
 }
-const flat = nodes => nodes.flatMap(node => typeof node === 'string' ? [] : [node, ...flat(node.inner)]);
-const words = nodes => nodes.map(node => typeof node === 'string' ? node : words(node.inner)).join('');
+function state(node) {
+  const found = {};
+  if (node.description?.value) found.description = node.description.value;
+  if (node.role.value === 'textbox') found.value = node.value?.value ?? '';
+  for (const { name, value } of node.properties ?? []) {
+    if (shown.includes(name) && ![false, 'false', undefined].includes(value.value)) found[name] = value.value;
+  }
+  return found;
+}
+export const flat = nodes => nodes.flatMap(node => typeof node === 'string' ? [] : [node, ...flat(node.inner)]);
+export const words = nodes => nodes.map(node => typeof node === 'string' ? node : words(node.inner)).join('');
 
 // WCAG 2.2 contrast of each visible text, and of each focus ring that the keyboard shows.
 const colours = () => {
@@ -61,7 +72,7 @@ const colours = () => {
   return { background, ratio };
 };
 
-async function contrast(page) {
+export async function contrast(page) {
   return page.evaluate(source => {
     const { background, ratio } = eval(`(${source})`)();
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), low = [];
@@ -69,6 +80,9 @@ async function contrast(page) {
     while (walk.nextNode()) {
       const text = walk.currentNode.textContent.trim(), element = walk.currentNode.parentElement;
       if (!text || !element.checkVisibility()) continue;
+      // WCAG does not ask for contrast in a disabled control or its label.
+      const control = element.closest('button, label');
+      if ((control?.control ?? control)?.matches(':disabled')) continue;
       const style = getComputedStyle(element), size = parseFloat(style.fontSize);
       const needed = size >= 24 || (size >= 14 * 96 / 72 && Number(style.fontWeight) >= 700) ? 3 : 4.5;
       const value = ratio(style.color, background(element));
@@ -82,7 +96,7 @@ async function contrast(page) {
 
 // Press Tab until the first stop comes again. A new page must start at its first stop.
 // After Back, Chrome can start in the middle, so only then begin the list at the top.
-async function keyboard(page, label, restored) {
+export async function keyboard(page, label, restored) {
   const stops = [];
   await page.evaluate(() => { document.activeElement.blur(); scrollTo(0, 0); });
   for (let i = 0; i < 30; i++) {
