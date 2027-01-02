@@ -3,7 +3,7 @@
 EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES) cli-skill
-OFFLINE := unit smoke targets tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery browser-fixtures $(CLI)
+OFFLINE := unit smoke targets targets-record tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery browser-fixtures $(CLI)
 
 .PHONY: test test-all workspace ci-workspace cli-tracker examples $(OFFLINE)
 .PHONY: standalone guide starter upgrade
@@ -62,11 +62,19 @@ tracker-http:
 	$(COMPILER) run integration.tracker.main --dev --frozen -- ./build/tracker
 
 # Both CI architectures must match one record.
-targets: smoke tracker-http
-	$(COMPILER) build press.main --dev --frozen -o ./build/press
-	$(COMPILER) build integration.targets.main --dev --frozen -o ./build/targets
+targets: targets-driver
 	./build/targets tests/fixtures/targets.txt
 	@echo "Passed $@"
+
+# Write a candidate. Compare it with the record before you replace that.
+targets-record: targets-driver
+	./build/targets > ./build/targets.txt
+	@echo "Wrote ./build/targets.txt"
+
+.PHONY: targets-driver
+targets-driver: smoke tracker-http
+	$(COMPILER) build press.main --dev --frozen -o ./build/press
+	$(COMPILER) build integration.targets.main --dev --frozen -o ./build/targets
 
 tracker-agent: tracker-http
 	$(COMPILER) build tracker.agent.main --dev --frozen -o ./build/tracker-agent

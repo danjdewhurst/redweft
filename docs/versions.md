@@ -34,13 +34,14 @@ CI runs the same commands on two kinds of machine for each change. Blood 0.0.25 
 | Press release bundle, its update and its rollback | Tested | No bundle. It is for x86-64 only |
 | Browser scripts in Chrome | Tested | Not tested |
 
-`make targets` runs the tracker CLI, a tracker that loses its process after a write, and the Press export. It compares exit codes, output and each exported file with [one record](../tests/fixtures/targets.txt). Both machines must match it. After an intended change, print a new record:
+`make targets` runs the tracker CLI, a tracker that loses its process after a write, and the Press export. It compares exit codes, output and each exported file with [one record](../tests/fixtures/targets.txt). Both machines must match it. It needs the [test tools](workspace.md#tests). After an intended change, write a candidate and read the difference:
 
 ```sh
-make targets || ./build/targets > tests/fixtures/targets.txt
+make targets-record
+diff tests/fixtures/targets.txt build/targets.txt
 ```
 
-Read the difference before you commit it.
+If each difference is right, copy `build/targets.txt` to `tests/fixtures/targets.txt`.
 
 The ARM jobs use GitHub's `ubuntu-24.04-arm` runner. Blood also has releases for macOS on arm64 and for Windows. We have not tried them. The published beta downloads were tested on x86-64 only.
 
