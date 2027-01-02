@@ -1,0 +1,6 @@
+---
+import { until } from './facts.js';
+await until('release');
+// The start of the page has gone out, so its status cannot change any more.
+return new Response(null, { status: 404 });
+---

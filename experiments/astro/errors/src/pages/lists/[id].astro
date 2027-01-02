@@ -1,0 +1,9 @@
+---
+import Layout from '../../Layout.astro';
+import { fail, is } from '../../facts.js';
+const { id } = Astro.params;
+Astro.cache.set({ maxAge: 3600 });
+if (id === 'new' && !is('new-list')) return new Response(null, { status: 404 });
+fail('broken');
+---
+<Layout><h1>List {id}</h1></Layout>
