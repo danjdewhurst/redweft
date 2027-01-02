@@ -54,10 +54,12 @@ Give this text before the session and keep the answer outside the repository:
 
 Give each person a random label. Keep the list of names and labels apart from the results, and delete it when you publish.
 
-- **Withdrawal comes first.** If a person withdraws, delete all their data and count them nowhere. Report only how many people withdrew. This overrides the rule below to keep every session.
-- **Rows.** Publish a row only for a person who said yes to question 2. Publish no rows if fewer than four people said yes. Publish none either if one, two or three people said no, because the totals minus the rows would show their results.
+- **Withdrawal comes first.** If a person withdraws, delete all their data and count them nowhere. Report only how many people withdrew.
+- **Rows.** Publish a row only for a person who said yes to question 2. Count no answer, or an unclear answer, as no. Publish no rows if fewer than four people said yes. Publish none either if one, two or three people did not say yes, because the totals minus the rows would show their results.
 - **Experience.** Give the years of Blood only as a range for the whole group.
-- **Small groups.** If fewer than four people are left, publish no totals either, because they could tell you about one person. Say only that the study is not complete.
+- **Small groups.** If fewer than four people are left, publish no totals and no count of withdrawals, because they could tell you about one person. Say only that the study is not complete.
+
+These four rules come first. They override each rule below that asks to keep, count or show a session, a replacement row included.
 
 ## What to record
 
@@ -74,7 +76,7 @@ Give each person a random label. Keep the list of names and labels apart from th
 
 - Report people and models in separate tables. Do not pool them.
 - Compare arms inside one model first. Give each pair, the median, and how many pairs each arm was faster in.
-- Keep every session, except the data of a person who withdraws. A session that stops, breaks a rule or meets a fault of the machine is *inconclusive*. Say why. Do not run it again in secret. A replacement gets its own row.
+- Keep every session. For people, the rules under [Consent](#consent) come first. A session that stops, breaks a rule or meets a fault of the machine is *inconclusive*. Say why. Do not run it again in secret. A replacement gets its own row.
 - Call a difference an advantage only if one arm is faster in all four pairs of a model and the other models do not contradict it. Four pairs cannot show a small effect.
 - Do not compare the speed of models. They have other servers and other loads.
 
