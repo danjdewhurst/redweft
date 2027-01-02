@@ -3,7 +3,7 @@ namespace integration.loans
 // A tool library with synthetic people. It runs behind a proxy that ends TLS,
 // in two workers that share one store. See docs/public-runtime.md.
 
-/// What one build of the service can do. The second release also saves a note.
+/// `name` is the folder of the release. Only the second build saves a note.
 pub struct Release { pub name: str, pub notes: bool }
 
 @derive(http.Query)
@@ -169,7 +169,7 @@ pub layer Counter(release: Release, streams: std.sync.Shared<std.sync.Mutex<Open
 
     fn borrow(input: Borrow, req: http.Request) -> http.Response fails { http.Answered } {
         let person = caller(req)?
-        let note = if release.notes { input.note.clone() ?? "" } else { "" }
+        let note = input.note.clone() ?? ""
         let _ = try { Store.change(person.name, input.request, .Borrow { tool: input.tool.clone(), note: note.clone() })? } catch { problem => fail problem.answer() }
         http.Response.status(303).with_header("Location", Desk.Http.Url {}.home())
     }
@@ -185,7 +185,7 @@ pub layer Counter(release: Release, streams: std.sync.Shared<std.sync.Mutex<Open
     }
 
     fn health() -> http.Response {
-        try { Store.ready(release.notes)? } catch {
+        try { Store.ready()? } catch {
             Problem.Missing => return http.Response.error_json(503, "not_ready", "The store does not fit this release."),
             problem => return problem.answer().answer,
         }

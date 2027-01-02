@@ -4,10 +4,11 @@ namespace integration.loans
 pub struct Person { pub name: str, pub keeper: bool }
 
 @derive(Copy)
-pub enum Problem { Busy, Unknown, Forbidden, Invalid, Lent, Missing, Reused, Exists }
+pub enum Problem { Newer, Busy, Unknown, Forbidden, Invalid, Lent, Missing, Reused, Exists }
 
 pub fn Problem.answer(problem: Problem) -> http.Answered {
     match problem {
+        .Newer => refuse(409, "other_release", "This version cannot save a note. Load the page again."),
         .Busy => refuse(503, "busy", "The desk is busy. Try again with the same request."),
         .Unknown => refuse(401, "sign_in", "Sign in first."),
         .Forbidden => refuse(403, "forbidden", "Your role does not permit this."),
@@ -22,7 +23,7 @@ pub fn Problem.answer(problem: Problem) -> http.Answered {
 pub enum Work { Borrow { tool: str, note: str }, Add { tool: str } }
 
 pub service Store {
-    fn ready(notes: bool) fails { Problem }
+    fn ready() fails { Problem }
     fn unlock(key: str) -> Person fails { Problem }
     fn person(name: str) -> Person fails { Problem }
     /// Loans of one person, or of all.
@@ -103,12 +104,20 @@ priv fn find_person(path: str, column: str, value: str) -> Person needs { std.sy
 
 priv const DAY_MS: i64 = 86400000
 
-priv fn change_once(mut tx: bsqlite.Database, name: str, request: str, digest: str, needed: str, work: Work, now: i64, hold_ms: i64) -> i64
+/// Only a second row with the same unique value is a conflict. Everything else
+/// is a fault of the store, and the client can try again.
+priv fn taken(db: bsqlite.Database, conflict: Problem) -> Problem {
+    if db.last_constraint_kind() == .Some(.Unique) { conflict } else { .Busy }
+}
+
+priv fn change_once(mut tx: bsqlite.Database, name: str, request: str, digest: str, needed: str, work: Work, notes: bool, now: i64, hold_ms: i64) -> i64
     needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     // Check the role in the same transaction as the change.
     let who = tx.query_params("SELECT role FROM people WHERE name=?", [bsqlite.OwnedVal.text(name)]) ?? fail .Busy
     if who.is_empty() { fail .Unknown }
     if who.rows[0].vals[0].as_str() != .Some(needed.clone()) { fail .Forbidden }
+    // Remove old names first, so that none is valid for more than a day.
+    let _ = tx.exec_params("DELETE FROM requests WHERE at_ms<?", [.Int(now - DAY_MS)]) ?? fail .Busy
     let seen = tx.query_params("SELECT digest,result FROM requests WHERE person=? AND request=?",
         [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(request)]) ?? fail .Busy
     if !seen.is_empty() {
@@ -117,13 +126,16 @@ priv fn change_once(mut tx: bsqlite.Database, name: str, request: str, digest: s
     }
     match work {
         .Add { tool } => {
-            let _ = tx.exec_params("INSERT INTO tools(name) VALUES(?)", [bsqlite.OwnedVal.text(tool)]) ?? fail .Exists
+            let _ = tx.exec_params("INSERT INTO tools(name) VALUES(?)", [bsqlite.OwnedVal.text(tool)]) ?? fail taken(tx, .Exists)
         }
         .Borrow { tool, note } => {
+            // A form of a newer release can reach this one while both run, and
+            // after a rollback. Do not drop what this release cannot save.
+            if !note.is_empty() && !notes { fail .Newer }
             let found = tx.query_params("SELECT id FROM tools WHERE name=?", [bsqlite.OwnedVal.text(tool)]) ?? fail .Busy
             if found.is_empty() { fail .Missing }
             let id = found.rows[0].vals[0].as_i64() ?? fail .Busy
-            let _ = tx.exec_params("INSERT INTO loans(tool,person) VALUES(?,?)", [.Int(id), bsqlite.OwnedVal.text(name)]) ?? fail .Lent
+            let _ = tx.exec_params("INSERT INTO loans(tool,person) VALUES(?,?)", [.Int(id), bsqlite.OwnedVal.text(name)]) ?? fail taken(tx, .Lent)
             if !note.is_empty() {
                 let _ = tx.exec_params("UPDATE loans SET note=? WHERE tool=?", [bsqlite.OwnedVal.text(note), .Int(id)]) ?? fail .Busy
             }
@@ -133,13 +145,12 @@ priv fn change_once(mut tx: bsqlite.Database, name: str, request: str, digest: s
     if hold_ms > 0 { std.time.sleep(std.time.millis(hold_ms)) }
     let _ = tx.exec_params("INSERT INTO requests VALUES(?,?,?,?,?)", [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(request),
         bsqlite.OwnedVal.text(digest), .Int(result), .Int(now)]) ?? fail .Busy
-    let _ = tx.exec_params("DELETE FROM requests WHERE at_ms<?", [.Int(now - DAY_MS)]) ?? fail .Busy
     result
 }
 
-/// `hold_ms` keeps each change open, so that a test can stop a worker inside it.
-pub layer DiskStore(path: str, hold_ms: i64): Store needs { std.sys.Fs, std.sys.Clock } {
-    fn ready(notes: bool) fails { Problem } {
+/// `notes` is false for a release that cannot save a note. `hold_ms` keeps each change open, so that a test can stop a worker inside it.
+pub layer DiskStore(path: str, notes: bool, hold_ms: i64): Store needs { std.sys.Fs, std.sys.Clock } {
+    fn ready() fails { Problem } {
         let db = open_desk(path, false)?
         defer bsqlite.Database.close(move db)
         if notes && !(has_notes(mut db) ?? fail .Busy) { fail .Missing }
@@ -163,19 +174,20 @@ pub layer DiskStore(path: str, hold_ms: i64): Store needs { std.sys.Fs, std.sys.
     }
 
     fn change(name: str, request: str, work: Work) -> i64 fails { Problem } {
-        let (text, needed) = match work {
-            .Borrow { tool, note } => ("borrow\n$tool\n$note", "member"),
-            .Add { tool } => ("add\n$tool", "keeper"),
+        // JSON keeps the fields apart, whatever they contain.
+        let (fields, needed): (Vec<str>, str) = match work {
+            .Borrow { tool, note } => (["borrow", tool.clone(), note.clone()], "member"),
+            .Add { tool } => (["add", tool.clone(), ""], "keeper"),
         }
         let valid = match work { .Borrow { tool, note } => named(tool) && note.len() <= 80, .Add { tool } => named(tool) }
         if !request_name(request) || !valid { fail .Invalid }
-        let digest = key_digest(text)
+        let digest = key_digest(std.json.encode(fields))
         let now = std.time.wall_ns() / 1000000
         let db = open_desk(path, true)?
         defer bsqlite.Database.close(move db)
         // Closing the store without COMMIT undoes everything since BEGIN.
         let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Busy
-        let result = change_once(mut db, name, request, digest, needed, work, now, hold_ms)?
+        let result = change_once(mut db, name, request, digest, needed, work, notes, now, hold_ms)?
         // After a failure here the change can be complete. A retry finds out.
         let _ = db.exec("COMMIT") ?? fail .Busy
         result

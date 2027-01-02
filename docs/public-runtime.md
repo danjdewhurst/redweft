@@ -21,7 +21,7 @@ The parts are in this repository. Copy and change them:
 | Who can reach a worker | Any program that can open the socket. Keep the folder private to the service account and the proxy. |
 | Who sent a request | The [session](#identify-each-client). A header from the proxy is not an identity. |
 | Permission | Each operation reads the role again, inside its transaction for a write. |
-| Private replies | Each reply has `Cache-Control: private, no-store`, also refusals. The proxy has no cache. |
+| Private replies | Each reply of the service has `Cache-Control: private, no-store`, also a refusal by the proxy. The proxy has no cache. |
 | Shared state | Both workers use the same SQLite files on one local disk. |
 
 ## Identify each client
@@ -65,7 +65,7 @@ nginx gives a request to the other worker if a worker does not accept it. It doe
 2. The operation saves the name, a digest of the input and the result in the same transaction as the change.
 3. The same name with the same input gives the saved result. With other input it gives 409.
 
-The test application keeps names for one day. A retry after that is a new request.
+The test application keeps names for one day. A retry after that is a new request. Return a conflict only for a real conflict. A fault of the store is a 503, so that the client tries again.
 
 ## Prepare the server
 
@@ -85,16 +85,18 @@ Keep the path short, because a socket path has a limit. Replace `@ROOT@`, `@LIST
 
 1. Make a [backup of the store](local.md#recover-a-working-copy).
 2. Add the release. Do not change an old one.
-3. Run its migration, if it has one. **Both releases use the store for some time, so a migration may only add.** The old release must still read and write.
+3. Run its migration, if it has one. **Both releases use the store for some time, so a migration may only add.** The old release must still read and write. It must also refuse a field that it cannot save, because a form of the new release can reach it. If it drops the field, that input is lost without a message.
 4. Replace the workers:
 
 ```sh
 ./roll.sh /srv/desk 2027-01-02
 ```
 
-For each worker, the script starts a new one, waits until `/health` gives the release name, and moves the link that the proxy uses. Then it stops the old one. The old worker finishes its open requests and pages, for 10 seconds at most. After 15 seconds the script kills it.
+Each program gets `serve SOCKET DATA ORIGIN RELEASE`. Its `/health` gives the release name back when it can use the store.
 
-If a new worker is not ready in 10 seconds, the script removes it, goes back to the earlier release and exits 1. The proxy never used that worker.
+For each worker, the script starts a new one, waits for that answer, and moves the link that the proxy uses. Then it stops the old one. The old worker finishes its open requests and pages, for 10 seconds at most. After 15 seconds the script kills it.
+
+If a new worker is not ready in 10 seconds, or its link cannot move, the script removes it. Then both workers go back to the last release that ran in both, and the script exits 1. Exit 0 means that both workers run the release that you gave.
 
 ## Roll back
 
@@ -112,15 +114,23 @@ Run the script without a release after any problem:
 ./roll.sh /srv/desk
 ```
 
-It looks at what runs, removes workers that the proxy does not use, and starts what is missing. It is safe after a killed deployment, a crash or a restart of the server. Exit 3 means that another run is active.
+It looks at what runs, removes workers that the proxy does not use, and starts what is missing. After a killed deployment it continues to the release of that deployment, and goes back if that one does not work. Exit 3 means that another run is active. `release` has the last complete release, and `target` the one that is not complete.
 
 The script does not watch the workers. Run it from a timer or at each start of the machine, and check its exit code. While one worker is down, the proxy uses the other.
 
-To stop the service, stop nginx, then send `SIGTERM` to the process in each `run/w.*/pid`.
+To stop the service, stop nginx, then run:
+
+```sh
+./roll.sh /srv/desk --stop
+```
+
+Do not send a signal to the number in a `pid` file yourself. After a crash the number can belong to another program. The script first checks that the process has the lock file of that worker open.
 
 ## Read the logs
 
-`proxy/access.log` and `worker.log` have the same request ID for each request. The worker log has the release, the route number and the status. Neither has a cookie, a key, a query or a body. Keep it that way in your handlers. Rotate both files with your own tool.
+`proxy/access.log` and `worker.log` have the same request ID for each request. The worker log has the release, the route number and the status. Neither has a cookie, a key, a query, a client address or a body. Keep it that way in your handlers.
+
+**`proxy/error.log` is different.** nginx writes the full request line there, with the query and the client address. Limit who can read it and how long you keep it, and never put a secret in an address. Rotate all three files with your own tool.
 
 A reply of 503 in the proxy log with `upstream -` or `502` did not get an answer from a worker. `stopped … stream` in the worker log is a reader who left.
 

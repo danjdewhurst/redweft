@@ -1,98 +1,139 @@
 #!/usr/bin/env bash
 # roll.sh ROOT [RELEASE] : make both workers run one release, one at a time.
+# roll.sh ROOT --stop    : stop both workers.
 #
 # Run it again after any interruption, crash or restart of the machine. It
-# looks at what runs and does only what is missing. Without RELEASE it repeats
-# the last one. To roll back, give the earlier release.
+# looks at what runs and does only what is missing. Without RELEASE it
+# continues the last deployment. To roll back, give the earlier release.
 #
 #   ROOT/releases/NAME/app   the program of each release
 #   ROOT/origin              the public origin, such as https://desk.example
 #   ROOT/data                the store. This script never changes it
-#   ROOT/run/w.XXXXXX        one worker: its socket, lock, process ID, release
+#   ROOT/release             the last release that ran in both workers
+#   ROOT/target              the release of a deployment that is not complete
+#   ROOT/run/w.XXXXXX        one worker: its socket, lock and process ID
 #   ROOT/run/N.sock          a link to the worker that the proxy uses
 #
+# Exit 0: both workers run RELEASE. 1: they do not, read the message.
+# 2: wrong use. 3: another run is active.
+#
 # A worker holds its lock until it ends. The kernel drops the lock even after
-# SIGKILL, so an old process ID can never be taken for a live worker.
-set -euo pipefail
+# SIGKILL, so an old process ID is never taken for a live worker.
+#
+# Bash ignores `set -e` in a function that an `if` or `||` calls. So each
+# step here that can fail has its own check.
+set -uo pipefail
 umask 077
-root=$(cd "$1" && pwd)
+say() { echo "roll: $*" >&2; }
+
+root=$(cd "${1:?usage: roll.sh ROOT [RELEASE | --stop]}" && pwd -P) || exit 2
 run=$root/run
-origin=$(cat "$root/origin")
-mkdir -p "$run"
-if [ ${#run} -gt 80 ]; then echo "roll: the path of ROOT is too long for a socket" >&2; exit 2; fi
-exec 8>"$run/roll.lock"
-flock -n 8 || { echo "roll: another run is active" >&2; exit 3; }
+origin=$(cat "$root/origin") || exit 2
+mkdir -p "$run" || exit 2
+[ ${#run} -le 80 ] || { say "the path of ROOT is too long for a socket"; exit 2; }
+exec 8>"$run/roll.lock" || exit 2
+flock -n 8 || { say "another run is active"; exit 3; }
 
-alive() { [ -e "$1/lock" ] && ! flock -n "$1/lock" true; }
+# Is the worker alive? An error is not an answer, so it ends the script.
+alive() {
+  [ -e "$1/lock" ] || return 1
+  flock -n -E 75 "$1/lock" true
+  case $? in 0) return 1;; 75) return 0;; *) say "cannot read the lock of $1"; exit 1;; esac
+}
 
-health() { # WORKER RELEASE
-  curl --silent --fail --max-time 3 --unix-socket "$1/socket" -H "Host: ${origin#*://}" http://worker/health 2>/dev/null |
+health() { # WORKER RELEASE SECONDS
+  curl --silent --fail --max-time "$3" --unix-socket "$1/socket" -H "Host: ${origin#*://}" http://worker/health 2>/dev/null |
     grep -qF "\"release\":\"$2\""
 }
 
-# The worker finishes open requests and pages first. That has a limit.
-stop() {
+# Signal only the process that has the lock file of this worker open.
+signal() { # WORKER NAME
   local pid
-  case $1 in "$run"/w.??????) ;; *) echo "roll: unexpected worker name" >&2; return 1;; esac
+  pid=$(cat "$1/pid" 2>/dev/null) || return 1
+  [ -n "$pid" ] && [ "$(readlink "/proc/$pid/fd/9")" = "$1/lock" ] && kill -s "$2" "$pid" 2>/dev/null
+}
+
+# The worker finishes open requests and pages first. That has a limit. Keep
+# the folder if the worker does not end, so that the next run sees it.
+stop() {
+  case $1 in "$run"/w.??????) ;; *) say "unexpected worker name $1"; return 1;; esac
   if alive "$1"; then
-    pid=$(cat "$1/pid" 2>/dev/null || true)
-    [ -z "$pid" ] || kill -TERM "$pid" 2>/dev/null || true
-    flock -w 15 "$1/lock" true || { kill -KILL "$pid" 2>/dev/null || true; flock -w 5 "$1/lock" true; }
+    signal "$1" TERM
+    flock -w 15 "$1/lock" true || { signal "$1" KILL; flock -w 5 "$1/lock" true; } || { say "$1 does not stop"; return 1; }
   fi
   rm -rf -- "$1"
 }
 
-# Print a new worker that answers, or fail and leave nothing behind.
+# Set `new` to a worker that answers within 10 seconds, or leave nothing.
 start() {
-  local dir
-  dir=$(mktemp -d "$run/w.XXXXXX")
-  echo "$1" > "$dir/release"
+  local end=$((SECONDS + 10))
+  new=$(mktemp -d "$run/w.XXXXXX") || return 1
   setsid bash -c '
     exec 9>"$1/lock" && flock -n 9 || exit 1
-    echo $$ > "$1/pid"
-    exec "$2" serve "$1/socket" "$3" "$4"
-  ' worker "$dir" "$root/releases/$1/app" "$root/data" "$origin" 8>&- >> "$root/worker.log" 2>&1 < /dev/null &
-  for _ in $(seq 100); do
-    if health "$dir" "$1"; then echo "$dir"; return 0; fi
-    if [ -s "$dir/pid" ] && ! alive "$dir"; then break; fi # It ended.
+    echo $$ > "$1/pid" || exit 1
+    exec "$2" serve "$1/socket" "$3" "$4" "$5"
+  ' worker "$new" "$root/releases/$1/app" "$root/data" "$origin" "$1" 8>&- >> "$root/worker.log" 2>&1 < /dev/null &
+  while [ "$SECONDS" -lt "$end" ]; do
+    if health "$new" "$1" 1; then return 0; fi
+    if [ -s "$new/pid" ] && ! alive "$new"; then break; fi # It ended.
     sleep 0.1
   done
-  stop "$dir"
+  stop "$new"
   return 1
 }
 
-roll() { # RELEASE
-  local slot old new dir
-  # Remove workers that no link names. An interrupted run leaves them.
+linked() { readlink "$run/$1.sock" 2>/dev/null; } # Prints w.XXXXXX/socket.
+
+# Remove workers that no link names. An interrupted run leaves them.
+clean() {
+  local dir
   for dir in "$run"/w.*; do
     [ -d "$dir" ] || continue
-    [ "$(readlink "$run/1.sock" || true)" = "${dir##*/}/socket" ] && continue
-    [ "$(readlink "$run/2.sock" || true)" = "${dir##*/}/socket" ] && continue
-    echo "roll: removed a left worker" >&2
-    stop "$dir"
-  done
-  for slot in 1 2; do
-    old=$(readlink "$run/$slot.sock" || true); old=${old:+$run/${old%/socket}}
-    if [ -n "$old" ] && alive "$old" && health "$old" "$1"; then continue; fi
-    new=$(start "$1") || return 1
-    # The new worker answers. One rename moves new connections to it. The old
-    # worker still has its socket, so it finishes what it already accepted.
-    ln -sfn "${new##*/}/socket" "$run/next"
-    mv -T "$run/next" "$run/$slot.sock"
-    if [ -n "$old" ]; then sleep 0.2; stop "$old"; fi
-    echo "roll: worker $slot runs $1"
+    [ "$(linked 1)" = "${dir##*/}/socket" ] && continue
+    [ "$(linked 2)" = "${dir##*/}/socket" ] && continue
+    say "removes a worker without a link"
+    stop "$dir" || return 1
   done
 }
 
-before=$(cat "$root/release" 2>/dev/null || true)
-release=${2:-$before}
-case $release in ""|*[!A-Za-z0-9.-]*|.*) echo "roll: name a release" >&2; exit 2;; esac
-[ -x "$root/releases/$release/app" ] || { echo "roll: there is no release $release" >&2; exit 2; }
-echo "$release" > "$root/release.next"; mv "$root/release.next" "$root/release"
-if roll "$release"; then exit 0; fi
-echo "roll: $release did not become ready. See $root/worker.log" >&2
-if [ -n "$before" ] && [ "$before" != "$release" ]; then
-  echo "$before" > "$root/release.next"; mv "$root/release.next" "$root/release"
-  roll "$before" && echo "roll: $before runs again" >&2
+roll() { # RELEASE
+  local slot old new
+  clean || return 1
+  for slot in 1 2; do
+    old=$(linked "$slot"); old=${old%/socket}
+    if [ -n "$old" ] && alive "$run/$old" && health "$run/$old" "$1" 3; then continue; fi
+    start "$1" || { say "$1 did not become ready. See $root/worker.log"; return 1; }
+    # The new worker answers. One rename moves new connections to it. The old
+    # worker still has its socket, so it finishes what it already accepted.
+    if ! ln -sfn "${new##*/}/socket" "$run/next" || ! mv -T "$run/next" "$run/$slot.sock" ||
+      [ "$(linked "$slot")" != "${new##*/}/socket" ]; then
+      say "cannot move worker $slot to $1"
+      stop "$new"
+      return 1
+    fi
+    if [ -n "$old" ] && [ -d "$run/$old" ]; then sleep 0.2; stop "$run/$old" || return 1; fi
+    say "worker $slot runs $1"
+  done
+}
+
+record() { # FILE RELEASE
+  if ! echo "$2" > "$root/$1.new" || ! mv "$root/$1.new" "$root/$1"; then say "cannot write $1"; exit 1; fi
+}
+
+if [ "${2:-}" = --stop ]; then
+  for dir in "$run"/w.*; do [ ! -d "$dir" ] || stop "$dir" || exit 1; done
+  exit 0
+fi
+good=$(cat "$root/release" 2>/dev/null)
+target=${2:-$(cat "$root/target" 2>/dev/null || echo "$good")}
+case $target in ""|*[!A-Za-z0-9.-]*|.*|-*) say "name a release"; exit 2;; esac
+[ -x "$root/releases/$target/app" ] || { say "there is no release $target"; exit 2; }
+
+record target "$target"
+if roll "$target"; then record release "$target"; rm -f "$root/target"; exit 0; fi
+if [ -n "$good" ] && [ "$good" != "$target" ]; then
+  # From here a new run without RELEASE also goes back.
+  record target "$good"
+  if roll "$good"; then rm -f "$root/target"; say "both workers run $good"; else say "a worker is missing. Run this script again"; fi
 fi
 exit 1

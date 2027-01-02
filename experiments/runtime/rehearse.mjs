@@ -42,10 +42,16 @@ function stopAll() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stopAll(); process.exit(1); });
 
 // --- Set up -----------------------------------------------------------------
-for (const dir of ["data", "tls", "proxy", "releases/first", "releases/second", "releases/broken"]) fs.mkdirSync(path.join(root, dir), { recursive: true, mode: 0o700 });
+for (const dir of ["data", "tls", "proxy", "releases/first", "releases/second", "releases/broken", "releases/mute", "releases/half", "bin"]) fs.mkdirSync(path.join(root, dir), { recursive: true, mode: 0o700 });
 fs.copyFileSync(first, `${root}/releases/first/app`);
 fs.copyFileSync(second, `${root}/releases/second/app`);
 fs.writeFileSync(`${root}/releases/broken/app`, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+// It takes connections and never answers.
+fs.writeFileSync(`${root}/releases/mute/app`, `#!/bin/sh\nexec "${process.execPath}" -e 'require("net").createServer(() => {}).listen(process.argv[1])' "$2"\n`, { mode: 0o700 });
+// Its first start works, and each later one fails.
+fs.writeFileSync(`${root}/releases/half/app`, `#!/bin/sh\nmkdir "${root}/half" 2>/dev/null || exit 1\nexec "${root}/releases/first/app" "$@"\n`, { mode: 0o700 });
+// `mv` that fails for the link of one worker while the file `bad-slot` names it.
+fs.writeFileSync(`${root}/bin/mv`, `#!/bin/sh\nfor last; do :; done\n[ -f "${root}/bad-slot" ] && [ "$last" = "${root}/run/$(cat "${root}/bad-slot").sock" ] && rm "${root}/bad-slot" && exit 1\nexec /bin/mv "$@"\n`, { mode: 0o700 });
 fs.writeFileSync(`${root}/origin`, origin);
 execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
   "-subj", `/CN=${HOST}`, "-addext", `subjectAltName=DNS:${HOST}`, "-keyout", `${root}/tls/key.pem`, "-out", `${root}/tls/cert.pem`], { stdio: "ignore" });
@@ -66,10 +72,11 @@ function ask(method, target, { cookie, body, type, from, headers = {}, onPart, s
     });
     const req = https.request({
       host: "127.0.0.1", port, servername, ca, method, path: target, localAddress: from, agent: false, timeout: 30000,
-      headers: {
+      headers: Object.fromEntries(Object.entries({
         Host: authority, ...(cookie && { Cookie: cookie }), ...(method === "POST" && { Origin: origin }),
-        ...(body !== undefined && { "Content-Type": type ?? "application/json", "Content-Length": Buffer.byteLength(body) }), ...headers,
-      },
+        ...(body !== undefined && { "Content-Type": type ?? "application/json", "Content-Length": Buffer.byteLength(body) }),
+        ...headers.add,
+      }).filter(([name]) => !(headers.without ?? []).includes(name))),
     }, (reply) => {
       reply.on("data", (part) => { first ??= performance.now() - started; chunks.push(part); onPart?.(req); });
       reply.on("end", () => end(undefined, reply));
@@ -95,6 +102,7 @@ const run = `${root}/run`;
 const workerOf = (slot) => `${run}/${path.dirname(fs.readlinkSync(`${run}/${slot}.sock`))}`;
 const pidOf = (slot) => Number(fs.readFileSync(`${workerOf(slot)}/pid`, "utf8"));
 const workers = () => fs.readdirSync(run).filter((name) => name.startsWith("w."));
+const links = () => [1, 2].map((slot) => path.dirname(fs.readlinkSync(`${run}/${slot}.sock`)));
 const lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const health = (slot) => new Promise((done) => {
   const req = http.get({ socketPath: `${run}/${slot}.sock`, path: "/health", headers: { Host: authority }, agent: false, timeout: 3000 }, (reply) => {
@@ -104,7 +112,7 @@ const health = (slot) => new Promise((done) => {
 });
 function roll(release, env = {}, { killAfter } = {}) {
   return new Promise((done) => {
-    const child = spawn(`${here}/roll.sh`, release ? [root, release] : [root], { env: { ...process.env, LOANS_WAIT_MS: WAIT_MS, ...env }, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(`${here}/roll.sh`, release ? [root, release] : [root], { env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, LOANS_WAIT_MS: WAIT_MS, ...env }, stdio: ["ignore", "ignore", "pipe"] });
     let text = ""; child.stderr.on("data", (part) => { text += part; });
     if (killAfter !== undefined) setTimeout(() => child.kill("SIGKILL"), killAfter);
     child.on("exit", (code, signal) => done({ code: code ?? signal, text }));
@@ -127,37 +135,41 @@ async function check(name, body) {
 }
 
 // Readers and writers during a change of the workers. A writer repeats the
-// same request until it gets an answer that is not "busy".
+// same request while the answer is "busy" or the connection fails.
 function traffic(keeper, member) {
   let on = true;
-  const seen = { pages: 0, writes: 0, repeats: 0, cut: 0, statuses: {} }, saved = [];
+  const seen = { pages: 0, writes: 0, repeats: 0, statuses: {} }, saved = [], faults = [];
   const note = (reply) => { const key = reply.status || reply.error; seen.statuses[key] = (seen.statuses[key] ?? 0) + 1; };
   const reader = async () => {
     while (on) {
       const reply = await ask("GET", "/", { cookie: member, from: "127.0.0.3" });
-      note(reply); seen.pages++;
-      if (reply.status === 200 && !(reply.whole && reply.text.endsWith("</html>"))) seen.cut++;
+      note(reply);
+      if (reply.status === 200 && reply.whole && reply.text.endsWith("</html>")) seen.pages++;
+      else if (reply.status !== 503) { faults.push(`page ${reply.status} whole ${reply.whole} ${reply.error}`); on = false; }
     }
   };
   const writer = async (id) => {
     for (let i = 0; on; i++) {
       const name = `tool ${id} ${i} ${randomBytes(4).toString("hex")}`, request = randomUUID();
-      for (;;) {
+      for (const end = Date.now() + 15000; ; await sleep(50)) {
         const reply = await addTool(keeper, name, request, { from: "127.0.0.4" });
-        note(reply); seen.writes++;
-        if (reply.status === 201) { saved.push({ name, id: JSON.parse(reply.text).id }); break; }
+        note(reply);
+        if (reply.status === 201) { seen.writes++; saved.push({ name, id: JSON.parse(reply.text).id }); break; }
+        if (![0, 503].includes(reply.status) || Date.now() > end) { faults.push(`write ${reply.status} ${reply.text}`); on = false; return; }
         seen.repeats++;
-        await sleep(50);
       }
     }
   };
   const all = [reader(), reader(), reader(), reader(), writer(1), writer(2)];
-  return async () => {
-    on = false; await Promise.all(all);
-    // Each answered write is stored once, under the number in its answer.
-    for (const { name, id } of saved) assert.deepEqual(rows("SELECT id FROM tools WHERE name=?", name).map((row) => row.id), [id]);
-    assert.ok(Object.keys(seen.statuses).every((status) => ["200", "201", "503"].includes(status)), JSON.stringify(seen.statuses));
-    return { ...seen, saved: saved.length };
+  return {
+    done: () => [seen.pages, seen.writes],
+    stop: async () => {
+      on = false; await Promise.all(all);
+      assert.deepEqual(faults, []);
+      // Each answered write is stored once, under the number in its answer.
+      for (const { name, id } of saved) assert.deepEqual(rows("SELECT id FROM tools WHERE name=?", name).map((row) => row.id), [id]);
+      return seen;
+    },
   };
 }
 
@@ -167,10 +179,12 @@ try {
   await until("proxy", async () => (await ask("GET", "/sign-in")).status === 200);
 
   await check("only the proxy listens, with TLS, for the right name", async () => {
-    await assert.rejects(new Promise((done, fail) => {
-      const socket = tls.connect({ host: "127.0.0.1", port, servername: "other.test", ca }, done).on("error", fail); socket.unref();
-    }));
-    assert.equal((await ask("GET", "/sign-in", { headers: { Host: `other.test:${port}` } })).status, 421);
+    // Accept any certificate here, so that only the proxy can refuse the name.
+    const named = (servername) => new Promise((done) => {
+      const socket = tls.connect({ host: "127.0.0.1", port, servername, rejectUnauthorized: false }, () => { socket.destroy(); done("connected"); }).on("error", (error) => done(error.code));
+    });
+    assert.deepEqual([await named(HOST), await named("other.test")], ["connected", "ERR_SSL_TLSV1_UNRECOGNIZED_NAME"]);
+    assert.equal((await ask("GET", "/sign-in", { headers: { add: { Host: `other.test:${port}` } } })).status, 421);
     assert.equal((await ask("GET", "/health")).status, 404);
     const plain = await new Promise((done) => http.get({ host: "127.0.0.1", port, headers: { Host: authority } }, (reply) => { reply.resume(); done(reply.statusCode); }));
     assert.equal(plain, 400);
@@ -194,10 +208,13 @@ try {
     assert.equal((await form("/sign-in", { key: randomBytes(32).toString("hex") })).status, 401);
     assert.equal((await addTool(ines, "axe")).status, 403);
     assert.equal((await form("/loans", { request: randomUUID(), tool: "axe" }, { cookie: keeper })).status, 403);
-    for (const Origin of ["https://other.test", `http://${authority}`, "null"]) {
-      assert.equal((await addTool(keeper, "axe", randomUUID(), { headers: { Origin } })).status, 403);
-      assert.equal((await form("/loans", { request: randomUUID(), tool: "axe" }, { cookie: ines, headers: { Origin } })).status, 403);
+    for (const headers of [...["https://other.test", `http://${authority}`, "null"].map((Origin) => ({ add: { Origin } })), { without: ["Origin"] }]) {
+      assert.equal((await addTool(keeper, "axe", randomUUID(), { headers })).status, 403);
+      assert.equal((await form("/loans", { request: randomUUID(), tool: "axe" }, { cookie: ines, headers })).status, 403);
     }
+    // HEAD follows the same rules and opens no stream.
+    assert.deepEqual([await ask("HEAD", "/"), await ask("HEAD", "/", { cookie: ines })].map((reply) => [reply.status, reply.text]), [[303, ""], [200, ""]]);
+    assert.deepEqual([(await health(1)).streams, (await health(2)).streams], [0, 0]);
     assert.deepEqual([count("tools"), count("loans")], before);
   });
 
@@ -236,6 +253,22 @@ try {
     assert.equal((await form("/loans", { request: randomUUID(), tool: "lathe" }, { cookie: tobin })).status, 303);
   });
 
+  await check("a fault of the store is not a conflict, and a request name ends after a day", async () => {
+    const write = (sql) => { const db = new DatabaseSync(`${root}/data/loans.db`, { timeout: 5000 }); try { db.exec(sql); } finally { db.close(); } };
+    write("CREATE TRIGGER fault BEFORE INSERT ON tools BEGIN SELECT RAISE(ABORT, 'fault'); END");
+    const request = randomUUID();
+    assert.equal((await addTool(keeper, "anvil", request)).status, 503);
+    assert.equal(rows("SELECT * FROM tools WHERE name='anvil'").length, 0);
+    write("DROP TRIGGER fault");
+    assert.equal((await addTool(keeper, "anvil", request)).status, 201);
+    assert.equal((await addTool(keeper, "anvil")).status, 409); // A real conflict.
+    write(`UPDATE requests SET at_ms=at_ms-86400001 WHERE request='${request}'`);
+    assert.equal((await addTool(keeper, "anvil", request)).status, 409); // No saved result, so the name is taken.
+    const split = randomUUID();
+    assert.equal((await form("/loans", { request: split, tool: "anvil", note: "" }, { cookie: ines })).status, 303);
+    assert.equal((await form("/loans", { request: split, tool: "anvil\n", note: "" }, { cookie: ines })).status, 409);
+  });
+
   await check("a page streams through the proxy", async () => {
     const page = await ask("GET", "/", { cookie: ines });
     assert.equal(page.status, 200);
@@ -254,18 +287,21 @@ try {
       return reply;
     }))));
     numbers.private_replies = pages.length;
-    for (const reply of [await ask("GET", "/"), await ask("GET", "/api/loans"), await ask("GET", "/missing", { cookie: ines }), await ask("GET", "/sign-in")]) {
-      assert.equal(reply.headers["cache-control"], "private, no-store");
+    for (const reply of [await ask("GET", "/"), await ask("GET", "/api/loans"), await ask("GET", "/missing", { cookie: ines }), await ask("GET", "/sign-in"),
+      await ask("GET", "/health"), await addTool(keeper, "x".repeat(4000))]) {
+      assert.equal(reply.headers["cache-control"], "private, no-store"); // Workers and proxy, once each.
     }
   });
 
   const streams = async () => (await health(1)).streams + (await health(2)).streams;
-  await check("a worker stops a page when its reader leaves", async () => {
+  const stopped = () => (fs.readFileSync(`${root}/worker.log`, "utf8").match(/^stopped \w+ stream$/gm) ?? []).length;
+  await check("a worker stops each page whose reader leaves", async () => {
+    const before = stopped(), start = performance.now();
     await Promise.all(Array.from({ length: 12 }, () => ask("GET", "/", { cookie: ines, onPart: (req) => req.destroy() })));
-    const start = performance.now();
-    await until("free worker", async () => await streams() === 0);
-    assert.ok(performance.now() - start < WAIT_MS * 4);
-    assert.match(fs.readFileSync(`${root}/worker.log`, "utf8"), /stopped first stream/);
+    await until("12 stopped pages", () => stopped() === before + 12);
+    numbers.cancelled_ms = Math.round(performance.now() - start);
+    assert.ok(numbers.cancelled_ms < WAIT_MS * 0.8); // Before any of them could end by itself.
+    assert.equal(await streams(), 0);
   });
 
   await check("slow clients wait at the proxy", async () => {
@@ -299,9 +335,11 @@ try {
     numbers.overload = { ok: by(200).length, busy: by(503).length };
     assert.equal(by(200).length + by(503).length, 200, JSON.stringify(pages.map((reply) => reply.status || reply.error)));
     assert.ok(by(200).length >= 40 && by(503).length > 0);
+    assert.ok(pages.every((reply) => reply.headers["cache-control"] === "private, no-store"));
     assert.ok(by(200).every((reply) => reply.whole) && by(503).every((reply) => reply.headers["retry-after"] === "1"));
     const greedy = await Promise.all(Array.from({ length: 60 }, () => ask("GET", "/", { cookie: ines, from: "127.0.0.50" })));
-    assert.ok(greedy.some((reply) => reply.status === 429));
+    const limited = greedy.filter((reply) => reply.status === 429);
+    assert.ok(limited.length > 0 && limited.every((reply) => reply.headers["cache-control"] === "private, no-store"));
     const guesses = await Promise.all(Array.from({ length: 30 }, () => form("/sign-in", { key: "0".repeat(64) }, { from: "127.0.0.51" })));
     numbers.guesses = { refused: guesses.filter((reply) => reply.status === 401).length, limited: guesses.filter((reply) => reply.status === 429).length };
     assert.ok(numbers.guesses.limited >= 20 && numbers.guesses.refused + numbers.guesses.limited === 30);
@@ -309,47 +347,103 @@ try {
     assert.equal((await ask("GET", "/", { cookie: ines })).status, 200);
   });
 
-  await check("a release that cannot work does not replace the other", async () => {
+  const same = async (body) => {
     const before = [pidOf(1), pidOf(2)];
-    for (const release of ["broken", "second"]) { // `second` needs a new column.
-      assert.equal((await roll(release)).code, 1);
-      assert.deepEqual([pidOf(1), pidOf(2)], before);
-      assert.equal(fs.readFileSync(`${root}/release`, "utf8").trim(), "first");
-    }
+    await body();
+    assert.deepEqual([pidOf(1), pidOf(2)], before);
+    assert.equal(fs.readFileSync(`${root}/release`, "utf8").trim(), "first");
+    assert.ok(!fs.existsSync(`${root}/target`));
     assert.equal(workers().length, 2);
     assert.equal((await ask("GET", "/", { cookie: ines })).status, 200);
+  };
+  const releases = async () => [(await health(1))?.release, (await health(2))?.release];
+  await check("a release that cannot work does not replace the other", async () => {
+    for (const release of ["broken", "second", "mute"]) await same(async () => { // `second` needs a new column.
+      const start = performance.now();
+      assert.equal((await roll(release)).code, 1);
+      assert.ok(performance.now() - start < 14000, `${release} took too long`);
+    });
   });
 
-  const releases = async () => [(await health(1))?.release, (await health(2))?.release];
+  await check("a deployment that fails half way goes back", async () => {
+    assert.equal((await roll("half")).code, 1); // Worker 1 runs it, worker 2 cannot.
+    assert.ok(fs.existsSync(`${root}/half`));
+    assert.deepEqual(await releases(), ["first", "first"]);
+    for (const slot of ["1", "2"]) { // The link of this worker cannot move.
+      fs.rmSync(`${root}/half`, { recursive: true, force: true });
+      fs.cpSync(`${root}/releases/first`, `${root}/releases/again`, { recursive: true });
+      fs.writeFileSync(`${root}/bad-slot`, slot);
+      const reply = await roll("again");
+      assert.equal(reply.code, 1, reply.text);
+      assert.ok(!fs.existsSync(`${root}/bad-slot`)); // The fault did happen.
+      assert.deepEqual(await releases(), ["first", "first"]);
+      assert.ok([1, 2].every((slot) => lives(pidOf(slot))) && workers().length === 2);
+    }
+    // Killed after the script saved its target. The target never works.
+    await until("killed run", async () => (await roll("mute", {}, { killAfter: 1500 })).code === "SIGKILL");
+    assert.equal(fs.readFileSync(`${root}/target`, "utf8").trim(), "mute");
+    await same(() => until("recovery", async () => (await roll()).code === 1, 30000));
+    assert.equal((await roll()).code, 0);
+  });
+
+  await check("an old process ID is never signalled", async () => {
+    const other = spawn("sleep", ["60"]);
+    process.kill(pidOf(1), "SIGKILL");
+    await until("end of worker 1", () => !lives(pidOf(1)));
+    fs.writeFileSync(`${workerOf(1)}/pid`, `${other.pid}\n`);
+    assert.equal((await roll()).code, 0);
+    assert.ok(lives(other.pid) && lives(pidOf(1)));
+    // Also if the worker with that wrong number still runs, and for --stop.
+    const pid = pidOf(2);
+    fs.writeFileSync(`${workerOf(2)}/pid`, `${other.pid}\n`);
+    const stop = roll("--stop");
+    await sleep(1000);
+    assert.ok(lives(other.pid) && lives(pid));
+    process.kill(pid, "SIGTERM");
+    assert.equal((await stop).code, 0);
+    assert.ok(lives(other.pid) && workers().length === 0);
+    other.kill();
+    assert.equal((await roll()).code, 0);
+  });
+
+  const note = { request: randomUUID(), tool: "plane 1", note: "sharpen first" };
   await check("a replacement under load keeps each answered write", async () => {
     execFileSync(`${root}/releases/second/app`, ["migrate", `${root}/data`]);
-    const stop = traffic(keeper, ines);
-    await sleep(700);
+    const load = traffic(keeper, ines);
+    await until("traffic", () => load.done().every((n) => n > 3));
+    const before = load.done();
     assert.equal((await roll("second")).code, 0);
+    numbers.during_replacement = load.done().map((n, i) => n - before[i]);
+    assert.ok(numbers.during_replacement.every((n) => n > 0));
     await sleep(700);
-    numbers.replacement = await stop();
-    assert.equal(numbers.replacement.cut, 0);
+    numbers.replacement = await load.stop();
     assert.deepEqual(await releases(), ["second", "second"]);
     assert.equal(workers().length, 2);
     assert.equal((await addTool(keeper, "router")).status, 201);
     assert.equal((await form("/loans", { request: randomUUID(), tool: "router", note: "for the shed door" }, { cookie: ines })).status, 303);
+    assert.match((await ask("GET", "/", { cookie: ines })).text, /name="note"/);
   });
 
   await check("a rollback under load keeps the writes of the newer release", async () => {
-    const stop = traffic(keeper, ines);
-    await sleep(700);
+    const load = traffic(keeper, ines);
+    await until("traffic", () => load.done().every((n) => n > 3));
+    const before = load.done();
     assert.equal((await roll("first")).code, 0);
+    numbers.during_rollback = load.done().map((n, i) => n - before[i]);
+    assert.ok(numbers.during_rollback.every((n) => n > 0));
     await sleep(700);
-    numbers.rollback = await stop();
-    assert.equal(numbers.rollback.cut, 0);
+    numbers.rollback = await load.stop();
     assert.deepEqual(await releases(), ["first", "first"]);
     assert.equal(rows("SELECT note FROM loans JOIN tools ON tools.id=loans.tool WHERE name='router'")[0].note, "for the shed door");
     assert.match((await ask("GET", "/", { cookie: ines })).text, /router/);
     assert.equal((await form("/loans", { request: randomUUID(), tool: "plane 0" }, { cookie: tobin })).status, 303);
+    // A page of the newer release is still open. Its note may not get lost.
+    assert.equal((await form("/loans", note, { cookie: tobin })).status, 409);
+    assert.equal(rows("SELECT * FROM loans JOIN tools ON tools.id=loans.tool WHERE name='plane 1'").length, 0);
   });
 
   await check("a deployment that is killed at any step can run again", async () => {
-    const stop = traffic(keeper, ines);
+    const load = traffic(keeper, ines);
     let target = "second", interrupted = 0, left = 0;
     for (const killAfter of [20, 60, 120, 200, 300, 400, 550, 700, 900, 1200]) {
       if ((await roll(target, {}, { killAfter })).code === "SIGKILL") interrupted++;
@@ -359,10 +453,14 @@ try {
       assert.equal(workers().length, 2);
       target = target === "second" ? "first" : "second";
     }
-    numbers.interrupted = { ...await stop(), runs_killed: interrupted, workers_left_behind: left };
+    numbers.interrupted = { ...await load.stop(), runs_killed: interrupted, workers_left_behind: left };
     assert.ok(interrupted >= 6 && left > 0);
-    assert.equal(numbers.interrupted.cut, 0);
+    // The form from before the rollback works once the newer release is back.
+    assert.equal((await roll("second")).code, 0);
+    for (let i = 0; i < 2; i++) assert.equal((await form("/loans", note, { cookie: tobin })).status, 303);
+    assert.deepEqual(rows("SELECT note FROM loans JOIN tools ON tools.id=loans.tool WHERE name='plane 1'").map((row) => row.note), ["sharpen first"]);
     assert.equal((await roll("first")).code, 0);
+    assert.equal((await form("/loans", note, { cookie: tobin })).status, 303); // A saved result, also here.
   });
 
   await check("a worker that dies inside a change leaves nothing half done", async () => {
@@ -375,8 +473,13 @@ try {
     process.kill(pidOf(2), "SIGKILL");
     await until("end of worker 2", () => !lives(pidOf(2)));
     const request = randomUUID(), reply = addTool(keeper, "chisel", request);
+    // The change has the write lock and has written its first row to the store.
+    await until("open change", () => {
+      const db = new DatabaseSync(`${root}/data/loans.db`, { timeout: 0 });
+      try { db.exec("BEGIN IMMEDIATE"); db.exec("ROLLBACK"); return false; } catch { return true; } finally { db.close(); }
+    });
     const page = ask("GET", "/sign-in", { from: "127.0.0.5" }); // It waits behind the change.
-    await sleep(700);
+    await sleep(200);
     process.kill(pidOf(1), "SIGKILL");
     assert.deepEqual([(await reply).status, (await page).status], [503, 503]);
     assert.equal((await roll()).code, 0);
@@ -398,13 +501,17 @@ try {
   });
 
   await check("the logs join up and hold no private data", async () => {
+    await ask("GET", "/api/loans?q=marker-in-query", { cookie: ines });
     await sleep(200);
     const access = fs.readFileSync(`${root}/proxy/access.log`, "utf8"), worker = fs.readFileSync(`${root}/worker.log`, "utf8");
-    const all = access + worker + fs.readFileSync(`${root}/proxy/error.log`, "utf8").replace(/, request: "[^"]*"/g, "");
-    for (const secret of [...Object.values(keys), ...[keeper, ines, tobin].map((cookie) => cookie.split("=")[1]), "drill", "chisel", "shed door"]) assert.ok(!all.includes(secret));
-    const ids = new Set(worker.match(/(?<=^sent \w+ )[0-9a-f]{32}/gm));
-    const answered = access.trim().split("\n").filter((line) => / upstream 2\d\d /.test(line)).map((line) => line.split(" ")[1]);
-    assert.ok(answered.length > 500 && answered.every((id) => ids.has(id)));
+    const errors = fs.readFileSync(`${root}/proxy/error.log`, "utf8");
+    for (const secret of [...Object.values(keys), ...[keeper, ines, tobin].map((cookie) => cookie.split("=")[1]), "drill", "chisel", "shed door", "sharpen"]) assert.ok(!(access + worker + errors).includes(secret));
+    // Only the error log has queries and addresses of clients. The runbook says so.
+    assert.ok(!(access + worker).includes("marker-in-query") && !(access + worker).includes("127.0.0."));
+    const ids = new Map([...worker.matchAll(/^sent \S+ ([0-9a-f]{32}) route \d+ status (\d+)$/gm)].map((line) => [line[1], line[2]]));
+    const answered = access.trim().split("\n").map((line) => /^\S+ (\S+) .* (\d+) upstream (?:.*, )?(\d+) \S+$/.exec(line)).filter((line) => line && line[3] !== "502");
+    for (const [line, id, , status] of answered) assert.equal(ids.get(id), status, line);
+    assert.ok(answered.length > 500 && answered.some((line) => line[3] === "403") && answered.some((line) => line[3] === "409"));
     numbers.joined_log_lines = answered.length;
   });
   console.log(JSON.stringify({ passed, numbers }, null, 2));
