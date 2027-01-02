@@ -35,13 +35,12 @@ One unchanged App Router application [runs through an optional Node.js adapter](
 
 ## Before a public runtime release
 
-Keep Redweft [on a trusted machine](docs/local.md#public-deployment-is-blocked). Publishing static files does not show that a request-time application can run safely in public. [#262](https://github.com/danjdewhurst/redweft/issues/262) tracks the evidence that we need.
+We rehearse [one configuration](docs/public-runtime.md): a proxy that ends TLS, and two workers that share one store. The [rehearsal](experiments/runtime/README.md) covers identity and permissions, limits, slow clients, overload, replacement under load, rollback, killed deployments and crashes. It runs on loopback for each change.
 
-- A supported transport and proxy configuration. Blood 0.0.25 warns against production use of its TLS and cryptography.
-- Identity for each client and permission checks for each operation.
-- Resource limits and defined behaviour under overload.
-- Tests with slow clients, cancelled requests, shutdown and retries during a replacement.
-- A deployment and rollback that keep committed writes and isolate private responses.
+These points stay open, and each needs a person to decide:
+
+- **A security review** of the HTTP parser, the sessions and this configuration by someone outside the project. Blood 0.0.25 warns against production use of its TLS and cryptography. The workers do not use its TLS, but sessions use its hash and random functions.
+- **A trial on a real server**, with its own accounts, certificate, supervision, backup and load.
 
 ## What works today
 
@@ -54,6 +53,7 @@ Items marked † are newer than beta.3. Use this checkout to try them.
 | Keep writes after a restart or lost reply | [Tracker](docs/tracker.md) | [HTTP](tests/src/tracker_main.blood), [storage](examples/tracker/src/sqlite_tests.blood) |
 | Publish chosen actions through OpenAPI and MCP | [Actions](docs/actions.md) | [Adapters](tests/src/agent.blood) |
 | Export a static catalogue | [Tidemark Press](examples/press/README.md) | [CLI](tests/src/cli/press.blood), [Chrome](tests/press.cjs) |
+| Replace two workers behind a proxy † | [Runbook](docs/public-runtime.md) | [Rehearsal](experiments/runtime/rehearse.mjs) |
 | Refresh a local browser | [Tidemark Press](examples/press/README.md#refresh-while-editing) | [Server](tests/src/cli/press_dev.blood), [Chrome](tests/press-dev.cjs) |
 | Install and roll back without Blood | [Tidemark Press](examples/press/README.md#install-a-standalone-copy) | [Recovery](tests/src/press_recovery.blood) |
 | Build a publication with search, feeds and images † | [Static sites](docs/static-sites.md#build-a-publication) | [Content](tests/src/static_content.blood) |

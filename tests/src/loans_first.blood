@@ -1,0 +1,5 @@
+namespace integration.loans.first
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { integration.loans.start(integration.loans.Release { name: "first", notes: false }, std.os.args()) }
+}

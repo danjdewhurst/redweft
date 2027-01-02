@@ -1,0 +1,183 @@
+namespace integration.loans
+
+@derive(std.Eq)
+pub struct Person { pub name: str, pub keeper: bool }
+
+@derive(Copy)
+pub enum Problem { Busy, Unknown, Forbidden, Invalid, Lent, Missing, Reused, Exists }
+
+pub fn Problem.answer(problem: Problem) -> http.Answered {
+    match problem {
+        .Busy => refuse(503, "busy", "The desk is busy. Try again with the same request."),
+        .Unknown => refuse(401, "sign_in", "Sign in first."),
+        .Forbidden => refuse(403, "forbidden", "Your role does not permit this."),
+        .Invalid => refuse(400, "invalid", "Give a request of 16 to 64 letters, digits or hyphens, and a name of 1 to 60 bytes."),
+        .Lent => refuse(409, "lent", "This tool is on loan."),
+        .Missing => refuse(404, "no_tool", "There is no such tool."),
+        .Reused => refuse(409, "request_reused", "This request was used for another change."),
+        .Exists => refuse(409, "exists", "There is a tool with this name."),
+    }
+}
+
+pub enum Work { Borrow { tool: str, note: str }, Add { tool: str } }
+
+pub service Store {
+    fn ready(notes: bool) fails { Problem }
+    fn unlock(key: str) -> Person fails { Problem }
+    fn person(name: str) -> Person fails { Problem }
+    /// Loans of one person, or of all.
+    fn loans(name: Option<str>) -> Vec<Loan> fails { Problem }
+    /// Do the work once for each person and request. Return its number.
+    fn change(name: str, request: str, work: Work) -> i64 fails { Problem }
+}
+
+priv const TABLES: [str; 4] = [
+    "CREATE TABLE people(name TEXT PRIMARY KEY, role TEXT NOT NULL, key TEXT NOT NULL UNIQUE)",
+    "CREATE TABLE tools(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)",
+    "CREATE TABLE loans(id INTEGER PRIMARY KEY, tool INTEGER NOT NULL UNIQUE, person TEXT NOT NULL)",
+    "CREATE TABLE requests(person TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, result INTEGER NOT NULL, at_ms INTEGER NOT NULL, PRIMARY KEY(person, request))",
+]
+
+/// Create the store with three synthetic people. Return their access keys.
+/// The store keeps only a digest of each key. Keys are random, so a plain
+/// digest is enough. A password chosen by a person needs a slow hash.
+pub fn create_desk(path: str) -> Vec<str> needs { std.sys.Fs, std.sys.Random } fails { bsqlite.Error } {
+    if std.sys.Fs.exists(path) ?? fail .Io { fail .Constraint }
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    for table in TABLES { let _ = db.exec(table)? }
+    let keys = Vec.new<str>()
+    for (name, role) in [("mara", "keeper"), ("ines", "member"), ("tobin", "member")] {
+        let bytes = std.sys.Random.bytes(32) ?? fail .Io
+        let key = std.enc.hex_str(bytes)
+        let _ = db.exec_params("INSERT INTO people VALUES(?,?,?)", [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(role), bsqlite.OwnedVal.text(key_digest(key))])?
+        keys.push("$name $key")
+    }
+    keys
+}
+
+/// Add what the second release needs. The first release can still use the store.
+pub fn migrate_desk(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_writer(path, "")?
+    defer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.seconds(10))
+    if has_notes(mut db)? { return }
+    let _ = db.exec("ALTER TABLE loans ADD COLUMN note TEXT NOT NULL DEFAULT ''")?
+}
+
+priv fn has_notes(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query("SELECT sql FROM sqlite_schema WHERE name='loans'")?
+    if rows.rows.len() != 1 { fail .Io }
+    (rows.rows[0].vals[0].as_str() ?? "").contains("note")
+}
+
+priv fn key_digest(key: str) -> str { std.enc.hex_str(std.crypto.sha256(key)) }
+
+priv fn named(text: str) -> bool { !text.is_empty() && text.len() <= 60 }
+
+priv fn request_name(text: str) -> bool {
+    text.len() >= 16 && text.len() <= 64 && std.bytes.of_str(text).all { c => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 }
+}
+
+priv fn open_desk(path: str, write: bool) -> bsqlite.Database needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    // Opening takes a lock before the timeout of the store can apply.
+    for _ in 0..200 {
+        let opened = if write { try bsqlite.Database.open_writer(path, "") } else { try bsqlite.Database.open(path) }
+        match move opened {
+            .Ok(db) => { db.set_busy_timeout(std.time.seconds(2)); return move db }
+            .Err(.Busy) => std.time.sleep(std.time.millis(10)),
+            .Err(_) => fail .Busy,
+        }
+    }
+    fail .Busy
+}
+
+priv fn find_person(path: str, column: str, value: str) -> Person needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let db = open_desk(path, false)?
+    defer bsqlite.Database.close(move db)
+    let rows = db.query_params("SELECT name,role FROM people WHERE $column=?", [bsqlite.OwnedVal.text(value)]) ?? fail .Busy
+    if rows.is_empty() { fail .Unknown }
+    let row = rows.rows[0]
+    Person { name: row.vals[0].as_str() ?? fail .Busy, keeper: row.vals[1].as_str() == .Some("keeper") }
+}
+
+priv const DAY_MS: i64 = 86400000
+
+priv fn change_once(mut tx: bsqlite.Database, name: str, request: str, digest: str, needed: str, work: Work, now: i64, hold_ms: i64) -> i64
+    needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    // Check the role in the same transaction as the change.
+    let who = tx.query_params("SELECT role FROM people WHERE name=?", [bsqlite.OwnedVal.text(name)]) ?? fail .Busy
+    if who.is_empty() { fail .Unknown }
+    if who.rows[0].vals[0].as_str() != .Some(needed.clone()) { fail .Forbidden }
+    let seen = tx.query_params("SELECT digest,result FROM requests WHERE person=? AND request=?",
+        [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(request)]) ?? fail .Busy
+    if !seen.is_empty() {
+        if seen.rows[0].vals[0].as_str() != .Some(digest.clone()) { fail .Reused }
+        return seen.rows[0].vals[1].as_i64() ?? fail .Busy
+    }
+    match work {
+        .Add { tool } => {
+            let _ = tx.exec_params("INSERT INTO tools(name) VALUES(?)", [bsqlite.OwnedVal.text(tool)]) ?? fail .Exists
+        }
+        .Borrow { tool, note } => {
+            let found = tx.query_params("SELECT id FROM tools WHERE name=?", [bsqlite.OwnedVal.text(tool)]) ?? fail .Busy
+            if found.is_empty() { fail .Missing }
+            let id = found.rows[0].vals[0].as_i64() ?? fail .Busy
+            let _ = tx.exec_params("INSERT INTO loans(tool,person) VALUES(?,?)", [.Int(id), bsqlite.OwnedVal.text(name)]) ?? fail .Lent
+            if !note.is_empty() {
+                let _ = tx.exec_params("UPDATE loans SET note=? WHERE tool=?", [bsqlite.OwnedVal.text(note), .Int(id)]) ?? fail .Busy
+            }
+        }
+    }
+    let result = tx.last_insert_rowid()
+    if hold_ms > 0 { std.time.sleep(std.time.millis(hold_ms)) }
+    let _ = tx.exec_params("INSERT INTO requests VALUES(?,?,?,?,?)", [bsqlite.OwnedVal.text(name), bsqlite.OwnedVal.text(request),
+        bsqlite.OwnedVal.text(digest), .Int(result), .Int(now)]) ?? fail .Busy
+    let _ = tx.exec_params("DELETE FROM requests WHERE at_ms<?", [.Int(now - DAY_MS)]) ?? fail .Busy
+    result
+}
+
+/// `hold_ms` keeps each change open, so that a test can stop a worker inside it.
+pub layer DiskStore(path: str, hold_ms: i64): Store needs { std.sys.Fs, std.sys.Clock } {
+    fn ready(notes: bool) fails { Problem } {
+        let db = open_desk(path, false)?
+        defer bsqlite.Database.close(move db)
+        if notes && !(has_notes(mut db) ?? fail .Busy) { fail .Missing }
+        let _ = db.query("SELECT count(*) FROM loans") ?? fail .Busy
+    }
+
+    fn unlock(key: str) -> Person fails { Problem } { find_person(path, "key", key_digest(key))? }
+    fn person(name: str) -> Person fails { Problem } { find_person(path, "name", name)? }
+
+    fn loans(name: Option<str>) -> Vec<Loan> fails { Problem } {
+        let db = open_desk(path, false)?
+        defer bsqlite.Database.close(move db)
+        let query = "SELECT loans.id,tools.name,person FROM loans JOIN tools ON tools.id=loans.tool"
+        let rows = if name is .Some(person) { db.query_params("$query WHERE person=? ORDER BY loans.id", [bsqlite.OwnedVal.text(person)]) ?? fail .Busy }
+            else { db.query("$query ORDER BY loans.id") ?? fail .Busy }
+        let out = Vec.new<Loan>()
+        for row in rows.rows {
+            out.push(Loan { id: row.vals[0].as_i64() ?? fail .Busy, tool: row.vals[1].as_str() ?? fail .Busy, person: row.vals[2].as_str() ?? fail .Busy })
+        }
+        out
+    }
+
+    fn change(name: str, request: str, work: Work) -> i64 fails { Problem } {
+        let (text, needed) = match work {
+            .Borrow { tool, note } => ("borrow\n$tool\n$note", "member"),
+            .Add { tool } => ("add\n$tool", "keeper"),
+        }
+        let valid = match work { .Borrow { tool, note } => named(tool) && note.len() <= 80, .Add { tool } => named(tool) }
+        if !request_name(request) || !valid { fail .Invalid }
+        let digest = key_digest(text)
+        let now = std.time.wall_ns() / 1000000
+        let db = open_desk(path, true)?
+        defer bsqlite.Database.close(move db)
+        // Closing the store without COMMIT undoes everything since BEGIN.
+        let _ = db.exec("BEGIN IMMEDIATE") ?? fail .Busy
+        let result = change_once(mut db, name, request, digest, needed, work, now, hold_ms)?
+        // After a failure here the change can be complete. A retry finds out.
+        let _ = db.exec("COMMIT") ?? fail .Busy
+        result
+    }
+}

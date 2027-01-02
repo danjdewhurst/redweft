@@ -102,4 +102,4 @@ Three controls must fail. Change `tide.day == day` to `tide.day <= day` in the B
 - One small site on one virtual machine that other programs also use. The load column of the raw results shows when they were busy.
 - The client and the server share one machine, and there is no network delay. A real visitor waits for the network much longer than for any of these servers.
 - Not measured: a second build with caches, an edit during development, memory, start time, several server processes, a proxy or CDN, compression, TLS, images, browser scripts and the time until a page shows.
-- Redweft has [no supported public server](../../docs/local.md#public-deployment-is-blocked). These numbers do not change that.
+- A public server needs [more than speed](../../docs/public-runtime.md). These numbers say nothing about that.

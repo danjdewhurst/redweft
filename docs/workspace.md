@@ -202,9 +202,10 @@ For a shorter check, choose the part you changed.
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make -j4 browser` | [Run the shipped JavaScript in Chrome](#check-the-browser-scripts). |
 | `make targets` | [Compare this machine](versions.md#supported-machines) with the record of both supported machines. |
+| `make runtime` | [Rehearse a public configuration](../experiments/runtime/README.md) on loopback: a proxy, two workers, replacements, rollbacks and crashes. Needs Node.js 22.13 or later, nginx 1.24 or later, OpenSSL, curl and util-linux. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-GitHub runs eight [test suites](../.github/workflows/test.yml) on x86-64, seven of them again on arm64, and a browser job. The required `Blood / standalone` check waits for all 16. A failed or cancelled job fails the check.
+GitHub runs nine [test suites](../.github/workflows/test.yml) on x86-64, eight of them again on arm64, and a browser job. The required `Blood / standalone` check waits for all 18. A failed or cancelled job fails the check.
 
 Every job runs in full on each push to `main` and each pull request.
 

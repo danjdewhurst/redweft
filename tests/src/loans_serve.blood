@@ -1,0 +1,142 @@
+namespace integration.loans
+
+// Blood's own signal drain can close a stream between two chunks. Wait for
+// the open streams first, but no longer than STREAMS_MS.
+priv const STREAMS_MS: u64 = 5000
+
+priv layer Stopping(signals: std.sys.SignalWatcher, state: std.sync.Shared<std.sync.Mutex<Open>>): http.Ticker needs { std.sys.Signals } {
+    fn on_tick(now: u64) -> http.TickAction {
+        let signal = std.sys.Signals.try_recv(signals) ?? return .Stop
+        std.sync.Shared.with_mutex(state, { mut open =>
+            if signal.is_some() && open.until.is_none() { open.until = .Some(now + STREAMS_MS) }
+            if open.until is .Some(end) && (now >= end || open.people.len() == 0) { http.TickAction.Stop }
+            else { http.TickAction.Continue }
+        })
+    }
+}
+
+priv fn late_problem() -> html.Html { html"<p id=\"loans\" role=\"alert\">We cannot show your loans now. Load the page again.</p>" }
+
+// The late part of the page. It reads the loans when it is ready to send them.
+priv layer LateLoans(wait_ms: u64, state: std.sync.Shared<std.sync.Mutex<Open>>): redweft.AppBoundary needs { Store, std.sys.Clock, std.sys.Stdio } {
+    fn render(meta: http.RequestMeta) -> redweft.AppChunk {
+        if std.sys.Clock.now() < meta.start_ns + wait_ms * 1000000 { return .Pending }
+        let found = std.sync.Shared.with_mutex(state, { open =>
+            let person = open.people.get(meta.request_id) ?? return Option<Person>.None
+            Option.Some(person.clone())
+        })
+        let person = found ?? return .Failed(late_problem())
+        let loans = try { Store.loans(.Some(person.name.clone()))? } catch {
+            problem => {
+                std.sys.Stdio.write_out("late loans failed, status ${problem.answer().answer.status}\n") ?? ()
+                return .Failed(late_problem())
+            }
+        }
+        .Ready(loans_list(person, loans))
+    }
+}
+
+priv layer Front(origin: str, release: Release, checks: redweft.BodyChecks, state: std.sync.Shared<std.sync.Mutex<Open>>): http.Exchange
+    needs { http.App, redweft.AppBoundary, Store, redweft.SessionStore, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let streams: redweft.AppStreams = redweft.AppStreams.new()
+    defer redweft.AppStreams.close(move streams)
+
+    fn routes(mut builder: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut builder)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        // The proxy makes this name. Log it so that one request can be found
+        // in both logs. Never log the path, a header or a body.
+        let trace = req.header("X-Request-ID") ?? ""
+        if trace.len() == 32 && std.enc.is_lower_hex(trace) {
+            std.sync.Shared.with_mutex(state, { mut open => let _ = open.traces.put(meta.request_id, trace.clone()) })
+        }
+        if !redweft.origin_request(req, origin) { return .Reply(http.Response.status(403)) }
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(move reply) }
+        let url = Desk.Http.Url {}
+        if req.method() == .Get && (std.bytes.to_str(req.path()) ?? "") == url.home() {
+            let person = try { caller(req)? } catch {
+                http.Answered { answer } => return .Reply(if answer.status == 401 { http.Response.status(303).with_header("Location", url.door()) } else { move answer }),
+            }
+            let bytes = std.sys.Random.bytes(16) ?? return .Reply(http.Response.status(503))
+            let stream = redweft.AppStream.new(page_start(), html"<p>Looking for your loans…</p>",
+                html"${forms(release, std.enc.hex_str(bytes))}${page_end()}")
+            std.sync.Shared.with_mutex(state, { mut open => let _ = open.people.put(meta.request_id, person) })
+            let outcome = streams.start(meta, move stream)
+            if !(outcome is .Pull) { std.sync.Shared.with_mutex(state, { mut open => let _ = open.people.remove(meta.request_id) }) }
+            return move outcome
+        }
+        if checks.select(req) is .Some(body) && body.kind == .Form {
+            provide { redweft.FormActions(origin, checks) } { return .Reply(http.App.handle(mut req)) }
+        }
+        .Reply(http.App.handle(mut req))
+    }
+
+    // Each reply can be private. One rule here covers refusals and errors too.
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        head.headers.set("Cache-Control", "private, no-store") ?? ()
+        // Without this the proxy keeps the first part of a page until the end.
+        if std.sync.Shared.with_mutex(state, { open => open.people.contains(meta.request_id) }) { head.headers.set("X-Accel-Buffering", "no") ?? () }
+        let trace = std.sync.Shared.with_mutex(state, { mut open => open.traces.remove(meta.request_id) }) ?? "-"
+        std.sys.Stdio.write_out("sent ${release.name} $trace route ${meta.route_id} status ${head.status}\n") ?? ()
+    }
+
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { streams.pull(meta, flight, mut out) }
+
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        streams.on_close(meta)
+        let was_open = std.sync.Shared.with_mutex(state, { mut open => open.people.remove(meta.request_id).is_some() })
+        if was_open && reason != .Closed { std.sys.Stdio.write_out("stopped ${release.name} stream\n") ?? () }
+    }
+}
+
+// Each wait has an end, and each size a limit. The proxy has smaller limits
+// for one client. These protect the worker if the proxy has an error.
+priv const LIMITS: http.Config = http.Config {
+    max_body: 2048, max_head: 8192, max_headers: 64, idle_ms: 10000, read_progress_ms: 5000,
+    write_ms: 10000, max_requests: 1, queue_at_cap: true,
+}
+
+priv fn number(name: str) -> i64 needs { std.sys.Env } { std.num.parse_i64(std.sys.Env.var(name) ?? "0") ?? 0 }
+
+priv fn serve(release: Release, socket: str, data: str, origin: str) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio
+} fails { std.sys.IoError, http.RouteConflict, redweft.Diagnostic } {
+    let checks = desk_api().body_checks()?
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let state = std.sync.Shared.new_mutex<Open>(Open {})
+    defer std.sync.Shared.release_mutex(move state)
+    // For tests only. They keep a change or a page open for longer.
+    let hold_ms = number("LOANS_HOLD_MS")
+    let wait_ms = number("LOANS_WAIT_MS").to_u64()
+    let (server, handle) = http.BoundServer.bind_unix(socket, http.ServerConfig { tick_ms: .Some(10), max_conns: 64, drain_ms: 5000, config: LIMITS })?
+    defer http.ServerHandle.release(move handle)
+    provide {
+        DiskStore("$data/loans.db", hold_ms), integration.sessions.DiskSessions("$data/sessions.db"), LateLoans(wait_ms, state), Counter(release, state), Desk.Http.App,
+        Front(origin, release, checks, state), Stopping(signals, state), http.SseHub.None, http.WorkerLane.None, http.PipeLane.None
+    } {
+        std.sys.Stdio.write_out("started ${release.name}\n") ?? ()
+        http.BoundServer.run_unix(move server)?
+        std.sys.Stdio.write_out("ended ${release.name}\n") ?? ()
+    }
+}
+
+/// Each release calls this from its own `main`.
+pub fn start(release: Release, args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio
+} {
+    try {
+        if args.len() == 4 && args[0] == "serve" { serve(release, args[1], args[2], args[3])? }
+        else if args.len() == 2 && args[0] == "create" {
+            let keys = create_desk("${args[1]}/loans.db")?
+            integration.sessions.create_store("${args[1]}/sessions.db")?
+            for key in keys { std.sys.Stdio.write_out("$key\n")? }
+        }
+        else if args.len() == 2 && args[0] == "migrate" && release.notes { migrate_desk("${args[1]}/loans.db")? }
+        else { std.sys.Stdio.eprintln("usage  serve SOCKET DATA ORIGIN, or create DATA, or migrate DATA"); return 2 }
+        0
+    } catch {
+        redweft.Diagnostic { code, message } => { std.sys.Stdio.eprintln("$code  $message"); 1 },
+        _ => { std.sys.Stdio.eprintln("loans_io  Check the data folder and the socket."); 1 },
+    }
+}
