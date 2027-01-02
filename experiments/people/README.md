@@ -58,26 +58,28 @@ None of them read another project or an answer, and we do not think that the bre
 
 We did not run replacements. The same prompt would probably lead to the same breaks. The [protocol](protocol.md#after-the-first-sessions) now says what to change first.
 
-## Why the Claude sessions differed
+## What the Claude sessions did differently
 
-The time was not in the search. Median answers of the two arms were at most 2 s apart for both Claude models. The difference came after the edit:
+The median answers of the two arms were at most 2 s apart for both Claude models. Most of the difference is between the answer and the end of the session. We did not time the single steps, so these are possible reasons and not measured ones:
 
 - **Blood alone:** all eight sessions added a second test, which sends a request with the filter. Each had at least one compile error in it, because they guessed how to read the reply. Seven tried a method such as `body_text` or `text`, which `http.Response` does not have. They looked it up and ran the checks again.
-- **With the CLI:** six of eight sessions sent that request with `quay request` and added only the test of the layer. They had no failed check. The two Opus sessions that also wrote the second test had the same error, and were not clearly faster than their partners.
+- **With the CLI:** six of eight sessions sent that request with `quay request` and added only the test of the layer. They had no failed check. The two Opus sessions that also wrote the second test had the same error. One of them was slower than its partner, and the other was 5 s faster.
 
-So the CLI gave a quick look at the real reply. The other arm paid for a test that stays in the project. This is a trade and not only a saving. The prompt did not ask for either.
+So the arms did different work. One looked at the real reply once. The other wrote a test that stays in the project. The prompt did not ask for either.
 
-Astra wrote one test in each session and had no compile error. Its CLI sessions also built the CLI again and sent requests. That took about as long as the search had saved.
+Astra wrote one test in each session and had no compile error. Its CLI sessions also built the CLI again and sent requests. Their median answer was 8 s earlier and their median end was not.
 
 ## Checks
 
-| Model | Runs of `blood test`, Blood | Runs of `blood test`, CLI | Sessions with a compile error, Blood | Sessions with a compile error, CLI |
-| --- | ---: | ---: | ---: | ---: |
-| GPT-6.3 Astra | 1 each | 1 each | 0 of 4 | 0 of 4 |
-| Claude Opus 5.6 | 2 to 3 | 1 to 2 | 4 of 4 | 2 of 4 |
-| Claude Sonnet 5.6 | 2 to 3 | 1 each | 4 of 4 | 0 of 4 |
+Each number is the sum of four sessions. A failed run includes a run that stopped because another `blood` command of the same session had started.
 
-No test failed for a wrong result. All sessions brought `blood check` and `blood lint` to a clean end.
+| Model | `blood check`, Blood | `blood check`, CLI | `blood test`, Blood | `blood test`, CLI |
+| --- | ---: | ---: | ---: | ---: |
+| GPT-6.3 Astra | 4, none failed | 4, none failed | 4, none failed | 4, none failed |
+| Claude Opus 5.6 | 13, 8 failed | 6, 2 failed | 10, 5 failed | 7, 2 failed, 1 with lost output |
+| Claude Sonnet 5.6 | 10, 5 failed | 4, none failed | 10, 5 failed | 4, none failed |
+
+Each failed run of `blood test` was a compile error in a new test. No test found a wrong result. All sessions brought `blood check`, `blood lint` and `blood test` to a clean end.
 
 ## What this does not show
 

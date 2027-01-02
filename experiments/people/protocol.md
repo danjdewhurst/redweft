@@ -17,7 +17,7 @@ The [generator](../../tests/src/quay.blood) makes a synthetic project from a siz
 | C | 16 offices | 7 |
 | D | 48 offices | 8 |
 
-Everyone gets the [same text](../discovery/larger-task.md). One arm has Blood, a shell and a text search. The other arm has the same and a built CLI with one more paragraph in the README. The sources are equal. Check that with a hash before each session.
+Everyone gets the [same text](../discovery/larger-task.md), with one change for people: "Finish within 45 minutes" in place of 10. One arm has Blood, a shell and a text search. The other arm has the same and a built CLI with one more paragraph in the README. The sources are equal. Check that with a hash before each session.
 
 ## Agents
 
@@ -47,11 +47,17 @@ Give this text before the session and keep the answer outside the repository:
 
 > We want to learn if a command line tool helps developers find and change code. You do two tasks in a made-up project, for at most two hours. We record the time, the commands that you type in the project, and your final files. We do not record your screen, voice or anything outside the project.
 >
-> Taking part is your choice. You can stop at any time and give no reason. You can ask us to delete your data until we publish. We publish only totals and rows such as "P3". We do not publish your name, your employer or your exact words unless you agree to those words.
+> Taking part is your choice. You can stop at any time and give no reason. You can ask us to delete your data until we publish, and we then leave it out of all totals. We do not publish your name, your employer, your years of Blood next to your results, or your exact words.
 >
-> Do you agree to take part? Do you agree that we publish the anonymous rows?
+> 1. Do you agree to take part, and that we publish totals with your data?
+> 2. Do you also agree that we publish your results in a row of their own, such as "P3"? Somebody who knows that you took part could guess which row is yours. You can say no and still take part.
 
-Give each person a random label. Keep the list of names and labels apart from the results, and delete it when you publish. If fewer than four people take part, publish only totals, because one row could identify a person.
+Give each person a random label. Keep the list of names and labels apart from the results, and delete it when you publish.
+
+- **Withdrawal comes first.** If a person withdraws, delete all their data and count them nowhere. Report only how many people withdrew. This overrides the rule below to keep every session.
+- **Rows.** Publish a row only for a person who said yes to question 2. Publish no rows if fewer than four people said yes. Publish none either if one, two or three people said no, because the totals minus the rows would show their results.
+- **Experience.** Give the years of Blood only as a range for the whole group.
+- **Small groups.** If fewer than four people are left, publish no totals either, because they could tell you about one person. Say only that the study is not complete.
 
 ## What to record
 
@@ -62,17 +68,19 @@ Give each person a random label. Keep the list of names and labels apart from th
 | Correct | The [grader](../discovery/larger.md#repeat-the-experiment) passes each part. Report each failed part |
 | Checks | How often `blood check` and `blood test` ran, and how many failed |
 | Tools | If the session used `locate`, `request` or a build of the CLI |
-| Versions | Blood, Redweft, the model or the years of Blood, and the machine |
+| Versions | Blood, Redweft, the model, and the machine. For people, the range of years of Blood |
 
 ## Rules for the analysis
 
 - Report people and models in separate tables. Do not pool them.
 - Compare arms inside one model first. Give each pair, the median, and how many pairs each arm was faster in.
-- Keep every session. A session that stops, breaks a rule or meets a fault of the machine is *inconclusive*. Say why. Do not run it again in secret. A replacement gets its own row.
+- Keep every session, except the data of a person who withdraws. A session that stops, breaks a rule or meets a fault of the machine is *inconclusive*. Say why. Do not run it again in secret. A replacement gets its own row.
 - Call a difference an advantage only if one arm is faster in all four pairs of a model and the other models do not contradict it. Four pairs cannot show a small effect.
 - Do not compare the speed of models. They have other servers and other loads.
 
 ## After the first sessions
+
+We changed the rules for people after the model sessions and before any person took part. The rules for models did not change.
 
 The [first 24 sessions](README.md) showed two weak points. Change them together, before the next session of a person or a model, and keep the old results apart:
 
