@@ -62,7 +62,8 @@ const stable = async (page, ready = () => true) => {
 let browser, secrets = 0, replies = 0;
 // Chrome does not give the driver the bytes of a stream, or of a visit that became a document
 // load. Send the same request outside the browser, before the case changes the server.
-async function again(reply) {
+// Only a case that expects a cut reply may have one.
+async function again(reply, mayCut) {
   const request = reply.request(), headers = await request.allHeaders();
   for (const name of Object.keys(headers)) if (/^(:|host$|connection$|accept-encoding$)/.test(name)) delete headers[name];
   // A stream must start before its region ends, as it did in the browser.
@@ -75,7 +76,7 @@ async function again(reply) {
   try {
     for await (const part of second.body) text += decoder.decode(part, { stream: true });
   } catch (error) {
-    if (error.name === 'TimeoutError') throw error;
+    if (!mayCut || error.message !== 'terminated') throw error;
     cut = true;
   }
   assert.deepEqual(facts, [reply.status(), reply.headers()['content-type'] ?? null], 'Another reply for ' + reply.url());
@@ -99,13 +100,13 @@ async function open(origin, javaScriptEnabled = true) {
     }, () => unread.push(reply)));
   });
   // Call this before the server changes, so that a second request gets the same failure.
-  const drain = async () => {
+  const drain = async (mayCut = false) => {
     await Promise.all(checks.splice(0));
     let cut = false;
-    for (const reply of unread.splice(0)) cut = await again(reply) || cut;
+    for (const reply of unread.splice(0)) cut = await again(reply, mayCut) || cut;
     return cut;
   };
-  return { page, log, drain, close: async () => { const cut = await drain(); await context.close(); return cut; } };
+  return { page, log, drain, close: async mayCut => { const cut = await drain(mayCut); await context.close(); return cut; } };
 }
 
 // Visit one address directly, without scripts, and from the start page.
@@ -202,7 +203,8 @@ async function stream(origin, label, path, fails, scripts, from) {
     await page.goto(origin);
     await page.waitForLoadState('networkidle');
     await page.getByLabel('Notes').fill('Ask about the rope');
-    await page.getByRole('link', { name: from, exact: true }).click();
+    // The router can keep the old page, so wait until the stream has started.
+    await Promise.all([page.waitForResponse(reply => new URL(reply.url()).pathname === path), page.getByRole('link', { name: from, exact: true }).click()]);
   } else page.goto(origin + path, { waitUntil: 'commit' }).catch(() => {});
   const waits = native && path.includes('late') || astro ? text => text !== 'blank' : text => text.includes('Waiting');
   const before = await stable(page, waits);
@@ -211,7 +213,7 @@ async function stream(origin, label, path, fails, scripts, from) {
   await page.waitForTimeout(300);
   const robots = await page.locator('meta[name=robots]').first().getAttribute('content', { timeout: 200 }).catch(() => null);
   const found = [log.filter(line => line.endsWith(path)).join(', '), before, await stable(page), ...robots ? ['robots ' + robots] : [], ...from ? ['notes ' + (await notes(page) ? 'kept' : 'lost')] : []];
-  if (await close()) found.push('reply cut');
+  if (await close(astro && (fails || path.includes('late')))) found.push('reply cut');
   record(label, found);
   broken(false);
 }
@@ -295,6 +297,8 @@ async function visitRoot(origin) {
   breakLayout(layout, 'root-broken', true);
   log.length = 0;
   await page.getByRole('link', { name: 'Berth 7', exact: true }).click();
+  // The empty error of Astro leaves the browser on a page of its own.
+  if (!astro) await page.waitForURL(origin + '/berths/7/');
   const seen = await stable(page, text => !text.startsWith('Start'));
   await page.waitForLoadState('networkidle');
   record('failed root layout, soft', [log.join(', '), seen, 'notes ' + (await notes(page) ? 'kept' : 'lost')]);
