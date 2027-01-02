@@ -1,0 +1,8 @@
+---
+import Berths from '../../Berths.astro';
+import { fail } from '../../facts.js';
+const { id } = Astro.params;
+if (id !== '7' && id !== '12') return new Response(null, { status: 404 });
+if (id === '12') fail('broken');
+---
+<Berths><h1>Berth {id}</h1></Berths>

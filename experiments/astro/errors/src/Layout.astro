@@ -1,0 +1,19 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import { fail } from './facts.js';
+fail('root-broken');
+const links = [['/', 'Start'], ['/berths/7/', 'Berth 7'], ['/berths/12/', 'Berth 12'], ['/berths/99/', 'Berth 99'], ['/yard/', 'Yard'], ['/tides/', 'Tides'], ['/nowhere/', 'Nowhere']];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Mooring book</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/book.css">
+    <ClientRouter />
+  </head>
+  <body>
+    <header transition:persist><strong>Mooring book</strong><label>Notes <input autocomplete="off"></label></header>
+    <nav aria-label="Book">{links.map(([href, text]) => <a href={href} data-astro-prefetch="false">{text}</a>)}</nav>
+    <main><slot /></main>
+  </body>
+</html>

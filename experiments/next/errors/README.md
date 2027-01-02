@@ -1,6 +1,6 @@
 # Mooring book: errors and missing pages
 
-The mooring book is a small list of berths with nested layouts. A record is missing, a page fails, a parent layout fails, and a stream fails after its first bytes. The same visits run on Redweft and on Next.js 16.5.3, directly, as a soft visit and without scripts. All data is synthetic. See [issue #306](https://github.com/danjdewhurst/redweft/issues/306).
+The mooring book is a small list of berths with nested layouts. A record is missing, a page fails, a parent layout fails, and a stream fails after its first bytes. The same visits run on Redweft and on Next.js 16.5.3, directly, as a soft visit and without scripts. All data is synthetic. See [issue #306](https://github.com/danjdewhurst/redweft/issues/306). The [same book on Astro](../../astro/errors/README.md) uses this driver too.
 
 This covers Redweft's own [boundaries](../../../docs/app-pages.md#boundaries). The [Estuary log tests](../adapter/hydration.md) cover React hydration of unchanged Next.js source.
 

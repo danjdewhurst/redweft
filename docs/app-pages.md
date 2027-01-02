@@ -61,7 +61,7 @@ To offer a second try, add a link to the same address. It works without scripts.
 <a href="" data-redweft-refresh>Try again</a>
 ```
 
-See the [comparison with Next.js](../experiments/next/errors/README.md) for missing records, failed layouts, streams and saved pages.
+See the comparisons with [Next.js](../experiments/next/errors/README.md) and [Astro](../experiments/astro/errors/README.md) for missing records, failed layouts, streams and saved pages.
 
 Buffered pages use `http.App`. To stream, use `http.Exchange`, validate access first and pass your loading fragment to `hit.stream(root, move loading)?`.
 
