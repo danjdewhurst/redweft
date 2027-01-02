@@ -251,18 +251,32 @@ priv fn kept(before: str, after: str, team: str) -> bool {
 }
 
 /// The same office with its new filter switched off: the handler drops the
-/// value first. Only a test of the filter can see the difference.
+/// value first. Only a test of the filter can see the difference. The filter
+/// is the one argument that the generated operation does not have.
 priv fn without_filter(text: str) -> str fails { integration.Failure } {
     let no_filter = integration.Failure { message: "no filter to switch off in ${NEW_NAME}.list" }
     let layer = text.split_once("layer $NEW_NAME") ?? fail no_filter
     let open = layer.after.split_once("fn list(") ?? fail no_filter
     let args = open.after.split_once(")") ?? fail no_filter
-    let fields = args.before.split(",")
-    if fields.len() != 3 { fail no_filter }
-    let name = fields[2].split_once(":") ?? fail no_filter
-    // The body starts at the first brace that ends its line.
-    let head = args.after.split_once("{\n") ?? fail no_filter
-    "${layer.before}layer $NEW_NAME${open.before}fn list(${args.before})${head.before}{\n        let ${name.before.trim()}: Option<str> = .None\n${head.after}"
+    let added = Vec.new<str>()
+    for field in args.before.split(",") {
+        let name = (field.split_once(":") ?? fail no_filter).before.trim()
+        if name != "berth" && name != "state" { added.push(name.clone()) }
+    }
+    if added.len() != 1 { fail no_filter }
+    // The body starts at the first brace that does not belong to `fails`.
+    let head = ""
+    let rest = args.after.clone()
+    loop {
+        let brace = rest.split_once("{") ?? fail no_filter
+        head.push("${brace.before}{")
+        rest = brace.after.clone()
+        if !brace.before.trim().ends_with("fails") && !brace.before.trim().ends_with("needs") { break }
+        let clause = rest.split_once("}") ?? fail no_filter
+        head.push("${clause.before}}")
+        rest = clause.after.clone()
+    }
+    "${layer.before}layer $NEW_NAME${open.before}fn list(${args.before})${head}\n        let ${added[0]}: Option<str> = .None\n$rest"
 }
 
 /// The files below a folder, also in folders inside it.

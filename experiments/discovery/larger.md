@@ -118,20 +118,23 @@ The grader copies the project and runs its own tests there. It prints one JSON l
 
 Each part runs on its own, also after an earlier failure. `detail` has the output of `checks`, `behaviour`, `inspection` and `filter_test` if they fail.
 
-We also ran the grader on 16 scripted edits of a fresh project with four offices. It accepted five correct edits:
+We also ran the grader on 19 scripted edits of a fresh project with four offices. It accepted seven correct edits:
 
 - The query parameter has the name of the argument, or an alias.
 - The test is in the shared `main.blood`.
 - The test looks only for visits without a crew.
 - The row in the duty list has no spaces.
+- The new argument is before the one for the state.
+- The handler is one line that calls a helper.
 
-It rejected the other eleven:
+It rejected the other twelve:
 
 | Fault | Fields that failed |
 | --- | --- |
 | The archive was edited instead | All but `checks` |
 | The filter also matches a part of a name | `behaviour` |
 | No test was added | `filter_test` |
+| No test was added, and the new argument is before the one for the state | `filter_test` |
 | The new test does not use the filter | `filter_test` |
 | The new test reads a crew, but from one visit and not from the list | `filter_test` |
 | The duty list has the old name | `document`, `stale` |
@@ -140,4 +143,4 @@ It rejected the other eleven:
 | A new document has the old name, also in a folder below `docs` | `stale` |
 | The layer was renamed in every office | `inspection`, `unrelated` |
 
-The first version of this grader was weaker. It counted any new test, and it did not read the row in the duty list. We corrected it after two reviews and graded all 24 projects again, with the same result.
+The first version of this grader was weaker. It counted any new test, and it did not read the row in the duty list. We corrected it after three reviews and graded all 24 projects again, with the same result.
