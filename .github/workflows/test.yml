@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, arm64]
-        suite: [workspace, tracker CLI, example CLIs, skill, guide, starter, Press recovery, upgrade]
+        suite: [workspace, tracker CLI, example CLIs, skill, guide, starter, Press recovery, upgrade, runtime]
         exclude:
           # The Press release bundle is for x86-64 only.
           - arch: arm64
@@ -51,6 +51,9 @@ jobs:
           - suite: upgrade
             target: upgrade
             jobs: 1
+          - suite: runtime
+            target: runtime
+            jobs: 1
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -76,6 +79,13 @@ jobs:
       - name: Fetch the beta.2 tracker and print catalogue
         if: matrix.target == 'upgrade' || matrix.target == 'press-recovery'
         run: git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.target == 'runtime'
+        with:
+          node-version: 26.15.1
+      - name: Install the proxy
+        if: matrix.target == 'runtime'
+        run: command -v nginx || { sudo apt-get update && sudo apt-get install -y --no-install-recommends nginx-light; }
       - name: Test local result invalidation
         if: matrix.target == 'ci-workspace'
         run: |

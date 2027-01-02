@@ -81,7 +81,7 @@ For the full list in beta.2 and later, run `blood map redweft/src redweft-mcp/sr
 
 - Deriving `JsonBodies` requires string or Boolean members, optionally wrapped in `Option`. An integer JSON member can still use Blood’s decoder. Without the binding, `inspect` shows the body parameter and its declared size limit but omits the field list. `Api.body_checks()` reports `unsupported_input` for that unbound body. Keep the application’s own validation in that case.
 - `FormBodies` also describes signed and unsigned integer fields of 8, 16, 32 and 64 bits and their optional forms. Blood decodes the values. Form metadata does not grant an action.
-- The local HTTP server and the MCP stdio example require a trusted machine. Keep the development CLI off the network. The beta makes no public hosting or transport security guarantee.
+- The local HTTP server and the MCP stdio example require a trusted machine. Keep the development CLI off the network. The beta makes no public hosting or transport security guarantee. We [rehearse one configuration](public-runtime.md) with a proxy.
 
 ### Changing a contract
 
@@ -197,6 +197,8 @@ These features are on `main`. No published tag contains them. To try them, build
 - **What to do.** Check whether the page contains data for one visitor. If it does, remove it from the export. If it is public, render it without the session and pass a new response, for example `site.page("/about/", http.Response.html(200, move page))?`. Do not remove the header from a private response to pass the check.
 
 **`local_request` rejects repeated headers.** It returns false for a second `Host`, and for a second `Origin` on a write. Beta.3 read only the first value. Browsers send each header once, so only a custom client can need a change.
+
+**`origin_request` checks a public origin.** Use it in place of `local_request` [behind a proxy](public-runtime.md#identify-each-client). `local_request` is unchanged.
 
 **`verify` points to your scenarios.** When no named example matches but a scenario does, `no_examples` now includes `error.next_args` and a new message. The code and exit status 1 are unchanged. Match on the code, not on the message.
 

@@ -1,0 +1,206 @@
+namespace integration.loans
+
+// A tool library with synthetic people. It runs behind a proxy that ends TLS,
+// in two workers that share one store. See docs/public-runtime.md.
+
+/// `name` is the folder of the release. Only the second build saves a note.
+pub struct Release { pub name: str, pub notes: bool }
+
+@derive(http.Query)
+pub struct SignIn { pub key: str }
+
+@derive(http.Query)
+pub struct SignOut { pub confirm: str }
+
+/// `request` names one attempt to change something. A retry must repeat it.
+@derive(http.Query)
+pub struct Borrow { pub request: str, pub tool: str, pub note: Option<str> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AddTool { pub request: str, pub name: str }
+
+@derive(std.Json, Copy)
+pub struct Changed { pub id: i64 }
+
+@derive(std.Json)
+pub struct Loan { pub id: i64, pub tool: str, pub person: str }
+
+@derive(http.Api, redweft.JsonBodies, redweft.FormBodies)
+pub service Desk {
+    /// Show the caller's loans. The worker streams this page.
+    @http.get(path: "/")
+    fn home() -> http.Response
+
+    @http.get(path: "/sign-in")
+    fn door() -> http.Response
+
+    @http.post(path: "/sign-in", status: 303, max_body: 512)
+    @http.form(input)
+    @http.request(req)
+    fn enter(input: SignIn, req: http.Request) -> http.Response fails { http.Answered }
+
+    @http.post(path: "/sign-out", status: 303, max_body: 64)
+    @http.form(input)
+    @http.request(req)
+    fn leave(input: SignOut, req: http.Request) -> http.Response fails { http.Answered }
+
+    /// Borrow one tool. Members only.
+    @http.post(path: "/loans", status: 303, max_body: 1024)
+    @http.form(input)
+    @http.request(req)
+    fn borrow(input: Borrow, req: http.Request) -> http.Response fails { http.Answered }
+
+    /// List loans. Keepers see each loan. Members see their own.
+    @http.get(path: "/api/loans")
+    @http.request(req)
+    fn list(req: http.Request) -> Vec<Loan> fails { http.Answered }
+
+    /// Add one tool. Keepers only.
+    @http.post(path: "/api/tools", status: 201, max_body: 1024)
+    @http.body(input)
+    @http.request(req)
+    fn add(input: AddTool, req: http.Request) -> Changed fails { http.Answered }
+
+    /// Show if this worker can serve. The proxy does not publish this address.
+    @http.get(path: "/health")
+    fn health() -> http.Response
+}
+
+pub fn desk_api() -> redweft.Api {
+    redweft.Api { contract: Desk.Http.contract(), handler: "integration.loans.Counter", json_bodies: Desk.json_bodies(), form_bodies: Desk.form_bodies() }
+}
+
+/// The session holds only the name. Each operation reads the role again, so
+/// that a changed role applies at once.
+@derive(std.Json)
+pub struct Login { pub person: str }
+
+priv const SESSION_MS: i64 = 28800000
+
+priv fn refuse(status: u16, code: str, message: str) -> http.Answered {
+    http.Answered { answer: http.Response.error_json(status, code, message) }
+}
+
+priv fn session_problem(problem: redweft.SessionError) -> http.Answered {
+    match problem {
+        .Conflict => refuse(409, "session_changed", "Your session changed. Load the page again."),
+        _ => refuse(503, "busy", "The desk is busy. Try again with the same request."),
+    }
+}
+
+/// The person who sent this request. Fail if nobody signed in.
+pub fn caller(req: http.Request) -> Person needs { Store, redweft.SessionStore, std.sys.Clock } fails { http.Answered } {
+    let session = try { redweft.Session.open<Login>(req)? } catch { problem => fail session_problem(problem) }
+    let login = session.value ?? fail refuse(401, "sign_in", "Sign in first.")
+    try { Store.person(login.person)? } catch { problem => fail problem.answer() }
+}
+
+// These two parts are fixed text. Everything else goes through html"…".
+pub fn page_start() -> html.Html {
+    html.Html.raw_trusted(r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,"><title>Tool library</title><style>
+body{margin:0;background:#f4f1ea;color:#22302c;font:1.05rem/1.5 system-ui,sans-serif}
+main{max-width:36rem;margin:0 auto;padding:2rem 1rem}
+h1{margin:0 0 1rem;font-size:1.8rem}
+label{display:block;margin:.8rem 0 .2rem}
+input,button{box-sizing:border-box;font:inherit;padding:.5rem .7rem;border:1px solid #5d7069;border-radius:.3rem}
+input{width:100%;background:#fff}
+button{margin-top:.9rem;background:#22453b;color:#fff;cursor:pointer}
+li{margin:.3rem 0;overflow-wrap:anywhere}
+[data-redweft-loading]:has(+ [data-redweft-ready],+ [data-redweft-error]){display:none}
+:focus-visible{outline:3px solid #b4541f;outline-offset:2px}
+</style></head><body><main><h1>Tool library</h1>"#)
+}
+
+pub fn page_end() -> html.Html { html.Html.raw_trusted("</main></body></html>") }
+
+pub fn loans_list(person: Person, loans: Vec<Loan>) -> html.Html {
+    if loans.is_empty() { return html"<p id=\"loans\">No tools on loan to ${person.name}.</p>" }
+    let rows = [html"<li>${loan.tool}</li>" for loan in loans]
+    html"<h2>On loan to ${person.name}</h2><ul id=\"loans\">$rows</ul>"
+}
+
+/// The forms below the loans. Each view gets a new request name.
+pub fn forms(release: Release, request: str) -> html.Html {
+    let url = Desk.Http.Url {}
+    let note = if release.notes { html"<label for=\"note\">Note</label><input id=\"note\" name=\"note\" maxlength=\"80\">" } else { html"" }
+    html"""
+    <form method="post" action="${url.borrow()}">
+      <input type="hidden" name="request" value="$request">
+      <label for="tool">Tool</label><input id="tool" name="tool" required maxlength="60">$note
+      <button type="submit">Borrow</button>
+    </form>
+    <form method="post" action="${url.leave()}"><button name="confirm" value="yes">Sign out</button></form>
+    """
+}
+
+pub layer Counter(release: Release, streams: std.sync.Shared<std.sync.Mutex<Open>>): Desk
+    needs { Store, redweft.SessionStore, std.sys.Clock, std.sys.Random } {
+    // The exchange answers this route, because only it can stream.
+    fn home() -> http.Response { http.Response.status(500) }
+
+    fn door() -> http.Response {
+        http.Response.html(200, html"""
+        ${page_start()}
+        <form method="post" action="${Desk.Http.Url {}.enter()}">
+          <label for="key">Access key</label>
+          <input id="key" name="key" type="password" autocomplete="current-password" required>
+          <button type="submit">Sign in</button>
+        </form>
+        ${page_end()}
+        """)
+    }
+
+    fn enter(input: SignIn, req: http.Request) -> http.Response fails { http.Answered } {
+        let person = try { Store.unlock(input.key)? } catch { problem => fail problem.answer() }
+        let home = http.Response.status(303).with_header("Location", Desk.Http.Url {}.home())
+        try {
+            // Never keep the name of an earlier session.
+            let old = redweft.Session.open<Login>(req)?
+            if old.value is .Some(_) { let _ = old.destroy(http.Response.status(204))? }
+            redweft.Session.open<Login>(req)?.save(Login { person: person.name }, SESSION_MS, move home)?
+        } catch { problem => fail session_problem(problem) }
+    }
+
+    fn leave(_input: SignOut, req: http.Request) -> http.Response fails { http.Answered } {
+        let door = http.Response.status(303).with_header("Location", Desk.Http.Url {}.door())
+        try { redweft.Session.open<Login>(req)?.destroy(move door)? } catch { problem => fail session_problem(problem) }
+    }
+
+    fn borrow(input: Borrow, req: http.Request) -> http.Response fails { http.Answered } {
+        let person = caller(req)?
+        let note = input.note.clone() ?? ""
+        let _ = try { Store.change(person.name, input.request, .Borrow { tool: input.tool.clone(), note: note.clone() })? } catch { problem => fail problem.answer() }
+        http.Response.status(303).with_header("Location", Desk.Http.Url {}.home())
+    }
+
+    fn list(req: http.Request) -> Vec<Loan> fails { http.Answered } {
+        let person = caller(req)?
+        try { Store.loans(if person.keeper { .None } else { .Some(person.name) })? } catch { problem => fail problem.answer() }
+    }
+
+    fn add(input: AddTool, req: http.Request) -> Changed fails { http.Answered } {
+        let person = caller(req)?
+        Changed { id: try { Store.change(person.name, input.request, .Add { tool: input.name.clone() })? } catch { problem => fail problem.answer() } }
+    }
+
+    fn health() -> http.Response {
+        try { Store.ready()? } catch {
+            Problem.Missing => return http.Response.error_json(503, "not_ready", "The store does not fit this release."),
+            problem => return problem.answer().answer,
+        }
+        let open = std.sync.Shared.with_mutex(streams, { state => state.people.len() })
+        http.Response.json(200, Health { release: release.name.clone(), streams: open })
+    }
+}
+
+@derive(std.Json)
+priv struct Health { release: str, streams: u64 }
+
+/// The streams that are open now, and the person who may read each one.
+pub struct Open {
+    pub until: Option<u64> = .None,
+    pub people: Map<u64, Person> = Map.new(),
+    /// The name that the proxy gave each request, until its reply.
+    pub traces: Map<u64, str> = Map.new(),
+}

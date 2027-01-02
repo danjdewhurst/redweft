@@ -3,14 +3,14 @@
 EXAMPLES := cli-mounts cli-notes cli-desk cli-postcards cli-lending cli-press
 TRACKER := cli-tracker-commands cli-tracker-edits
 CLI := $(TRACKER) $(EXAMPLES) cli-skill
-OFFLINE := unit smoke targets targets-record tracker-http tracker-agent bakery regeneration cli-driver press-bundle press-recovery browser-fixtures $(CLI)
+OFFLINE := unit smoke targets targets-record tracker-http tracker-agent bakery regeneration cli-driver runtime press-bundle press-recovery browser-fixtures $(CLI)
 
 .PHONY: test test-all workspace ci-workspace cli-tracker examples $(OFFLINE)
 .PHONY: standalone guide starter upgrade
 
 test: cli-tracker examples workspace
 
-test-all: upgrade standalone press-recovery targets browser test
+test-all: upgrade standalone press-recovery targets runtime browser test
 
 workspace: unit tracker-agent bakery regeneration
 
@@ -88,6 +88,14 @@ bakery:
 regeneration:
 	$(COMPILER) build apppages.regeneration.main --release --frozen -o ./build/page-worker
 	$(COMPILER) run integration.regeneration.main --release --frozen -- ./build/page-worker
+
+# A proxy and two workers on loopback. NGINX can name another program.
+NGINX ?= nginx
+runtime:
+	$(COMPILER) build integration.loans.first.main --dev --frozen -o ./build/loans-first
+	$(COMPILER) build integration.loans.second.main --dev --frozen -o ./build/loans-second
+	node experiments/runtime/rehearse.mjs ./build/loans-first ./build/loans-second "$(NGINX)"
+	@echo "Passed $@"
 
 cli-driver:
 	$(COMPILER) build integration.cli.main --dev --frozen -o ./build/cli-tests

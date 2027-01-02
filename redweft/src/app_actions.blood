@@ -14,6 +14,14 @@ priv fn single_header(req: http.Request, name: str, expected: str) -> bool {
     unique_header(req.rx.view_of(), req.head.headers, name).is_some() && req.header(name) == .Some(expected.clone())
 }
 
+// The host of a configured origin. An invalid configuration has none.
+priv fn origin_host(origin: str) -> Option<str> {
+    let parts = origin.split_once("://") ?? return .None
+    if (parts.before != "https" && parts.before != "http") || parts.after.is_empty() ||
+        parts.after.contains("/") || parts.after.contains(",") { return .None }
+    .Some(parts.after.clone())
+}
+
 /// Install directly around a typed POST form service. Use the configured
 /// external origin, never one derived from this request. The operation must
 /// still authorise the caller. Put WithPages outside this layer.
@@ -22,12 +30,8 @@ pub layer FormActions(origin: str, checks: BodyChecks): http.App needs { http.Ap
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(reply) { return move reply }
         if req.method() != .Post { return http.Response.wrong_method("POST") }
-        let parts = origin.split_once("://") ?? return http.Response.status(500)
-        if (parts.before != "https" && parts.before != "http") || parts.after.is_empty() ||
-            parts.after.contains("/") || parts.after.contains(",") { return http.Response.status(500) }
-        if !single_header(req, "Host", parts.after) || !single_header(req, "Origin", origin) {
-            return http.Response.status(403)
-        }
+        if origin_host(origin) is .None { return http.Response.status(500) }
+        if !origin_request(req, origin) { return http.Response.status(403) }
         let body = checks.select(req) ?? return http.Response.status(403)
         if body.kind != .Form || body.max_bytes is .None { return http.Response.status(403) }
         if (try body.check(req)) is .Err(problem) { return body_problem_response(problem) }

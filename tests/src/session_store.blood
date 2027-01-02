@@ -2,7 +2,7 @@ namespace integration.sessions
 
 // Separate from the bakery's order ledger. Only the explicit fixture setup
 // creates the table. Opening an unknown store never initializes a session.
-priv fn create_store(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn create_store(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
     if std.sys.Fs.exists(path) ?? fail .Io { fail .Constraint }
     let db = bsqlite.Database.open_writer(path, "")?
     defer bsqlite.Database.close(move db)
@@ -26,7 +26,7 @@ priv fn open_store(path: str, write: bool) -> bsqlite.Database needs { std.sys.F
     fail .Unavailable
 }
 
-priv layer DiskSessions(path: str): redweft.SessionStore needs { std.sys.Fs, std.sys.Clock } {
+pub layer DiskSessions(path: str): redweft.SessionStore needs { std.sys.Fs, std.sys.Clock } {
     fn load(key: str) -> Option<redweft.SessionRecord> fails { redweft.SessionError } {
         let db = open_store(path, false)?
         defer bsqlite.Database.close(move db)

@@ -43,6 +43,8 @@ For stdio, give the client an absolute executable path and separate arguments. S
 
 Stop every HTTP and stdio process using the file. Before an upgrade, retain a consistent SQLite backup, the old manifest and the lock file. Try the upgrade on a copy. Check the known rows and retry a completed write with the same input. If the check fails, stop the new processes and [restore the previous version](versions.md#changing-a-contract) with the matching backup. The tracker requires an explicit migration. A request does not migrate it.
 
-## Public deployment is blocked
+## Before a public deployment
 
-Blood’s [pinned HTTP package](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/http/README.md) warns that its TLS and cryptography are unaudited. This local server uses plain HTTP. There is no per-user authentication. A public service would need reviewed transport, client identity and authorization, request and resource limits, and deployment and recovery tests for its environment. The local beta does not cover those conditions.
+Do not publish the processes on this page. They use plain HTTP and have no login. Blood’s [pinned HTTP package](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/pkg/http/README.md) warns that its TLS and cryptography are unaudited.
+
+A public application needs reviewed transport, client identity, permission checks, limits, and deployment and recovery tests for its environment. We rehearse [one configuration](public-runtime.md) with a proxy and two workers. It is not a security review, and the decision to go live is yours.
