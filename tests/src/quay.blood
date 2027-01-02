@@ -220,8 +220,8 @@ priv struct Answer { file: str, layer: str, operation: str }
 
 @derive(std.Json)
 priv struct Grade {
-    size: u64, seed: u64, target: str, answer: bool, behaviour: bool, inspection: bool, new_tests: u64,
-    stale: Vec<str>, unrelated: Vec<str>, changed: Vec<str>, passed: bool, detail: str,
+    size: u64, seed: u64, target: str, answer: bool, checks: bool, behaviour: bool, inspection: bool,
+    filter_test: bool, document: bool, stale: Vec<str>, unrelated: Vec<str>, changed: Vec<str>, passed: bool, detail: str,
 }
 
 /// A name counts only if no longer name contains it.
@@ -236,9 +236,30 @@ priv fn names(text: str, name: str) -> bool {
     false
 }
 
-/// The lines of a shared file that do not belong to the team.
-priv fn others(text: str, team: str) -> Vec<str> {
-    text.split("\n").filter { line => !names(line, team) }
+/// A shared file can get new lines, such as a test. Each old line of the other
+/// offices must stay, in the same order.
+priv fn kept(before: str, after: str, team: str) -> bool {
+    let lines = after.split("\n")
+    let at = 0u64
+    for line in before.split("\n") {
+        if names(line, team) { continue }
+        while at < lines.len() && lines[at] != line { at += 1 }
+        if at == lines.len() { return false }
+        at += 1
+    }
+    true
+}
+
+/// The same office, but no visit has its old crew. Only a test of the new
+/// filter can see the difference. The tests in the file stay as they are.
+priv fn without_crews(text: str) -> str {
+    let parts = text.split("\ntest \"")
+    let out = ""
+    for i in 0u64..parts.len() {
+        if i > 0 { out.push("\ntest \"") }
+        out.push(if i == 0 { parts[i].replace("crew: \"lena\"", "crew: \"zoe\"").replace("crew: \"kim\"", "crew: \"zoe\"") } else { parts[i].clone() })
+    }
+    out
 }
 
 priv fn rows(ids: Vec<u64>) -> str {
@@ -282,22 +303,47 @@ test "acceptance: each office gives its own visits" {
         out.push("    assert accepted(\"$list/$berth/visits?$query\")? == ${rows(ids(office, berth, state, .Some(crew.clone())))}\n")
     }
     out.push("    assert request(.Get, \"/api/$list/7/visits?state=bad&crew=lena\").status == 400\n")
-    out.push("    let filtered = Harbour.Http.contract().endpoints.filter { op => op.params.any { field => field.wire_name == \"crew\" } }\n")
-    out.push("    assert filtered.len() == 1 && filtered[0].path == \"/api/$list/{berth}/visits\"\n}\n")
+    out.push("}\n")
     out
 }
 
-/// Redweft's own view of the result: each address must lead to the right layer and file.
-priv fn inspected(root: str, plan: Plan) -> bool
-    needs { std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
+/// Redweft's own view of the result: each address must lead to the right layer
+/// and file, and only the changed list may have the filter.
+priv fn inspect(root: str, plan: Plan)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
     integration.build(root, "quay.main", "graded")?
     for i in 0u64..plan.offices.len() {
         let office = plan.offices[i]
         let layer = if i == plan.target { NEW_NAME } else { "Ledger" }
         let found = integration.run(root, "./graded", ["locate", "GET", "/api/${office.mount}/berths/7/visits", "--json"], 0)?.stdout
-        if !found.contains("\"quay.${office.team}.$layer\"") || !found.contains("\"src/${office.team}.blood\"") { return false }
+        integration.require(found.contains("\"quay.${office.team}.$layer\"") && found.contains("\"src/${office.team}.blood\""), "locate gave another place for ${office.mount}")?
     }
-    true
+    only_tests(root, "inspection", """
+    namespace quay
+
+    test "inspection: one list has the filter" {
+        let filtered = Harbour.Http.contract().endpoints.filter { op => op.params.any { field => field.wire_name == "crew" } }
+        assert filtered.len() == 1 && filtered[0].path == "/api/${plan.offices[plan.target].mount}/berths/{berth}/visits"
+    }
+    """)?
+}
+
+/// Add one file of our own tests, run only those and remove it again.
+priv fn only_tests(root: str, name: str, source: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
+    let path = "$root/src/graded_tests.blood"
+    std.sys.write_text(path, source)?
+    defer { std.sys.Fs.remove(path) ?? () }
+    let _ = integration.run(root, "blood", ["test", "--frozen", "-k", "$name:"], 0)?
+}
+
+/// The tests of the submission must notice that the crews changed.
+priv fn test_of_filter(root: str, file: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let before = std.sys.Fs.read_text(file)?
+    std.sys.write_text(file, without_crews(before))?
+    let output = integration.run(root, "blood", ["test", "--frozen"], 1)?
+    integration.require("${output.stdout}${output.stderr}".contains("refused=0"), "the changed visits do not compile")?
 }
 
 priv fn grade(root: str, size: u64, seed: u64) -> Grade
@@ -316,45 +362,53 @@ priv fn grade(root: str, size: u64, seed: u64) -> Grade
     let stale = Vec.new<str>()
     let unrelated = Vec.new<str>()
     let changed = Vec.new<str>()
-    let tests = 0i64
     for (path, before) in known {
         let after = if std.sys.Fs.exists("$root/$path")? { std.sys.Fs.read_text("$root/$path")? } else { "" }
         if names(after, "$team.Ledger") || (path == "src/$team.blood" && names(after, "Ledger")) { stale.push(path.clone()) }
-        tests += after.split("\ntest \"").len().to_i64() - before.split("\ntest \"").len().to_i64()
         if after == before { continue }
         changed.push(path.clone())
-        if path != "src/$team.blood" && others(after, team) != others(before, team) { unrelated.push(path.clone()) }
+        if path == "src/$team.blood" { continue }
+        // The file of another office may not change at all.
+        let shared = path == "docs/duty.md" || path == "src/main.blood" || path == "src/data.blood" || path == "src/report.blood"
+        if !shared || !kept(before, after, team) { unrelated.push(path.clone()) }
     }
     let paths = [path.clone() for (path, _) in known]
-    for item in std.sys.Fs.list("$root/src")? {
-        let path = "src/${item.name}"
-        if paths.contains(path) { continue }
-        changed.push(path.clone())
-        let text = std.sys.Fs.read_text("$root/$path")?
-        tests += text.split("test \"").len().to_i64() - 1
-        if names(text, "$team.Ledger") { stale.push(path) }
+    for folder in ["src", "docs"] {
+        for item in std.sys.Fs.list("$root/$folder")? {
+            let path = "$folder/${item.name}"
+            if paths.contains(path) || item.kind != .File { continue }
+            changed.push(path.clone())
+            if names(std.sys.Fs.read_text("$root/$path")?, "$team.Ledger") { stale.push(path) }
+        }
     }
     if names(std.sys.Fs.read_text("$root/README.md")?, "$team.Ledger") { stale.push("README.md") }
+    let duty = if std.sys.Fs.exists("$root/docs/duty.md")? { std.sys.Fs.read_text("$root/docs/duty.md")? } else { "" }
+    let document = duty.split("\n").contains("| $team | `quay.$team.$NEW_NAME` |")
 
     let dir = std.r#test.TempDir.new()?
     defer std.r#test.TempDir.close(move dir)?
     let check = dir.path()
     integration.project(root, check)?
     let detail = ""
-    let behaviour = false
-    let inspection = false
-    std.sys.write_text("$check/src/graded_acceptance_tests.blood", acceptance(plan))?
-    try {
-        integration.verify(check)?
-        behaviour = true
-        inspection = inspected(check, plan)?
-    } catch {
-        integration.Failure { message } => { detail = message },
-        _ => ?,
+    // Run each part, also after a failure of an earlier one.
+    let good = Vec.new<str>()
+    for part in ["checks", "behaviour", "inspection", "filter_test"] {
+        try {
+            match part {
+                "checks" => integration.verify(check)?,
+                "behaviour" => only_tests(check, "acceptance", acceptance(plan))?,
+                "inspection" => inspect(check, plan)?,
+                _ => test_of_filter(check, "$check/src/$team.blood")?,
+            }
+            good.push(part.clone())
+        } catch {
+            integration.Failure { message } => { detail.push("$part: $message\n") },
+            _ => ?,
+        }
     }
-    let new_tests = if tests > 0 { tests.to_u64() } else { 0u64 }
-    let passed = answer && behaviour && inspection && new_tests > 0 && stale.is_empty() && unrelated.is_empty()
-    Grade { size, seed, target: "/api/${office.mount}", answer, behaviour, inspection, new_tests, stale, unrelated, changed, passed, detail }
+    let (checks, behaviour, inspection, filter_test) = (good.contains("checks"), good.contains("behaviour"), good.contains("inspection"), good.contains("filter_test"))
+    let passed = answer && checks && behaviour && inspection && filter_test && document && stale.is_empty() && unrelated.is_empty()
+    Grade { size, seed, target: "/api/${office.mount}", answer, checks, behaviour, inspection, filter_test, document, stale, unrelated, changed, passed, detail }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {

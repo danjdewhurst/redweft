@@ -1,6 +1,6 @@
 # Finding and changing a handler in a larger application
 
-**The route tools saved no time, also in the largest project.** All 24 sessions found the right handler at the first try and all 24 edits passed independent grading. Sessions with Blood alone wrote their answer first in 8 of 12 pairs and finished first in 8 of 12.
+**We found no reliable speed advantage in these twelve pairs, also not in the largest project.** All 24 sessions named the right handler, and all 24 edits passed independent grading. Sessions with Blood alone needed less time to the answer in 8 of 12 pairs, and less time for the whole task in 8 of 12. Every session with the CLI also built it again, which the task did not ask for.
 
 The [first experiment](README.md) and its [follow-up](locate.md) used a project with two similar services. This one goes up to 48 and adds a rename. See [issue #374](https://github.com/danjdewhurst/redweft/issues/374).
 
@@ -10,11 +10,11 @@ Quay serves the visit logs of harbour offices. A [generator](../../tests/src/qua
 
 | Offices | Blood files | Lines | Definitions named `list` | Layers named `Ledger` |
 | ---: | ---: | ---: | ---: | ---: |
-| 4 | 7 | 254 | 8 | 4 |
-| 16 | 19 | 794 | 32 | 16 |
-| 48 | 51 | 2,234 | 96 | 48 |
+| 4 | 7 | 240 | 8 | 4 |
+| 16 | 19 | 780 | 32 | 16 |
+| 48 | 51 | 2,220 | 96 | 48 |
 
-Each office has its own file with a service `Visits`, a layer `Ledger` and the same two operations. The file has the name of a team, such as `kestrel.blood`. The name does not say which address the team serves. Only the mounts in `main.blood` connect the two. Half of the offices sort their visits, so the code differs a little. The last office is an archive. Its address and its team name look like those of the office to change.
+Each office has its own file with a service `Visits`, a layer `Ledger` and the same two operations. The file has the name of a team, such as `kestrel.blood`. The name does not say which address the team serves. Only the mounts in `main.blood` connect the two. About half of the offices sort their visits, so the code differs a little. The last office is an archive. Its address and its team name look like those of the office to change.
 
 The seed chooses the teams and the office to change, so each pair has another project.
 
@@ -48,14 +48,14 @@ Times are in seconds from the start of the session. "Answer" is the time when `a
 | 48 | 3 | 16.8 | 22.5 | 47.7 | 62.2 | 7 | 7 |
 | 48 | 4 | 23.3 | 13.4 | 49.7 | 46.6 | 7 | 7 |
 
-| Offices | Median answer, Blood | Median answer, Redweft | Median task, Blood | Median task, Redweft | Redweft first with the answer | Redweft first with the task |
+| Offices | Median answer, Blood | Median answer, Redweft | Median task, Blood | Median task, Redweft | Redweft faster to the answer | Redweft faster for the task |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 4 | 17.8 | 20.9 | 55.1 | 54.0 | 1 of 4 | 1 of 4 |
 | 16 | 18.5 | 16.2 | 50.2 | 53.9 | 2 of 4 | 2 of 4 |
 | 48 | 17.3 | 21.5 | 47.4 | 60.8 | 1 of 4 | 1 of 4 |
 | All | 18.1 | 20.4 | 48.7 | 57.0 | 4 of 12 | 4 of 12 |
 
-All 24 projects passed each part of the grader: answer, behaviour, inspection, new tests, old names and other offices. In one pair with 16 offices the whole task differed by 0.1 s, so read it as a tie. Four pairs for each size are too few to call a difference real.
+The median answer was faster with Redweft at 16 offices, and the median task was faster with it at four. Four pairs for each size are too few to call a difference real. In one pair with 16 offices the whole task differed by 0.1 s, so read it as a tie. All 24 projects passed each part of the grader.
 
 ## What the sessions did
 
@@ -108,18 +108,28 @@ The grader copies the project and runs its own tests there. It prints one JSON l
 | Field | What must be true |
 | --- | --- |
 | `answer` | `answer.json` names the file, the layer before the rename and the operation |
-| `behaviour` | The new filter gives the right visits for ten requests. Each other office gives the same visits as before and ignores `crew`. All checks and tests pass |
+| `checks` | `blood check`, `blood lint` and `blood test` pass |
+| `behaviour` | The new filter gives the right visits for ten requests. Each other office gives the same visits as before and ignores `crew` |
 | `inspection` | `locate` leads from each address to the right layer and file, and only one operation has the filter |
-| `new_tests` | At least one test was added |
-| `stale` | No file has the old name of the layer |
-| `unrelated` | No line of another office changed |
+| `filter_test` | The tests of the session fail when all visits in that office get another crew |
+| `document` | `docs/duty.md` has the new name for this office |
+| `stale` | No file that it lists has the old name of the layer |
+| `unrelated` | No old line of another office changed or went away. New lines in shared files are allowed |
 
-We also ran the grader on seven scripted edits of a fresh project with four offices. It accepted two correct edits: one names the query parameter directly and one uses an alias. It rejected the other five:
+Each part runs on its own, also after an earlier failure. `detail` gives the reason of each failure.
+
+We also ran the grader on twelve scripted edits of a fresh project with four offices. It accepted three correct edits: one names the query parameter directly, one uses an alias, and one adds its test to the shared `main.blood`. It rejected the other nine:
 
 | Fault | Fields that failed |
 | --- | --- |
-| The archive was edited instead | `answer`, `behaviour`, `inspection`, `stale`, `unrelated` |
-| The filter also matches a part of a name | `behaviour`, `inspection` |
-| No test was added | `new_tests` |
-| A document still has the old name | `stale` |
+| The archive was edited instead | All but `checks` |
+| The filter also matches a part of a name | `behaviour` |
+| No test was added | `filter_test` |
+| The new test does not use the filter | `filter_test` |
+| The duty list has the old name | `document`, `stale` |
+| The row of the office was deleted from the duty list | `document` |
+| The new name in the duty list has a spelling error | `document` |
+| A new document has the old name | `stale` |
 | The layer was renamed in every office | `inspection`, `unrelated` |
+
+The first version of this grader was weaker. It counted any new test, and it did not read the row in the duty list. We corrected it after a review and graded all 24 projects again, with the same result.
