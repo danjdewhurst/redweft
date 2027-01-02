@@ -64,7 +64,7 @@ Verified applies only to the stated check. Partial means that the results differ
 | Listing, two detail pages and links | All three | Verified | [Page results](#page-results). The [Blood adapter](native/comparison.blood) adds a listing to Tidal studies. Next uses a [listing](catalogue/app/%28public%29/prints/page.tsx) and [static parameters](catalogue/app/%28public%29/prints/%5Bslug%5D/page.tsx). |
 | Keep Notes through a soft visit, Back, Forward and a sibling link | All three | Verified | [Browser checks](pages.mjs). The [native layout](native/layout.html) keeps the input outside the replaced outlet. Next uses a shared layout and Link. |
 | Keyboard focus after Enter | All three | Partial | [Page results](#page-results). Redweft focused `main`. Next left focus on `body`. See [#278](https://github.com/danjdewhurst/redweft/issues/278). |
-| Accessibility of a content site and a form [#264](https://github.com/danjdewhurst/redweft/issues/264) | Production, App Router | Partial | [Accessibility checks](accessibility/README.md) read the print catalogue and the Issue desk in 38 states on each side. Structure, names, contrast, Tab order and reflow passed. Both sides gave Chrome the same accessibility tree. Redweft moves the focus to `main` after a link, and Next leaves it on `body`. No screen reader was used. |
+| Accessibility of a content site and a form [#264](https://github.com/danjdewhurst/redweft/issues/264) | Production, App Router | Partial | [Accessibility checks](accessibility/README.md) read the print catalogue and the Issue desk in 38 states on each side. Structure, names, contrast, Tab order and reflow passed. Both sides have the same roles, names, text, field values and states in Chrome's accessibility tree. Redweft moves the focus to `main` after a link, and Next leaves it on `body`. No screen reader was used. |
 | Interrupted visits and scroll position [#379](https://github.com/danjdewhurst/redweft/issues/379) | All three | Partial | [Interrupted visits](#interrupted-visits). The newer page, history, scroll positions and Notes matched. Focus and the view during a slow Back differ. |
 | Slots and intercepted routes [#380](https://github.com/danjdewhurst/redweft/issues/380) | Production, App Router | Partial | [Seed drawer](slots/README.md) compared a tray and a sheet beside a list: direct entry (also without scripts), visits, refresh, defaults, Back and Forward. Opening and closing the sheet, a pick in the list, and the text kept by both matched. In Redweft, only marked links open the sheet. A link to another seed inside it shows the full page, and the text in the list is lost. Focus after other visits and titles also differ. See the [checks](slots/compare.mjs). |
 | Navigation transport | All three | Partial | [Response results](#response-results). Native HTML and Flight differ. The [optional Node.js adapter](adapter/flight.md) exercises Flight independently. |
@@ -188,7 +188,7 @@ node compare.mjs production --inject=duplicate-write
 - `dev/redweft.shutdown` caught an extra commit between the accepted edit and restart. The observer saves the committed version before shutdown and checks it through the final shutdown.
 - `production/redweft.retry` detected a second commit after the [fault](edits.mjs) replaced issue 1 with the same values. The response and final rows still looked correct.
 
-## Other untested work in #264
+## Other untested work
 
 These remain untested against this pin, including any native unit tests that pass in isolation.
 

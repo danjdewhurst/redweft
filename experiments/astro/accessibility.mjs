@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // The two highlighters split code in different places, so join text that touches.
 const keep = ['banner', 'main', 'contentinfo', 'navigation', 'region', 'heading', 'link', 'image', 'article', 'list', 'listitem',
   'paragraph', 'time', 'strong', 'emphasis', 'code', 'button', 'textbox'];
-// `states` adds live regions, groups, descriptions and the states of controls.
+// `states` adds live regions, groups, descriptions, and the values and states of controls.
 const live = ['alert', 'status', 'group'], shown = ['invalid', 'busy', 'disabled'];
 export async function tree(page, states = false) {
   const session = await page.context().newCDPSession(page);
@@ -33,6 +33,7 @@ export async function tree(page, states = false) {
 function state(node) {
   const found = {};
   if (node.description?.value) found.description = node.description.value;
+  if (node.role.value === 'textbox') found.value = node.value?.value ?? '';
   for (const { name, value } of node.properties ?? []) {
     if (shown.includes(name) && ![false, 'false', undefined].includes(value.value)) found[name] = value.value;
   }
@@ -78,8 +79,10 @@ export async function contrast(page) {
     let lowest = 21, count = 0;
     while (walk.nextNode()) {
       const text = walk.currentNode.textContent.trim(), element = walk.currentNode.parentElement;
-      // WCAG does not ask for contrast in a disabled control.
-      if (!text || !element.checkVisibility() || element.closest('fieldset:disabled')) continue;
+      if (!text || !element.checkVisibility()) continue;
+      // WCAG does not ask for contrast in a disabled control or its label.
+      const control = element.closest('button, label');
+      if ((control?.control ?? control)?.matches(':disabled')) continue;
       const style = getComputedStyle(element), size = parseFloat(style.fontSize);
       const needed = size >= 24 || (size >= 14 * 96 / 72 && Number(style.fontWeight) >= 700) ? 3 : 4.5;
       const value = ratio(style.color, background(element));

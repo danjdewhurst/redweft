@@ -3,7 +3,6 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { chromium } from 'playwright';
 import { contrast, flat, keyboard, tree, words } from '../../astro/accessibility.mjs';
 import { build, nextServer, run, serve } from '../servers.mjs';
 import { damages } from './damages.mjs';
@@ -15,11 +14,9 @@ if (!desk || process.argv.length > 5 || damage !== undefined && !Object.hasOwn(d
 }
 const root = import.meta.dirname, experiment = join(root, '..');
 const { engines, dependencies } = createRequire(import.meta.url)('../package.json');
-assert.equal(process.versions.node, engines.node);
-const work = mkdtempSync(join(experiment, '.run-'));
 const report = { version: 1, node: process.versions.node, next: dependencies.next, pages: {}, visits: {} };
 const found = { redweft: {}, next: {} };
-let browser;
+let browser, work;
 
 const withoutValues = nodes => nodes.map(node => typeof node === 'string' ? node : { ...node, inner: node.role === 'textbox' ? [] : withoutValues(node.inner) });
 // What a person without sight or without a mouse gets from one page. Return each problem as text, so
@@ -37,8 +34,11 @@ async function audit(page, { pending = false, visited = false } = {}) {
   if (facts.wide) problems.push('scrolls sideways');
   if (facts.pinned) problems.push('stops zoom');
 
-  // Next.js puts its announcer after the page. It has the role alert and is not in a landmark.
-  const nodes = (await tree(page, true)).filter(node => node.role !== 'alert');
+  // The announcer of the Next.js router is not part of the page. Each other alert is.
+  const announcer = hide => page.evaluate(hide => document.querySelector('next-route-announcer')?.toggleAttribute('hidden', hide), hide);
+  await announcer(true);
+  const nodes = await tree(page, true);
+  await announcer(false);
   const all = flat(nodes), named = role => all.filter(node => node.role === role);
   for (const landmark of ['banner', 'main']) if (named(landmark).length !== 1) problems.push(`${named(landmark).length} ${landmark} landmarks`);
   const levels = named('heading').map(({ level }) => level);
@@ -86,6 +86,12 @@ function recorder(name, label) {
   };
 }
 
+// Where a reader arrives after a link. Without scripts the browser loads a document and starts at its top.
+const plain = { document: 'new', focus: 'body', name: '', announced: '', tab: 'input' };
+const arrival = {
+  redweft: { document: 'kept', focus: 'main', name: 'Tidal studies', announced: '', tab: 'Flood tide →' },
+  next: { document: 'kept', focus: 'body', name: '', announced: '', tab: 'Flood tide →' },
+};
 // A content site. Read each page directly. Then follow a link, and see where the reader arrives.
 async function content(name, origin) {
   for (const { width, scripts, label } of places) {
@@ -97,6 +103,8 @@ async function content(name, origin) {
     }
     await page.goto('/prints/');
     await page.waitForLoadState('networkidle');
+    if (name === 'next' && scripts) await page.locator('input[data-client-dom]').waitFor();
+    await page.evaluate(() => { window.opened = true; });
     await page.getByRole('link', { name: 'Ebb tide' }).focus();
     await page.keyboard.press('Enter');
     await page.getByRole('heading', { name: 'Ebb tide', level: 1 }).waitFor();
@@ -104,13 +112,14 @@ async function content(name, origin) {
     (report.visits[name] ??= {})[label] = await page.evaluate(() => {
       const at = document.activeElement;
       return {
-        focus: at.localName, name: at.getAttribute('aria-label') ?? '',
+        document: window.opened ? 'kept' : 'new', focus: at.localName, name: at.getAttribute('aria-label') ?? '',
         announced: document.querySelector('next-route-announcer')?.shadowRoot?.textContent ?? '',
       };
     });
     // Tab must go on inside the new page or from its start, and not from the end.
     await page.keyboard.press('Tab');
     report.visits[name][label].tab = await page.evaluate(() => document.activeElement.textContent.trim() || document.activeElement.localName);
+    assert.deepEqual(report.visits[name][label], scripts ? arrival[name] : plain, `${name}, ${label}, after a link`);
     await record(page, 'ebb after a visit', { visited: true });
     await page.close();
   }
@@ -144,7 +153,8 @@ async function stateful(name, origin) {
       let held;
       const arrived = new Promise(resolve => { held = resolve; });
       await page.route(origin + '/', route => route.request().method() === 'POST' ? held(route) : route.continue());
-      await save(page, title);
+      // This wait has a limit. Without a request the run fails.
+      await Promise.all([page.waitForRequest(request => request.method() === 'POST' && request.url() === origin + '/'), save(page, title)]);
       const route = await arrived;
       await settled(page, 'Saving…');
       await record(page, 'saving', { pending: true });
@@ -172,9 +182,12 @@ function project(name, source, settings) {
   build(folder, 'production');
   return folder;
 }
-try {
+async function main() {
+  assert.equal(process.versions.node, engines.node);
+  work = mkdtempSync(join(experiment, '.run-'));
   for (const [pkg, pin] of Object.entries(dependencies)) assert.equal(createRequire(import.meta.url)(pkg + '/package.json').version, pin, pkg);
   Object.assign(process.env, { NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2', FORM_ROLE: 'editor' });
+  const { chromium } = await import('playwright');
   browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
   report.chrome = browser.version();
   const files = { redweft: join(work, 'redweft.sqlite'), next: join(work, 'next.sqlite') };
@@ -185,27 +198,17 @@ try {
     // The audit must name this damage, and nothing else.
     const problems = [...new Set(Object.values(found.redweft).flatMap(page => page.problems))];
     console.log(JSON.stringify({ version: 1, damage, problems }, null, 1));
-    process.exitCode = problems.length && problems.every(problem => damages[damage].problem.test(problem)) ? 1 : 3;
-  } else {
-    await nextServer(project('catalogue', join(experiment, 'catalogue')), 'production', '', origin => content('next', origin));
-    const db = new DatabaseSync(files.next);
-    db.exec("CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO issues VALUES (1, 'Fix keyboard navigation', 'open'), (2, 'Update the handbook', 'closed')");
-    db.close();
-    const settings = { cacheComponents: false, devIndicators: false, trailingSlash: true, experimental: { cpus: 2 } };
-    const forms = join(work, 'forms');
-    cpSync(join(experiment, 'forms/app'), join(forms, 'app'), { recursive: true });
-    await nextServer(project('desk', forms, settings), 'production', files.next, origin => stateful('next', origin));
+    return problems.length && problems.every(problem => damages[damage].problem.test(problem)) ? 1 : 3;
   }
-} catch (error) {
-  if (!damage) throw error;
-  console.error(error);
-  process.exitCode = 3;
-} finally {
-  await browser?.close();
-  rmSync(work, { recursive: true, force: true });
-}
+  await nextServer(project('catalogue', join(experiment, 'catalogue')), 'production', '', origin => content('next', origin));
+  const db = new DatabaseSync(files.next);
+  db.exec("CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO issues VALUES (1, 'Fix keyboard navigation', 'open'), (2, 'Update the handbook', 'closed')");
+  db.close();
+  const settings = { cacheComponents: false, devIndicators: false, trailingSlash: true, experimental: { cpus: 2 } };
+  const forms = join(work, 'forms');
+  cpSync(join(experiment, 'forms/app'), join(forms, 'app'), { recursive: true });
+  await nextServer(project('desk', forms, settings), 'production', files.next, origin => stateful('next', origin));
 
-if (!damage) {
   const wrong = [];
   assert.deepEqual(Object.keys(found.redweft), Object.keys(found.next));
   for (const [label, redweft] of Object.entries(found.redweft)) {
@@ -218,4 +221,18 @@ if (!damage) {
   }
   console.log(JSON.stringify(report, null, 1));
   assert.equal(wrong.length, 0, wrong.join('\n'));
+  return 0;
+}
+
+// With a damage, exit 1 says that the audit named it. Each other failure is then 3.
+try {
+  let code;
+  try { code = await main(); } finally {
+    await browser?.close();
+    if (work) rmSync(work, { recursive: true, force: true });
+  }
+  process.exitCode = code;
+} catch (error) {
+  console.error(error);
+  process.exitCode = damage ? 3 : 1;
 }

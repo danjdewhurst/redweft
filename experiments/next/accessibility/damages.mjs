@@ -7,7 +7,11 @@ export const damages = {
   '--hidden': { change: all('h1', `setAttribute('aria-hidden', 'true')`), problem: /^(headings |text differs from the tree)$/ },
   '--heading': { change: all('h1', `setAttribute('aria-level', '3')`), problem: /^headings 3$/ },
   '--landmark': { change: all('header', `setAttribute('role', 'presentation')`), problem: /^0 banner landmarks$/ },
-  '--name': { change: all('label', 'replaceWith(...node.childNodes)'), problem: /^textbox without a name$/ },
+  // The label of the title goes completely. As plain text in a disabled group it would be a second damage.
+  '--name': {
+    change: all('header label', 'replaceWith(...node.childNodes)') + ';' + all('fieldset label', 'remove()'),
+    problem: /^textbox without a name$/,
+  },
   '--reach': { change: all('a', `setAttribute('tabindex', '-1')`), problem: /^(Tab reaches \d+ of \d+ controls|Keyboard focus never came back to the first stop)$/ },
   '--reflow': { change: style('h1 { width: 1400px }'), problem: /^scrolls sideways$/ },
 };

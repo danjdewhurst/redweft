@@ -2,7 +2,7 @@
 
 A person who uses a keyboard or a screen reader must get the same page from both frameworks. This compares two existing ports in Chrome: [Tidal studies](../README.md#page-results), a small print catalogue, and the [Issue desk](../forms/README.md), a form that saves a title. All data is synthetic. It belongs to [#264](https://github.com/danjdewhurst/redweft/issues/264).
 
-**No problem found in 38 page states on each side, and both sides gave Chrome the same accessibility tree.** One difference is the focus after a link: Redweft moves it to `main`, and Next.js leaves it on `body`. No person with a screen reader took part.
+**No problem found in 38 page states on each side. In Chrome's accessibility tree, both sides have the same roles, names, text, field values and states.** One difference is the focus after a link: Redweft moves it to `main`, and Next.js leaves it on `body`. No person with a screen reader took part.
 
 ## Run it
 
@@ -28,10 +28,10 @@ The [checks](../../astro/accessibility.mjs) are the ones of the Astro journal. E
 | Structure | One banner, one `main`, one first-level heading, and no skipped heading level |
 | Names | Each link, button, field, heading and picture has a name |
 | Content | The text of `main` on the screen is also in the accessibility tree |
-| Contrast | 4.5 to 1 for text, or 3 to 1 for large text. Disabled controls do not count |
+| Contrast | 4.5 to 1 for text, or 3 to 1 for large text. Disabled controls and their labels do not count |
 | Keyboard | Tab reaches each link, button and field in page order. Each stop is in view and has an outline of at least 2 px with a contrast of 3 to 1 |
 | Reflow and zoom | No sideways scroll at 320 px, and the page does not stop zoom |
-| Same on both sides | Title, Tab order and the tree: roles, names, levels, text, field values, descriptions, `invalid`, `busy`, `disabled`, and the roles `alert` and `status` |
+| Same on both sides | Title, Tab order, and these parts of the tree: roles, names, heading levels, text, field values, descriptions, `invalid`, `busy`, `disabled`, and the roles `alert` and `status`. The route announcer of Next.js is not part of the page |
 
 ## Results
 
@@ -47,6 +47,8 @@ The [checks](../../astro/accessibility.mjs) are the ones of the Astro journal. E
 The lowest contrast was 6.05 to 1 on both sides.
 
 ### After a link
+
+The command also fails if one of these results changes. With scripts, both sides keep the document.
 
 | With scripts | Redweft | Next.js |
 | --- | --- | --- |
