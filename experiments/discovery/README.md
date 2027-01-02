@@ -2,7 +2,7 @@
 
 **All eight first answers were correct. All eight edits passed independent grading.** Each group finished first in two of the four pairs in each phase. There is no clear speed advantage in this sample.
 
-A [follow-up with moved files](locate.md) compares `match` and `locate` on alpha.35.
+A [follow-up with moved files](locate.md) compares `match` and `locate` on alpha.35. A [larger application](larger.md) has up to 48 similar services and adds a rename.
 
 The median time to find the handler was 11.38 seconds with Blood alone and 11.52 seconds with a prebuilt Redweft CLI available. The median time to edit and verify was 30.62 and 30.99 seconds respectively. Every session added one regression test and ran frozen check, lint and test once each. The archive, fixtures and dependencies stayed unchanged.
 
