@@ -38,7 +38,7 @@ The [checks](../../astro/accessibility.mjs) are the ones of the Astro journal. E
 | State | Result on both sides |
 | --- | --- |
 | The list and two prints, opened directly | No problem |
-| A print after a link from the list | No problem. The next Tab goes to the first link in the new page |
+| A print after a link from the list | No problem. With scripts, the next Tab goes to the first link of the new print. Without scripts, the browser loads a document, and Tab starts at the Notes field |
 | The form at rest and the list of issues | No problem |
 | A refused title | The field is invalid, and its description is the error text. The same text is in an alert |
 | Saving, with scripts | The group of controls is busy and its controls are disabled. The status says `Saving…` |

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { contrast, flat, keyboard, tree, words } from '../../astro/accessibility.mjs';
 import { build, nextServer, run, serve } from '../servers.mjs';
 import { damages } from './damages.mjs';
@@ -13,8 +12,7 @@ if (!desk || process.argv.length > 5 || damage !== undefined && !Object.hasOwn(d
   process.exit(2);
 }
 const root = import.meta.dirname, experiment = join(root, '..');
-const { engines, dependencies } = createRequire(import.meta.url)('../package.json');
-const report = { version: 1, node: process.versions.node, next: dependencies.next, pages: {}, visits: {} };
+const report = { version: 1, node: process.versions.node, pages: {}, visits: {} };
 const found = { redweft: {}, next: {} };
 let browser, work;
 
@@ -183,9 +181,11 @@ function project(name, source, settings) {
   return folder;
 }
 async function main() {
+  const require = createRequire(import.meta.url), { engines, dependencies } = require('../package.json');
+  report.next = dependencies.next;
   assert.equal(process.versions.node, engines.node);
   work = mkdtempSync(join(experiment, '.run-'));
-  for (const [pkg, pin] of Object.entries(dependencies)) assert.equal(createRequire(import.meta.url)(pkg + '/package.json').version, pin, pkg);
+  for (const [pkg, pin] of Object.entries(dependencies)) assert.equal(require(pkg + '/package.json').version, pin, pkg);
   Object.assign(process.env, { NEXT_TELEMETRY_DISABLED: '1', RAYON_NUM_THREADS: '2', FORM_ROLE: 'editor' });
   const { chromium } = await import('playwright');
   browser = await chromium.launch({ channel: 'chrome', headless: true, chromiumSandbox: true });
@@ -201,6 +201,7 @@ async function main() {
     return problems.length && problems.every(problem => damages[damage].problem.test(problem)) ? 1 : 3;
   }
   await nextServer(project('catalogue', join(experiment, 'catalogue')), 'production', '', origin => content('next', origin));
+  const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(files.next);
   db.exec("CREATE TABLE issues(id INTEGER PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO issues VALUES (1, 'Fix keyboard navigation', 'open'), (2, 'Update the handbook', 'closed')");
   db.close();
