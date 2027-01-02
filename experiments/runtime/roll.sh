@@ -27,10 +27,10 @@ umask 077
 say() { echo "roll: $*" >&2; }
 
 root=$(cd "${1:?usage: roll.sh ROOT [RELEASE | --stop]}" && pwd -P) || exit 2
-run=$root/run
 origin=$(cat "$root/origin") || exit 2
-mkdir -p "$run" || exit 2
-[ ${#run} -le 80 ] || { say "the path of ROOT is too long for a socket"; exit 2; }
+mkdir -p "$root/run" || exit 2
+run=$(cd "$root/run" && pwd -P) || exit 2 # It can be a link, for example to /run/desk.
+[ ${#run} -le 80 ] || { say "the path $run is too long for a socket"; exit 2; }
 exec 8>"$run/roll.lock" || exit 2
 flock -n 8 || { say "another run is active"; exit 3; }
 

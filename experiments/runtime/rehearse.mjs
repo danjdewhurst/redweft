@@ -442,7 +442,13 @@ try {
     assert.equal((await stop).code, 0);
     assert.ok(lives(other.pid) && workers().length === 0);
     other.kill();
+    // From here the folder of the workers is a link to another place.
+    fs.renameSync(run, `${root}/elsewhere`);
+    fs.symlinkSync("elsewhere", run);
     assert.equal((await roll()).code, 0);
+    const now = [pidOf(1), pidOf(2)];
+    assert.equal((await roll()).code, 0);
+    assert.deepEqual([pidOf(1), pidOf(2)], now);
   });
 
   const note = { request: randomUUID(), tool: "plane 1", note: "sharpen first" };
