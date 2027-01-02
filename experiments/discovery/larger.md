@@ -59,7 +59,7 @@ The median answer was faster with Redweft at 16 offices, and the median task was
 
 ## What the sessions did
 
-- **Size did not make the search harder.** An address is a good search text. Its mount, such as `east/pilots`, is in one line of `main.blood`, also with 48 offices. That line names the team, and the team names the file. The many lines with `list` and `Ledger` did not matter, because no session had to search for them.
+- **Size did not make the search harder.** An address is a good search text. Its mount, such as `east/pilots`, is in one line of `main.blood`, also with 48 offices. The next line names the team, and the team names the file. The many lines with `list` and `Ledger` did not matter, because no session had to search for them.
 - **`locate` gave the file in one command, but the sessions searched too.** Each session with the CLI ran `locate` once before the answer. All of them also searched the text, because the rename needs each reference.
 - **The CLI added work after the edit.** Each of these sessions built it again and sent requests with the new filter. Blood alone was enough for the required checks. The prompt did not ask for the requests. They give extra evidence, and they take time.
 - **The compiler found the one mistake.** In `redweft-48-1` the rename missed a reference. `blood check` named it and the session repaired it. No other session had a failed check.
@@ -111,14 +111,21 @@ The grader copies the project and runs its own tests there. It prints one JSON l
 | `checks` | `blood check`, `blood lint` and `blood test` pass |
 | `behaviour` | The new filter gives the right visits for ten requests. Each other office gives the same visits as before and ignores `crew` |
 | `inspection` | `locate` leads from each address to the right layer and file, and only one operation has the filter |
-| `filter_test` | The tests of the session fail when all visits in that office get another crew |
-| `document` | `docs/duty.md` has the new name for this office |
+| `filter_test` | The tests of the session fail when the grader switches the new filter off |
+| `document` | The row of this office in `docs/duty.md` has the new name |
 | `stale` | No file that it lists has the old name of the layer |
 | `unrelated` | No old line of another office changed or went away. New lines in shared files are allowed |
 
-Each part runs on its own, also after an earlier failure. `detail` gives the reason of each failure.
+Each part runs on its own, also after an earlier failure. `detail` has the output of `checks`, `behaviour`, `inspection` and `filter_test` if they fail.
 
-We also ran the grader on twelve scripted edits of a fresh project with four offices. It accepted three correct edits: one names the query parameter directly, one uses an alias, and one adds its test to the shared `main.blood`. It rejected the other nine:
+We also ran the grader on 16 scripted edits of a fresh project with four offices. It accepted five correct edits:
+
+- The query parameter has the name of the argument, or an alias.
+- The test is in the shared `main.blood`.
+- The test looks only for visits without a crew.
+- The row in the duty list has no spaces.
+
+It rejected the other eleven:
 
 | Fault | Fields that failed |
 | --- | --- |
@@ -126,10 +133,11 @@ We also ran the grader on twelve scripted edits of a fresh project with four off
 | The filter also matches a part of a name | `behaviour` |
 | No test was added | `filter_test` |
 | The new test does not use the filter | `filter_test` |
+| The new test reads a crew, but from one visit and not from the list | `filter_test` |
 | The duty list has the old name | `document`, `stale` |
 | The row of the office was deleted from the duty list | `document` |
 | The new name in the duty list has a spelling error | `document` |
-| A new document has the old name | `stale` |
+| A new document has the old name, also in a folder below `docs` | `stale` |
 | The layer was renamed in every office | `inspection`, `unrelated` |
 
-The first version of this grader was weaker. It counted any new test, and it did not read the row in the duty list. We corrected it after a review and graded all 24 projects again, with the same result.
+The first version of this grader was weaker. It counted any new test, and it did not read the row in the duty list. We corrected it after two reviews and graded all 24 projects again, with the same result.

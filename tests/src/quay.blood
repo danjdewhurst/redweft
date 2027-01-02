@@ -250,16 +250,38 @@ priv fn kept(before: str, after: str, team: str) -> bool {
     true
 }
 
-/// The same office, but no visit has its old crew. Only a test of the new
-/// filter can see the difference. The tests in the file stay as they are.
-priv fn without_crews(text: str) -> str {
-    let parts = text.split("\ntest \"")
-    let out = ""
-    for i in 0u64..parts.len() {
-        if i > 0 { out.push("\ntest \"") }
-        out.push(if i == 0 { parts[i].replace("crew: \"lena\"", "crew: \"zoe\"").replace("crew: \"kim\"", "crew: \"zoe\"") } else { parts[i].clone() })
+/// The same office with its new filter switched off: the handler drops the
+/// value first. Only a test of the filter can see the difference.
+priv fn without_filter(text: str) -> str fails { integration.Failure } {
+    let no_filter = integration.Failure { message: "no filter to switch off in ${NEW_NAME}.list" }
+    let layer = text.split_once("layer $NEW_NAME") ?? fail no_filter
+    let open = layer.after.split_once("fn list(") ?? fail no_filter
+    let args = open.after.split_once(")") ?? fail no_filter
+    let fields = args.before.split(",")
+    if fields.len() != 3 { fail no_filter }
+    let name = fields[2].split_once(":") ?? fail no_filter
+    // The body starts at the first brace that ends its line.
+    let head = args.after.split_once("{\n") ?? fail no_filter
+    "${layer.before}layer $NEW_NAME${open.before}fn list(${args.before})${head.before}{\n        let ${name.before.trim()}: Option<str> = .None\n${head.after}"
+}
+
+/// The files below a folder, also in folders inside it.
+priv fn below(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Vec.new<str>()
+    for item in std.sys.Fs.list("$root/$folder")? {
+        let path = "$folder/${item.name}"
+        if item.kind == .Dir { for inner in below(root, path)? { out.push(inner.clone()) } }
+        if item.kind == .File { out.push(path) }
     }
     out
+}
+
+/// The duty list names the new layer for the team. Spaces do not matter.
+priv fn on_duty(text: str, team: str) -> bool {
+    text.split("\n").any { line =>
+        let cells = [cell.trim().clone() for cell in line.split("|")]
+        cells.len() == 4 && cells[1] == team && cells[2] == "`quay.$team.$NEW_NAME`"
+    }
 }
 
 priv fn rows(ids: Vec<u64>) -> str {
@@ -337,13 +359,13 @@ priv fn only_tests(root: str, name: str, source: str)
     let _ = integration.run(root, "blood", ["test", "--frozen", "-k", "$name:"], 0)?
 }
 
-/// The tests of the submission must notice that the crews changed.
+/// The tests of the submission must notice that the filter is off.
 priv fn test_of_filter(root: str, file: str)
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
     let before = std.sys.Fs.read_text(file)?
-    std.sys.write_text(file, without_crews(before))?
+    std.sys.write_text(file, without_filter(before)?)?
     let output = integration.run(root, "blood", ["test", "--frozen"], 1)?
-    integration.require("${output.stdout}${output.stderr}".contains("refused=0"), "the changed visits do not compile")?
+    integration.require("${output.stdout}${output.stderr}".contains("refused=0"), "the code without the filter does not compile")?
 }
 
 priv fn grade(root: str, size: u64, seed: u64) -> Grade
@@ -374,16 +396,15 @@ priv fn grade(root: str, size: u64, seed: u64) -> Grade
     }
     let paths = [path.clone() for (path, _) in known]
     for folder in ["src", "docs"] {
-        for item in std.sys.Fs.list("$root/$folder")? {
-            let path = "$folder/${item.name}"
-            if paths.contains(path) || item.kind != .File { continue }
+        for path in below(root, folder)? {
+            if paths.contains(path) { continue }
             changed.push(path.clone())
-            if names(std.sys.Fs.read_text("$root/$path")?, "$team.Ledger") { stale.push(path) }
+            if names(std.sys.Fs.read_text("$root/$path")?, "$team.Ledger") { stale.push(path.clone()) }
         }
     }
     if names(std.sys.Fs.read_text("$root/README.md")?, "$team.Ledger") { stale.push("README.md") }
     let duty = if std.sys.Fs.exists("$root/docs/duty.md")? { std.sys.Fs.read_text("$root/docs/duty.md")? } else { "" }
-    let document = duty.split("\n").contains("| $team | `quay.$team.$NEW_NAME` |")
+    let document = on_duty(duty, team)
 
     let dir = std.r#test.TempDir.new()?
     defer std.r#test.TempDir.close(move dir)?
