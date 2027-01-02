@@ -42,7 +42,7 @@ function stopAll() {
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stopAll(); process.exit(1); });
 
 // --- Set up -----------------------------------------------------------------
-for (const dir of ["data", "tls", "proxy", "releases/first", "releases/second", "releases/broken", "releases/mute", "releases/half", "bin"]) fs.mkdirSync(path.join(root, dir), { recursive: true, mode: 0o700 });
+for (const dir of ["data", "tls", "proxy", "releases/first", "releases/second", "releases/broken", "releases/mute", "releases/half", "releases/fading", "bin"]) fs.mkdirSync(path.join(root, dir), { recursive: true, mode: 0o700 });
 fs.copyFileSync(first, `${root}/releases/first/app`);
 fs.copyFileSync(second, `${root}/releases/second/app`);
 fs.writeFileSync(`${root}/releases/broken/app`, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
@@ -50,6 +50,10 @@ fs.writeFileSync(`${root}/releases/broken/app`, "#!/bin/sh\nexit 1\n", { mode: 0
 fs.writeFileSync(`${root}/releases/mute/app`, `#!/bin/sh\nexec "${process.execPath}" -e 'require("net").createServer(() => {}).listen(process.argv[1])' "$2"\n`, { mode: 0o700 });
 // Its first start works, and each later one fails.
 fs.writeFileSync(`${root}/releases/half/app`, `#!/bin/sh\nmkdir "${root}/half" 2>/dev/null || exit 1\nexec "${root}/releases/first/app" "$@"\n`, { mode: 0o700 });
+// Its second start ends the worker that started first. Both answer at first.
+fs.writeFileSync(`${root}/releases/fading/app`, `#!/bin/sh\nif mkdir "${root}/fading" 2>/dev/null; then echo $$ > "${root}/fading/pid"; else kill -9 "$(cat "${root}/fading/pid")"; fi\nexec "${root}/releases/first/app" "$@"\n`, { mode: 0o700 });
+// `find` reads the links. It fails once, at the call that `bad-read` counts.
+fs.writeFileSync(`${root}/bin/find`, `#!/bin/sh\nif [ -f "${root}/bad-read" ]; then\n  n=$(cat "${root}/bad-read")\n  if [ "$n" = 1 ]; then rm "${root}/bad-read"; exit 1; fi\n  echo $((n - 1)) > "${root}/bad-read"\nfi\nexec /usr/bin/find "$@"\n`, { mode: 0o700 });
 // `mv` that fails for the link of one worker while the file `bad-slot` names it.
 fs.writeFileSync(`${root}/bin/mv`, `#!/bin/sh\nfor last; do :; done\n[ -f "${root}/bad-slot" ] && [ "$last" = "${root}/run/$(cat "${root}/bad-slot").sock" ] && rm "${root}/bad-slot" && exit 1\nexec /bin/mv "$@"\n`, { mode: 0o700 });
 fs.writeFileSync(`${root}/origin`, origin);
@@ -135,10 +139,11 @@ async function check(name, body) {
 }
 
 // Readers and writers during a change of the workers. A writer repeats the
-// same request while the answer is "busy" or the connection fails.
+// same request while the answer is "busy" or the connection fails. It also
+// repeats each third one after its answer, as if that answer was lost.
 function traffic(keeper, member) {
   let on = true;
-  const seen = { pages: 0, writes: 0, repeats: 0, statuses: {} }, saved = [], faults = [];
+  const seen = { pages: 0, writes: 0, repeats: 0, replays: 0, statuses: {} }, saved = [], faults = [];
   const note = (reply) => { const key = reply.status || reply.error; seen.statuses[key] = (seen.statuses[key] ?? 0) + 1; };
   const reader = async () => {
     while (on) {
@@ -151,10 +156,15 @@ function traffic(keeper, member) {
   const writer = async (id) => {
     for (let i = 0; on; i++) {
       const name = `tool ${id} ${i} ${randomBytes(4).toString("hex")}`, request = randomUUID();
+      let lost = i % 3 === 0 ? undefined : "none";
       for (const end = Date.now() + 15000; ; await sleep(50)) {
         const reply = await addTool(keeper, name, request, { from: "127.0.0.4" });
         note(reply);
-        if (reply.status === 201) { seen.writes++; saved.push({ name, id: JSON.parse(reply.text).id }); break; }
+        if (reply.status === 201 && lost === undefined) { lost = reply.text; continue; }
+        if (reply.status === 201) {
+          if (lost !== "none") { seen.replays++; if (reply.text !== lost) faults.push(`replay ${lost} ${reply.text}`); }
+          seen.writes++; saved.push({ name, request, id: JSON.parse(reply.text).id }); break;
+        }
         if (![0, 503].includes(reply.status) || Date.now() > end) { faults.push(`write ${reply.status} ${reply.text}`); on = false; return; }
         seen.repeats++;
       }
@@ -166,6 +176,12 @@ function traffic(keeper, member) {
     stop: async () => {
       on = false; await Promise.all(all);
       assert.deepEqual(faults, []);
+      assert.ok(seen.replays > 0);
+      // The workers that stored the first two writes are gone. Ask the new ones.
+      for (const { name, request, id } of saved.slice(0, 2)) {
+        const reply = await addTool(keeper, name, request);
+        assert.deepEqual([reply.status, JSON.parse(reply.text).id], [201, id]);
+      }
       // Each answered write is stored once, under the number in its answer.
       for (const { name, id } of saved) assert.deepEqual(rows("SELECT id FROM tools WHERE name=?", name).map((row) => row.id), [id]);
       return seen;
@@ -184,7 +200,8 @@ try {
       const socket = tls.connect({ host: "127.0.0.1", port, servername, rejectUnauthorized: false }, () => { socket.destroy(); done("connected"); }).on("error", (error) => done(error.code));
     });
     assert.deepEqual([await named(HOST), await named("other.test")], ["connected", "ERR_SSL_TLSV1_UNRECOGNIZED_NAME"]);
-    assert.equal((await ask("GET", "/sign-in", { headers: { add: { Host: `other.test:${port}` } } })).status, 421);
+    const other = await ask("GET", "/sign-in", { headers: { add: { Host: `other.test:${port}` } } });
+    assert.deepEqual([other.status, other.headers["cache-control"]], [421, "private, no-store"]);
     assert.equal((await ask("GET", "/health")).status, 404);
     const plain = await new Promise((done) => http.get({ host: "127.0.0.1", port, headers: { Host: authority } }, (reply) => { reply.resume(); done(reply.statusCode); }));
     assert.equal(plain, 400);
@@ -373,12 +390,34 @@ try {
       fs.rmSync(`${root}/half`, { recursive: true, force: true });
       fs.cpSync(`${root}/releases/first`, `${root}/releases/again`, { recursive: true });
       fs.writeFileSync(`${root}/bad-slot`, slot);
+      const before = pidOf(slot);
       const reply = await roll("again");
       assert.equal(reply.code, 1, reply.text);
       assert.ok(!fs.existsSync(`${root}/bad-slot`)); // The fault did happen.
+      assert.equal(pidOf(slot), before); // Its worker never stopped.
       assert.deepEqual(await releases(), ["first", "first"]);
       assert.ok([1, 2].every((slot) => lives(pidOf(slot))) && workers().length === 2);
     }
+    assert.equal((await roll("fading")).code, 1); // Worker 1 ends while worker 2 starts.
+    assert.ok(fs.existsSync(`${root}/fading`));
+    assert.deepEqual(await releases(), ["first", "first"]);
+    assert.equal(fs.readFileSync(`${root}/release`, "utf8").trim(), "first");
+    // Each read of a link fails once. No worker in use may stop.
+    let reads = 0;
+    for (let target = "again"; ; target = target === "again" ? "first" : "again") {
+      fs.writeFileSync(`${root}/bad-read`, `${reads + 1}`);
+      const reply = await roll(target);
+      if (fs.existsSync(`${root}/bad-read`)) { assert.equal(reply.code, 0); break; } // There are no more reads.
+      reads++;
+      assert.equal(reply.code, 1, reply.text);
+      assert.ok([1, 2].every((slot) => lives(pidOf(slot))), `read ${reads}`);
+      assert.equal((await roll(target)).code, 0);
+      assert.equal(workers().length, 2);
+    }
+    fs.rmSync(`${root}/bad-read`);
+    numbers.failed_link_reads = reads;
+    assert.ok(reads >= 8);
+    assert.equal((await roll("first")).code, 0);
     // Killed after the script saved its target. The target never works.
     await until("killed run", async () => (await roll("mute", {}, { killAfter: 1500 })).code === "SIGKILL");
     assert.equal(fs.readFileSync(`${root}/target`, "utf8").trim(), "mute");

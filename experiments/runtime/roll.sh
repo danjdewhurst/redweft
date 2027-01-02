@@ -82,37 +82,52 @@ start() {
   return 1
 }
 
-linked() { readlink "$run/$1.sock" 2>/dev/null; } # Prints w.XXXXXX/socket.
+# Set `at` to the worker that a link names, or to nothing if there is no link.
+# An error is not "no link": a wrong guess here stops a worker in use.
+linked() {
+  at=$(find "$run" -maxdepth 1 -name "$1.sock" -printf '%l') || { say "cannot read link $1. Nothing more changes. Run this script again"; exit 1; }
+  at=${at%/socket}
+}
 
 # Remove workers that no link names. An interrupted run leaves them.
 clean() {
-  local dir
+  local dir first second
+  linked 1; first=$at
+  linked 2; second=$at
   for dir in "$run"/w.*; do
     [ -d "$dir" ] || continue
-    [ "$(linked 1)" = "${dir##*/}/socket" ] && continue
-    [ "$(linked 2)" = "${dir##*/}/socket" ] && continue
+    case ${dir##*/} in "$first"|"$second") continue;; esac
     say "removes a worker without a link"
     stop "$dir" || return 1
   done
 }
 
+serves() { [ -n "$1" ] && alive "$run/$1" && health "$run/$1" "$2" 3; } # w.XXXXXX RELEASE
+
 roll() { # RELEASE
-  local slot old new
+  local slot old new at
   clean || return 1
   for slot in 1 2; do
-    old=$(linked "$slot"); old=${old%/socket}
-    if [ -n "$old" ] && alive "$run/$old" && health "$run/$old" "$1" 3; then continue; fi
+    linked "$slot"; old=$at
+    if serves "$old" "$1"; then continue; fi
     start "$1" || { say "$1 did not become ready. See $root/worker.log"; return 1; }
     # The new worker answers. One rename moves new connections to it. The old
     # worker still has its socket, so it finishes what it already accepted.
-    if ! ln -sfn "${new##*/}/socket" "$run/next" || ! mv -T "$run/next" "$run/$slot.sock" ||
-      [ "$(linked "$slot")" != "${new##*/}/socket" ]; then
+    # The link decides if that worked. If it cannot be read, both workers stay.
+    ln -sfn "${new##*/}/socket" "$run/next" && mv -T "$run/next" "$run/$slot.sock"
+    linked "$slot"
+    if [ "$at" != "${new##*/}" ]; then
       say "cannot move worker $slot to $1"
       stop "$new"
       return 1
     fi
     if [ -n "$old" ] && [ -d "$run/$old" ]; then sleep 0.2; stop "$run/$old" || return 1; fi
     say "worker $slot runs $1"
+  done
+  # The first worker can end while the second one starts.
+  for slot in 1 2; do
+    linked "$slot"
+    serves "$at" "$1" || { say "worker $slot does not run $1 any more"; return 1; }
   done
 }
 

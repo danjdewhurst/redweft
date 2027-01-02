@@ -96,7 +96,7 @@ Each program gets `serve SOCKET DATA ORIGIN RELEASE`. Its `/health` gives the re
 
 For each worker, the script starts a new one, waits for that answer, and moves the link that the proxy uses. Then it stops the old one. The old worker finishes its open requests and pages, for 10 seconds at most. After 15 seconds the script kills it.
 
-If a new worker is not ready in 10 seconds, or its link cannot move, the script removes it. Then both workers go back to the last release that ran in both, and the script exits 1. Exit 0 means that both workers run the release that you gave.
+If a new worker is not ready in 10 seconds, or its link cannot move, the script removes it. Then both workers go back to the last release that ran in both, and the script exits 1. Exit 0 means that both workers ran the release that you gave when the script looked at the end. A worker can still end later, so run the script again after a crash. If the script cannot read a link, it changes nothing more and exits 1. Run it again.
 
 ## Roll back
 
