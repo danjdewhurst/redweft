@@ -1,6 +1,6 @@
 # Protocol: developers and models on the same tasks
 
-Use this to compare Redweft's route tools with Blood and a text search. It works for a person and for a coding agent. We wrote it before the [first sessions](README.md).
+Use this to compare Redweft's route tools with Blood and a text search. It works for a person and for a coding agent. We wrote it before the [first sessions](README.md) and [changed it](#after-the-first-sessions) after them.
 
 ## Question
 
@@ -17,7 +17,7 @@ The [generator](../../tests/src/quay.blood) makes a synthetic project from a siz
 | C | 16 offices | 7 |
 | D | 48 offices | 8 |
 
-Everyone gets the [same text](../discovery/larger-task.md), with one change for people: "Finish within 45 minutes" in place of 10. One arm has Blood, a shell and a text search. The other arm has the same and a built CLI with one more paragraph in the README. The sources are equal. Check that with a hash before each session.
+Everyone gets the [same text](task.md), with one change for people: "Finish within 45 minutes" in place of 10. One arm has Blood, a shell and a text search. The other arm has the same and a built CLI with one more paragraph in the README. The sources are equal. Check that with a hash before each session.
 
 ## Agents
 
@@ -69,6 +69,7 @@ These four rules come first. They override each rule below that asks to keep, co
 | Time for the task | From the start to the final report |
 | Correct | The [grader](../discovery/larger.md#repeat-the-experiment) passes each part. Report each failed part |
 | Checks | How often `blood check` and `blood test` ran, and how many failed |
+| New test | If it sends both requests of the [task text](task.md) and checks both replies. Read the test, because the grader accepts other tests of the filter too |
 | Tools | If the session used `locate`, `request` or a build of the CLI |
 | Versions | Blood, Redweft, the model, and the machine. For people, the range of years of Blood |
 
@@ -82,9 +83,11 @@ These four rules come first. They override each rule below that asks to keep, co
 
 ## After the first sessions
 
-We changed the rules for people after the model sessions and before any person took part. The rules for models did not change.
+We changed the rules for people after the model sessions and before any person took part.
 
-The [first 24 sessions](README.md) showed two weak points. Change them together, before the next session of a person or a model, and keep the old results apart:
+The [first 24 sessions](README.md) used [another text](../discovery/larger-task.md). They showed two weak points, so the [new text](task.md) has two changes. Nobody has used it yet.
 
-- **Temporary files.** Eight sessions left the project folder, mostly for the output of a check. Allow a folder such as `.tmp` in the project, and say if the installed Blood library may be read.
-- **Equal evidence.** One arm tested the filter over HTTP and the other only looked at a reply. Ask both for the same test.
+- **Temporary files.** Eight sessions left the project folder, mostly for the output of a check. The new text allows the folder `.tmp` in the project. It also allows a look at the installed Blood library. Files that Blood itself writes to its cache do not count as a broken rule.
+- **Equal evidence.** With Blood alone, all eight Claude sessions wrote a test that sends a request. With the CLI, six of eight sent the request only with `quay request`. The new text asks both arms for the same test with the same two requests. It also shows how to read a reply, because wrong guesses there caused compile errors and are not part of the question.
+
+Do not add new sessions to the old results. The tasks are not the same.

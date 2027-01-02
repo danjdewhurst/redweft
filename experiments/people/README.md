@@ -1,6 +1,6 @@
 # More models on the same tasks
 
-**We claim no speed advantage for the Redweft CLI. All 24 sessions of three models found the right handler and passed independent grading.** With both Claude models the sessions with the CLI often ended first, and with Sonnet always. But half of the Claude sessions broke a rule of our protocol, and the two arms did different work. No outside developer has taken part yet.
+**We claim no speed advantage for the Redweft CLI. All 24 sessions of three models found the right handler and passed independent grading.** With both Claude models the sessions with the CLI often ended first, and with Sonnet always. But half of the Claude sessions broke a rule of our protocol, and the two arms did different work. No outside developer has taken part yet. [Issue #432](https://github.com/danjdewhurst/redweft/issues/432) plans that study.
 
 See [issue #375](https://github.com/danjdewhurst/redweft/issues/375). We wrote the [protocol](protocol.md) before the sessions.
 
@@ -56,7 +56,7 @@ The prompt says "Work only in" the project folder and "Do not look at other dire
 
 None of them read another project or an answer, and we do not think that the breaks changed the result. But we set the rule before we saw the times, so we keep it. That leaves four pairs with Astra and one with Sonnet. Astra was split. So no model meets our condition for an advantage, which is the same arm first in four valid pairs.
 
-We did not run replacements. The same prompt would probably lead to the same breaks. The [protocol](protocol.md#after-the-first-sessions) now says what to change first.
+We did not run replacements. The same prompt would probably lead to the same breaks. The [protocol](protocol.md#after-the-first-sessions) now has a new text for later sessions.
 
 ## What the Claude sessions did differently
 
@@ -91,7 +91,7 @@ Each failed run of `blood test` was a compile error in a new test. No test found
 
 ## Repeat it
 
-Follow the [protocol](protocol.md). Make and grade the projects [as in the larger experiment](../discovery/larger.md#repeat-the-experiment), with seeds 5 to 8. Add `/berths/7/visits` to these addresses:
+Follow the [protocol](protocol.md), but use the [text of these sessions](../discovery/larger-task.md) and not the new one. Make and grade the projects [as in the larger experiment](../discovery/larger.md#repeat-the-experiment), with seeds 5 to 8. Add `/berths/7/visits` to these addresses:
 
 | Task | Size and seed | Address |
 | --- | --- | --- |
