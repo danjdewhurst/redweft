@@ -12,15 +12,15 @@ A feature needs a working example and a test that fails when the behaviour break
 
 ## What the agent experiments found
 
-We ran ten comparisons with fresh sessions of one model on one shared machine. The tasks were small and synthetic. All submissions that made an edit passed independent grading.
+We ran eleven comparisons with fresh sessions of one model on one shared machine. The tasks were synthetic, and all but one used a small project. All submissions that made an edit passed independent grading.
 
-**We found no reliable speed advantage.** Results were split or inconclusive for the [checkout changes](experiments/bakery/README.md), the [priority filter](experiments/priority/README.md) and [finding a handler](experiments/discovery/README.md). On the [two-inbox task](experiments/inbox/README.md), agents with Blood alone finished first in all four pairs.
+**We found no reliable speed advantage.** Results were split or inconclusive for the [checkout changes](experiments/bakery/README.md), the [priority filter](experiments/priority/README.md) and [finding a handler](experiments/discovery/README.md). On the [two-inbox task](experiments/inbox/README.md), agents with Blood alone finished first in all four pairs. A [project with up to 48 similar services](experiments/discovery/larger.md) did not change that: agents with Blood alone were faster in eight of twelve pairs.
 
 Some output did help readers. `locate` gave the [file of a moved handler](experiments/discovery/locate.md) in one command, although a scripted search was faster in that small project. An [item count](experiments/diagnosis/counts.md) showed whether a wrong list was too long or too short. A check name alone [did not explain the fault](experiments/diagnosis/README.md), and every reader still wanted the records. In the [broken filter task](experiments/filter/README.md), `example` showed those records. Sessions with a short [tip about form helpers](experiments/rename/README.md) finished first in all four pairs, but they ran different numbers of checks.
 
 ## Open gaps
 
-- **[Larger applications](https://github.com/danjdewhurst/redweft/issues/374).** The experiments used small projects. They do not show whether route tools save time when a search returns many matches.
+- **Real applications.** The largest [agent comparison](experiments/discovery/larger.md) used a generated project with 51 regular Blood files, where a text search for the address works well. We have not compared route tools in an application that people wrote.
 - **[Other people and models](https://github.com/danjdewhurst/redweft/issues/375).** No outside developer has taken part. Every agent session used the same model.
 - **Build time.** A clean release build of a [301-page site](experiments/speed/README.md) took 13.8 seconds, against 5.8 with Next.js and about 1.5 with Astro. Almost all of it is compiler time. The same site sent more replies each second than both. We have not measured builds with a cache.
 - **Other platforms.** We test on [Linux x86-64 and arm64](docs/versions.md#supported-machines) with Blood 0.0.25. Browser scripts are tested on x86-64 only. macOS and Windows are untested.

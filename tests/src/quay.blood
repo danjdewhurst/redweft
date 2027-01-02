@@ -1,0 +1,473 @@
+/// Write and grade harbour applications of different sizes for the route discovery experiment.
+namespace integration.quay
+
+/// The task asks for this name.
+priv const NEW_NAME: str = "VisitDesk"
+priv const TEAMS: str = "osprey heron gannet petrel tern plover dunlin curlew avocet godwit knot ruff sanderling turnstone whimbrel redshank snipe lapwing puffin razorbill guillemot fulmar skua kittiwake cormorant shag bittern egret crane coot moorhen teal wigeon pintail shoveler gadwall pochard scaup eider scoter smew goosander merganser grebe diver shearwater kestrel merlin"
+priv const PLACES: str = "moorings cranes pilots tugs buoys locks slips docks lights tides ferries stores"
+
+/// One office owns one file, one service and one layer. All services and layers have the same short names.
+priv struct Office { team: str, mount: str, scope: str, base: u64, sorted: bool }
+
+priv struct Plan { offices: Vec<Office>, target: u64 }
+
+/// The last office is an archive. Its address and team name look like those of the office to change.
+priv fn plan(size: u64, seed: u64) -> Plan {
+    let teams = std.text.split_whitespace(TEAMS)
+    let places = std.text.split_whitespace(PLACES)
+    let areas: Vec<str> = if size == 4 { ["north", "south"] } else { ["north", "south", "east", "west"] }
+    let target = (seed * 5) % (size - 1)
+    let offices = Vec.new<Office>()
+    for i in 0u64..size {
+        let area = areas[i % areas.len()]
+        let place = places[i / areas.len()]
+        offices.push(Office {
+            team: teams[(i * 7 + seed * 11) % teams.len()].clone(), mount: "$area/$place", scope: "$area-$place",
+            base: i * 10, sorted: i % 2 == 1,
+        })
+    }
+    let like = offices[target].clone()
+    let place = like.mount.split("/")[1].clone()
+    offices[size - 1] = Office {
+        team: "${like.team}_archive", mount: "archive/$place", scope: "archive-$place",
+        base: (size - 1) * 10, sorted: like.sorted,
+    }
+    Plan { offices, target }
+}
+
+/// The offsets of the two berths. An office that sorts gives them in ascending order.
+priv fn ids(office: Office, berth: u64, state: str, crew: Option<str>) -> Vec<u64> {
+    let rows = [(4u64, 7u64, "open", "lena"), (1, 7, "closed", "kim"), (5, 8, "open", "lena"),
+        (3, 7, "closed", "lena"), (8, 7, "open", ""), (6, 8, "closed", "")]
+    let found = Vec.new<u64>()
+    for (id, place, now, name) in rows {
+        if place != berth || (state != "" && state != now) { continue }
+        if crew is .Some(wanted) { if wanted != name { continue } }
+        found.push(office.base + id)
+    }
+    if office.sorted { found.sort() }
+    found
+}
+
+priv fn listed(values: Vec<u64>) -> str {
+    "[${std.text.join(["$value" for value in values], ", ")}]"
+}
+
+priv fn office_source(office: Office) -> str {
+    let picked = if office.sorted { "quay.oldest_first(quay.pick(rows(), berth, state)?)" } else { "quay.pick(rows(), berth, state)?" }
+    let text = r#"namespace quay.TEAM
+
+@derive(http.Api)
+pub service Visits {
+    /// List the visits to one berth, optionally filtered by state.
+    @http.get(path: "/berths/{berth}/visits")
+    fn list(berth: u64, state: Option<str>) -> Vec<quay.Visit> fails { http.Answered }
+
+    /// Show one visit.
+    @http.get(path: "/visits/{id}")
+    fn show(id: u64) -> quay.Visit fails { http.Answered }
+}
+
+pub layer Ledger: Visits {
+    fn list(berth: u64, state: Option<str>) -> Vec<quay.Visit> fails { http.Answered } {
+        PICKED
+    }
+
+    fn show(id: u64) -> quay.Visit fails { http.Answered } {
+        quay.one(rows(), id)?
+    }
+}
+
+priv fn rows() -> Vec<quay.Visit> {
+    [
+        quay.Visit { id: ID4, berth: 7, state: "open", crew: "lena" },
+        quay.Visit { id: ID1, berth: 7, state: "closed", crew: "kim" },
+        quay.Visit { id: ID5, berth: 8, state: "open", crew: "lena" },
+        quay.Visit { id: ID3, berth: 7, state: "closed", crew: "lena" },
+        quay.Visit { id: ID8, berth: 7, state: "open", crew: "" },
+        quay.Visit { id: ID6, berth: 8, state: "closed", crew: "" },
+    ]
+}
+
+test "the list applies the state" {
+    provide { Ledger } {
+        assert [row.id for row in Visits.list(7, .Some("open"))?] == OPEN
+        assert [row.id for row in Visits.list(8, .None)?] == EIGHT
+    }
+}
+"#.replace("TEAM", office.team).replace("PICKED", picked)
+        .replace("OPEN", listed(ids(office, 7, "open", .None))).replace("EIGHT", listed(ids(office, 8, "", .None)))
+    for n in [1u64, 3, 4, 5, 6, 8] { text = text.replace("ID$n,", "${office.base + n},") }
+    text
+}
+
+priv fn mounts_source(offices: Vec<Office>) -> str {
+    let out = ""
+    out.push("namespace quay\n\n@derive(http.Api, redweft.StaticMounts)\n@http.Api(prefix: \"/api\")\npub service Harbour {\n")
+    for office in offices {
+        let team = office.team
+        out.push("    @http.mount(path: \"/${office.mount}\")\n    @redweft.serve(handler: $team.Ledger, dispatch: $team.Visits.Http.handle, scope: \"${office.scope}\")\n")
+        out.push("    fn ${office.scope.replace("-", "_")}(mut r: http.At<$team.Visits.Http.Routes>) -> http.Response\n\n")
+    }
+    out.push(r#"}
+
+pub fn request(method: http.Method, target: str) -> http.Response {
+    provide { Harbour.Dispatch, Harbour.Http.App } { http.call(method, target) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, http.Answered } {
+    provide { std.sys.Host } {
+        if std.os.args() == ["report"] {
+            std.sys.Stdio.write_out("${open_visits()?}\n")?
+            return 0
+        }
+        redweft.Cli { api: Harbour.mounted(Harbour.Http.contract()), fixture: .Some(request) }.run_in_project()?
+    }
+}
+"#)
+    out.replace("-> http.Response\n\n}", "-> http.Response\n}")
+}
+
+priv const DATA: str = r#"namespace quay
+
+@derive(std.Json, Eq, Show)
+pub struct Visit {
+    id: u64,
+    berth: u64,
+    state: str,
+    crew: str,
+}
+
+pub fn pick(rows: Vec<Visit>, berth: u64, state: Option<str>) -> Vec<Visit> fails { http.Answered } {
+    let matching = rows.filter { row => row.berth == berth }
+    if state is .Some(value) {
+        if value != "open" && value != "closed" {
+            fail http.Answered { answer: http.Response.error_json(400, "invalid_state", "Use open or closed.") }
+        }
+        return matching.filter { row => row.state == value }
+    }
+    matching
+}
+
+pub fn oldest_first(move rows: Vec<Visit>) -> Vec<Visit> {
+    rows.sort_by { a, b => a.id.cmp(b.id) }
+    rows
+}
+
+pub fn one(rows: Vec<Visit>, id: u64) -> Visit fails { http.Answered } {
+    for row in rows { if row.id == id { return row.clone() } }
+    fail http.Answered { answer: http.Response.error_json(404, "unknown_visit", "No such visit.") }
+}
+"#
+
+priv fn report_source(offices: Vec<Office>) -> str {
+    let out = ""
+    out.push("namespace quay\n\n/// Count the open visits to berth 7 for the morning report.\npub fn open_visits() -> u64 fails { http.Answered } {\n    let total = 0u64\n")
+    for office in offices {
+        let team = office.team
+        out.push("    total += provide { $team.Ledger } { $team.Visits.list(7, .Some(\"open\"))?.len() }\n")
+    }
+    out.push("    total\n}\n\ntest \"the morning report counts every office\" {\n    assert open_visits()? == ${offices.len() * 2}\n}\n")
+    out
+}
+
+priv fn duty_source(offices: Vec<Office>) -> str {
+    let out = ""
+    out.push("# Duty list\n\nCall the team if its layer fails.\n\n| Team | Layer |\n| --- | --- |\n")
+    for office in offices { out.push("| ${office.team} | `quay.${office.team}.Ledger` |\n") }
+    out
+}
+
+priv const GUIDE: str = r#"# Quay
+
+Quay serves the visit logs of the harbour offices. It is a Blood 0.0.25 project. Set `BLOOD_OFFLINE=1`. The locked dependencies are installed.
+
+Each team owns one file in `src/`. `docs/duty.md` names the layer of each team.
+
+Use a text search, `blood map` and `blood show` to read the code. Verify an edit with `blood check --frozen`, `blood lint --frozen` and `blood test --frozen`.
+"#
+
+priv const TOOL: str = r#"
+A Redweft CLI of this application is ready at `./quay`. `./quay locate GET '/path'` shows the operation, the layer and the file behind an address. `./quay request GET '/path'` sends a request in memory. After an edit, rebuild it with `blood build quay.main --dev --frozen -o ./quay`.
+"#
+
+/// Every file that a session can edit, with its text before the edit.
+priv fn files(plan: Plan) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("src/main.blood", mounts_source(plan.offices)), ("src/data.blood", DATA.clone()),
+        ("src/report.blood", report_source(plan.offices)), ("docs/duty.md", duty_source(plan.offices))]
+    for office in plan.offices { out.push(("src/${office.team}.blood", office_source(office))) }
+    out
+}
+
+priv fn make(root: str, size: u64, seed: u64, tool: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let plan = plan(size, seed)
+    std.sys.Fs.create_dir_mode(root, 0o700)?
+    std.sys.Fs.make_dir_all("$root/src")?
+    std.sys.Fs.make_dir_all("$root/docs")?
+    let manifest = std.sys.Fs.read_text("starter/package.blood")?
+    std.sys.write_text("$root/package.blood", manifest.replace("\"greet\"", "\"quay\"").replace("greet.main", "quay.main")
+        .replace("        Dep { name: \"html\", source: .Blood, caps: [] }\n", ""))?
+    for (path, text) in files(plan) { std.sys.write_text("$root/$path", text)? }
+    std.sys.write_text("$root/README.md", "$GUIDE${if tool { TOOL } else { "" }}")?
+    let _ = integration.run(root, "blood", ["pkg", "lock"], 0)?
+    integration.verify(root)?
+    if tool { integration.build(root, "quay.main", "quay")? }
+}
+
+@derive(std.Json)
+priv struct Answer { file: str, layer: str, operation: str }
+
+@derive(std.Json)
+priv struct Grade {
+    size: u64, seed: u64, target: str, answer: bool, checks: bool, behaviour: bool, inspection: bool,
+    filter_test: bool, document: bool, stale: Vec<str>, unrelated: Vec<str>, changed: Vec<str>, passed: bool, detail: str,
+}
+
+/// A name counts only if no longer name contains it.
+priv fn names(text: str, name: str) -> bool {
+    let parts = text.split(name)
+    for i in 1u64..parts.len() {
+        // Digits, capitals, the underscore and small letters in ASCII.
+        let code = if parts[i].is_empty() { 0u8 } else { parts[i].byte(0) }
+        let end = !((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code == 95 || (code >= 97 && code <= 122))
+        if end { return true }
+    }
+    false
+}
+
+/// A shared file can get new lines, such as a test. Each old line of the other
+/// offices must stay, in the same order.
+priv fn kept(before: str, after: str, team: str) -> bool {
+    let lines = after.split("\n")
+    let at = 0u64
+    for line in before.split("\n") {
+        if names(line, team) { continue }
+        while at < lines.len() && lines[at] != line { at += 1 }
+        if at == lines.len() { return false }
+        at += 1
+    }
+    true
+}
+
+/// The same office with its new filter switched off: the handler drops the
+/// value first. Only a test of the filter can see the difference. The filter
+/// is the one argument that the generated operation does not have.
+priv fn without_filter(text: str) -> str fails { integration.Failure } {
+    let no_filter = integration.Failure { message: "no filter to switch off in ${NEW_NAME}.list" }
+    let layer = text.split_once("layer $NEW_NAME") ?? fail no_filter
+    let open = layer.after.split_once("fn list(") ?? fail no_filter
+    let args = open.after.split_once(")") ?? fail no_filter
+    let added = Vec.new<str>()
+    for field in args.before.split(",") {
+        let name = (field.split_once(":") ?? fail no_filter).before.trim()
+        if name != "berth" && name != "state" { added.push(name.clone()) }
+    }
+    if added.len() != 1 { fail no_filter }
+    // The body starts at the first brace that does not belong to `fails`.
+    let head = ""
+    let rest = args.after.clone()
+    loop {
+        let brace = rest.split_once("{") ?? fail no_filter
+        head.push("${brace.before}{")
+        rest = brace.after.clone()
+        if !brace.before.trim().ends_with("fails") && !brace.before.trim().ends_with("needs") { break }
+        let clause = rest.split_once("}") ?? fail no_filter
+        head.push("${clause.before}}")
+        rest = clause.after.clone()
+    }
+    "${layer.before}layer $NEW_NAME${open.before}fn list(${args.before})${head}\n        let ${added[0]}: Option<str> = .None\n$rest"
+}
+
+/// The files below a folder, also in folders inside it.
+priv fn below(root: str, folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = Vec.new<str>()
+    for item in std.sys.Fs.list("$root/$folder")? {
+        let path = "$folder/${item.name}"
+        if item.kind == .Dir { for inner in below(root, path)? { out.push(inner.clone()) } }
+        if item.kind == .File { out.push(path) }
+    }
+    out
+}
+
+/// The duty list names the new layer for the team. Spaces do not matter.
+priv fn on_duty(text: str, team: str) -> bool {
+    text.split("\n").any { line =>
+        let cells = [cell.trim().clone() for cell in line.split("|")]
+        cells.len() == 4 && cells[1] == team && cells[2] == "`quay.$team.$NEW_NAME`"
+    }
+}
+
+priv fn rows(ids: Vec<u64>) -> str {
+    if ids.is_empty() { "Vec.new<u64>()" } else { "[${std.text.join(["${id}u64" for id in ids], ", ")}]" }
+}
+
+/// Requests for each office. Only the changed list may know the new filter.
+priv fn acceptance(plan: Plan) -> str {
+    let out = ""
+    out.push(r#"namespace quay
+
+priv fn accepted(path: str) -> Vec<u64> fails { std.json.Bad } {
+    let reply = request(.Get, "/api/$path")
+    assert reply.status == 200
+    [row.id for row in std.json.decode_bytes<Vec<Visit>>(reply.body.as_bytes())?]
+}
+
+test "acceptance: each office gives its own visits" {
+"#)
+    for i in 0u64..plan.offices.len() {
+        let office = plan.offices[i]
+        let lists = "${office.mount}/berths"
+        for berth in [7u64, 8] {
+            for state in ["", "open", "closed"] {
+                let query = if state == "" { "" } else { "?state=$state" }
+                out.push("    assert accepted(\"$lists/$berth/visits$query\")? == ${rows(ids(office, berth, state, .None))}\n")
+            }
+        }
+        if i != plan.target {
+            out.push("    assert accepted(\"$lists/7/visits?crew=lena\")? == ${rows(ids(office, 7, "", .None))}\n")
+        }
+        out.push("    assert request(.Get, \"/api/${office.mount}/visits/${office.base + 4}\").status == 200\n")
+        out.push("    assert request(.Get, \"/api/$lists/7/visits?state=bad\").status == 400\n")
+    }
+    let office = plan.offices[plan.target]
+    let list = "${office.mount}/berths"
+    out.push("}\n\ntest \"acceptance: the changed office filters by crew\" {\n")
+    for (berth, query, state, crew) in [(7u64, "crew=lena", "", "lena"), (7, "crew=kim", "", "kim"), (7, "crew=Lena", "", "Lena"),
+        (7, "crew=len", "", "len"), (7, "crew=", "", ""), (8, "crew=", "", ""), (8, "crew=lena", "", "lena"),
+        (7, "crew=lena&state=open", "open", "lena"), (7, "state=closed&crew=lena", "closed", "lena"), (8, "state=open&crew=", "open", "")] {
+        out.push("    assert accepted(\"$list/$berth/visits?$query\")? == ${rows(ids(office, berth, state, .Some(crew.clone())))}\n")
+    }
+    out.push("    assert request(.Get, \"/api/$list/7/visits?state=bad&crew=lena\").status == 400\n")
+    out.push("}\n")
+    out
+}
+
+/// Redweft's own view of the result: each address must lead to the right layer
+/// and file, and only the changed list may have the filter.
+priv fn inspect(root: str, plan: Plan)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
+    integration.build(root, "quay.main", "graded")?
+    for i in 0u64..plan.offices.len() {
+        let office = plan.offices[i]
+        let layer = if i == plan.target { NEW_NAME } else { "Ledger" }
+        let found = integration.run(root, "./graded", ["locate", "GET", "/api/${office.mount}/berths/7/visits", "--json"], 0)?.stdout
+        integration.require(found.contains("\"quay.${office.team}.$layer\"") && found.contains("\"src/${office.team}.blood\""), "locate gave another place for ${office.mount}")?
+    }
+    only_tests(root, "inspection", """
+    namespace quay
+
+    test "inspection: one list has the filter" {
+        let filtered = Harbour.Http.contract().endpoints.filter { op => op.params.any { field => field.wire_name == "crew" } }
+        assert filtered.len() == 1 && filtered[0].path == "/api/${plan.offices[plan.target].mount}/berths/{berth}/visits"
+    }
+    """)?
+}
+
+/// Add one file of our own tests, run only those and remove it again.
+priv fn only_tests(root: str, name: str, source: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError } {
+    let path = "$root/src/graded_tests.blood"
+    std.sys.write_text(path, source)?
+    defer { std.sys.Fs.remove(path) ?? () }
+    let _ = integration.run(root, "blood", ["test", "--frozen", "-k", "$name:"], 0)?
+}
+
+/// The tests of the submission must notice that the filter is off.
+priv fn test_of_filter(root: str, file: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { integration.Failure, std.sys.IoError, std.Malformed } {
+    let before = std.sys.Fs.read_text(file)?
+    std.sys.write_text(file, without_filter(before)?)?
+    let output = integration.run(root, "blood", ["test", "--frozen"], 1)?
+    integration.require("${output.stdout}${output.stderr}".contains("refused=0"), "the code without the filter does not compile")?
+}
+
+priv fn grade(root: str, size: u64, seed: u64) -> Grade
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let plan = plan(size, seed)
+    let office = plan.offices[plan.target]
+    let team = office.team
+    let known = files(plan)
+    let answer = false
+    if std.sys.Fs.exists("$root/answer.json")? {
+        let text = std.sys.Fs.read_text("$root/answer.json")?
+        let given: Option<Answer> = try { std.json.decode<Answer>(text)? }
+        answer = given is .Some(it) && it.file == "src/$team.blood" && it.layer == "quay.$team.Ledger" && it.operation == "list"
+    }
+
+    let stale = Vec.new<str>()
+    let unrelated = Vec.new<str>()
+    let changed = Vec.new<str>()
+    for (path, before) in known {
+        let after = if std.sys.Fs.exists("$root/$path")? { std.sys.Fs.read_text("$root/$path")? } else { "" }
+        if names(after, "$team.Ledger") || (path == "src/$team.blood" && names(after, "Ledger")) { stale.push(path.clone()) }
+        if after == before { continue }
+        changed.push(path.clone())
+        if path == "src/$team.blood" { continue }
+        // The file of another office may not change at all.
+        let shared = path == "docs/duty.md" || path == "src/main.blood" || path == "src/data.blood" || path == "src/report.blood"
+        if !shared || !kept(before, after, team) { unrelated.push(path.clone()) }
+    }
+    let paths = [path.clone() for (path, _) in known]
+    for folder in ["src", "docs"] {
+        for path in below(root, folder)? {
+            if paths.contains(path) { continue }
+            changed.push(path.clone())
+            if names(std.sys.Fs.read_text("$root/$path")?, "$team.Ledger") { stale.push(path.clone()) }
+        }
+    }
+    if names(std.sys.Fs.read_text("$root/README.md")?, "$team.Ledger") { stale.push("README.md") }
+    let duty = if std.sys.Fs.exists("$root/docs/duty.md")? { std.sys.Fs.read_text("$root/docs/duty.md")? } else { "" }
+    let document = on_duty(duty, team)
+
+    let dir = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close(move dir)?
+    let check = dir.path()
+    integration.project(root, check)?
+    let detail = ""
+    // Run each part, also after a failure of an earlier one.
+    let good = Vec.new<str>()
+    for part in ["checks", "behaviour", "inspection", "filter_test"] {
+        try {
+            match part {
+                "checks" => integration.verify(check)?,
+                "behaviour" => only_tests(check, "acceptance", acceptance(plan))?,
+                "inspection" => inspect(check, plan)?,
+                _ => test_of_filter(check, "$check/src/$team.blood")?,
+            }
+            good.push(part.clone())
+        } catch {
+            integration.Failure { message } => { detail.push("$part: $message\n") },
+            _ => ?,
+        }
+    }
+    let (checks, behaviour, inspection, filter_test) = (good.contains("checks"), good.contains("behaviour"), good.contains("inspection"), good.contains("filter_test"))
+    let passed = answer && checks && behaviour && inspection && filter_test && document && stale.is_empty() && unrelated.is_empty()
+    Grade { size, seed, target: "/api/${office.mount}", answer, checks, behaviour, inspection, filter_test, document, stale, unrelated, changed, passed, detail }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            integration.require(args.len() == 5 && (args[0] == "make" || args[0] == "grade"), "Expected make|grade SIZE SEED blood|redweft DIRECTORY")?
+            let size = std.num.parse_u64(args[1]) ?? 0
+            let seed = std.num.parse_u64(args[2]) ?? 0
+            integration.require((size == 4 || size == 16 || size == 48) && seed > 0, "Use a size of 4, 16 or 48 and a seed from 1")?
+            if args[0] == "make" {
+                make(args[4], size, seed, args[3] == "redweft")?
+            } else {
+                let result = grade(args[4], size, seed)?
+                std.sys.Stdio.write_out("${std.json.encode(result)}\n")?
+                if !result.passed { return 1 }
+            }
+        } catch {
+            integration.Failure { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}
