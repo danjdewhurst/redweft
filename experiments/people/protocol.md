@@ -1,6 +1,6 @@
 # Protocol: developers and models on the same tasks
 
-Use this to compare Redweft's route tools with Blood and a text search. It works for a person and for a coding agent. We wrote it before the sessions that [report](README.md) uses it.
+Use this to compare Redweft's route tools with Blood and a text search. It works for a person and for a coding agent. We wrote it before the [first sessions](README.md).
 
 ## Question
 
@@ -71,3 +71,10 @@ Give each person a random label. Keep the list of names and labels apart from th
 - Keep every session. A session that stops, breaks a rule or meets a fault of the machine is *inconclusive*. Say why. Do not run it again in secret. A replacement gets its own row.
 - Call a difference an advantage only if one arm is faster in all four pairs of a model and the other models do not contradict it. Four pairs cannot show a small effect.
 - Do not compare the speed of models. They have other servers and other loads.
+
+## After the first sessions
+
+The [first 24 sessions](README.md) showed two weak points. Change them together, before the next session of a person or a model, and keep the old results apart:
+
+- **Temporary files.** Eight sessions left the project folder, mostly for the output of a check. Allow a folder such as `.tmp` in the project, and say if the installed Blood library may be read.
+- **Equal evidence.** One arm tested the filter over HTTP and the other only looked at a reply. Ask both for the same test.
