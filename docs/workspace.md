@@ -6,7 +6,7 @@ Start with the [bakery demo](../examples/bakery/README.md) or follow a request t
 
 ## Run the issue tracker
 
-The tracker CLI needs no account, model or running database. Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We tested **Linux x86-64**, where Blood requires glibc 2.27+, Clang 16+ and an Intel Haswell or AMD Zen CPU or newer.
+The tracker CLI needs no account, model or running database. Use Git and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). Keep `std-store` beside the compiler. We test on [Linux x86-64 and arm64](versions.md#supported-machines).
 
 ```sh
 git clone https://github.com/danjdewhurst/redweft.git
@@ -201,9 +201,10 @@ For a shorter check, choose the part you changed.
 | `make cli-skill` | [Search the installed guides](#search-the-installed-guides), resolve their symbols, run the print generator and check a page move. Also included in `make examples`. |
 | `make tracker-agent` | [HTTP restarts](../tests/src/tracker_main.blood) and [MCP retries](../tests/src/agent.blood) against SQLite. |
 | `make -j4 browser` | [Run the shipped JavaScript in Chrome](#check-the-browser-scripts). |
+| `make targets` | [Compare this machine](versions.md#supported-machines) with the record of both supported machines. |
 | `make bakery` | [Order retries and collection](../tests/src/bakery_main.blood) with a server restart. |
 
-GitHub runs eight [test suites](../.github/workflows/test.yml) and a browser job. The required `Blood / standalone` check waits for all nine. A failed or cancelled job fails the check.
+GitHub runs eight [test suites](../.github/workflows/test.yml) on x86-64, seven of them again on arm64, and a browser job. The required `Blood / standalone` check waits for all 16. A failed or cancelled job fails the check.
 
 Every job runs in full on each push to `main` and each pull request.
 
@@ -232,12 +233,14 @@ git fetch --depth=1 --no-tags origin refs/tags/v0.1.0-beta.2
 
 With the locked packages and complete source trees for beta.2 and `HEAD` available, `make press-recovery` works offline. Use a regular clone if a partial clone lacks files. The [rehearsal](../tests/src/press_recovery.blood) compares each standalone catalogue with its own project build in a temporary directory. It builds `HEAD` twice and compares the archives. It rejects a damaged transfer before extraction, checks the version, switches to the valid update and tries an invalid print run. It then restores the previous application and [complete static site](static-sites.md#stage-a-rebuild) without rebuilding either.
 
-Run all the checks from the workspace root.
+On x86-64, run all the checks from the workspace root.
 
 ```sh
 unset BLOOD_OFFLINE
 make -j4 test-all
 ```
+
+The Press bundle stops on arm64, and the browser checks are not tested there. Use `make -j4 upgrade standalone targets test` on that machine.
 
 This includes the offline suites and the [browser checks](#check-the-browser-scripts) above. To repeat only the [guide](../tests/src/guide.blood) and [starter](../tests/src/starter.blood), use `make -j2 standalone`. Each installs the published packages into its own temporary cache before working offline.
 

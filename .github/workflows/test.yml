@@ -9,13 +9,24 @@ permissions:
 
 jobs:
   blood:
-    name: Blood / ${{ matrix.suite }}
-    runs-on: ubuntu-24.04
+    # The x86-64 names stay as they are. Branch protection uses them.
+    name: Blood / ${{ matrix.suite }}${{ matrix.arch == 'arm64' && ' (arm64)' || '' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        arch: [x86_64, arm64]
+        suite: [workspace, tracker CLI, example CLIs, skill, guide, starter, Press recovery, upgrade]
+        exclude:
+          # The Press release bundle is for x86-64 only.
+          - arch: arm64
+            suite: Press recovery
         include:
+          - arch: x86_64
+            sha256: 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+          - arch: arm64
+            sha256: 68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
           - suite: workspace
             target: ci-workspace
             jobs: 1
@@ -45,12 +56,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Blood 0.0.25
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.sha256 }}
         run: |
           mkdir "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP/blood"
           curl --fail --location --silent --show-error --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
-          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
+            "https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-$ARCH.tar.gz" -o blood.tar.gz
+          echo "$SHA256  blood.tar.gz" | sha256sum -c -
           tar -xzf blood.tar.gz
           echo "$PWD" >> "$GITHUB_PATH"
       - name: Fetch locked dependencies
